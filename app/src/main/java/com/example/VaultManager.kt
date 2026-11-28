@@ -3,6 +3,7 @@ package com.example
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.webkit.CookieManager
@@ -48,6 +49,10 @@ class VaultManager(private val context: Context) {
         private var sessionSalt: ByteArray? = null
         private var sessionGeneration: Long = 0L
 
+        // Active slot compressed usage metrics (slot-neutral, cleared on lock)
+        private var sessionUsedBytes: Int = 0
+        private var sessionCapacityBytes: Int = 0
+
         // Secrets kept strictly in native Kotlin RAM while Vault is unlocked
         private var secretTrainerKey: String = ""
         private var secretVisionKey: String = ""
@@ -63,6 +68,19 @@ class VaultManager(private val context: Context) {
         fun getActiveSlot(): Int = synchronized(sessionLock) { activeSlot }
 
         fun getSessionGeneration(): Long = synchronized(sessionLock) { sessionGeneration }
+
+        fun getVaultUsageJson(): JSONObject = synchronized(sessionLock) {
+            if (activeSlot !in 0..1 || sessionKeyBytes == null) {
+                return@synchronized JSONObject().put("unlocked", false)
+            }
+            val cap = maxOf(1, sessionCapacityBytes)
+            val pct = ((sessionUsedBytes * 100L) / cap).toInt().coerceIn(0, 100)
+            JSONObject()
+                .put("unlocked", true)
+                .put("usedBytes", sessionUsedBytes)
+                .put("capacityBytes", sessionCapacityBytes)
+                .put("usagePct", pct)
+        }
 
         fun maskSecret(raw: String): String {
             val s = raw.trim()
@@ -125,6 +143,8 @@ class VaultManager(private val context: Context) {
                 sessionSalt?.fill(0)
                 sessionSalt = null
                 activeSlot = -1
+                sessionUsedBytes = 0
+                sessionCapacityBytes = 0
                 secretTrainerKey = ""
                 secretVisionKey = ""
                 secretAlertsInUaToken = ""
@@ -340,7 +360,15 @@ class VaultManager(private val context: Context) {
         }
     }
 
-    private fun readAndDecryptSlot(slotIndex: Int, pin: String): Triple<ByteArray, ByteArray, String>? {
+    private data class DecryptedSlot(
+        val salt: ByteArray,
+        val keyBytes: ByteArray,
+        val jsonStr: String,
+        val compressedBytes: Int,
+        val maxBytes: Int
+    )
+
+    private fun readAndDecryptSlot(slotIndex: Int, pin: String): DecryptedSlot? {
         if (!vaultFile.exists() || vaultFile.length() < slotSize * 2L) return null
         val salt = ByteArray(16)
         val iv = ByteArray(12)
@@ -368,7 +396,8 @@ class VaultManager(private val context: Context) {
             }
 
             val actualLen = ByteBuffer.wrap(plain, 0, 4).int
-            if (actualLen < 0 || actualLen > plain.size - 4) {
+            val capacity = plain.size - 4
+            if (actualLen < 0 || actualLen > capacity) {
                 keyBytes.fill(0)
                 plain.fill(0)
                 return null
@@ -379,7 +408,7 @@ class VaultManager(private val context: Context) {
             payloadBytes.fill(0)
             val jsonStr = String(rawJsonBytes, Charsets.UTF_8)
             rawJsonBytes.fill(0)
-            Triple(salt, keyBytes, jsonStr)
+            DecryptedSlot(salt, keyBytes, jsonStr, actualLen, capacity)
         } catch (_: Exception) {
             keyBytes.fill(0)
             null
@@ -464,7 +493,7 @@ class VaultManager(private val context: Context) {
         val sr = SecureRandom()
         val realSalt = ByteArray(16).also { sr.nextBytes(it) }
         val realKey = deriveSlotKeyBytes(realPin, realSalt)
-        writeFullFixedSlot(0, realSalt, realKey, initialRealJson.toByteArray(Charsets.UTF_8))
+        val (usedBytes, maxBytes) = writeFullFixedSlot(0, realSalt, realKey, initialRealJson.toByteArray(Charsets.UTF_8))
         writeRandomDummySlot1()
 
         metaPrefs.edit()
@@ -480,12 +509,26 @@ class VaultManager(private val context: Context) {
             activeSlot = 0
             sessionKeyBytes = realKey
             sessionSalt = realSalt
+            sessionUsedBytes = usedBytes
+            sessionCapacityBytes = maxBytes
             secretTrainerKey = ""
             secretVisionKey = ""
             secretAlertsInUaToken = ""
             sessionGeneration += 1L
         }
         return true
+    }
+
+    private fun padMinimumElapsed(startedAtMs: Long, minDurationMs: Long = 650L) {
+        val elapsed = SystemClock.elapsedRealtime() - startedAtMs
+        val rem = minDurationMs - elapsed
+        if (rem > 0L) {
+            try {
+                Thread.sleep(rem)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
     }
 
     @Synchronized
@@ -505,8 +548,11 @@ class VaultManager(private val context: Context) {
             return out.toString()
         }
 
+        val startedAtMs = SystemClock.elapsedRealtime()
+
         if (isPanicPin(pin)) {
             executeCryptoShredding()
+            padMinimumElapsed(startedAtMs)
             out.put("status", "WIPED")
             out.put("slot", 1)
             out.put("sessionGen", getSessionGeneration())
@@ -517,8 +563,7 @@ class VaultManager(private val context: Context) {
         for (slot in 0..1) {
             val result = readAndDecryptSlot(slot, pin)
             if (result != null) {
-                val (salt, keyBytes, jsonStr) = result
-                val (sanitizedForJs, secrets) = sanitizeStateForJsAndExtractSecrets(jsonStr)
+                val (sanitizedForJs, secrets) = sanitizeStateForJsAndExtractSecrets(result.jsonStr)
                 metaPrefs.edit()
                     .putInt("failed_attempts", 0)
                     .putLong("lockout_until_ms", 0L)
@@ -527,14 +572,17 @@ class VaultManager(private val context: Context) {
                     sessionKeyBytes?.fill(0)
                     sessionSalt?.fill(0)
                     activeSlot = slot
-                    sessionKeyBytes = keyBytes
-                    sessionSalt = salt
+                    sessionKeyBytes = result.keyBytes
+                    sessionSalt = result.salt
+                    sessionUsedBytes = result.compressedBytes
+                    sessionCapacityBytes = result.maxBytes
                     secretTrainerKey = secrets.first
                     secretVisionKey = secrets.second
                     secretAlertsInUaToken = secrets.third
                     sessionGeneration += 1L
                     sessionGeneration
                 }
+                padMinimumElapsed(startedAtMs)
                 out.put("status", "OK")
                 out.put("slot", slot)
                 out.put("sessionGen", newGen)
@@ -556,6 +604,7 @@ class VaultManager(private val context: Context) {
             .putLong("lockout_until_ms", if (cooldownSec > 0) now + cooldownSec * 1000L else 0L)
             .commit()
 
+        padMinimumElapsed(startedAtMs)
         out.put("status", "DENIED")
         if (cooldownSec > 0) out.put("waitSeconds", cooldownSec)
         return out.toString()
@@ -580,6 +629,12 @@ class VaultManager(private val context: Context) {
                 secretsTriple.third
             )
             val (usedBytes, maxBytes) = writeFullFixedSlot(slot, saltCopy, keyCopy, fullPayload)
+            synchronized(sessionLock) {
+                if (activeSlot == slot) {
+                    sessionUsedBytes = usedBytes
+                    sessionCapacityBytes = maxBytes
+                }
+            }
             val usagePct = ((usedBytes * 100L) / maxOf(1, maxBytes)).toInt().coerceIn(0, 100)
             out.put("status", "OK")
                 .put("usedBytes", usedBytes)
@@ -606,13 +661,12 @@ class VaultManager(private val context: Context) {
         if (currentSlot !in 0..1) return "LOCKED"
 
         val decrypted = readAndDecryptSlot(currentSlot, oldPin) ?: return "WRONG_PIN"
-        val (_, oldKeyBytes, jsonStr) = decrypted
-        oldKeyBytes.fill(0)
+        decrypted.keyBytes.fill(0)
 
         val sr = SecureRandom()
         val newSalt = ByteArray(16).also { sr.nextBytes(it) }
         val newKey = deriveSlotKeyBytes(newPin, newSalt)
-        writeFullFixedSlot(currentSlot, newSalt, newKey, jsonStr.toByteArray(Charsets.UTF_8))
+        val (usedBytes, maxBytes) = writeFullFixedSlot(currentSlot, newSalt, newKey, decrypted.jsonStr.toByteArray(Charsets.UTF_8))
 
         synchronized(sessionLock) {
             sessionKeyBytes?.fill(0)
@@ -620,6 +674,8 @@ class VaultManager(private val context: Context) {
             activeSlot = currentSlot
             sessionKeyBytes = newKey
             sessionSalt = newSalt
+            sessionUsedBytes = usedBytes
+            sessionCapacityBytes = maxBytes
         }
         return "OK"
     }
@@ -638,7 +694,7 @@ class VaultManager(private val context: Context) {
         }
 
         val decrypted = readAndDecryptSlot(0, realPin) ?: return "WRONG_REAL_PIN"
-        decrypted.second.fill(0)
+        decrypted.keyBytes.fill(0)
 
         if (decoyPin.isNotBlank()) {
             val sr = SecureRandom()

@@ -77,8 +77,10 @@ class MainActivity : ComponentActivity() {
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPhotoCallbackName: String? = null
+    private var pendingPhotoSessionGen: Long = -1L
     private var pendingCameraFile: File? = null
     private var pendingVoiceCallbackName: String? = null
+    private var pendingVoiceSessionGen: Long = -1L
 
     private var awaitingSystemResult = false
     private var systemResultDeadlineMs = 0L
@@ -141,8 +143,15 @@ class MainActivity : ComponentActivity() {
         foodPhotoPickerLauncher = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             clearExternalFlowGrace()
             val cbName = pendingPhotoCallbackName
+            val capturedGen = pendingPhotoSessionGen
             pendingPhotoCallbackName = null
+            pendingPhotoSessionGen = -1L
             if (cbName == null) return@registerForActivityResult
+
+            if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen) {
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@registerForActivityResult
+            }
 
             if (uri == null) {
                 invokeJsCallback(cbName, JSONObject().put("ok", false).put("cancelled", true).toString())
@@ -151,11 +160,17 @@ class MainActivity : ComponentActivity() {
 
             imageExecutor.execute {
                 val res = try {
-                    val b64 = decodeAndCompressUriToBase64(applicationContext, uri, 1024)
-                    if (b64 != null) {
-                        JSONObject().put("ok", true).put("base64", b64).put("mimeType", "image/jpeg").toString()
+                    if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen) {
+                        JSONObject().put("ok", false).put("locked", true).toString()
                     } else {
-                        JSONObject().put("ok", false).put("error", "Не удалось декодировать фото").toString()
+                        val b64 = decodeAndCompressUriToBase64(applicationContext, uri, 1024)
+                        if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen) {
+                            JSONObject().put("ok", false).put("locked", true).toString()
+                        } else if (b64 != null) {
+                            JSONObject().put("ok", true).put("base64", b64).put("mimeType", "image/jpeg").toString()
+                        } else {
+                            JSONObject().put("ok", false).put("error", "Не удалось декодировать фото").toString()
+                        }
                     }
                 } catch (t: Throwable) {
                     JSONObject().put("ok", false).put("error", t.message ?: "Ошибка сжатия фото").toString()
@@ -167,11 +182,19 @@ class MainActivity : ComponentActivity() {
         foodCameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { success ->
             clearExternalFlowGrace()
             val cbName = pendingPhotoCallbackName
+            val capturedGen = pendingPhotoSessionGen
             val tempFile = pendingCameraFile
             pendingPhotoCallbackName = null
+            pendingPhotoSessionGen = -1L
             pendingCameraFile = null
             if (cbName == null) {
                 tempFile?.delete()
+                return@registerForActivityResult
+            }
+
+            if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen) {
+                tempFile?.delete()
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("locked", true).toString())
                 return@registerForActivityResult
             }
 
@@ -183,11 +206,17 @@ class MainActivity : ComponentActivity() {
 
             imageExecutor.execute {
                 val res = try {
-                    val b64 = decodeAndCompressUriToBase64(applicationContext, Uri.fromFile(tempFile), 1024)
-                    if (b64 != null) {
-                        JSONObject().put("ok", true).put("base64", b64).put("mimeType", "image/jpeg").toString()
+                    if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen) {
+                        JSONObject().put("ok", false).put("locked", true).toString()
                     } else {
-                        JSONObject().put("ok", false).put("error", "Не удалось декодировать снимок").toString()
+                        val b64 = decodeAndCompressUriToBase64(applicationContext, Uri.fromFile(tempFile), 1024)
+                        if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen) {
+                            JSONObject().put("ok", false).put("locked", true).toString()
+                        } else if (b64 != null) {
+                            JSONObject().put("ok", true).put("base64", b64).put("mimeType", "image/jpeg").toString()
+                        } else {
+                            JSONObject().put("ok", false).put("error", "Не удалось декодировать снимок").toString()
+                        }
                     }
                 } catch (t: Throwable) {
                     JSONObject().put("ok", false).put("error", t.message ?: "Ошибка сжатия снимка").toString()
@@ -201,8 +230,15 @@ class MainActivity : ComponentActivity() {
         voiceFoodLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             clearExternalFlowGrace()
             val cbName = pendingVoiceCallbackName
+            val capturedGen = pendingVoiceSessionGen
             pendingVoiceCallbackName = null
+            pendingVoiceSessionGen = -1L
             if (cbName == null) return@registerForActivityResult
+
+            if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen) {
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@registerForActivityResult
+            }
 
             val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             val text = matches?.firstOrNull()?.trim() ?: ""
@@ -370,12 +406,14 @@ class MainActivity : ComponentActivity() {
     fun launchFoodPhotoPicker(callbackName: String) {
         mainHandler.post {
             pendingPhotoCallbackName = callbackName
+            pendingPhotoSessionGen = VaultManager.getSessionGeneration()
             try {
                 launchExternalSystemFlow(ttlMs = 120_000L) {
                     foodPhotoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
             } catch (e: Exception) {
                 pendingPhotoCallbackName = null
+                pendingPhotoSessionGen = -1L
                 invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", e.message ?: "Галерея недоступна").toString())
             }
         }
@@ -391,6 +429,7 @@ class MainActivity : ComponentActivity() {
                 pendingCameraFile?.delete()
                 pendingCameraFile = tempFile
                 pendingPhotoCallbackName = callbackName
+                pendingPhotoSessionGen = VaultManager.getSessionGeneration()
                 launchExternalSystemFlow(ttlMs = 120_000L) {
                     foodCameraLauncher.launch(uri)
                 }
@@ -398,6 +437,7 @@ class MainActivity : ComponentActivity() {
                 tempFile?.delete()
                 pendingCameraFile = null
                 pendingPhotoCallbackName = null
+                pendingPhotoSessionGen = -1L
                 Log.e("VeinyTankAI", "Camera launch failed: ${e.message}")
                 invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", "Камера недоступна: ${e.message}").toString())
             }
@@ -407,6 +447,7 @@ class MainActivity : ComponentActivity() {
     fun launchVoiceFoodRecognizer(callbackName: String, prompt: String = "Назови еду и вес...") {
         mainHandler.post {
             pendingVoiceCallbackName = callbackName
+            pendingVoiceSessionGen = VaultManager.getSessionGeneration()
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
@@ -418,6 +459,7 @@ class MainActivity : ComponentActivity() {
                 }
             } catch (e: Exception) {
                 pendingVoiceCallbackName = null
+                pendingVoiceSessionGen = -1L
                 invokeJsCallback(
                     callbackName,
                     JSONObject()
@@ -630,6 +672,9 @@ class WebAppInterface(
 
     @JavascriptInterface
     fun getVaultSessionGen(): Long = VaultManager.getSessionGeneration()
+
+    @JavascriptInterface
+    fun getVaultUsageStatus(): String = VaultManager.getVaultUsageJson().toString()
 
     @JavascriptInterface
     fun getSecretsStatus(): String {

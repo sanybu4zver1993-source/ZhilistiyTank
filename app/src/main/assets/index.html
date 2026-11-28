@@ -311,10 +311,27 @@
                             <button class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" onclick="resetBJU()">Очистить сегодня</button>
                         </div>
                         <p id="foodTotalKcal" class="text-primary font-bold text-xl">0 ккал</p>
+                        <div id="foodKcalTargetHint" class="text-xs text-muted mb-1"></div>
+                        <div class="battery-bar mb-2" style="height:10px;"><div class="battery-fill" id="foodKcalBar" style="width:0%; background:var(--primary);"></div></div>
                         <div class="grid-3 gap-2 mt-2">
-                            <div class="p-2 card"><div class="text-xs text-muted">Белки</div><div id="bCount" class="font-bold">0г</div></div>
-                            <div class="p-2 card"><div class="text-xs text-muted">Жиры</div><div id="fCount" class="font-bold">0г</div></div>
-                            <div class="p-2 card"><div class="text-xs text-muted">Углеводы</div><div id="uCount" class="font-bold">0г</div></div>
+                            <div class="p-2 card">
+                                <div class="text-xs text-muted">Белки</div>
+                                <div id="bCount" class="font-bold">0г</div>
+                                <div id="bTarget" class="text-xs text-muted"></div>
+                                <div class="macro-mini-bar"><div id="bBar" class="macro-mini-fill" style="background:var(--success);"></div></div>
+                            </div>
+                            <div class="p-2 card">
+                                <div class="text-xs text-muted">Жиры</div>
+                                <div id="fCount" class="font-bold">0г</div>
+                                <div id="fTarget" class="text-xs text-muted"></div>
+                                <div class="macro-mini-bar"><div id="fBar" class="macro-mini-fill" style="background:var(--warning);"></div></div>
+                            </div>
+                            <div class="p-2 card">
+                                <div class="text-xs text-muted">Углеводы</div>
+                                <div id="uCount" class="font-bold">0г</div>
+                                <div id="uTarget" class="text-xs text-muted"></div>
+                                <div class="macro-mini-bar"><div id="uBar" class="macro-mini-fill" style="background:var(--water);"></div></div>
+                            </div>
                         </div>
                         <div id="todayFoodList" class="flex-col gap-1 mt-2 text-left text-xs text-muted"></div>
                     </div>
@@ -457,10 +474,25 @@
                     </div>
 
                     <div class="card mb-2">
-                        <h3>📊 График ресурса ЦНС (14 дней)</h3>
+                        <div class="flex justify-between align-center mb-1 gap-1 flex-wrap">
+                            <h3 id="cnsChartTitle" style="margin:0;">📊 Динамика (14 дней)</h3>
+                            <div id="cnsChartRangeTabs" class="flex gap-1">
+                                <button type="button" class="chart-tab-btn active" data-chart-range="14" onclick="setCnsChartRange(14)">14д</button>
+                                <button type="button" class="chart-tab-btn" data-chart-range="30" onclick="setCnsChartRange(30)">30д</button>
+                                <button type="button" class="chart-tab-btn" data-chart-range="90" onclick="setCnsChartRange(90)">90д</button>
+                            </div>
+                        </div>
+                        <div id="cnsChartMetricTabs" class="flex gap-1 flex-wrap mb-1">
+                            <button type="button" class="chart-tab-btn active" data-chart-metric="bb" onclick="setCnsChartMetric('bb')">🔋 ЦНС</button>
+                            <button type="button" class="chart-tab-btn" data-chart-metric="sleep" onclick="setCnsChartMetric('sleep')">😴 Сон</button>
+                            <button type="button" class="chart-tab-btn" data-chart-metric="weight" onclick="setCnsChartMetric('weight')">⚖️ Вес</button>
+                            <button type="button" class="chart-tab-btn" data-chart-metric="kcal" onclick="setCnsChartMetric('kcal')">🍗 Ккал</button>
+                        </div>
                         <div style="background:#0d1117; padding:8px; border-radius:8px; border:1px solid var(--border);">
                             <canvas id="cnsChart" style="display:block; width:100%; height:180px;"></canvas>
                         </div>
+                        <div id="cnsChartStatsLine" class="text-xs text-muted mt-1"></div>
+                        <div id="progress30dSummary" class="text-xs text-muted mt-2"></div>
                     </div>
 
                     <div class="card mb-2">
@@ -723,6 +755,17 @@
                             <button class="btn btn-outline btn-sm" onclick="openBatteryOptimizationUI()">🔋 Без экономии АКБ</button>
                             <button class="btn btn-outline btn-sm" onclick="openAutoStartUI()">🚀 Автозапуск HyperOS</button>
                         </div>
+                    </div>
+
+                    <div id="vaultStorageCard" class="card flex-col gap-1 mb-2">
+                        <div class="flex justify-between align-center gap-2">
+                            <h3 style="margin:0;">🗄 Зашифрованный Vault</h3>
+                            <span id="vaultStorageText" class="text-xs font-bold text-muted">—</span>
+                        </div>
+                        <div class="macro-mini-bar" style="height:8px; margin-top:4px;">
+                            <div id="vaultStorageBar" class="macro-mini-fill" style="width:0%;"></div>
+                        </div>
+                        <p class="text-xs text-muted">Контейнер 2 МБ (GZIP + AES-256-GCM). Помни о регулярном .tank бэкапе.</p>
                     </div>
 
                     <div class="card flex-col gap-2 mb-2">

@@ -435,16 +435,25 @@ window.compactAppState = () => {
             return ta - tb;
         });
 
+        const todayStr = window.todayKey();
         let firstKeepIdx = sorted.findIndex(e => !e.occurred_at || new Date(e.occurred_at).getTime() >= cutoff365Ms);
         if (firstKeepIdx === -1) firstKeepIdx = sorted.length;
         if (sorted.length - firstKeepIdx > 5000) {
             firstKeepIdx = sorted.length - 5000;
-            const boundaryDay = sorted[firstKeepIdx] && window.localDayKey(sorted[firstKeepIdx]);
-            if (boundaryDay) {
-                while (firstKeepIdx < sorted.length) {
-                    const curDay = window.localDayKey(sorted[firstKeepIdx]);
-                    if (curDay !== boundaryDay || sorted.length - firstKeepIdx <= 4000) break;
-                    firstKeepIdx++;
+        }
+        // Align firstKeepIdx cleanly on a full local calendar day boundary so one day is never split
+        if (firstKeepIdx > 0 && firstKeepIdx < sorted.length) {
+            const boundaryDay = window.localDayKey(sorted[firstKeepIdx]);
+            const prevDay = window.localDayKey(sorted[firstKeepIdx - 1]);
+            if (boundaryDay && prevDay === boundaryDay) {
+                if (boundaryDay === todayStr) {
+                    while (firstKeepIdx > 0 && window.localDayKey(sorted[firstKeepIdx - 1]) === todayStr) {
+                        firstKeepIdx--;
+                    }
+                } else {
+                    while (firstKeepIdx < sorted.length && window.localDayKey(sorted[firstKeepIdx]) === boundaryDay) {
+                        firstKeepIdx++;
+                    }
                 }
             }
         }
@@ -499,6 +508,41 @@ window.flushVaultNow = () => {
     }
 };
 
+window.updateVaultUsageUI = (overrideRes = null) => {
+    const txtEl = document.getElementById("vaultStorageText");
+    const barEl = document.getElementById("vaultStorageBar");
+    if (!txtEl && !barEl) return;
+
+    let info = overrideRes;
+    if (!info && window.AndroidBridge && window.AndroidBridge.getVaultUsageStatus) {
+        try {
+            info = JSON.parse(window.AndroidBridge.getVaultUsageStatus() || "{}");
+        } catch (_) {}
+    }
+
+    if (!info || info.unlocked === false || !Number.isFinite(Number(info.usedBytes))) {
+        if (txtEl) txtEl.innerText = "Веб-режим / локальный кэш";
+        if (barEl) {
+            barEl.style.width = "0%";
+            barEl.style.background = "var(--success)";
+        }
+        return;
+    }
+
+    const usedKb = Math.max(1, Math.round(Number(info.usedBytes) / 1024));
+    const capKb = Math.max(1, Math.round((Number(info.capacityBytes) || (2000 * 1024)) / 1024));
+    const pct = Math.max(0, Math.min(100, Math.round(Number(info.usagePct) || 0)));
+
+    if (txtEl) {
+        txtEl.innerText = `${usedKb} / ${capKb} КБ (${pct}%)`;
+        txtEl.className = "text-xs font-bold " + (pct >= 80 ? "text-danger" : (pct >= 55 ? "text-warning" : "text-success"));
+    }
+    if (barEl) {
+        barEl.style.width = `${Math.max(2, pct)}%`;
+        barEl.style.background = pct >= 80 ? "var(--danger)" : (pct >= 55 ? "var(--warning)" : "var(--success)");
+    }
+};
+
 window.onVaultSaveAck = (resStr) => {
     try {
         const res = JSON.parse(resStr);
@@ -508,9 +552,12 @@ window.onVaultSaveAck = (resStr) => {
             showToast("⚠️ Сейф превысил 2 МБ! Экспортируй .tank бэкап и почисти старые логи.");
         } else if (res.status === "ERROR") {
             showToast("⚠️ Ошибка записи сейфа — проверь свободное место!");
-        } else if (res.status === "OK" && Number(res.usagePct) >= 75 && !vaultOverflowWarned) {
-            vaultOverflowWarned = true;
-            showToast(`⚠️ Сейф заполнен на ${res.usagePct}%. Рекомендуется .tank бэкап.`);
+        } else if (res.status === "OK") {
+            if (window.updateVaultUsageUI) window.updateVaultUsageUI(res);
+            if (Number(res.usagePct) >= 75 && !vaultOverflowWarned) {
+                vaultOverflowWarned = true;
+                showToast(`⚠️ Сейф заполнен на ${res.usagePct}%. Рекомендуется .tank бэкап.`);
+            }
         }
     } catch (_) {}
 };
@@ -580,6 +627,7 @@ window.hydrateAllUI = () => {
     if (window.loadApiKeysUI) window.loadApiKeysUI();
     if (window.updatePvtBaselineUI) window.updatePvtBaselineUI();
     if (window.renderDailyStatsLog) window.renderDailyStatsLog();
+    if (window.updateVaultUsageUI) window.updateVaultUsageUI();
 
     window.refreshAirAlerts(false);
     window.refreshWeather(false);
@@ -624,11 +672,17 @@ window.wipeRuntimeSensitiveDom = () => {
         "photoItemsBreakdown", "photoFoodTitle", "photoWeightRange", "geminiTestStatus",
         "trainerModelsHint", "visionModelsHint",
         "trainerKeyStatusHint", "visionKeyStatusHint", "alertsTokenStatusHint",
-        "smartFoodPreview", "pvtBaselineInfo", "airAlertDetail", "heatmapGrid"
+        "smartFoodPreview", "pvtBaselineInfo", "airAlertDetail", "heatmapGrid",
+        "foodKcalTargetHint", "bTarget", "fTarget", "uTarget", "progress30dSummary",
+        "cnsChartStatsLine", "vaultStorageText"
     ];
     clearHtmlIds.forEach(id => {
         const el = document.getElementById(id);
         if (el) el.innerHTML = "";
+    });
+    ["foodKcalBar", "bBar", "fBar", "uBar", "vaultStorageBar"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.width = "0%";
     });
     const privCb = document.getElementById("hidePrivateDossierFromAi");
     if (privCb) privCb.checked = false;
@@ -667,8 +721,9 @@ window.showModule = (id) => {
     if ((id === "chat" || id === "photographer") && window.loadApiKeysUI) {
         window.loadApiKeysUI();
     }
-    if (id === "settings" && window.refreshExactAlarmStatus) {
-        window.refreshExactAlarmStatus();
+    if (id === "settings") {
+        if (window.refreshExactAlarmStatus) window.refreshExactAlarmStatus();
+        if (window.updateVaultUsageUI) window.updateVaultUsageUI();
     }
 };
 
@@ -777,6 +832,8 @@ window.saveDossier = () => {
     }
     if (window.flushVaultNow) window.flushVaultNow(); else saveUIState();
     window.syncWaterFromNative(true);
+    if (window.updateFoodUI) window.updateFoodUI();
+    if (window.activeModuleId === "sleep" && window.renderCnsDashboard) window.renderCnsDashboard();
     showToast("Досье сохранено!");
 };
 
@@ -882,9 +939,179 @@ window.syncWaterFromNative = (pushOnly = false) => {
     if (window.renderTodayWaterLog) window.renderTodayWaterLog();
 };
 
+function bindTimelineDelDelegation(el) {
+    if (!el || el.dataset.delDelegated) return;
+    el.dataset.delDelegated = "1";
+    el.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-del-event-id]");
+        if (!btn) return;
+        const evId = btn.dataset.delEventId || "";
+        if (evId) window.deleteTimelineEvent(evId);
+    });
+}
+
+window.deleteTimelineEvent = (eventId) => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!eventId) return;
+    const ev = (AppState.events || []).find(e => e && e.id === eventId && !e.voided);
+    if (!ev) return;
+
+    const today = window.todayKey();
+    const evDay = window.localDayKey(ev) || today;
+    ev.voided = true;
+
+    if (ev.type === "food") {
+        window.recomputeDay(evDay);
+        if (window.updateFoodUI) window.updateFoodUI();
+    } else if (ev.type === "water") {
+        const ml = Math.max(0, Number(ev.payload?.ml) || 0);
+        if (evDay === today && AppState.lastResetDate === today) {
+            AppState.water = Math.max(0, (AppState.water || 0) - ml);
+        } else if (AppState.dailyHistory && AppState.dailyHistory[evDay]) {
+            AppState.dailyHistory[evDay].water = Math.max(0, (AppState.dailyHistory[evDay].water || 0) - ml);
+        }
+        window.syncWaterFromNative(true);
+    } else if (ev.type === "caffeine") {
+        const evTs = ev.occurred_at ? new Date(ev.occurred_at).getTime() : 0;
+        const mg = Number(ev.payload?.mg) || 0;
+        if (Array.isArray(AppState.caffeineDoses) && AppState.caffeineDoses.length > 0) {
+            let bestIdx = -1;
+            let bestDiff = Infinity;
+            AppState.caffeineDoses.forEach((d, idx) => {
+                if (Number(d.amount) !== mg) return;
+                const diff = Math.abs((Number(d.time) || 0) - evTs);
+                if (diff < 120000 && diff < bestDiff) {
+                    bestDiff = diff;
+                    bestIdx = idx;
+                }
+            });
+            if (bestIdx >= 0) AppState.caffeineDoses.splice(bestIdx, 1);
+        }
+        if (window.updateCaffeineUI) window.updateCaffeineUI();
+        if (window.calculateRecoveryScore) window.calculateRecoveryScore();
+    } else if (ev.type === "sleep") {
+        const evTs = ev.occurred_at ? new Date(ev.occurred_at).getTime() : 0;
+        const hrs = Number(ev.payload?.hrs) || 0;
+        if (Array.isArray(AppState.sleepLogs) && AppState.sleepLogs.length > 0) {
+            let bestIdx = -1;
+            let bestDiff = Infinity;
+            AppState.sleepLogs.forEach((s, idx) => {
+                if (s.date !== evDay || Math.abs((Number(s.hrs) || 0) - hrs) > 0.05) return;
+                const diff = Math.abs((Number(s.ts) || 0) - evTs);
+                if (diff < bestDiff) {
+                    bestDiff = diff;
+                    bestIdx = idx;
+                }
+            });
+            if (bestIdx >= 0) AppState.sleepLogs.splice(bestIdx, 1);
+        }
+        if (AppState.dailyHistory && AppState.dailyHistory[evDay]) {
+            const remHrs = (AppState.sleepLogs || [])
+                .filter(s => s.date === evDay)
+                .reduce((sum, s) => sum + (Number(s.hrs) || 0), 0);
+            AppState.dailyHistory[evDay].sleepHrs = Math.round(remHrs * 10) / 10;
+        }
+        if (window.calculateRecoveryScore) window.calculateRecoveryScore();
+    } else if (ev.type === "workout") {
+        const stillHasWorkout = (AppState.events || []).some(
+            e => e && !e.voided && e.type === "workout" && window.localDayKey(e) === evDay
+        );
+        if (!stillHasWorkout) {
+            if (Array.isArray(AppState.workoutDays)) {
+                AppState.workoutDays = AppState.workoutDays.filter(d => d !== evDay);
+            }
+            if (AppState.dailyHistory && AppState.dailyHistory[evDay]) {
+                AppState.dailyHistory[evDay].workout = false;
+            }
+        }
+        if (window.calculateRecoveryScore) window.calculateRecoveryScore();
+        if (window.renderHeatmap) window.renderHeatmap();
+    } else if (ev.type === "supp_taken") {
+        const key = ev.payload?.key;
+        if (key && AppState.suppsInventory && Number.isFinite(Number(AppState.suppsInventory[key]))) {
+            AppState.suppsInventory[key] += 1;
+        }
+        if (evDay === today && key && AppState.supps && Object.prototype.hasOwnProperty.call(AppState.supps, key)) {
+            const stillTaken = (AppState.events || []).some(
+                e => e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === today && e.payload?.key === key
+            );
+            if (!stillTaken) {
+                AppState.supps[key] = false;
+                if (AppState.suppTakenTimes) delete AppState.suppTakenTimes[key];
+            }
+        }
+        if (AppState.dailyHistory && AppState.dailyHistory[evDay]) {
+            const remSupps = (AppState.events || []).filter(
+                e => e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === evDay
+            ).length;
+            AppState.dailyHistory[evDay].suppsCount = remSupps;
+        }
+        if (window.renderSupps) window.renderSupps();
+    } else if (ev.type === "stress" || ev.type === "cns_recovery") {
+        if (window.calculateRecoveryScore) window.calculateRecoveryScore();
+    } else if (ev.type === "mood") {
+        if (AppState.dailyHistory && AppState.dailyHistory[evDay]) {
+            const remMoods = (AppState.events || []).filter(
+                e => e && !e.voided && e.type === "mood" && window.localDayKey(e) === evDay && e.payload?.mood
+            );
+            if (remMoods.length > 0) {
+                AppState.dailyHistory[evDay].lastMood = String(remMoods[remMoods.length - 1].payload.mood);
+            } else {
+                delete AppState.dailyHistory[evDay].lastMood;
+            }
+        }
+        if (window.renderMoodChips) window.renderMoodChips();
+    } else if (ev.type === "weight") {
+        const remDayWeights = (AppState.events || []).filter(
+            e => e && !e.voided && e.type === "weight" && window.localDayKey(e) === evDay && Number(e.payload?.weightKg) > 0
+        );
+        if (AppState.dailyHistory && AppState.dailyHistory[evDay]) {
+            if (remDayWeights.length > 0) {
+                AppState.dailyHistory[evDay].weight = Number(remDayWeights[remDayWeights.length - 1].payload.weightKg);
+            } else {
+                delete AppState.dailyHistory[evDay].weight;
+            }
+        }
+        const allValidWeights = (AppState.events || [])
+            .filter(e => e && !e.voided && e.type === "weight" && Number(e.payload?.weightKg) > 0)
+            .sort((a, b) => new Date(a.occurred_at || 0).getTime() - new Date(b.occurred_at || 0).getTime());
+        if (allValidWeights.length > 0) {
+            if (!AppState.dossier) AppState.dossier = {};
+            AppState.dossier.weight = String(allValidWeights[allValidWeights.length - 1].payload.weightKg);
+        }
+        if (window.loadDossierUI) window.loadDossierUI();
+        if (window.updateFoodUI) window.updateFoodUI();
+    } else if (ev.type === "pvt_series") {
+        const evTs = ev.occurred_at ? new Date(ev.occurred_at).getTime() : 0;
+        if (Array.isArray(AppState.pvtHistory)) {
+            let bestIdx = -1;
+            let bestDiff = Infinity;
+            AppState.pvtHistory.forEach((p, idx) => {
+                if (p.date !== evDay) return;
+                const diff = Math.abs((Number(p.ts) || 0) - evTs);
+                if (diff < 120000 && diff < bestDiff) {
+                    bestDiff = diff;
+                    bestIdx = idx;
+                }
+            });
+            if (bestIdx >= 0) AppState.pvtHistory.splice(bestIdx, 1);
+        }
+        if (window.calculateRecoveryScore) window.calculateRecoveryScore();
+        if (window.updatePvtBaselineUI) window.updatePvtBaselineUI();
+    }
+
+    if (window.renderTodayWaterLog) window.renderTodayWaterLog();
+    if (window.renderDailyStatsLog) window.renderDailyStatsLog();
+    if (window.renderCnsDashboard) window.renderCnsDashboard();
+    if (window.renderCnsInsights) window.renderCnsInsights();
+    saveUIState();
+    showToast("🗑 Запись удалена");
+};
+
 window.renderTodayWaterLog = () => {
     const box = document.getElementById("todayWaterLog");
     if (!box) return;
+    bindTimelineDelDelegation(box);
     const today = window.todayKey();
     const entries = (AppState.events || [])
         .filter(e => e && !e.voided && e.type === "water" && window.localDayKey(e) === today)
@@ -898,7 +1125,10 @@ window.renderTodayWaterLog = () => {
         entries.slice(-14).reverse().map(e => {
             const tm = e.payload?.time || new Date(e.occurred_at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
             const src = e.payload?.source === "trainer_ai" ? " · Тренер" : (e.payload?.source === "qs_tile" ? " · Шторка" : "");
-            return `<div>• [${escapeHtml(tm)}] <b>+${Math.round(e.payload?.ml || 0)} мл</b>${escapeHtml(src)}</div>`;
+            return `<div class="flex justify-between align-center gap-1" style="padding:2px 0;">
+                <span>• [${escapeHtml(tm)}] <b>+${Math.round(e.payload?.ml || 0)} мл</b>${escapeHtml(src)}</span>
+                <button type="button" class="timeline-del-btn" title="Удалить запись" data-del-event-id="${escapeHtml(e.id || "")}">✖</button>
+            </div>`;
         }).join("");
 };
 
@@ -907,6 +1137,7 @@ window.renderDailyStatsLog = () => {
     const sumEl = document.getElementById("dailyStatsSummary");
     const listEl = document.getElementById("dailyStatsTimeline");
     if (!sel || !sumEl || !listEl) return;
+    bindTimelineDelDelegation(listEl);
 
     const today = window.todayKey();
     const daySet = new Set([today]);
@@ -1009,7 +1240,10 @@ window.renderDailyStatsLog = () => {
         } else {
             return "";
         }
-        return `<div class="p-2 card bg-dark" style="padding:6px 8px;"><span class="text-primary font-bold">[${escapeHtml(tm)}]</span> ${desc}${byAi}</div>`;
+        return `<div class="p-2 card bg-dark flex justify-between align-center gap-2" style="padding:6px 8px;">
+            <span style="flex:1;"><span class="text-primary font-bold">[${escapeHtml(tm)}]</span> ${desc}${byAi}</span>
+            <button type="button" class="timeline-del-btn" title="Удалить запись" data-del-event-id="${escapeHtml(e.id || "")}">✖</button>
+        </div>`;
     }).filter(Boolean).join("");
 };
 
@@ -1132,6 +1366,33 @@ window.deleteFoodEntry = (eventId, legacyIdx = -1) => {
     showToast("🗑 Запись удалена");
 };
 
+window.computeMacroTargets = () => {
+    const d = AppState.dossier || {};
+    const wRaw = parseFloat(String(d.weight || "").replace(",", "."));
+    const hRaw = parseFloat(String(d.height || "").replace(",", "."));
+    const yRaw = parseInt(d.year, 10);
+    const curYear = new Date().getFullYear();
+
+    const weight = (Number.isFinite(wRaw) && wRaw >= 35 && wRaw <= 220) ? wRaw : 75;
+    const height = (Number.isFinite(hRaw) && hRaw >= 130 && hRaw <= 230) ? hRaw : 178;
+    const age = (Number.isFinite(yRaw) && yRaw >= 1930 && yRaw <= curYear - 12) ? (curYear - yRaw) : 32;
+    const isEstimated = !(Number.isFinite(wRaw) && wRaw >= 35 && Number.isFinite(hRaw) && hRaw >= 130);
+
+    const bmr = 10 * weight + 6.25 * height - 5 * age + 5;
+    let tdee = Math.round(bmr * 1.45);
+    const goal = d.goal || "maintenance";
+    if (goal === "fat_loss") tdee -= 400;
+    else if (goal === "muscle_gain") tdee += 300;
+    else if (goal === "rehab") tdee += 100;
+
+    const kcal = Math.max(1400, Math.round(tdee / 10) * 10);
+    const b = Math.round(weight * (goal === "fat_loss" ? 2.0 : (goal === "muscle_gain" ? 1.9 : 1.8)));
+    const f = Math.round(weight * (goal === "fat_loss" ? 0.8 : 0.95));
+    const u = Math.round(Math.max(200, kcal - b * 4 - f * 9) / 4);
+
+    return { kcal, b, f, u, goal, isEstimated };
+};
+
 window.applyFoodPreset = (name, b, f, u, k) => {
     window.haptic(25);
     document.getElementById("foodName").value = name;
@@ -1139,6 +1400,11 @@ window.applyFoodPreset = (name, b, f, u, k) => {
     document.getElementById("foodF").value = f;
     document.getElementById("foodU").value = u;
     document.getElementById("foodKcal").value = k;
+    const prevEl = document.getElementById("smartFoodPreview");
+    if (prevEl) {
+        prevEl.style.display = "none";
+        prevEl.innerHTML = "";
+    }
 };
 
 function bindTodayFoodListDelegation(list) {
@@ -1154,10 +1420,42 @@ function bindTodayFoodListDelegation(list) {
 }
 
 window.updateFoodUI = () => {
-    document.getElementById("bCount").innerText = `${Math.round(AppState.food.totalB)}г`;
-    document.getElementById("fCount").innerText = `${Math.round(AppState.food.totalF)}г`;
-    document.getElementById("uCount").innerText = `${Math.round(AppState.food.totalU)}г`;
-    document.getElementById("foodTotalKcal").innerText = `${Math.round(AppState.food.totalKcal)} ккал`;
+    const b = Math.round(AppState.food.totalB || 0);
+    const f = Math.round(AppState.food.totalF || 0);
+    const u = Math.round(AppState.food.totalU || 0);
+    const k = Math.round(AppState.food.totalKcal || 0);
+    const t = window.computeMacroTargets();
+
+    document.getElementById("bCount").innerText = `${b}г`;
+    document.getElementById("fCount").innerText = `${f}г`;
+    document.getElementById("uCount").innerText = `${u}г`;
+    document.getElementById("foodTotalKcal").innerText = `${k} / ${t.kcal} ккал`;
+
+    const hintEl = document.getElementById("foodKcalTargetHint");
+    if (hintEl) {
+        const rem = t.kcal - k;
+        const goalNames = { maintenance: "Поддержание", fat_loss: "Сушка", muscle_gain: "Масса", rehab: "ЦНС" };
+        const estMark = t.isEstimated ? " · заполни вес/рост в Досье" : "";
+        hintEl.innerText = rem >= 0
+            ? `Цель (${goalNames[t.goal] || t.goal}): осталось ~${rem} ккал${estMark}`
+            : `Цель (${goalNames[t.goal] || t.goal}): +${Math.abs(rem)} ккал сверх нормы${estMark}`;
+    }
+
+    const setBar = (barId, targetId, cur, max, unit = "г") => {
+        const bar = document.getElementById(barId);
+        if (bar) bar.style.width = `${Math.min(100, Math.round((cur / Math.max(1, max)) * 100))}%`;
+        const tgt = document.getElementById(targetId);
+        if (tgt) tgt.innerText = `/ ${max}${unit}`;
+    };
+    const kBar = document.getElementById("foodKcalBar");
+    if (kBar) {
+        const pct = Math.min(100, Math.round((k / Math.max(1, t.kcal)) * 100));
+        kBar.style.width = `${pct}%`;
+        kBar.style.background = k > t.kcal * 1.15 ? "var(--danger)" : "var(--primary)";
+    }
+    setBar("bBar", "bTarget", b, t.b);
+    setBar("fBar", "fTarget", f, t.f);
+    setBar("uBar", "uTarget", u, t.u);
 
     const list = document.getElementById("todayFoodList");
     if (list) {
@@ -1172,7 +1470,7 @@ window.updateFoodUI = () => {
                 const noteHtml = i.note ? ` · <i>${escapeHtml(i.note)}</i>` : "";
                 return `<div class="flex justify-between align-center gap-1" style="padding:2px 0;">
                     <span style="flex:1;">• [${escapeHtml(i.time || "")}] <b>${escapeHtml(i.name)}</b> — ${i.k} ккал (Б:${i.b} Ж:${i.f} У:${i.u})${noteHtml}</span>
-                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:28px; min-width:32px; padding:2px 6px; color:var(--danger);" title="Удалить запись" data-del-food-id="${escapeHtml(i.eventId || "")}" data-del-food-idx="${realIdx}">✖</button>
+                    <button type="button" class="timeline-del-btn" title="Удалить запись" data-del-food-id="${escapeHtml(i.eventId || "")}" data-del-food-idx="${realIdx}">✖</button>
                 </div>`;
             }).join("");
         }
@@ -1482,6 +1780,7 @@ window.onAirAlertsLoaded = (wrapperStr) => {
             window.haptic([250, 100, 250]);
             const nowMs = Date.now();
             const recentSameAlert = (AppState.events || []).some(e =>
+                e && !e.voided &&
                 e.type === "stress" &&
                 e.payload?.trigger === "Воздушная тревога" &&
                 e.occurred_at &&
@@ -1619,7 +1918,7 @@ window.exportMedicalReportTxt = () => {
     }
 
     report += "\n--- ОСТАННІ ПОДІЇ ТА ТРИГЕРИ ---\n";
-    const recent = (AppState.events || []).slice(-15).reverse();
+    const recent = (AppState.events || []).filter(e => e && !e.voided).slice(-15).reverse();
     recent.forEach(evt => {
         report += `[${new Date(evt.occurred_at).toLocaleString("uk-UA")}] ${evt.type} | ${JSON.stringify(evt.payload || {})}\n`;
     });

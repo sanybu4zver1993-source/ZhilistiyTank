@@ -177,8 +177,13 @@ object FoodPreAnalyzer {
                 }
                 .onFailure { Log.w(TAG, "OCR failed: ${it.message}") }
 
-            // If an EAN/UPC product barcode was found on packaging/bottle, query OpenFoodFacts for exact nutrition
-            val offProduct = retailBarcode?.let { lookupOpenFoodFacts(it) }
+            // If an EAN/UPC product barcode was found on packaging/bottle, query OpenFoodFacts within remaining budget
+            val preElapsed = SystemClock.elapsedRealtime() - startedAt
+            val offProduct = if (retailBarcode != null && preElapsed < 4200L) {
+                lookupOpenFoodFacts(retailBarcode!!, maxBudgetMs = (7500L - preElapsed).coerceIn(1500L, 4000L))
+            } else {
+                null
+            }
 
             val elapsed = SystemClock.elapsedRealtime() - startedAt
             val modelsUsed = JSONArray(
@@ -347,11 +352,13 @@ object FoodPreAnalyzer {
         else -> "BARCODE"
     }
 
-    private fun lookupOpenFoodFacts(barcode: String): JSONObject? {
+    private fun lookupOpenFoodFacts(barcode: String, maxBudgetMs: Long = 3500L): JSONObject? {
         return try {
             val encoded = URLEncoder.encode(barcode, "UTF-8")
             val url = "https://world.openfoodfacts.org/api/v2/product/$encoded.json?fields=product_name,product_name_ru,product_name_uk,brands,quantity,serving_size,nutriments"
-            val resp = ResilientNetwork.get(url, connectTimeoutMs = 3000, readTimeoutMs = 3500)
+            val connectMs = minOf(1800, maxBudgetMs.toInt() / 2).coerceAtLeast(1000)
+            val readMs = (maxBudgetMs.toInt() - connectMs).coerceIn(1200, 2400)
+            val resp = ResilientNetwork.get(url, connectTimeoutMs = connectMs, readTimeoutMs = readMs)
             if (!resp.ok) return null
             val root = JSONObject(resp.body)
             if (root.optInt("status", 0) != 1) return null

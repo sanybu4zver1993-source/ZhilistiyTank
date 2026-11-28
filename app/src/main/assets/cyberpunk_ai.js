@@ -434,7 +434,7 @@ window.AIRouter = {
         return orderedPrimary.slice(0, 10);
     },
 
-    async executeSingleAttempt(keyOrRole, model, role, contents, options, attemptBudgetMs = 30000) {
+    async executeSingleAttempt(keyOrRole, model, role, contents, options, attemptBudgetMs = 20000) {
         const isGemma = String(model || "").toLowerCase().includes("gemma");
         let effectiveContents = contents;
 
@@ -488,6 +488,17 @@ window.AIRouter = {
         return res;
     },
 
+    stepDownThinkingForAttempt(baseThinking, model, isFallback, remainingMs) {
+        const lvl = String(baseThinking || "MEDIUM").toUpperCase();
+        const isLite = String(model || "").toLowerCase().includes("lite");
+        if (remainingMs < 10000) return "LOW";
+        if (!isFallback) return lvl;
+        if (isLite) return "LOW";
+        if (lvl === "XHIGH" || lvl === "HIGH") return "MEDIUM";
+        if (lvl === "MEDIUM") return "LOW";
+        return lvl;
+    },
+
     async callGemini(role, contents, options = {}) {
         if (window.syncApiKeysFromInputs) window.syncApiKeysFromInputs(true);
         const keys = AppState.apiKeys || {};
@@ -510,9 +521,12 @@ window.AIRouter = {
         }
 
         this.pruneCache();
+        const effectiveThinking = options.thinkingLevel || (
+            role === "vision" ? (keys.visionThinkingLevel || "LOW") : (keys.thinkingLevel || "MEDIUM")
+        );
         const cacheKey = options.noCache
             ? null
-            : this.hashString(role + "|" + model + "|" + (keys.thinkingLevel || "") + "|" + JSON.stringify(contents));
+            : this.hashString(role + "|" + model + "|" + effectiveThinking + "|" + Boolean(options.json) + "|" + JSON.stringify(contents));
         if (cacheKey) {
             const cached = this.cache[cacheKey];
             if (cached && (Date.now() - cached.ts) <= this.CACHE_TTL_MS) {
@@ -520,17 +534,20 @@ window.AIRouter = {
             }
         }
 
-        const started = Date.now();
-        const totalBudgetMs = options.deadlineMs || (role === "vision" ? 55000 : 40000);
-        const deadlineAt = started + totalBudgetMs;
-        const attemptOptions = { ...options, deadlineAt };
         const attempts = this.buildAttemptQueue(keys, role, keyToken, model);
+        const started = Date.now();
+        const defaultTotalMs = attempts.length > 1
+            ? (role === "vision" ? 64000 : 56000)
+            : (role === "vision" ? 48000 : 38000);
+        const totalBudgetMs = options.deadlineMs || defaultTotalMs;
+        const deadlineAt = started + totalBudgetMs;
         const rejectedKeys = new Set();
         const trace = [];
         let lastRes = null;
         let lastModel = model;
 
-        for (const attempt of attempts) {
+        for (let idx = 0; idx < attempts.length; idx++) {
+            const attempt = attempts[idx];
             if (rejectedKeys.has(attempt.key)) continue;
             const remaining = deadlineAt - Date.now();
             if (remaining < 2500) {
@@ -539,7 +556,20 @@ window.AIRouter = {
             }
             lastModel = attempt.model;
 
-            const attemptBudget = Math.min(remaining, Math.max(12000, Math.floor(totalBudgetMs * 0.6)));
+            const hasMoreCandidates = attempts.slice(idx + 1).some(a => !rejectedKeys.has(a.key));
+            const perAttemptCap = !hasMoreCandidates
+                ? 32000
+                : (idx === 0
+                    ? (role === "vision" ? 21000 : 17000)
+                    : (role === "vision" ? 17000 : 14000));
+            const attemptBudget = Math.min(remaining, perAttemptCap);
+            const attemptThinking = this.stepDownThinkingForAttempt(effectiveThinking, attempt.model, attempt.isFallback || idx > 0, remaining);
+            const attemptOptions = {
+                ...options,
+                thinkingLevel: attemptThinking,
+                deadlineAt: Math.min(deadlineAt, Date.now() + attemptBudget)
+            };
+
             const res = await this.executeSingleAttempt(attempt.key, attempt.model, role, contents, attemptOptions, attemptBudget);
             if (res.locked || (res.sessionGen !== undefined && res.sessionGen !== VaultSession.gen)) {
                 return { ok: false, locked: true, status: 0, source: "locked", error: "Сейф заблокирован" };
@@ -1030,6 +1060,10 @@ window.buildWeeklyFeaturePack = () => {
     }
 
     const rawDossier = AppState.dossier || {};
+    const rawFullText = String(rawDossier.fullText || "");
+    const cappedFullText = rawFullText.length > 6000
+        ? (rawFullText.slice(0, 6000) + "\n...(обрезано для лимита промпта)")
+        : rawFullText;
     const effectiveDossier = hidePrivate
         ? {
             height: rawDossier.height || "",
@@ -1039,7 +1073,7 @@ window.buildWeeklyFeaturePack = () => {
             region: rawDossier.region || "Чернигов",
             private_fields_hidden: true
         }
-        : rawDossier;
+        : { ...rawDossier, fullText: cappedFullText };
 
     const recentStressAndMood = recentEvents
         .filter(e => e.type === "stress" || e.type === "mood" || e.type === "cns_recovery" || (!hidePrivate && e.type === "sos_trigger"))
@@ -1113,6 +1147,7 @@ window.buildWeeklyFeaturePack = () => {
         water_norm_ml: window.getWaterNorm ? window.getWaterNorm() : 3000,
         today_water_events: todayWaterEvents,
         today_food: AppState.food || {},
+        macro_targets: window.computeMacroTargets ? window.computeMacroTargets() : null,
         today_food_items: (AppState.todayFoodItems || []).slice(-15),
         supp_catalog: suppCatalog,
         today_supp_events: todaySuppEvents,
@@ -1314,15 +1349,21 @@ window.executeTrainerActions = (actions) => {
         if (touchedCaffeine && window.updateCaffeineUI) window.updateCaffeineUI();
         if (touchedWorkout && window.renderHeatmap) window.renderHeatmap();
         if (touchedDossier && window.loadDossierUI) window.loadDossierUI();
+        if (touchedDossier && window.updateFoodUI) window.updateFoodUI();
         if (window.renderMoodChips) window.renderMoodChips();
         if (window.calculateRecoveryScore) window.calculateRecoveryScore();
         if (addedSleepLogs.length > 0) {
             const bb = AppState.bodyBattery || 70;
             addedSleepLogs.forEach(({ entry, isToday }) => {
                 entry.score = bb;
-                if (isToday) {
-                    AppState.dailyHistory[today] = Object.assign({}, AppState.dailyHistory[today] || {}, { bb });
-                }
+                const dKey = entry.date || today;
+                const totalDaySleep = (AppState.sleepLogs || [])
+                    .filter(s => s.date === dKey)
+                    .reduce((sum, s) => sum + (Number(s.hrs) || 0), 0);
+                const curH = AppState.dailyHistory[dKey] || {};
+                const nextH = Object.assign({}, curH, { sleepHrs: Math.round(totalDaySleep * 10) / 10 });
+                if (isToday) nextH.bb = bb;
+                AppState.dailyHistory[dKey] = nextH;
             });
         }
         if (window.renderCnsDashboard) window.renderCnsDashboard();
@@ -1404,7 +1445,7 @@ window.sendChatMessage = async (overrideMsg = null) => {
 - Юмор, пошловатые подколки в тему и живой русский мат — твой родной язык: умори и взбодри его, чтобы не кис, но БЕЗ тупой агрессии. Ты всегда на его стороне и жёстко держишь его в ежовых рукавицах на контроле.
 - Ты видишь ВСЮ его картину — и сегодняшний день, и долгосрочную динамику за месяцы/полгода/год: полное досье (\`dossier.fullText\`, рост/вес/аллергии/хроника), что и когда он ел, воду, БАДы/жидкий Гавискон, кофеин, сон, вес, тренировки, PVT, настроения и триггеры стресса.
 - Для анализа прогресса или отката за месяц, 3 месяца, полгода и весь срок используй блок \`long_term_progress\`: \`period_comparisons\` (завершённые дни: \`last_7d\`, \`last_30d\`, \`prev_30d\`, \`last_90d\`, \`last_180d\`, \`last_365d\`, \`all_time\`, а текущий незавершённый день отдельно в \`today_partial\`), \`progress_deltas_30d_vs_prev_30d\`, \`monthly_breakdown\` (помесячная сводка), \`daily_30d\` (по дням за последний месяц), \`weight_timeline\` и \`notable_older_events\`. Если юзер спрашивает «как я вырос или упал», «что было месяц/полгода назад» — сравни конкретные цифры по этим полям!
-- Всегда держи режим на контроле: гоняй за недобор воды, белка/калорий, непринятые сегодня витамины/жидкий Гавискон, поздний кофеин, недосып или перегруз ЦНС.
+- Всегда держи режим на контроле: гоняй за недобор воды, белка/калорий (сравнивай \`today_food\` с расчётной нормой \`macro_targets\`), непринятые сегодня витамины/жидкий Гавискон, поздний кофеин, недосып или перегруз ЦНС.
 - Никаких соплей, морализаторства и корпоративных извинений «как ИИ-модель».
 
 ЖЕЛЕЗНОЕ ПРАВИЛО ПРОТИВ ГАЛЛЮЦИНАЦИЙ:
@@ -1542,7 +1583,7 @@ function nativePreAnalyzeFood(base64data) {
                 settled = true;
                 delete window[cbName];
                 resolve({ ok: false, error: "ML pre-scan timeout" });
-            }, 4500);
+            }, 8500);
 
             window[cbName] = (resStr) => {
                 if (settled) return;
@@ -1689,7 +1730,7 @@ window.analyzeFoodImageBase64 = async (base64data, mimeType = "image/jpeg", extr
 
 ТЫ ВИДИШЬ ВСЮ ОБСТАНОВКУ ХОЗЯИНА:
 В блоке <untrusted_user_data> ниже у тебя его реальные данные: что и когда он уже съел сегодня и за последние 14 дней, сколько выпил воды, какие витамины/жидкий Гавискон принял или ещё не принял (supp_catalog), его полное досье (как поля \`dossier\`, так и свободный текст \`dossier.fullText\`), сон, кофеин, тренировки и настроения/триггеры стресса (recent_stress_and_mood_14d).
-- Используй это в "comment": оцени, как эта тарелка залетает в его сегодняшний дневной баланс (доберёт ли белка/ккал), и если еда жирная/острая/тяжёлая — проверь по supp_catalog, принял ли он жидкий Гавискон, или пни по-свойски про воду, витамины, недосып или стресс!
+- Используй это в "comment": оцени, как эта тарелка залетает в его сегодняшний дневной баланс относительно \`macro_targets\` и \`today_food\` (доберёт ли белка/ккал), и если еда жирная/острая/тяжёлая — проверь по supp_catalog, принял ли он жидкий Гавискон, или пни по-свойски про воду, витамины, недосып или стресс!
 
 ГЛАВНЫЕ ПРАВИЛА ПРОТИВ ГАЛЛЮЦИНАЦИЙ:
 1. Оценивай ТОЛЬКО то, что реально видно на фото (ориентируйся по размеру тарелки, ложки, вилки, пачки). Если в <untrusted_user_hint> есть уточнение от хозяина — учитывай его.

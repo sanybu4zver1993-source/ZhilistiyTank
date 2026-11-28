@@ -330,6 +330,7 @@ function launchUnifiedVoiceInput(promptText, targetConfig) {
 window.onUnifiedVoiceResult = (resStr) => {
     try {
         const res = JSON.parse(resStr);
+        if (res.locked || !VaultSession.unlocked) return;
         if (res.cancelled) return;
         if (!res.ok || !res.text) {
             if (res.error) showToast("⚠️ " + res.error);
@@ -446,6 +447,7 @@ window.onFoodPhotoPicked = (resStr) => {
 
     try {
         const res = JSON.parse(resStr);
+        if (res.locked || !VaultSession.unlocked) return;
         if (res.cancelled) {
             setStat("");
             return;

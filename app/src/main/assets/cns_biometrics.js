@@ -136,7 +136,10 @@ const CNSAnalytics = (() => {
 
     function discoverTriggers() {
         const valid = buildDailyRecords();
-        const fp = valid.length + ":" + (valid[valid.length - 1]?.date || "") + ":" + (AppState.events?.length || 0);
+        const evArr = AppState.events || [];
+        const activeEvCnt = evArr.filter(e => e && !e.voided).length;
+        const sleepCnt = (AppState.sleepLogs || []).length;
+        const fp = valid.length + ":" + (valid[valid.length - 1]?.date || "") + ":" + activeEvCnt + ":" + sleepCnt;
         if (cachedTriggersKey === fp && cachedTriggersRes) {
             return cachedTriggersRes;
         }
@@ -291,7 +294,7 @@ window.calculateRecoveryScore = () => {
         bb = 100 - (100 - startBase) * Math.exp(-0.28 * avgQ * cafDamper * totalHrs);
     }
 
-    const recentEvents = (AppState.events || []).filter(e => new Date(e.occurred_at).getTime() >= cutoff24);
+    const recentEvents = (AppState.events || []).filter(e => e && !e.voided && new Date(e.occurred_at).getTime() >= cutoff24);
     const stressCount = recentEvents.filter(e => e.type === "stress").length;
     const workoutCount = recentEvents.filter(e => e.type === "workout").length;
     const recoveryCount = recentEvents.filter(e => e.type === "cns_recovery").length;
@@ -466,7 +469,143 @@ window.logCnsRecovery = () => {
     showToast(`🧘 Восстановление ЦНС учтено! Ресурс: ${bb}/100`);
 };
 
+let activeCnsChartMetric = "bb";
+let activeCnsChartRange = 14;
+
+window.setCnsChartMetric = (metric) => {
+    if (!["bb", "sleep", "weight", "kcal"].includes(metric)) return;
+    activeCnsChartMetric = metric;
+    document.querySelectorAll("#cnsChartMetricTabs .chart-tab-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.chartMetric === metric);
+    });
+    window.renderCnsDashboard();
+};
+
+window.setCnsChartRange = (days) => {
+    const d = [14, 30, 90].includes(Number(days)) ? Number(days) : 14;
+    activeCnsChartRange = d;
+    document.querySelectorAll("#cnsChartRangeTabs .chart-tab-btn").forEach(btn => {
+        btn.classList.toggle("active", Number(btn.dataset.chartRange) === d);
+    });
+    window.renderCnsDashboard();
+};
+
+function renderProgress30dSummary() {
+    const box = document.getElementById("progress30dSummary");
+    if (!box) return;
+
+    const now = new Date();
+    const today = window.todayKey();
+    const dayStr = (ago) => {
+        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ago, 12, 0, 0, 0);
+        return window.dayKeyFromDate ? window.dayKeyFromDate(d) : "";
+    };
+
+    const byDay = {};
+    const ensure = (d) => {
+        if (!d) return null;
+        if (!byDay[d]) byDay[d] = { bb: null, kcal: 0, weight: null, workout: false, sleep: 0 };
+        return byDay[d];
+    };
+
+    Object.keys(AppState.dailyHistory || {}).forEach(d => {
+        const h = AppState.dailyHistory[d] || {};
+        const r = ensure(d);
+        if (!r) return;
+        if (Number.isFinite(Number(h.bb))) r.bb = Number(h.bb);
+        r.kcal = Math.max(r.kcal, Math.round(Number(h.kcal) || 0));
+        if (Number(h.weight) > 0) r.weight = Number(h.weight);
+        if (h.workout) r.workout = true;
+        if (Number(h.sleepHrs) > 0) r.sleep = Math.max(r.sleep, Number(h.sleepHrs));
+    });
+
+    (AppState.events || []).forEach(e => {
+        if (!e || e.voided) return;
+        const d = window.localDayKey ? window.localDayKey(e) : (e.day || "");
+        const r = ensure(d);
+        if (!r) return;
+        if (e.type === "food") r.kcal += Math.max(0, Math.round(Number(e.payload?.Kcal) || 0));
+        else if (e.type === "weight" && Number(e.payload?.weightKg) > 0) r.weight = Number(e.payload.weightKg);
+        else if (e.type === "workout") r.workout = true;
+    });
+
+    (AppState.sleepLogs || []).forEach(s => {
+        const r = ensure(s.date);
+        if (!r) return;
+        r.sleep = Math.max(r.sleep, Number(s.hrs) || 0);
+        if (r.bb === null && Number.isFinite(Number(s.score))) r.bb = Number(s.score);
+    });
+    (AppState.workoutDays || []).forEach(d => { const r = ensure(d); if (r) r.workout = true; });
+    if (today) {
+        const tr = ensure(today);
+        if (tr) {
+            tr.bb = AppState.bodyBattery ?? tr.bb;
+            tr.kcal = Math.max(tr.kcal, Math.round(AppState.food?.totalKcal || 0));
+        }
+    }
+
+    const keysLast30 = [];
+    for (let i = 29; i >= 0; i--) keysLast30.push(dayStr(i));
+    const keysPrev30 = [];
+    for (let i = 59; i >= 30; i--) keysPrev30.push(dayStr(i));
+
+    const summarize = (list) => {
+        let bbSum = 0, bbN = 0, kSum = 0, kN = 0, sSum = 0, sN = 0, wo = 0;
+        let wFirst = null, wLast = null;
+        list.forEach(d => {
+            const r = byDay[d];
+            if (!r) return;
+            if (r.bb !== null) { bbSum += r.bb; bbN++; }
+            if (r.kcal > 0) { kSum += r.kcal; kN++; }
+            if (r.sleep > 0) { sSum += r.sleep; sN++; }
+            if (r.workout) wo++;
+            if (r.weight !== null) { if (wFirst === null) wFirst = r.weight; wLast = r.weight; }
+        });
+        return {
+            avgBb: bbN ? Math.round(bbSum / bbN) : null,
+            avgKcal: kN ? Math.round(kSum / kN) : null,
+            avgSleep: sN ? Math.round((sSum / sN) * 10) / 10 : null,
+            workouts: wo,
+            wFirst, wLast
+        };
+    };
+
+    const cur = summarize(keysLast30);
+    const prev = summarize(keysPrev30);
+    const allWeights = Object.keys(byDay).sort().map(d => byDay[d].weight).filter(w => w !== null);
+    const curW = parseFloat(String(AppState.dossier?.weight || "").replace(",", "."));
+    const latestW = cur.wLast ?? (Number.isFinite(curW) && curW > 0 ? curW : (allWeights.length ? allWeights[allWeights.length - 1] : null));
+    const baseW = prev.wLast ?? cur.wFirst ?? (allWeights.length ? allWeights[0] : null);
+    const wDelta = (latestW !== null && baseW !== null && allWeights.length >= 2) ? Math.round((latestW - baseW) * 10) / 10 : null;
+
+    const deltaTag = (val, prevVal, unit = "") => {
+        if (val === null || prevVal === null) return "";
+        const diff = Math.round((val - prevVal) * 10) / 10;
+        if (diff === 0) return "";
+        const cls = diff > 0 ? "text-success" : "text-warning";
+        return ` <span class="${cls}">(${diff > 0 ? "+" : ""}${diff}${unit})</span>`;
+    };
+
+    const totalTracked = Object.keys(byDay).filter(d => {
+        const r = byDay[d];
+        return r.bb !== null || r.kcal > 0 || r.weight !== null || r.workout || r.sleep > 0;
+    }).length;
+
+    box.innerHTML = `<div class="p-2 card bg-dark" style="padding:7px 9px;">
+        <div><b>📈 За 30 дней</b> (всего в базе дней: <b>${totalTracked}</b>):
+            ЦНС: <b>${cur.avgBb !== null ? cur.avgBb : "—"}</b>${deltaTag(cur.avgBb, prev.avgBb)} ·
+            Сон: <b>${cur.avgSleep !== null ? cur.avgSleep + "ч" : "—"}</b>${deltaTag(cur.avgSleep, prev.avgSleep, "ч")}
+        </div>
+        <div class="mt-1">
+            Ккал/день: <b>${cur.avgKcal !== null ? cur.avgKcal : "—"}</b>${deltaTag(cur.avgKcal, prev.avgKcal)} ·
+            Трен: <b>${cur.workouts}</b>${deltaTag(cur.workouts, prev.workouts)} ·
+            Вес: <b>${latestW !== null ? latestW + " кг" : "—"}</b>${wDelta !== null ? ` (${wDelta > 0 ? "+" : ""}${wDelta} кг)` : ""}
+        </div>
+    </div>`;
+}
+
 window.renderCnsDashboard = () => {
+    renderProgress30dSummary();
     const canvas = document.getElementById("cnsChart");
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -476,37 +615,84 @@ window.renderCnsDashboard = () => {
     canvas.height = ch;
     ctx.clearRect(0, 0, cw, ch);
 
-    const days = 14;
+    const days = [14, 30, 90].includes(activeCnsChartRange) ? activeCnsChartRange : 14;
     const dataPoints = [];
     const now = new Date();
     const today = window.todayKey();
+    const titleEl = document.getElementById("cnsChartTitle");
+    if (titleEl) {
+        const titleMap = {
+            bb: `📊 Ресурс ЦНС (${days} дней)`,
+            sleep: `😴 Сон, часы (${days} дней)`,
+            weight: `⚖️ Вес, кг (${days} дней)`,
+            kcal: `🍗 Калории (${days} дней)`
+        };
+        titleEl.innerText = titleMap[activeCnsChartMetric] || titleMap.bb;
+    }
 
     for (let i = days - 1; i >= 0; i--) {
         const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i, 12, 0, 0, 0);
         const ds = window.dayKeyFromDate ? window.dayKeyFromDate(d) : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
         let val = null;
-        if (ds === today) {
-            val = AppState.bodyBattery;
-        } else if (AppState.dailyHistory && AppState.dailyHistory[ds]?.bb !== undefined) {
-            val = AppState.dailyHistory[ds].bb;
-        } else {
-            const sl = (AppState.sleepLogs || []).find(l => l.date === ds && Number.isFinite(l.score));
-            if (sl) val = sl.score;
+        if (activeCnsChartMetric === "bb") {
+            if (ds === today) {
+                val = AppState.bodyBattery;
+            } else if (AppState.dailyHistory && AppState.dailyHistory[ds]?.bb !== undefined) {
+                val = AppState.dailyHistory[ds].bb;
+            } else {
+                const sl = (AppState.sleepLogs || []).find(l => l.date === ds && Number.isFinite(l.score));
+                if (sl) val = sl.score;
+            }
+        } else if (activeCnsChartMetric === "sleep") {
+            const logSum = (AppState.sleepLogs || [])
+                .filter(l => l && l.date === ds)
+                .reduce((s, l) => s + (Number(l.hrs) || 0), 0);
+            const evSum = (AppState.events || [])
+                .filter(e => e && !e.voided && e.type === "sleep" && (window.localDayKey ? window.localDayKey(e) : e.day) === ds)
+                .reduce((s, e) => s + (Number(e.payload?.hrs) || 0), 0);
+            const histHrs = Number(AppState.dailyHistory?.[ds]?.sleepHrs) || 0;
+            const best = Math.max(logSum, evSum, histHrs);
+            if (best > 0) val = Math.round(best * 10) / 10;
+        } else if (activeCnsChartMetric === "weight") {
+            const wEvs = (AppState.events || []).filter(e => e && !e.voided && e.type === "weight" && (window.localDayKey ? window.localDayKey(e) : e.day) === ds);
+            if (wEvs.length > 0) {
+                val = Number(wEvs[wEvs.length - 1].payload?.weightKg);
+            } else if (AppState.dailyHistory && Number(AppState.dailyHistory[ds]?.weight) > 0) {
+                val = Number(AppState.dailyHistory[ds].weight);
+            } else if (ds === today) {
+                const curW = parseFloat(String(AppState.dossier?.weight || "").replace(",", "."));
+                if (Number.isFinite(curW) && curW > 0) val = curW;
+            }
+        } else if (activeCnsChartMetric === "kcal") {
+            if (ds === today) {
+                val = Math.round(AppState.food?.totalKcal || 0);
+            } else {
+                const dayFoodEvs = (AppState.events || []).filter(e => e && e.type === "food" && (window.localDayKey ? window.localDayKey(e) : e.day) === ds);
+                if (dayFoodEvs.length > 0) {
+                    const sumK = dayFoodEvs.filter(e => !e.voided).reduce((s, e) => s + (Number(e.payload?.Kcal) || 0), 0);
+                    if (sumK > 0) val = Math.round(sumK);
+                } else if (AppState.dailyHistory && Number(AppState.dailyHistory[ds]?.kcal) > 0) {
+                    val = Math.round(AppState.dailyHistory[ds].kcal);
+                }
+            }
+            if (val === 0) val = null;
         }
-        dataPoints.push({ date: ds, y: val });
+        dataPoints.push({ date: ds, y: Number.isFinite(val) ? val : null });
     }
 
-    const margin = 24;
-    const graphW = cw - margin * 2;
-    const graphH = ch - margin * 2;
+    const marginLeft = 36;
+    const marginRight = 14;
+    const marginY = 22;
+    const graphW = cw - marginLeft - marginRight;
+    const graphH = ch - marginY * 2;
 
     ctx.strokeStyle = "#30363d";
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let i = 0; i <= 4; i++) {
-        const y = margin + (graphH / 4) * i;
-        ctx.moveTo(margin, y);
-        ctx.lineTo(cw - margin, y);
+        const y = marginY + (graphH / 4) * i;
+        ctx.moveTo(marginLeft, y);
+        ctx.lineTo(cw - marginRight, y);
     }
     ctx.stroke();
 
@@ -514,33 +700,114 @@ window.renderCnsDashboard = () => {
         .map((pt, idx) => ({ ...pt, idx }))
         .filter(pt => pt.y !== null);
 
+    let minY = 0, maxY = 100;
+    if (activeCnsChartMetric === "sleep") {
+        const hi = validPts.length > 0 ? Math.max(...validPts.map(p => p.y), 9) : 10;
+        minY = 0;
+        maxY = Math.max(10, Math.ceil(hi));
+    } else if (activeCnsChartMetric === "weight" && validPts.length > 0) {
+        const vals = validPts.map(p => p.y);
+        const lo = Math.min(...vals);
+        const hi = Math.max(...vals);
+        minY = Math.floor(lo - 1.5);
+        maxY = Math.ceil(hi + 1.5);
+        if (maxY - minY < 4) { minY -= 1; maxY += 1; }
+    } else if (activeCnsChartMetric === "kcal") {
+        const targetK = window.computeMacroTargets ? window.computeMacroTargets().kcal : 2500;
+        const hi = validPts.length > 0 ? Math.max(...validPts.map(p => p.y), targetK) : targetK;
+        minY = 0;
+        maxY = Math.max(1500, Math.ceil(hi / 500) * 500);
+    }
+
+    const mapY = (val) => marginY + graphH - ((val - minY) / Math.max(0.001, maxY - minY)) * graphH;
+
+    if (activeCnsChartMetric === "kcal" && window.computeMacroTargets) {
+        const targetK = window.computeMacroTargets().kcal;
+        const ty = mapY(targetK);
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = "rgba(187, 134, 252, 0.55)";
+        ctx.beginPath();
+        ctx.moveTo(marginLeft, ty);
+        ctx.lineTo(cw - marginRight, ty);
+        ctx.stroke();
+        ctx.restore();
+    } else if (activeCnsChartMetric === "sleep") {
+        const ty = mapY(8);
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = "rgba(3, 218, 198, 0.5)";
+        ctx.beginPath();
+        ctx.moveTo(marginLeft, ty);
+        ctx.lineTo(cw - marginRight, ty);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    const colorMap = {
+        bb: "#03dac6",
+        sleep: "#58a6ff",
+        weight: "#f1c40f",
+        kcal: "#bb86fc"
+    };
+    const lineColor = colorMap[activeCnsChartMetric] || "#03dac6";
+
     if (validPts.length >= 2) {
-        ctx.strokeStyle = "#03dac6";
-        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = lineColor;
+        ctx.lineWidth = days >= 90 ? 1.8 : 2.5;
         ctx.beginPath();
         validPts.forEach((pt, k) => {
-            const px = margin + (graphW / (days - 1)) * pt.idx;
-            const py = margin + graphH - (pt.y / 100) * graphH;
+            const px = marginLeft + (graphW / (days - 1)) * pt.idx;
+            const py = mapY(pt.y);
             if (k === 0) ctx.moveTo(px, py);
             else ctx.lineTo(px, py);
         });
         ctx.stroke();
     }
 
-    ctx.fillStyle = "#bb86fc";
+    const dotR = days >= 90 ? 2 : (days >= 30 ? 3 : 4);
+    ctx.fillStyle = activeCnsChartMetric === "weight" ? "#03dac6" : "#bb86fc";
     validPts.forEach(pt => {
-        const px = margin + (graphW / (days - 1)) * pt.idx;
-        const py = margin + graphH - (pt.y / 100) * graphH;
+        const px = marginLeft + (graphW / (days - 1)) * pt.idx;
+        const py = mapY(pt.y);
         ctx.beginPath();
-        ctx.arc(px, py, 4, 0, Math.PI * 2);
+        ctx.arc(px, py, dotR, 0, Math.PI * 2);
         ctx.fill();
     });
 
+    if (validPts.length === 0) {
+        ctx.fillStyle = "#8b949e";
+        ctx.font = "11px sans-serif";
+        ctx.fillText(`Пока нет замеров за ${days} дн.`, marginLeft + 16, ch / 2 + 4);
+    }
+
     ctx.fillStyle = "#8b949e";
     ctx.font = "10px monospace";
-    ctx.fillText("100", 2, margin + 4);
-    ctx.fillText("50", 6, margin + graphH / 2 + 4);
-    ctx.fillText("0", 10, ch - margin);
+    const midVal = Math.round(((minY + maxY) / 2) * 10) / 10;
+    ctx.fillText(String(maxY), 2, marginY + 4);
+    ctx.fillText(String(midVal), 2, marginY + graphH / 2 + 4);
+    ctx.fillText(String(minY), 2, ch - marginY + 3);
+    if (dataPoints.length >= 2) {
+        ctx.fillText(dataPoints[0].date.slice(5), marginLeft, ch - 5);
+        ctx.fillText("сегодня", cw - marginRight - 42, ch - 5);
+    }
+
+    const statsEl = document.getElementById("cnsChartStatsLine");
+    if (statsEl) {
+        if (validPts.length === 0) {
+            statsEl.innerText = "";
+        } else {
+            const vals = validPts.map(p => p.y);
+            const round1 = (v) => Math.round(v * 10) / 10;
+            const minV = round1(Math.min(...vals));
+            const maxV = round1(Math.max(...vals));
+            const avgV = round1(vals.reduce((s, v) => s + v, 0) / vals.length);
+            const lastPt = validPts[validPts.length - 1];
+            const lastV = round1(lastPt.y);
+            const unit = activeCnsChartMetric === "sleep" ? "ч" : (activeCnsChartMetric === "weight" ? " кг" : (activeCnsChartMetric === "kcal" ? " ккал" : ""));
+            statsEl.innerHTML = `Точек: <b>${validPts.length}</b> · Мин: <b>${minV}${unit}</b> · Сред: <b>${avgV}${unit}</b> · Макс: <b>${maxV}${unit}</b> · Посл (${lastPt.date.slice(5)}): <b>${lastV}${unit}</b>`;
+        }
+    }
 };
 
 window.renderCnsInsights = () => {
@@ -885,7 +1152,13 @@ window.toggleSupp = (key, checkedState) => {
     if (window.checkDailyReset) window.checkDailyReset();
     window.haptic(30);
     if (!AppState.suppTakenTimes) AppState.suppTakenTimes = {};
+    const today = window.todayKey();
+
     if (checkedState) {
+        if (AppState.supps[key]) {
+            window.renderSupps();
+            return;
+        }
         if ((AppState.suppsInventory[key] || 0) <= 0) {
             showToast("❌ Банка пуста! Пополни остатки или скрой в ⚙️ Банки.");
             window.renderSupps();
@@ -902,9 +1175,30 @@ window.toggleSupp = (key, checkedState) => {
             showToast(`⚠️ Осталось мало: ${AppState.suppsInventory[key]} ${unit}`);
         }
     } else {
+        const wasChecked = Boolean(AppState.supps[key]);
         AppState.supps[key] = false;
         delete AppState.suppTakenTimes[key];
-        window.logEvent("supp_uncheck", { key });
+
+        // Void today's active supp_taken events for this key and refund stock accurately
+        let voidedCount = 0;
+        (AppState.events || []).forEach(e => {
+            if (e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === today && e.payload?.key === key) {
+                e.voided = true;
+                voidedCount += 1;
+            }
+        });
+        const refundCount = voidedCount > 0 ? voidedCount : (wasChecked ? 1 : 0);
+        if (refundCount > 0 && AppState.suppsInventory && Number.isFinite(Number(AppState.suppsInventory[key]))) {
+            AppState.suppsInventory[key] += refundCount;
+        }
+        if (AppState.dailyHistory && AppState.dailyHistory[today]) {
+            AppState.dailyHistory[today].suppsCount = (AppState.events || []).filter(
+                e => e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === today
+            ).length;
+        }
+        if (refundCount > 0) {
+            showToast(`↩️ Приём отменён (+${refundCount} возвращено в банку)`);
+        }
     }
     saveUIState();
     window.renderSupps();
