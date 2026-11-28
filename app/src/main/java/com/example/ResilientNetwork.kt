@@ -639,16 +639,22 @@ object ResilientNetwork {
         jsonBody: String,
         headers: Map<String, String> = emptyMap(),
         connectTimeoutMs: Int = 20_000,
-        readTimeoutMs: Int = 60_000
+        readTimeoutMs: Int = 60_000,
+        callTimeoutMs: Int = 0
     ): HttpResponse {
         val started = SystemClock.elapsedRealtime()
         val host = runCatching { java.net.URL(urlString).host.lowercase() }.getOrDefault("")
-        val client = if (connectTimeoutMs == 20_000 && readTimeoutMs == 90_000) {
+        val client = if (connectTimeoutMs == 20_000 && readTimeoutMs == 90_000 && callTimeoutMs <= 0) {
             httpClient
         } else {
             httpClient.newBuilder()
                 .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .apply {
+                    if (callTimeoutMs > 0) {
+                        callTimeout(callTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                    }
+                }
                 .build()
         }
 

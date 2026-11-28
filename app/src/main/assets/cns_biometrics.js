@@ -85,7 +85,8 @@ const CNSAnalytics = (() => {
         });
 
         (AppState.events || []).forEach(e => {
-            const day = e.day || (e.occurred_at || "").slice(0, 10);
+            if (!e || e.voided) return;
+            const day = window.localDayKey ? window.localDayKey(e) : (e.day || "");
             if (!day) return;
             const rec = ensure(day);
             if (e.type === "caffeine") {
@@ -400,9 +401,9 @@ function bindMoodChipsDelegation(el) {
 }
 
 window.renderMoodChips = () => {
-    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    const today = window.todayKey ? window.todayKey() : "";
     const todayMoods = (AppState.events || []).filter(
-        e => e.type === "mood" && (e.day || (e.occurred_at || "").slice(0, 10)) === today
+        e => e && !e.voided && e.type === "mood" && (window.localDayKey ? window.localDayKey(e) : e.day) === today
     );
     const latestMood = todayMoods.length > 0 ? (todayMoods[todayMoods.length - 1].payload?.mood || "") : "";
 
@@ -435,6 +436,7 @@ window.logMoodState = (moodLabel) => {
 // --- Sleep & Real CNS 14-day Canvas Chart ---
 window.logSleep = () => {
     if (!window.assertVaultUnlocked()) return;
+    if (window.checkDailyReset) window.checkDailyReset();
     const hrs = parseFloat(document.getElementById("sleepHours").value);
     const quality = safeParseInt(document.getElementById("sleepQuality").value, 4);
     const note = (document.getElementById("sleepNote").value || "").trim();
@@ -480,9 +482,8 @@ window.renderCnsDashboard = () => {
     const today = window.todayKey();
 
     for (let i = days - 1; i >= 0; i--) {
-        const d = new Date(now);
-        d.setDate(now.getDate() - i);
-        const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i, 12, 0, 0, 0);
+        const ds = window.dayKeyFromDate ? window.dayKeyFromDate(d) : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
         let val = null;
         if (ds === today) {
             val = AppState.bodyBattery;
@@ -568,10 +569,10 @@ window.renderHeatmap = () => {
     if (!grid) return;
     grid.innerHTML = "";
     const days = AppState.workoutDays || [];
+    const now = new Date();
     for (let i = 13; i >= 0; i--) {
-        const d = new Date();
-        d.setDate(d.getDate() - i);
-        const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i, 12, 0, 0, 0);
+        const ds = window.dayKeyFromDate ? window.dayKeyFromDate(d) : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
         const cell = document.createElement("div");
         cell.className = "heatmap-cell" + (days.includes(ds) ? " active" : "");
         cell.innerText = String(d.getDate());
@@ -612,12 +613,21 @@ window.updateWorkoutUI = () => {
     }
 };
 
+function setNativeKeepScreenOn(enabled) {
+    try {
+        if (window.AndroidBridge && window.AndroidBridge.setKeepScreenOn) {
+            window.AndroidBridge.setKeepScreenOn(Boolean(enabled));
+        }
+    } catch (_) {}
+}
+
 let isoTimerInterval = null;
 let isoEndAt = 0;
 
 window.startIsoTimer = (seconds, type) => {
     window.haptic(30);
     unlockAudioCtx();
+    setNativeKeepScreenOn(true);
     clearInterval(isoTimerInterval);
     isoEndAt = Date.now() + seconds * 1000;
     const display = document.getElementById("isoTimerDisplay");
@@ -629,6 +639,7 @@ window.startIsoTimer = (seconds, type) => {
         if (remSec <= 0) {
             clearInterval(isoTimerInterval);
             isoTimerInterval = null;
+            setNativeKeepScreenOn(false);
             window.haptic([80, 60, 120]);
             playGentleChime432();
             if (VaultSession.unlocked) window.logEvent("isometric_done", { type, expected: seconds });
@@ -641,6 +652,7 @@ window.stopIsoTimer = () => {
     window.haptic(25);
     clearInterval(isoTimerInterval);
     isoTimerInterval = null;
+    setNativeKeepScreenOn(false);
     const display = document.getElementById("isoTimerDisplay");
     if (display) display.innerText = "00:00";
 };
@@ -654,6 +666,7 @@ window.addRep = (intensity = "normal") => {
 
 window.completeWorkout = () => {
     if (!window.assertVaultUnlocked()) return;
+    if (window.checkDailyReset) window.checkDailyReset();
     window.haptic(60);
     const today = window.todayKey();
     if (!AppState.workoutDays.includes(today)) {
@@ -698,7 +711,9 @@ window.handlePvtPress = (event) => {
 
     if (pvtState === "waiting") {
         clearTimeout(pvtTimeout);
+        pvtTimeout = null;
         pvtState = "idle";
+        setNativeKeepScreenOn(false);
         window.haptic([60, 60]);
         btn.innerText = "ФАЛЬСТАРТ! Жми для повтора";
         btn.className = "btn btn-danger";
@@ -713,6 +728,7 @@ window.handlePvtPress = (event) => {
         const rt = Math.max(1, Math.round(pressPerf - pvtStartPerf));
         if (rt < 100) {
             pvtState = "idle";
+            setNativeKeepScreenOn(false);
             window.haptic([60, 60]);
             btn.innerText = "ФАЛЬСТАРТ (<100 мс)! Жми для повтора";
             btn.className = "btn btn-danger";
@@ -726,6 +742,7 @@ window.handlePvtPress = (event) => {
             startNextPvtTrial(btn, prog);
         } else {
             pvtState = "idle";
+            setNativeKeepScreenOn(false);
             const medianMs = Math.round(CNSAnalytics.median(pvtTrials));
             const madMs = Math.round(CNSAnalytics.mad(pvtTrials));
             const lapses = pvtTrials.filter(x => x > 500).length;
@@ -753,12 +770,14 @@ window.handlePvtPress = (event) => {
 
 function startNextPvtTrial(btn, prog) {
     pvtState = "waiting";
+    setNativeKeepScreenOn(true);
     prog.innerText = `Замер ${pvtTrials.length + 1} / 5`;
     btn.innerText = "ЖДИ КРАСНОГО...";
     btn.className = "btn btn-outline";
 
     const delay = Math.floor(Math.random() * 3500) + 1500;
     pvtTimeout = setTimeout(() => {
+        if (document.hidden || pvtState !== "waiting") return;
         pvtState = "arming";
         btn.innerText = "ЖМИ!!!";
         btn.className = "btn btn-danger";
@@ -790,6 +809,7 @@ window.updatePvtBaselineUI = () => {
 // --- Caffeine & Supplements (suppMeta + Archive + Event Delegation) ---
 window.addCaffeine = (mg) => {
     if (!window.assertVaultUnlocked()) return;
+    if (window.checkDailyReset) window.checkDailyReset();
     window.haptic(30);
     AppState.caffeineDoses.push({ amount: mg, time: Date.now() });
     const cutoff = Date.now() - 48 * 60 * 60 * 1000;
@@ -862,6 +882,7 @@ window.toggleSupp = (key, checkedState) => {
         window.renderSupps();
         return;
     }
+    if (window.checkDailyReset) window.checkDailyReset();
     window.haptic(30);
     if (!AppState.suppTakenTimes) AppState.suppTakenTimes = {};
     if (checkedState) {
@@ -1009,6 +1030,10 @@ window.stopAllSosTimers = () => {
     nsdrInterval = null;
     clearInterval(isoTimerInterval);
     isoTimerInterval = null;
+    clearTimeout(pvtTimeout);
+    pvtTimeout = null;
+    pvtState = "idle";
+    setNativeKeepScreenOn(false);
 
     const circle = document.getElementById("breathSighCircle");
     if (circle) {
@@ -1023,6 +1048,21 @@ window.stopAllSosTimers = () => {
     }
     const iso = document.getElementById("isoTimerDisplay");
     if (iso) iso.innerText = "00:00";
+};
+
+window.callEmergencyService = (number) => {
+    const clean = String(number || "").trim();
+    if (clean !== "103" && clean !== "112") return;
+    window.haptic([80, 50, 80]);
+    if (window.AndroidBridge && window.AndroidBridge.openEmergencyDialer) {
+        window.AndroidBridge.openEmergencyDialer(clean);
+    } else {
+        const a = document.createElement("a");
+        a.href = `tel:${clean}`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+    }
 };
 
 window.showSosCategory = (category) => {
@@ -1046,7 +1086,8 @@ window.showSosCategory = (category) => {
         title.innerText = "🍺 АЛКОГОЛЬНЫЙ СРЫВ";
         title.className = "text-center text-warning";
         buttons.innerHTML = `
-            <p class="text-xs text-muted text-center">Протокол: 500 мл чистой воды + Гавискон (жидкость 10–20 мл) + Янтарная кислота 100 мг + Магний глицинат 400 мг.</p>
+            <p class="text-xs text-muted text-center">Протокол (если человек в ясном сознании): 500 мл чистой воды + Гавискон (жидкость 10–20 мл) + Янтарная кислота 100 мг + Магний глицинат 400 мг.</p>
+            <p class="text-xs text-danger font-bold text-center">🔴 При судорогах, спутанности сознания, многократной рвоте или боли в груди — не жди, жми 103/112 выше!</p>
             <button class="btn btn-outline btn-sm auth-only-control" onclick="addWater(500); showToast('💧 +500мл воды учтено + выпей жидкий Гавискон')">💧 Записать +500мл воды в трекер</button>
             <button class="btn btn-outline btn-sm" onclick="showToast('💊 Янтарная кислота 100мг + Магний 400мг')">💊 Напоминание по фарме</button>
         `;
@@ -1055,7 +1096,8 @@ window.showSosCategory = (category) => {
         title.innerText = "💊 ПАВ / ВОССТАНОВЛЕНИЕ";
         title.className = "text-center text-danger";
         buttons.innerHTML = `
-            <p class="text-xs text-muted text-center">Протокол: Витамин C 300 мг + Магний глицинат 400 мг + вода маленькими глотками + тишина.</p>
+            <p class="text-xs text-muted text-center">Протокол (только в ясном сознании): Витамин C 300 мг + Магний глицинат 400 мг + вода маленькими глотками + тишина и покой.</p>
+            <p class="text-xs text-danger font-bold text-center">🔴 При судорогах, температуре &gt; 39°C, одышке, боли в груди или потере сознания — срочно звони 103/112! Без сознания уложить на бок, воду/таблетки НЕ давать.</p>
             <button class="btn btn-outline btn-sm" onclick="showToast('🍊 Витамин C 300мг + Магний глицинат + вода')">Сбить нагрузку (памятка)</button>
             <button class="btn btn-outline btn-sm auth-only-control" onclick="addWater(500)">💧 Записать +500мл воды для детокса</button>
         `;
@@ -1103,6 +1145,7 @@ window.stopSighAnimation = () => {
 window.startNSDR = () => {
     window.haptic(30);
     unlockAudioCtx();
+    setNativeKeepScreenOn(true);
     const display = document.getElementById("nsdrDisplay");
     if (!display) return;
     display.style.display = "block";
@@ -1118,6 +1161,7 @@ window.startNSDR = () => {
         if (timeLeft <= 0) {
             clearInterval(nsdrInterval);
             nsdrInterval = null;
+            setNativeKeepScreenOn(false);
             window.haptic([100, 80, 100]);
             playGentleChime432();
             display.innerText = "ЗАВЕРШЕНО";
@@ -1127,5 +1171,23 @@ window.startNSDR = () => {
 
     if (VaultSession.unlocked) window.logEvent("nsdr_started", {});
 };
+
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+        if (pvtState !== "idle") {
+            clearTimeout(pvtTimeout);
+            pvtTimeout = null;
+            pvtState = "idle";
+            const btn = document.getElementById("pvtButton");
+            const prog = document.getElementById("pvtProgress");
+            if (btn) {
+                btn.innerText = "⚡ Старт PVT Теста";
+                btn.className = "btn btn-primary";
+            }
+            if (prog) prog.innerText = "Тест прерван (окно скрыто)";
+        }
+        setNativeKeepScreenOn(false);
+    }
+});
 
 document.addEventListener("DOMContentLoaded", bindPvtButton);

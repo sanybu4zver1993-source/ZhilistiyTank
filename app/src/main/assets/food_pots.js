@@ -2,16 +2,29 @@
 
 // База продуктов (КБЖУ на 100г + штучный вес + алиасы)
 window.FOOD_CATALOG_BASE = {
-    "горох": { b: 20, f: 2, u: 53, k: 290, pieceGrams: 100, aliases: ["гороховый"] },
-    "пшеничка": { b: 11, f: 1, u: 67, k: 320, pieceGrams: 100, aliases: ["пшеничная каша"] },
-    "перловка": { b: 9, f: 1, u: 73, k: 320, pieceGrams: 100, aliases: ["перловая"] },
-    "гречка": { b: 13, f: 3, u: 71, k: 343, pieceGrams: 100, aliases: ["гречневая", "гречка сухая"] },
-    "гречка вареная": { b: 4, f: 1, u: 21, k: 110, pieceGrams: 200, aliases: ["вареная гречка", "гречка готовая"] },
-    "рис вареный": { b: 2.5, f: 0.3, u: 28, k: 130, pieceGrams: 200, aliases: ["вареный рис", "рис"] },
-    "пшенка": { b: 11.5, f: 3.3, u: 66.5, k: 348, pieceGrams: 100, aliases: ["пшено", "пшенная"] },
-    "овсянка": { b: 12, f: 6, u: 61, k: 350, pieceGrams: 100, aliases: ["овсяная каша", "каша", "геркулес"] },
-    "манка": { b: 10.3, f: 1, u: 73.3, k: 333, pieceGrams: 100, aliases: ["манная"] },
-    "чечевица": { b: 24, f: 1.5, u: 46, k: 310, pieceGrams: 100, aliases: [] },
+    // Сухие крупы и бобовые (для конструктора кастрюли по сырому весу)
+    "горох сухой": { b: 20, f: 2, u: 53, k: 290, pieceGrams: 100, dryGrain: true, aliases: ["сухой горох"] },
+    "пшеничка сухая": { b: 11, f: 1, u: 67, k: 320, pieceGrams: 100, dryGrain: true, aliases: ["сухая пшеничка"] },
+    "перловка сухая": { b: 9, f: 1, u: 73, k: 320, pieceGrams: 100, dryGrain: true, aliases: ["сухая перловка"] },
+    "гречка сухая": { b: 13, f: 3, u: 71, k: 343, pieceGrams: 100, dryGrain: true, aliases: ["сухая гречка", "гречневая крупа"] },
+    "рис сухой": { b: 7, f: 1, u: 78, k: 344, pieceGrams: 100, dryGrain: true, aliases: ["сухой рис"] },
+    "пшенка сухая": { b: 11.5, f: 3.3, u: 66.5, k: 348, pieceGrams: 100, dryGrain: true, aliases: ["сухое пшено"] },
+    "овсянка сухая": { b: 12, f: 6, u: 61, k: 350, pieceGrams: 100, dryGrain: true, aliases: ["сухая овсянка", "геркулес", "овсяные хлопья"] },
+    "манка сухая": { b: 10.3, f: 1, u: 73.3, k: 333, pieceGrams: 100, dryGrain: true, aliases: ["сухая манка", "манная крупа"] },
+    "чечевица сухая": { b: 24, f: 1.5, u: 46, k: 310, pieceGrams: 100, dryGrain: true, aliases: ["сухая чечевица"] },
+
+    // Готовые варёные каши (для быстрого ввода съеденной порции; скрыты в кастрюле)
+    "каша овсяная (вареная)": { b: 3, f: 1.5, u: 15, k: 88, pieceGrams: 250, cookedOnly: true, aliases: ["каша", "овсяная каша", "овсянка", "каша на воде"] },
+    "каша овсяная на молоке": { b: 3.5, f: 2.5, u: 16, k: 102, pieceGrams: 250, cookedOnly: true, aliases: ["овсянка на молоке", "молочная каша"] },
+    "гречка вареная": { b: 4, f: 1, u: 21, k: 110, pieceGrams: 200, cookedOnly: true, aliases: ["гречка", "вареная гречка", "гречка готовая", "гречневая каша"] },
+    "рис вареный": { b: 2.5, f: 0.3, u: 28, k: 130, pieceGrams: 200, cookedOnly: true, aliases: ["вареный рис", "рис", "рисовая каша"] },
+    "пшеничка вареная": { b: 3.5, f: 0.4, u: 21, k: 102, pieceGrams: 200, cookedOnly: true, aliases: ["пшеничка", "пшеничная каша"] },
+    "перловка вареная": { b: 3, f: 0.4, u: 23, k: 106, pieceGrams: 200, cookedOnly: true, aliases: ["перловка", "перловая каша"] },
+    "пшенка вареная": { b: 3.5, f: 1, u: 21, k: 110, pieceGrams: 200, cookedOnly: true, aliases: ["пшенка", "пшено", "пшенная каша"] },
+    "манка вареная": { b: 3, f: 2.2, u: 16, k: 98, pieceGrams: 200, cookedOnly: true, aliases: ["манка", "манная каша"] },
+    "гороховая каша (вареная)": { b: 6, f: 0.8, u: 16, k: 97, pieceGrams: 200, cookedOnly: true, aliases: ["горох", "гороховая каша"] },
+    "чечевица вареная": { b: 9, f: 0.5, u: 17, k: 112, pieceGrams: 200, cookedOnly: true, aliases: ["чечевица", "вареная чечевица"] },
+
     "курица": { b: 21, f: 6, u: 0, k: 140, pieceGrams: 150, aliases: ["куриная грудка", "филе куриное", "курятина"] },
     "свинина (мякоть)": { b: 16, f: 20, u: 0, k: 244, pieceGrams: 150, aliases: ["свинина"] },
     "свиной язык": { b: 16, f: 16, u: 0, k: 208, pieceGrams: 150, aliases: ["язык"] },
@@ -35,10 +48,25 @@ window.FOOD_CATALOG_BASE = {
     "масло": { b: 0.5, f: 82, u: 0.8, k: 748, pieceGrams: 10, aliases: ["сливочное масло", "масло растительное"] }
 };
 
-window.getPotIngredients = () => {
+const LEGACY_POT_DRY_MAP = {
+    "гречка": "гречка сухая",
+    "гречка вареная": "гречка сухая",
+    "овсянка": "овсянка сухая",
+    "горох": "горох сухой",
+    "пшеничка": "пшеничка сухая",
+    "перловка": "перловка сухая",
+    "пшенка": "пшенка сухая",
+    "манка": "манка сухая",
+    "чечевица": "чечевица сухая",
+    "рис вареный": "рис сухой"
+};
+
+window.getPotIngredients = (forPotBuilder = false) => {
     const out = {};
     for (const key in window.FOOD_CATALOG_BASE) {
-        out[key] = window.FOOD_CATALOG_BASE[key];
+        const item = window.FOOD_CATALOG_BASE[key];
+        if (forPotBuilder && item.cookedOnly) continue;
+        out[key] = item;
     }
     const custom = AppState.customPotIngredients || {};
     for (const key in custom) {
@@ -199,6 +227,8 @@ const OfflineFoodParser = (() => {
 
         const factor = grams / 100;
         return {
+            name: bestMatch.name,
+            grams: Math.round(grams),
             b: bestMatch.b100 * factor,
             f: bestMatch.f100 * factor,
             u: bestMatch.u100 * factor,
@@ -210,6 +240,7 @@ const OfflineFoodParser = (() => {
         const indexed = buildCatalogIndex();
         const segments = input.split(/[,;\n+]+|\s+(?:и|плюс|да)\s+/i);
         let totalB = 0, totalF = 0, totalU = 0, totalK = 0, count = 0;
+        const items = [];
         for (const seg of segments) {
             const res = parseSegment(seg, indexed);
             if (res) {
@@ -218,9 +249,10 @@ const OfflineFoodParser = (() => {
                 totalU += res.u;
                 totalK += res.k;
                 count++;
+                items.push({ name: res.name, grams: res.grams, k: Math.round(res.k) });
             }
         }
-        return { totalB, totalF, totalU, totalK, count };
+        return { totalB, totalF, totalU, totalK, count, items };
     }
 
     return { parseMealText };
@@ -230,7 +262,14 @@ window.OfflineFoodParser = OfflineFoodParser;
 
 window.autoParseFood = () => {
     const text = (document.getElementById("smartFoodInput").value || "").trim();
-    if (!text) return;
+    const previewEl = document.getElementById("smartFoodPreview");
+    if (!text) {
+        if (previewEl) {
+            previewEl.style.display = "none";
+            previewEl.innerHTML = "";
+        }
+        return;
+    }
     const parsed = OfflineFoodParser.parseMealText(text);
     if (parsed.count > 0) {
         document.getElementById("foodName").value = text.substring(0, 40);
@@ -238,6 +277,16 @@ window.autoParseFood = () => {
         document.getElementById("foodF").value = Math.round(parsed.totalF);
         document.getElementById("foodU").value = Math.round(parsed.totalU);
         document.getElementById("foodKcal").value = Math.round(parsed.totalK);
+        if (previewEl) {
+            const summary = parsed.items
+                .map(it => `${escapeHtml(it.name)} (${it.grams}г · ${it.k} ккал)`)
+                .join(" + ");
+            previewEl.style.display = "block";
+            previewEl.innerHTML = `✅ Понял как: <b>${summary}</b> = <b>${Math.round(parsed.totalK)} ккал</b>`;
+        }
+    } else if (previewEl) {
+        previewEl.style.display = "block";
+        previewEl.innerHTML = `<span class="text-muted">❓ Оффлайн не распознал продукты — проверь формулировку (напр. «200г каши, 3 яйца») или вбей КБЖУ вручную.</span>`;
     }
 };
 
@@ -353,7 +402,8 @@ window.startVoiceChat = () => {
 function ensureVisionKeyReadyOrWarn() {
     if (window.syncApiKeysFromInputs) window.syncApiKeysFromInputs(false);
     const keys = AppState.apiKeys || {};
-    if (!keys.visionKey && !keys.trainerKey) {
+    const hasKey = Boolean(keys.hasVisionKey || keys.hasTrainerKey || (keys.visionKey || "").trim() || (keys.trainerKey || "").trim());
+    if (!hasKey) {
         showToast("🔑 Сначала вставь Gemini API ключ в ⚙️ Настройки!");
         return false;
     }
@@ -518,11 +568,11 @@ window.startNewPot = (type) => {
     currentPotRows = [];
     potRowCounter = 0;
     if (type === "green") {
-        currentPotRows.push({ id: potRowCounter++, ingredientKey: "гречка", grams: "" });
+        currentPotRows.push({ id: potRowCounter++, ingredientKey: "гречка сухая", grams: "" });
         currentPotRows.push({ id: potRowCounter++, ingredientKey: "курица", grams: "" });
         currentPotRows.push({ id: potRowCounter++, ingredientKey: "овощи", grams: "" });
     } else {
-        currentPotRows.push({ id: potRowCounter++, ingredientKey: "овсянка", grams: "" });
+        currentPotRows.push({ id: potRowCounter++, ingredientKey: "овсянка сухая", grams: "" });
         currentPotRows.push({ id: potRowCounter++, ingredientKey: "молоко", grams: "" });
         currentPotRows.push({ id: potRowCounter++, ingredientKey: "изюм", grams: "" });
         currentPotRows.push({ id: potRowCounter++, ingredientKey: "банан", grams: "" });
@@ -548,7 +598,7 @@ window.updatePotRow = (id, field, value) => {
 window.renderPotBuilder = () => {
     bindPotEvents();
     const container = document.getElementById("potCalculator");
-    const ingredients = window.getPotIngredients();
+    const ingredients = window.getPotIngredients(true);
     const sortedKeys = Object.keys(ingredients).sort();
 
     let html = `
@@ -622,7 +672,16 @@ window.updatePotTare = (type, val) => {
 
 window.applyTareToGross = () => {
     const gross = parseFloat(document.getElementById("potGrossWeight").value);
-    const tare = AppState.potTare[currentPotType] || 0;
+    const tareInp = document.getElementById("potTareWeight");
+    let tare = (AppState.potTare && AppState.potTare[currentPotType]) || 0;
+    if (tareInp) {
+        const parsedTare = parseFloat(tareInp.value);
+        if (!isNaN(parsedTare) && parsedTare >= 0) {
+            tare = Math.round(parsedTare);
+            if (!AppState.potTare) AppState.potTare = {};
+            AppState.potTare[currentPotType] = tare;
+        }
+    }
     if (!isNaN(gross) && gross > tare) {
         document.getElementById("potNetWeight").value = Math.round(gross - tare);
         showToast("Тара вычтена!");
@@ -645,7 +704,10 @@ window.loadPotRecipe = (type) => {
     if (!rec || rec.length === 0) return showToast("Нет сохранённого рецепта!");
     currentPotRows = [];
     potRowCounter = 0;
-    rec.forEach(r => currentPotRows.push({ id: potRowCounter++, ingredientKey: r.k, grams: r.g }));
+    rec.forEach(r => {
+        const mappedKey = LEGACY_POT_DRY_MAP[r.k] || r.k;
+        currentPotRows.push({ id: potRowCounter++, ingredientKey: mappedKey, grams: r.g });
+    });
     window.renderPotBuilder();
     showToast("📥 Рецепт загружен!");
 };
@@ -675,8 +737,8 @@ window.saveCustomIngredientFromModal = () => {
     const b = parseFloat(document.getElementById("custIngB").value);
     const f = parseFloat(document.getElementById("custIngF").value);
     const u = parseFloat(document.getElementById("custIngU").value);
-    if (!name || isNaN(k) || isNaN(b) || isNaN(f) || isNaN(u)) {
-        return showToast("❌ Заполни все поля корректно");
+    if (!name || isNaN(k) || isNaN(b) || isNaN(f) || isNaN(u) || k < 0 || b < 0 || f < 0 || u < 0) {
+        return showToast("❌ Заполни все поля корректно (значения >= 0)");
     }
     AppState.customPotIngredients[name] = { b, f, u, k, pieceGrams: 100, aliases: [] };
     saveUIState();
@@ -734,6 +796,7 @@ window.calcPot = () => {
 
 window.eatActivePotGrams = (type) => {
     if (!window.assertVaultUnlocked()) return;
+    if (window.checkDailyReset) window.checkDailyReset();
     const pot = AppState.activePots[type];
     if (!pot) return;
     const eaten = parseFloat(document.getElementById("eatenPotGramsActive").value);
@@ -745,15 +808,25 @@ window.eatActivePotGrams = (type) => {
     const f = Math.round((pot.f100 * eaten) / 100);
     const u = Math.round((pot.u100 * eaten) / 100);
     const label = `${pot.name} [${eaten}г]`;
+    const timeStr = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+
+    pot.remainingWeight = Math.round(pot.remainingWeight - eaten);
+    const ev = window.logEvent("food", {
+        name: label,
+        B: b,
+        F: f,
+        U: u,
+        Kcal: k,
+        type: "batch_portion_eaten",
+        remaining: pot.remainingWeight,
+        time: timeStr
+    });
 
     AppState.food.totalB += b;
     AppState.food.totalF += f;
     AppState.food.totalU += u;
     AppState.food.totalKcal += k;
-    AppState.todayFoodItems.push({ name: label, b, f, u, k, time: new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) });
-
-    pot.remainingWeight = Math.round(pot.remainingWeight - eaten);
-    window.logEvent("food", { name: label, B: b, F: f, U: u, Kcal: k, type: "batch_portion_eaten", remaining: pot.remainingWeight });
+    AppState.todayFoodItems.push({ eventId: ev?.id || "", name: label, b, f, u, k, time: timeStr });
 
     if (pot.remainingWeight <= 0) {
         AppState.activePots[type] = null;
@@ -763,6 +836,7 @@ window.eatActivePotGrams = (type) => {
         window.renderActivePot(type);
         showToast(`✅ +${k} ккал. Осталось в кастрюле: ${pot.remainingWeight}г`);
     }
+    if (window.recomputeDay) window.recomputeDay(window.todayKey());
     window.updateFoodUI();
     saveUIState();
 };

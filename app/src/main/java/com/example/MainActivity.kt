@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
@@ -64,6 +65,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URLEncoder
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
@@ -117,8 +120,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -302,7 +303,8 @@ class MainActivity : ComponentActivity() {
                                     view: WebView?,
                                     detail: RenderProcessGoneDetail?
                                 ): Boolean {
-                                    view?.loadUrl("https://appassets.androidplatform.net/assets/index.html")
+                                    Log.w("VeinyTankWV", "WebView renderer gone (didCrash=${detail?.didCrash()}); recreating activity")
+                                    mainHandler.post { recreate() }
                                     return true
                                 }
                             }
@@ -325,8 +327,19 @@ class MainActivity : ComponentActivity() {
                                 ): Boolean {
                                     this@MainActivity.filePathCallback?.onReceiveValue(null)
                                     this@MainActivity.filePathCallback = filePathCallback
-                                    val mime = fileChooserParams?.acceptTypes
-                                        ?.firstOrNull { it.isNotBlank() } ?: "*/*"
+                                    val rawTypes = fileChooserParams?.acceptTypes.orEmpty()
+                                        .flatMap { it.split(",") }
+                                        .map { it.trim() }
+                                        .filter { it.isNotBlank() }
+                                    val mime = if (rawTypes.size == 1 &&
+                                        !rawTypes[0].startsWith(".") &&
+                                        rawTypes[0].contains("/") &&
+                                        rawTypes[0] != "application/octet-stream"
+                                    ) {
+                                        rawTypes[0]
+                                    } else {
+                                        "*/*"
+                                    }
                                     return try {
                                         launchExternalSystemFlow {
                                             filePickerLauncher.launch(mime)
@@ -468,8 +481,19 @@ class MainActivity : ComponentActivity() {
         return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
     }
 
+    fun setKeepScreenOnInternal(enabled: Boolean) {
+        mainHandler.post {
+            if (enabled) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
     override fun onPause() {
         super.onPause()
+        setKeepScreenOnInternal(false)
         // Flush encrypted Vault state to disk when switching windows, WITHOUT locking the session.
         // Vault locks only on explicit "🔒 Скрыть" or when the app is closed (onDestroy).
         webViewRef?.evaluateJavascript(
@@ -493,15 +517,17 @@ class MainActivity : ComponentActivity() {
         mainHandler.removeCallbacksAndMessages(null)
         WaterSyncBus.activeListener = null
         VaultManager.webViewWipeHook = null
-        if (!isChangingConfigurations) {
-            VaultManager.clearSessionInRam()
-        }
         webViewRef?.apply {
             stopLoading()
             destroy()
         }
         webViewRef = null
-        bridgeRef?.shutdown()
+        val clearSessionOnDestroy = !isChangingConfigurations
+        if (bridgeRef != null) {
+            bridgeRef?.shutdown(clearSessionOnDestroy)
+        } else if (clearSessionOnDestroy) {
+            VaultManager.clearSessionInRam()
+        }
         bridgeRef = null
         imageExecutor.shutdownNow()
         super.onDestroy()
@@ -529,12 +555,69 @@ class WebAppInterface(
         }
     }
 
+    private val aqEndpointCache = ConcurrentHashMap<String, String>()
+
+    private fun requireActiveSession(): Boolean = VaultManager.hasActiveSession()
+
+    private fun isSameSession(capturedGen: Long): Boolean =
+        VaultManager.hasActiveSession() && VaultManager.getSessionGeneration() == capturedGen
+
+    private fun sha256Hex(raw: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun resolveGeminiSecret(keyOrRole: String): String {
+        val trimmed = keyOrRole.trim()
+        return when (trimmed) {
+            "__NATIVE_TRAINER__" -> {
+                VaultManager.getNativeSecret("trainerKey").ifEmpty { VaultManager.getNativeSecret("visionKey") }
+            }
+            "__NATIVE_VISION__" -> {
+                VaultManager.getNativeSecret("visionKey").ifEmpty { VaultManager.getNativeSecret("trainerKey") }
+            }
+            "__BACKUP_TRAINER__" -> {
+                val t = VaultManager.getNativeSecret("trainerKey")
+                val v = VaultManager.getNativeSecret("visionKey")
+                if (v.isNotEmpty() && v != t) v else ""
+            }
+            "__BACKUP_VISION__" -> {
+                val t = VaultManager.getNativeSecret("trainerKey")
+                val v = VaultManager.getNativeSecret("visionKey")
+                if (t.isNotEmpty() && t != v) t else ""
+            }
+            else -> trimmed
+        }
+    }
+
     private fun invokeJsCallback(callbackName: String, argJsonLiteral: String) {
         val safeName = callbackName.replace(Regex("[^a-zA-Z0-9_$.]"), "")
         if (safeName.isBlank()) return
         val quoted = JSONObject.quote(argJsonLiteral)
         mainHandler.post {
             webView.evaluateJavascript("window['$safeName'] && window['$safeName']($quoted);", null)
+        }
+    }
+
+    // --- Screen Keep-On & Emergency Dialer ---
+    @JavascriptInterface
+    fun setKeepScreenOn(enabled: Boolean) {
+        activity.setKeepScreenOnInternal(enabled)
+    }
+
+    @JavascriptInterface
+    fun openEmergencyDialer(number: String) {
+        val safe = number.trim()
+        if (safe !in setOf("103", "112")) return
+        mainHandler.post {
+            try {
+                val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$safe"))
+                activity.launchExternalSystemFlow(ttlMs = 30_000L) {
+                    activity.startActivity(intent)
+                }
+            } catch (e: Exception) {
+                Log.w("VeinyTankSOS", "Emergency dialer failed: ${e.message}")
+            }
         }
     }
 
@@ -546,7 +629,45 @@ class WebAppInterface(
     fun hasActiveVaultSession(): Boolean = VaultManager.hasActiveSession()
 
     @JavascriptInterface
+    fun getVaultSessionGen(): Long = VaultManager.getSessionGeneration()
+
+    @JavascriptInterface
+    fun getSecretsStatus(): String {
+        if (!requireActiveSession()) return "{}"
+        return VaultManager.getSecretsStatusJson().toString()
+    }
+
+    @JavascriptInterface
+    fun updateNativeSecret(field: String, value: String): String {
+        if (!requireActiveSession()) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        val ok = VaultManager.setNativeSecret(field, value)
+        return VaultManager.getSecretsStatusJson().put("ok", ok).toString()
+    }
+
+    @JavascriptInterface
+    fun getNativeBackupSecrets(): String {
+        if (!requireActiveSession()) return "{}"
+        return VaultManager.exportNativeSecretsJson().toString()
+    }
+
+    @JavascriptInterface
+    fun restoreNativeBackupSecrets(secretsJson: String): Boolean {
+        if (!requireActiveSession()) return false
+        return try {
+            val obj = JSONObject(secretsJson)
+            VaultManager.restoreNativeSecretsFromJson(obj)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @JavascriptInterface
     fun lockVaultSessionNow() {
+        activity.setKeepScreenOnInternal(false)
+        aqEndpointCache.clear()
         try {
             cryptoExecutor.execute {
                 VaultManager.clearSessionInRam()
@@ -556,8 +677,16 @@ class WebAppInterface(
         }
     }
 
-    fun shutdown() {
+    fun shutdown(clearVaultSession: Boolean = true) {
         mainHandler.removeCallbacksAndMessages(null)
+        aqEndpointCache.clear()
+        if (clearVaultSession) {
+            runCatching {
+                cryptoExecutor.execute { VaultManager.clearSessionInRam() }
+            }.onFailure {
+                VaultManager.clearSessionInRam()
+            }
+        }
         cryptoExecutor.shutdown()
         networkExecutor.shutdownNow()
     }
@@ -570,7 +699,13 @@ class WebAppInterface(
             } catch (_: Exception) {
                 false
             }
-            invokeJsCallback(callbackName, JSONObject().put("ok", ok).toString())
+            invokeJsCallback(
+                callbackName,
+                JSONObject()
+                    .put("ok", ok)
+                    .put("sessionGen", VaultManager.getSessionGeneration())
+                    .toString()
+            )
         }
     }
 
@@ -588,19 +723,38 @@ class WebAppInterface(
 
     @JavascriptInterface
     fun saveVaultStateAsync(jsonPayload: String, callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("status", "LOCKED").toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
         cryptoExecutor.execute {
-            val status = try {
-                vaultManager.saveActiveSlot(jsonPayload.toByteArray(Charsets.UTF_8))
-            } catch (_: Exception) {
-                "ERROR"
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(callbackName, JSONObject().put("status", "LOCKED").toString())
+                return@execute
             }
-            invokeJsCallback(callbackName, JSONObject().put("status", status).toString())
+            val resultObj = try {
+                vaultManager.saveActiveSlot(jsonPayload.toByteArray(Charsets.UTF_8))
+                    .put("sessionGen", VaultManager.getSessionGeneration())
+            } catch (_: Exception) {
+                JSONObject().put("status", "ERROR")
+            }
+            invokeJsCallback(callbackName, resultObj.toString())
         }
     }
 
     @JavascriptInterface
     fun changeCurrentSlotPinAsync(oldPin: String, newPin: String, callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("status", "LOCKED").toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
         cryptoExecutor.execute {
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(callbackName, JSONObject().put("status", "LOCKED").toString())
+                return@execute
+            }
             val status = try {
                 vaultManager.changeCurrentSlotPin(oldPin, newPin)
             } catch (_: Exception) {
@@ -612,7 +766,16 @@ class WebAppInterface(
 
     @JavascriptInterface
     fun configureHiddenCodesAsync(realPin: String, decoyPin: String, panicPin: String, callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("status", "LOCKED").toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
         cryptoExecutor.execute {
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(callbackName, JSONObject().put("status", "LOCKED").toString())
+                return@execute
+            }
             val status = try {
                 vaultManager.configureHiddenCodes(realPin, decoyPin, panicPin)
             } catch (_: Exception) {
@@ -624,15 +787,20 @@ class WebAppInterface(
 
     // --- Water & Alarms ---
     @JavascriptInterface
-    fun peekWaterQueue(): String = WaterSyncBus.peekPendingJson(context)
+    fun peekWaterQueue(): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return "[]"
+        return WaterSyncBus.peekPendingJson(context)
+    }
 
     @JavascriptInterface
     fun ackWaterQueue(ackIdsJson: String, authoritativeTodayMl: Int) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return
         WaterSyncBus.ackEventsAndSyncDisplay(context, ackIdsJson, authoritativeTodayMl)
     }
 
     @JavascriptInterface
     fun scheduleWaterAlarm(delaySeconds: Long): Boolean {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
         return WaterSyncBus.scheduleWaterReminderWithQuietHours(context, delaySeconds)
     }
 
@@ -727,10 +895,20 @@ class WebAppInterface(
             val ch = NotificationChannel(channelId, "Протоколы и ЦНС", NotificationManager.IMPORTANCE_HIGH)
             nm.createNotificationChannel(ch)
         }
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPi = PendingIntent.getActivity(
+            context,
+            0,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(title)
             .setContentText(message)
+            .setContentIntent(contentPi)
             .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
@@ -741,21 +919,38 @@ class WebAppInterface(
     // --- Native Food Photo Compression & Optional Voice Input ---
     @JavascriptInterface
     fun pickAndCompressFoodPhotoAsync(callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
         activity.launchFoodPhotoPicker(callbackName)
     }
 
     @JavascriptInterface
     fun takeFoodPhotoAsync(callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
         activity.launchFoodCameraCapture(callbackName)
     }
 
     @JavascriptInterface
     fun preAnalyzeFoodImageAsync(base64Data: String, callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
         networkExecutor.execute {
             val res = try {
                 FoodPreAnalyzer.analyzeBase64(base64Data)
             } catch (t: Throwable) {
                 JSONObject().put("ok", false).put("error", t.message ?: "ML pre-analysis failed")
+            }
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@execute
             }
             invokeJsCallback(callbackName, res.toString())
         }
@@ -774,17 +969,26 @@ class WebAppInterface(
 
     @JavascriptInterface
     fun startVoiceFoodAsync(callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
         activity.launchVoiceFoodRecognizer(callbackName, "Назови еду и вес...")
     }
 
     @JavascriptInterface
     fun startVoiceInputAsync(prompt: String, callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
         activity.launchVoiceFoodRecognizer(callbackName, prompt)
     }
 
     // --- File Export ---
     @JavascriptInterface
     fun saveExportFileBase64(filename: String, mimeType: String, base64Data: String): Boolean {
+        if (!requireActiveSession()) return false
         return try {
             val bytes = Base64.decode(base64Data, Base64.DEFAULT)
             val cleanName = filename.replace(Regex("[^a-zA-Z0-9._-]"), "_")
@@ -837,8 +1041,13 @@ class WebAppInterface(
 
     @JavascriptInterface
     fun fetchGeminiModelsAsync(apiKey: String, callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).put("error", "Сейф заблокирован").toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
         networkExecutor.execute {
-            val cleanKey = apiKey.trim()
+            val cleanKey = resolveGeminiSecret(apiKey)
             if (cleanKey.isEmpty()) {
                 invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", "Пустой ключ").toString())
                 return@execute
@@ -864,10 +1073,14 @@ class WebAppInterface(
                 val resp = ResilientNetwork.get(
                     urlString = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100",
                     headers = mapOf("x-goog-api-key" to cleanKey),
-                    connectTimeoutMs = 15_000,
-                    readTimeoutMs = 20_000
+                    connectTimeoutMs = 12_000,
+                    readTimeoutMs = 15_000
                 )
                 Log.d("VeinyTankAI", "fetchGeminiModels status=${resp.status} via=${resp.resolvedVia} bodyLen=${resp.body.length}")
+                if (!isSameSession(capturedGen)) {
+                    invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                    return@execute
+                }
                 if (resp.ok) {
                     val json = JSONObject(resp.body)
                     val arr = json.optJSONArray("models") ?: JSONArray()
@@ -930,6 +1143,7 @@ class WebAppInterface(
                                 .put("resolvedVia", resp.resolvedVia)
                                 .put("keyTag", keyPrefixTag(cleanKey))
                                 .put("models", filtered)
+                                .put("sessionGen", capturedGen)
                                 .toString()
                         )
                         return@execute
@@ -945,6 +1159,11 @@ class WebAppInterface(
                 Log.e("VeinyTankAI", "fetchGeminiModels exception: $apiErrorNote")
             }
 
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@execute
+            }
+
             // Vertex Express AQ. keys often cannot query models.list; provide curated fallback list cleanly
             val msg = if (cleanKey.startsWith("AQ.")) {
                 "AQ-ключ ($apiErrorNote): загружен базовый список моделей"
@@ -953,23 +1172,48 @@ class WebAppInterface(
             }
             invokeJsCallback(
                 callbackName,
-                JSONObject().put("ok", true).put("fallback", true).put("note", msg).put("models", fallbackList).toString()
+                JSONObject()
+                    .put("ok", true)
+                    .put("fallback", true)
+                    .put("note", msg)
+                    .put("models", fallbackList)
+                    .put("sessionGen", capturedGen)
+                    .toString()
             )
         }
     }
 
     @JavascriptInterface
     fun callGeminiAsync(apiKey: String, modelId: String, payloadJson: String, callbackName: String) {
+        callGeminiAsync(apiKey, modelId, payloadJson, 38_000L, callbackName)
+    }
+
+    @JavascriptInterface
+    fun callGeminiAsync(
+        apiKey: String,
+        modelId: String,
+        payloadJson: String,
+        deadlineMs: Long,
+        callbackName: String
+    ) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(
+                callbackName,
+                JSONObject().put("ok", false).put("status", 0).put("locked", true).put("error", "Сейф заблокирован").toString()
+            )
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
         networkExecutor.execute {
             val resultJson = try {
-                val cleanKey = apiKey.trim()
+                val cleanKey = resolveGeminiSecret(apiKey)
                 val cleanModel = modelId.trim().removePrefix("models/")
                 if (cleanKey.isEmpty() || cleanModel.isEmpty()) {
                     JSONObject().put("ok", false).put("status", 0).put("error", "Не указан ключ или модель")
                 } else {
                     val startedAt = SystemClock.elapsedRealtime()
-                    Log.d("VeinyTankAI", "callGemini start model=$cleanModel key=${keyPrefixTag(cleanKey)} payloadLen=${payloadJson.length}")
-                    val result = callGeminiWithFallback(cleanKey, cleanModel, payloadJson)
+                    Log.d("VeinyTankAI", "callGemini start model=$cleanModel key=${keyPrefixTag(cleanKey)} payloadLen=${payloadJson.length} deadline=${deadlineMs}ms")
+                    val result = callGeminiWithFallback(cleanKey, cleanModel, payloadJson, deadlineMs = deadlineMs)
                     val elapsed = SystemClock.elapsedRealtime() - startedAt
                     result.put("elapsedMs", elapsed)
                     Log.d(
@@ -982,6 +1226,21 @@ class WebAppInterface(
                 Log.e("VeinyTankAI", "callGemini fatal: ${t.javaClass.simpleName}: ${t.message}")
                 JSONObject().put("ok", false).put("status", 0).put("error", "${t.javaClass.simpleName}: ${t.message ?: "Unknown error"}")
             }
+
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(
+                    callbackName,
+                    JSONObject()
+                        .put("ok", false)
+                        .put("status", 0)
+                        .put("locked", true)
+                        .put("sessionGen", VaultManager.getSessionGeneration())
+                        .put("error", "Сессия завершена")
+                        .toString()
+                )
+                return@execute
+            }
+            resultJson.put("sessionGen", capturedGen)
             invokeJsCallback(callbackName, resultJson.toString())
         }
     }
@@ -990,32 +1249,71 @@ class WebAppInterface(
         cleanKey: String,
         cleanModel: String,
         payloadJson: String,
-        isDiagnosticProbe: Boolean = false
+        isDiagnosticProbe: Boolean = false,
+        deadlineMs: Long = 38_000L
     ): JSONObject {
         val encodedModel = URLEncoder.encode(cleanModel, "UTF-8").replace("+", "%20")
         val isAqKey = cleanKey.startsWith("AQ.")
+        val effectiveBudget = if (isDiagnosticProbe) minOf(deadlineMs, 18_000L) else deadlineMs
+        val hardDeadlineElapsed = SystemClock.elapsedRealtime() + effectiveBudget.coerceIn(5_000L, 65_000L)
+        val keyDigest = if (isAqKey) sha256Hex(cleanKey) else ""
 
         val aiStudioUrl = "https://generativelanguage.googleapis.com/v1beta/models/$encodedModel:generateContent"
         val expressV1Url = "https://aiplatform.googleapis.com/v1/publishers/google/models/$encodedModel:generateContent"
         val expressV1BetaUrl = "https://aiplatform.googleapis.com/v1beta1/publishers/google/models/$encodedModel:generateContent"
-        val retryDelaysMs = if (isDiagnosticProbe) longArrayOf(700L) else longArrayOf(900L)
+
+        val cachedEndpoint = if (isAqKey) aqEndpointCache[keyDigest] else null
+
+        if (isAqKey && cachedEndpoint == "aiplatform-v1") {
+            val v1Res = postGeminiJsonWithRetry(expressV1Url, cleanKey, payloadJson, "aiplatform-v1", hardDeadlineElapsed)
+            if (v1Res.optBoolean("ok", false)) return v1Res
+            if (v1Res.optInt("status", 0) == 404 && hardDeadlineElapsed - SystemClock.elapsedRealtime() > 2_000L) {
+                val betaRes = postGeminiJsonWithRetry(expressV1BetaUrl, cleanKey, payloadJson, "aiplatform-v1beta1", hardDeadlineElapsed)
+                if (betaRes.optBoolean("ok", false)) {
+                    aqEndpointCache[keyDigest] = "aiplatform-v1beta1"
+                    return betaRes
+                }
+                return betaRes
+            }
+            return v1Res
+        }
+
+        if (isAqKey && cachedEndpoint == "aiplatform-v1beta1") {
+            val betaRes = postGeminiJsonWithRetry(expressV1BetaUrl, cleanKey, payloadJson, "aiplatform-v1beta1", hardDeadlineElapsed)
+            if (betaRes.optBoolean("ok", false)) return betaRes
+            if (betaRes.optInt("status", 0) == 404 && hardDeadlineElapsed - SystemClock.elapsedRealtime() > 2_000L) {
+                val v1Res = postGeminiJsonWithRetry(expressV1Url, cleanKey, payloadJson, "aiplatform-v1", hardDeadlineElapsed)
+                if (v1Res.optBoolean("ok", false)) {
+                    aqEndpointCache[keyDigest] = "aiplatform-v1"
+                    return v1Res
+                }
+                return v1Res
+            }
+            return betaRes
+        }
 
         // AI Studio now issues AQ.* keys as well, and generativelanguage works on both AIza* and AI Studio AQ.*.
-        var studioRes = postGeminiJsonWithRetry(aiStudioUrl, cleanKey, payloadJson, "generativelanguage", retryDelaysMs)
+        val studioRes = postGeminiJsonWithRetry(aiStudioUrl, cleanKey, payloadJson, "generativelanguage", hardDeadlineElapsed)
         val studioStatus = studioRes.optInt("status", 0)
+        if (studioRes.optBoolean("ok", false)) {
+            if (isAqKey) aqEndpointCache[keyDigest] = "generativelanguage"
+            return studioRes
+        }
         // Only try Vertex Express for AQ.* keys when AI Studio explicitly rejected the key/route (401/403/404), NOT on timeouts (0) or 429/5xx.
-        if (studioRes.optBoolean("ok", false) || !isAqKey || studioStatus !in listOf(401, 403, 404)) {
+        if (!isAqKey || studioStatus !in listOf(401, 403, 404) || (hardDeadlineElapsed - SystemClock.elapsedRealtime()) < 2_000L) {
             return studioRes
         }
 
         // For Vertex Express AQ.* keys, pass x-goog-api-key header instead of query string to avoid URL/log leakage.
-        var vertexRes = postGeminiJsonWithRetry(expressV1Url, cleanKey, payloadJson, "aiplatform-v1", retryDelaysMs)
+        var vertexRes = postGeminiJsonWithRetry(expressV1Url, cleanKey, payloadJson, "aiplatform-v1", hardDeadlineElapsed)
         if (vertexRes.optBoolean("ok", false)) {
+            aqEndpointCache[keyDigest] = "aiplatform-v1"
             return vertexRes
         }
-        if (vertexRes.optInt("status", 0) == 404) {
-            val betaRes = postGeminiJsonWithRetry(expressV1BetaUrl, cleanKey, payloadJson, "aiplatform-v1beta1", retryDelaysMs)
+        if (vertexRes.optInt("status", 0) == 404 && (hardDeadlineElapsed - SystemClock.elapsedRealtime()) >= 2_000L) {
+            val betaRes = postGeminiJsonWithRetry(expressV1BetaUrl, cleanKey, payloadJson, "aiplatform-v1beta1", hardDeadlineElapsed)
             if (betaRes.optBoolean("ok", false)) {
+                aqEndpointCache[keyDigest] = "aiplatform-v1beta1"
                 return betaRes
             }
             vertexRes = betaRes
@@ -1040,22 +1338,34 @@ class WebAppInterface(
         apiKey: String,
         payloadJson: String,
         hostLabel: String,
-        retryDelaysMs: LongArray
+        hardDeadlineElapsed: Long
     ): JSONObject {
-        var res = postGeminiJson(urlString, apiKey, payloadJson, hostLabel)
-        for (delayMs in retryDelaysMs) {
-            if (res.optBoolean("ok", false)) break
-            val status = res.optInt("status", 0)
-            if (status !in listOf(429, 500, 502, 503, 504)) break
-            val errLower = res.optString("error", "").lowercase()
-            if (status == 429 && (errLower.contains("limit: 0") || errLower.contains("per day"))) break
+        val rem0 = hardDeadlineElapsed - SystemClock.elapsedRealtime()
+        if (rem0 < 1_500L) {
+            return JSONObject()
+                .put("ok", false)
+                .put("status", 0)
+                .put("endpoint", hostLabel)
+                .put("error", "Превышен общий таймаут запроса")
+        }
+        var res = postGeminiJson(urlString, apiKey, payloadJson, hostLabel, rem0)
+        if (res.optBoolean("ok", false)) return res
+
+        // Zero retries on HTTP 429 (fail fast to cascade next model) and non-503 statuses.
+        // Allow at most 1 brief retry on transient HTTP 503 if enough deadline budget remains.
+        val status = res.optInt("status", 0)
+        val remAfter = hardDeadlineElapsed - SystemClock.elapsedRealtime()
+        if (status == 503 && remAfter > 8_000L) {
             try {
-                Thread.sleep(delayMs)
+                Thread.sleep(450L)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
-                break
+                return res
             }
-            res = postGeminiJson(urlString, apiKey, payloadJson, hostLabel)
+            val remRetry = hardDeadlineElapsed - SystemClock.elapsedRealtime()
+            if (remRetry >= 2_500L) {
+                res = postGeminiJson(urlString, apiKey, payloadJson, hostLabel, remRetry)
+            }
         }
         return res
     }
@@ -1064,15 +1374,21 @@ class WebAppInterface(
         urlString: String,
         apiKey: String,
         payloadJson: String,
-        hostLabel: String
+        hostLabel: String,
+        remainingMs: Long
     ): JSONObject {
+        val callTimeout = remainingMs.coerceIn(2_000L, 60_000L).toInt()
+        val connectTimeout = minOf(10_000, callTimeout - 500).coerceAtLeast(1_500)
+        val readTimeout = minOf(28_000, callTimeout).coerceAtLeast(2_000)
+
         val headers = mapOf("x-goog-api-key" to apiKey)
         val resp = ResilientNetwork.postJson(
             urlString = urlString,
             jsonBody = payloadJson,
             headers = headers,
-            connectTimeoutMs = 12_000,
-            readTimeoutMs = 28_000
+            connectTimeoutMs = connectTimeout,
+            readTimeoutMs = readTimeout,
+            callTimeoutMs = callTimeout
         )
         return if (resp.ok) {
             JSONObject()
@@ -1126,14 +1442,16 @@ class WebAppInterface(
             cleanKey = apiKey,
             cleanModel = modelId,
             payloadJson = buildProbePayload(modelId, includeThinking = true),
-            isDiagnosticProbe = true
+            isDiagnosticProbe = true,
+            deadlineMs = 18_000L
         )
         if (!res.optBoolean("ok", false) && res.optInt("status", 0) == 400) {
             res = callGeminiWithFallback(
                 cleanKey = apiKey,
                 cleanModel = modelId,
                 payloadJson = buildProbePayload(modelId, includeThinking = false),
-                isDiagnosticProbe = true
+                isDiagnosticProbe = true,
+                deadlineMs = 15_000L
             )
         }
         return res
@@ -1147,6 +1465,11 @@ class WebAppInterface(
         visionModelId: String,
         callbackName: String
     ) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).put("error", "Сейф заблокирован").toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
         networkExecutor.execute {
             val out = JSONObject()
             try {
@@ -1197,11 +1520,15 @@ class WebAppInterface(
                 )
                 out.put("services", services)
 
-                // 4. Live Gemini Key probes
+                // 4. Live Gemini Key probes (resolve native secrets safely without JS DOM roundtrip)
                 val cleanTrainerModel = trainerModelId.trim().ifEmpty { "gemini-3.6-flash" }.removePrefix("models/")
                 val cleanVisionModel = visionModelId.trim().ifEmpty { cleanTrainerModel }.removePrefix("models/")
-                val cleanTrainer = trainerKey.trim()
-                val cleanVision = visionKey.trim()
+                val cleanTrainer = trainerKey.trim().let {
+                    if (it == "__NATIVE_TRAINER__" || it.isEmpty()) VaultManager.getNativeSecret("trainerKey") else it
+                }
+                val cleanVision = visionKey.trim().let {
+                    if (it == "__NATIVE_VISION__" || it.isEmpty()) VaultManager.getNativeSecret("visionKey") else it
+                }
 
                 if (cleanTrainer.isNotEmpty()) {
                     val tStart = SystemClock.elapsedRealtime()
@@ -1233,6 +1560,11 @@ class WebAppInterface(
             } catch (t: Throwable) {
                 out.put("ok", false).put("error", "${t.javaClass.simpleName}: ${t.message ?: "Diagnostic error"}")
             }
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@execute
+            }
+            out.put("sessionGen", capturedGen)
             invokeJsCallback(callbackName, out.toString())
         }
     }
@@ -1240,19 +1572,41 @@ class WebAppInterface(
     // --- Air Raid Alerts & Weather ---
     @JavascriptInterface
     fun fetchAirAlertsAsync(alertsInUaToken: String, callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
+        val resolvedToken = alertsInUaToken.trim().let {
+            if (it == "__NATIVE_ALERTS_TOKEN__" || it.isEmpty()) VaultManager.getNativeSecret("alertsInUaToken") else it
+        }
         networkExecutor.execute {
-            val result = AirAlertHelper.fetchAlertsWithFallback(alertsInUaToken, context)
-            invokeJsCallback(callbackName, result)
+            val resultStr = AirAlertHelper.fetchAlertsWithFallback(resolvedToken, context)
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@execute
+            }
+            val stamped = try {
+                JSONObject(resultStr).put("sessionGen", capturedGen).toString()
+            } catch (_: Exception) {
+                resultStr
+            }
+            invokeJsCallback(callbackName, stamped)
         }
     }
 
     @JavascriptInterface
     fun fetchWeatherAsync(lat: Double, lon: Double, callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
         val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,wind_speed_10m,weather_code&timezone=Europe%2FKyiv"
         fetchHttpGetAsync(url, null, callbackName)
     }
 
     private fun fetchHttpGetAsync(urlString: String, bearerToken: String?, callbackName: String) {
+        val capturedGen = VaultManager.getSessionGeneration()
         networkExecutor.execute {
             val headers = if (!bearerToken.isNullOrBlank()) {
                 mapOf("Authorization" to "Bearer $bearerToken")
@@ -1265,10 +1619,14 @@ class WebAppInterface(
                 connectTimeoutMs = 10_000,
                 readTimeoutMs = 12_000
             )
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@execute
+            }
             val result = if (resp.ok) {
-                JSONObject().put("ok", true).put("body", resp.body).put("resolvedVia", resp.resolvedVia).toString()
+                JSONObject().put("ok", true).put("body", resp.body).put("resolvedVia", resp.resolvedVia).put("sessionGen", capturedGen).toString()
             } else {
-                JSONObject().put("ok", false).put("status", resp.status).put("error", resp.error).toString()
+                JSONObject().put("ok", false).put("status", resp.status).put("error", resp.error).put("sessionGen", capturedGen).toString()
             }
             invokeJsCallback(callbackName, result)
         }

@@ -208,6 +208,13 @@ window.onVaultSetupDone = (resStr) => {
 
         VaultSession.unlocked = true;
         VaultSession.slot = 0;
+        VaultSession.gen = res.sessionGen || ((VaultSession.gen || 0) + 1);
+        if (window.AndroidBridge && window.AndroidBridge.getSecretsStatus && AppState.apiKeys) {
+            try {
+                const st = JSON.parse(window.AndroidBridge.getSecretsStatus() || "{}");
+                Object.assign(AppState.apiKeys, st);
+            } catch (_) {}
+        }
 
         document.getElementById("vaultSetupContainer").style.display = "none";
         document.getElementById("calcModeContainer").style.display = "flex";
@@ -308,9 +315,16 @@ window.onVaultUnlockResult = (resStr) => {
         if (res.status === "OK" || res.status === "WIPED") {
             VaultSession.unlocked = true;
             VaultSession.slot = res.slot || 0;
+            VaultSession.gen = res.sessionGen || ((VaultSession.gen || 0) + 1);
 
             const parsedState = res.stateJson ? JSON.parse(res.stateJson) : {};
             window.AppState = window.mergeStateWithDefaults(parsedState);
+            if (window.AndroidBridge && window.AndroidBridge.getSecretsStatus && window.AppState.apiKeys) {
+                try {
+                    const st = JSON.parse(window.AndroidBridge.getSecretsStatus() || "{}");
+                    Object.assign(window.AppState.apiKeys, st);
+                } catch (_) {}
+            }
 
             currentCalc = "";
             document.getElementById("calcDisplay").innerText = "0";
@@ -607,6 +621,7 @@ const StegoVault = (() => {
 
         ctx.putImageData(imgData, 0, 0);
         const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+        if (!blob) throw new Error("Не удалось сформировать PNG");
         return new Uint8Array(await blob.arrayBuffer());
     }
 
@@ -620,6 +635,7 @@ const StegoVault = (() => {
         canvas.height = bitmap.height;
         const ctx = canvas.getContext("2d", { colorSpace: "srgb", willReadFrequently: true });
         ctx.drawImage(bitmap, 0, 0);
+        if (typeof bitmap.close === "function") bitmap.close();
         const px = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
 
         function readBytes(startBit, byteCount) {
@@ -655,13 +671,70 @@ const StegoVault = (() => {
     return { encryptPayloadBytes, decryptPayloadBytes, encodeToPngBytes, decodeFromPngBlob };
 })();
 
+function buildBackupSnapshot() {
+    const snapshot = JSON.parse(JSON.stringify(AppState));
+    const includeKeys = Boolean(document.getElementById("backupIncludeApiKeys")?.checked);
+    if (!snapshot.apiKeys || typeof snapshot.apiKeys !== "object") snapshot.apiKeys = {};
+    if (includeKeys) {
+        if (window.AndroidBridge && window.AndroidBridge.getNativeBackupSecrets) {
+            try {
+                const sec = JSON.parse(window.AndroidBridge.getNativeBackupSecrets() || "{}");
+                snapshot.apiKeys.trainerKey = String(sec.trainerKey || "");
+                snapshot.apiKeys.visionKey = String(sec.visionKey || "");
+                snapshot.apiKeys.alertsInUaToken = String(sec.alertsInUaToken || "");
+            } catch (_) {}
+        }
+    } else {
+        snapshot.apiKeys.trainerKey = "";
+        snapshot.apiKeys.visionKey = "";
+        snapshot.apiKeys.alertsInUaToken = "";
+        snapshot.apiKeys.hasTrainerKey = false;
+        snapshot.apiKeys.trainerKeyMasked = "";
+        snapshot.apiKeys.hasVisionKey = false;
+        snapshot.apiKeys.visionKeyMasked = "";
+        snapshot.apiKeys.hasAlertsInUaToken = false;
+        snapshot.apiKeys.alertsInUaTokenMasked = "";
+    }
+    return snapshot;
+}
+
+function applyImportedBackupState(importedState) {
+    const cloned = JSON.parse(JSON.stringify(importedState || {}));
+    const impKeys = (cloned.apiKeys && typeof cloned.apiKeys === "object") ? cloned.apiKeys : {};
+    if (window.AndroidBridge && window.AndroidBridge.restoreNativeBackupSecrets) {
+        const secretPayload = {
+            trainerKey: String(impKeys.trainerKey || "").trim(),
+            visionKey: String(impKeys.visionKey || "").trim(),
+            alertsInUaToken: String(impKeys.alertsInUaToken || "").trim()
+        };
+        if (secretPayload.trainerKey || secretPayload.visionKey || secretPayload.alertsInUaToken) {
+            window.AndroidBridge.restoreNativeBackupSecrets(JSON.stringify(secretPayload));
+        }
+        if (cloned.apiKeys && typeof cloned.apiKeys === "object") {
+            delete cloned.apiKeys.trainerKey;
+            delete cloned.apiKeys.visionKey;
+            delete cloned.apiKeys.alertsInUaToken;
+        }
+    }
+    window.AppState = window.mergeStateWithDefaults(cloned);
+    if (window.AndroidBridge && window.AndroidBridge.getSecretsStatus && window.AppState.apiKeys) {
+        try {
+            const st = JSON.parse(window.AndroidBridge.getSecretsStatus() || "{}");
+            Object.assign(window.AppState.apiKeys, st);
+        } catch (_) {}
+    }
+    window.flushVaultNow();
+    window.hydrateAllUI();
+}
+
 window.exportStegoBackup = async () => {
     if (!window.assertVaultUnlocked()) return;
     const pass = (document.getElementById("steganoPassInput").value || "").trim();
     if (pass.length < 4) return showToast("Введи пароль (от 4 символов) в поле выше!");
     try {
         showToast("⏳ Упаковка PNG (AES-256-GCM)...");
-        const pngBytes = await StegoVault.encodeToPngBytes({ AppState, ts: new Date().toISOString() }, pass);
+        const snapshot = buildBackupSnapshot();
+        const pngBytes = await StegoVault.encodeToPngBytes({ AppState: snapshot, ts: new Date().toISOString() }, pass);
         window.saveFileToDownloads(`tank_stego_${window.todayKey()}.png`, "image/png", pngBytes, false);
     } catch (e) {
         showToast("❌ " + e.message);
@@ -679,9 +752,7 @@ window.importStegoBackup = async (event) => {
         showToast("⏳ Расшифровка PNG...");
         const payload = await StegoVault.decodeFromPngBlob(file, pass);
         if (!payload || !payload.AppState) throw new Error("Пустой снимок");
-        window.AppState = window.mergeStateWithDefaults(payload.AppState);
-        window.flushVaultNow();
-        window.hydrateAllUI();
+        applyImportedBackupState(payload.AppState);
         showToast("✅ База успешно восстановлена из PNG!");
     } catch (e) {
         showToast("❌ " + e.message);
@@ -693,7 +764,8 @@ window.exportEncryptedJSON = async () => {
     const pass = (document.getElementById("tankBackupPassInput").value || "").trim();
     if (pass.length < 4) return showToast("Введи пароль для .tank (от 4 символов)!");
     try {
-        const bytes = await StegoVault.encryptPayloadBytes({ AppState, ts: new Date().toISOString() }, pass, false);
+        const snapshot = buildBackupSnapshot();
+        const bytes = await StegoVault.encryptPayloadBytes({ AppState: snapshot, ts: new Date().toISOString() }, pass, false);
         window.saveFileToDownloads(`VeinyTank_${window.todayKey()}.tank`, "application/octet-stream", bytes, false);
     } catch (e) {
         showToast("❌ Ошибка экспорта .tank: " + e.message);
@@ -711,9 +783,7 @@ window.importEncryptedJSON = async (event) => {
         const buf = new Uint8Array(await file.arrayBuffer());
         const payload = await StegoVault.decryptPayloadBytes(buf, pass);
         if (!payload || !payload.AppState) throw new Error("Неверный формат .tank");
-        window.AppState = window.mergeStateWithDefaults(payload.AppState);
-        window.flushVaultNow();
-        window.hydrateAllUI();
+        applyImportedBackupState(payload.AppState);
         showToast("✅ База восстановлена из .tank!");
     } catch (e) {
         showToast("❌ " + e.message);

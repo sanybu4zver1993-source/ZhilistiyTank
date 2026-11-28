@@ -8,12 +8,17 @@ import android.security.keystore.KeyProperties
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
@@ -34,12 +39,19 @@ class VaultManager(private val context: Context) {
     private val headerSize = 16 + 12 // 16B salt + 12B IV (no plaintext length metadata)
     private val gcmTagBytes = 16
     private val pbkdf2Iterations = 120_000
+    private val maxDecompressedBytes = 16 * 1024 * 1024
 
     companion object {
         private val sessionLock = Any()
         private var activeSlot: Int = -1
         private var sessionKeyBytes: ByteArray? = null
         private var sessionSalt: ByteArray? = null
+        private var sessionGeneration: Long = 0L
+
+        // Secrets kept strictly in native Kotlin RAM while Vault is unlocked
+        private var secretTrainerKey: String = ""
+        private var secretVisionKey: String = ""
+        private var secretAlertsInUaToken: String = ""
 
         @Volatile
         var webViewWipeHook: (() -> Unit)? = null
@@ -50,6 +62,62 @@ class VaultManager(private val context: Context) {
 
         fun getActiveSlot(): Int = synchronized(sessionLock) { activeSlot }
 
+        fun getSessionGeneration(): Long = synchronized(sessionLock) { sessionGeneration }
+
+        fun maskSecret(raw: String): String {
+            val s = raw.trim()
+            if (s.isEmpty()) return ""
+            if (s.length <= 8) return "••••" + s.takeLast(2)
+            return s.take(4) + "••••" + s.takeLast(4)
+        }
+
+        fun getNativeSecret(field: String): String = synchronized(sessionLock) {
+            if (activeSlot !in 0..1 || sessionKeyBytes == null) return ""
+            when (field) {
+                "trainerKey" -> secretTrainerKey
+                "visionKey" -> secretVisionKey
+                "alertsInUaToken" -> secretAlertsInUaToken
+                else -> ""
+            }
+        }
+
+        fun setNativeSecret(field: String, value: String): Boolean = synchronized(sessionLock) {
+            if (activeSlot !in 0..1 || sessionKeyBytes == null) return false
+            val clean = value.trim()
+            when (field) {
+                "trainerKey" -> secretTrainerKey = clean
+                "visionKey" -> secretVisionKey = clean
+                "alertsInUaToken" -> secretAlertsInUaToken = clean
+                else -> return false
+            }
+            true
+        }
+
+        fun getSecretsStatusJson(): JSONObject = synchronized(sessionLock) {
+            JSONObject()
+                .put("hasTrainerKey", secretTrainerKey.isNotEmpty())
+                .put("trainerKeyMasked", maskSecret(secretTrainerKey))
+                .put("hasVisionKey", secretVisionKey.isNotEmpty())
+                .put("visionKeyMasked", maskSecret(secretVisionKey))
+                .put("hasAlertsInUaToken", secretAlertsInUaToken.isNotEmpty())
+                .put("alertsInUaTokenMasked", maskSecret(secretAlertsInUaToken))
+        }
+
+        fun exportNativeSecretsJson(): JSONObject = synchronized(sessionLock) {
+            if (activeSlot !in 0..1 || sessionKeyBytes == null) return@synchronized JSONObject()
+            JSONObject()
+                .put("trainerKey", secretTrainerKey)
+                .put("visionKey", secretVisionKey)
+                .put("alertsInUaToken", secretAlertsInUaToken)
+        }
+
+        fun restoreNativeSecretsFromJson(obj: JSONObject?) = synchronized(sessionLock) {
+            if (activeSlot !in 0..1 || sessionKeyBytes == null || obj == null) return@synchronized
+            if (obj.has("trainerKey")) secretTrainerKey = obj.optString("trainerKey", "").trim()
+            if (obj.has("visionKey")) secretVisionKey = obj.optString("visionKey", "").trim()
+            if (obj.has("alertsInUaToken")) secretAlertsInUaToken = obj.optString("alertsInUaToken", "").trim()
+        }
+
         fun clearSessionInRam() {
             synchronized(sessionLock) {
                 sessionKeyBytes?.fill(0)
@@ -57,6 +125,10 @@ class VaultManager(private val context: Context) {
                 sessionSalt?.fill(0)
                 sessionSalt = null
                 activeSlot = -1
+                secretTrainerKey = ""
+                secretVisionKey = ""
+                secretAlertsInUaToken = ""
+                sessionGeneration += 1L
             }
         }
     }
@@ -68,6 +140,38 @@ class VaultManager(private val context: Context) {
         return vaultFile.exists() &&
             vaultFile.length() >= slotSize * 2L &&
             metaPrefs.getBoolean("vault_ready", false)
+    }
+
+    private fun slotAad(slotIndex: Int): ByteArray =
+        "VeinyTankVault_v2_slot_$slotIndex".toByteArray(Charsets.UTF_8)
+
+    private fun gzipCompress(raw: ByteArray): ByteArray {
+        val baos = ByteArrayOutputStream(maxOf(1024, raw.size / 3))
+        GZIPOutputStream(baos).use { gz ->
+            gz.write(raw)
+        }
+        return baos.toByteArray()
+    }
+
+    private fun maybeGunzip(data: ByteArray): ByteArray {
+        if (data.size >= 2 && data[0] == 0x1f.toByte() && data[1] == 0x8b.toByte()) {
+            val out = ByteArrayOutputStream(minOf(maxDecompressedBytes, maxOf(2048, data.size * 4)))
+            GZIPInputStream(ByteArrayInputStream(data)).use { gz ->
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val read = gz.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxDecompressedBytes) {
+                        throw IllegalStateException("Decompressed payload exceeds safety cap")
+                    }
+                    out.write(buf, 0, read)
+                }
+            }
+            return out.toByteArray()
+        }
+        return data
     }
 
     private fun ensureHardwareKeys() {
@@ -133,28 +237,35 @@ class VaultManager(private val context: Context) {
             .joinToString("") { "%02x".format(it) }
     }
 
-    private fun writeFullFixedSlot(slotIndex: Int, salt: ByteArray, keyBytes: ByteArray, jsonPayload: ByteArray) {
+    /**
+     * Writes compressed + AES-256-GCM (with AAD) slot payload into fixed 2MB slot.
+     * Returns pair(compressedSizeBytes, plaintextCapacityBytes - 4).
+     */
+    private fun writeFullFixedSlot(slotIndex: Int, salt: ByteArray, keyBytes: ByteArray, rawJsonUtf8: ByteArray): Pair<Int, Int> {
         require(slotIndex in 0..1)
         require(salt.size == 16 && keyBytes.size == 32)
 
+        val compressedPayload = gzipCompress(rawJsonUtf8)
         val plaintextCapacity = slotSize - headerSize - gcmTagBytes
-        require(jsonPayload.size <= plaintextCapacity - 4) { "State exceeds 2 MB slot capacity" }
+        val maxPayload = plaintextCapacity - 4
+        if (compressedPayload.size > maxPayload) {
+            throw IllegalStateException("SLOT_OVERFLOW:${compressedPayload.size}:$maxPayload")
+        }
 
         val sr = SecureRandom()
         val iv = ByteArray(12).also { sr.nextBytes(it) }
-        // Zero-padded full-slot buffer: AES-256-GCM guarantees IND-CPA ciphertext
-        // indistinguishable from uniform noise without burning 2 MB SecureRandom CPU per save.
         val plainBuf = ByteArray(plaintextCapacity)
-        ByteBuffer.wrap(plainBuf, 0, 4).putInt(jsonPayload.size)
-        System.arraycopy(jsonPayload, 0, plainBuf, 4, jsonPayload.size)
+        ByteBuffer.wrap(plainBuf, 0, 4).putInt(compressedPayload.size)
+        System.arraycopy(compressedPayload, 0, plainBuf, 4, compressedPayload.size)
 
         val keySpec = SecretKeySpec(keyBytes, "AES")
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, keySpec, GCMParameterSpec(128, iv))
+        cipher.updateAAD(slotAad(slotIndex))
         val ciphertext = cipher.doFinal(plainBuf)
         plainBuf.fill(0)
 
-        // Atomic write via temp container + fsync + renameTo so kill mid-write never bricks vaultFile
+        // Atomic write via temp container + fsync + GCM verification + renameTo
         if (vaultTempFile.exists()) vaultTempFile.delete()
         val otherSlot = 1 - slotIndex
         RandomAccessFile(vaultTempFile, "rw").use { tmpRaf ->
@@ -185,6 +296,12 @@ class VaultManager(private val context: Context) {
             tmpRaf.fd.sync()
         }
 
+        // Verify temp file readability and GCM tag before replacing vaultFile
+        if (!verifyWrittenSlotIntegrity(vaultTempFile, slotIndex, keyBytes)) {
+            vaultTempFile.delete()
+            throw IllegalStateException("Temp vault verification failed")
+        }
+
         if (!vaultTempFile.renameTo(vaultFile)) {
             ensureVaultContainer(vaultFile)
             RandomAccessFile(vaultFile, "rw").use { raf ->
@@ -195,6 +312,31 @@ class VaultManager(private val context: Context) {
                 raf.fd.sync()
             }
             vaultTempFile.delete()
+        }
+        return compressedPayload.size to maxPayload
+    }
+
+    private fun verifyWrittenSlotIntegrity(file: File, slotIndex: Int, keyBytes: ByteArray): Boolean {
+        return try {
+            if (!file.exists() || file.length() != slotSize * 2L) return false
+            val salt = ByteArray(16)
+            val iv = ByteArray(12)
+            val ciphertext = ByteArray(slotSize - headerSize)
+            RandomAccessFile(file, "r").use { raf ->
+                raf.seek((slotIndex * slotSize).toLong())
+                raf.readFully(salt)
+                raf.readFully(iv)
+                raf.readFully(ciphertext)
+            }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+            cipher.updateAAD(slotAad(slotIndex))
+            val plain = cipher.doFinal(ciphertext)
+            val len = ByteBuffer.wrap(plain, 0, 4).int
+            plain.fill(0)
+            len in 0..(plain.size - 4)
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -213,21 +355,92 @@ class VaultManager(private val context: Context) {
 
         val keyBytes = deriveSlotKeyBytes(pin, salt)
         return try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
-            val plain = cipher.doFinal(ciphertext)
+            val plain = try {
+                val cipherV2 = Cipher.getInstance("AES/GCM/NoPadding")
+                cipherV2.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+                cipherV2.updateAAD(slotAad(slotIndex))
+                cipherV2.doFinal(ciphertext)
+            } catch (_: AEADBadTagException) {
+                // Backward compatibility with v1 slots encrypted without AAD
+                val cipherV1 = Cipher.getInstance("AES/GCM/NoPadding")
+                cipherV1.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+                cipherV1.doFinal(ciphertext)
+            }
+
             val actualLen = ByteBuffer.wrap(plain, 0, 4).int
             if (actualLen < 0 || actualLen > plain.size - 4) {
                 keyBytes.fill(0)
                 plain.fill(0)
                 return null
             }
-            val jsonStr = String(plain, 4, actualLen, Charsets.UTF_8)
+            val payloadBytes = plain.copyOfRange(4, 4 + actualLen)
             plain.fill(0)
+            val rawJsonBytes = maybeGunzip(payloadBytes)
+            payloadBytes.fill(0)
+            val jsonStr = String(rawJsonBytes, Charsets.UTF_8)
+            rawJsonBytes.fill(0)
             Triple(salt, keyBytes, jsonStr)
         } catch (_: Exception) {
             keyBytes.fill(0)
             null
+        }
+    }
+
+    /**
+     * Extracts raw API secrets from decrypted slot JSON into Kotlin RAM and replaces them
+     * with masked indicators before sending state JSON to the WebView.
+     */
+    private fun sanitizeStateForJsAndExtractSecrets(jsonStr: String): Pair<String, Triple<String, String, String>> {
+        return try {
+            val root = JSONObject(jsonStr)
+            val apiKeys = root.optJSONObject("apiKeys")
+            var tKey = ""
+            var vKey = ""
+            var aTok = ""
+            if (apiKeys != null) {
+                tKey = apiKeys.optString("trainerKey", "").trim()
+                vKey = apiKeys.optString("visionKey", "").trim()
+                aTok = apiKeys.optString("alertsInUaToken", "").trim()
+                apiKeys.put("trainerKey", "")
+                apiKeys.put("visionKey", "")
+                apiKeys.put("alertsInUaToken", "")
+                apiKeys.put("hasTrainerKey", tKey.isNotEmpty())
+                apiKeys.put("trainerKeyMasked", maskSecret(tKey))
+                apiKeys.put("hasVisionKey", vKey.isNotEmpty())
+                apiKeys.put("visionKeyMasked", maskSecret(vKey))
+                apiKeys.put("hasAlertsInUaToken", aTok.isNotEmpty())
+                apiKeys.put("alertsInUaTokenMasked", maskSecret(aTok))
+            }
+            root.toString() to Triple(tKey, vKey, aTok)
+        } catch (_: Exception) {
+            jsonStr to Triple("", "", "")
+        }
+    }
+
+    /**
+     * Re-attaches native RAM secrets into the JS JSON payload right before compressing & encrypting to disk.
+     */
+    private fun injectNativeSecretsForStorage(
+        jsPayloadBytes: ByteArray,
+        tKey: String,
+        vKey: String,
+        aTok: String
+    ): ByteArray {
+        return try {
+            val root = JSONObject(String(jsPayloadBytes, Charsets.UTF_8))
+            val apiKeys = root.optJSONObject("apiKeys") ?: JSONObject().also { root.put("apiKeys", it) }
+            apiKeys.put("trainerKey", tKey)
+            apiKeys.put("visionKey", vKey)
+            apiKeys.put("alertsInUaToken", aTok)
+            apiKeys.remove("hasTrainerKey")
+            apiKeys.remove("trainerKeyMasked")
+            apiKeys.remove("hasVisionKey")
+            apiKeys.remove("visionKeyMasked")
+            apiKeys.remove("hasAlertsInUaToken")
+            apiKeys.remove("alertsInUaTokenMasked")
+            root.toString().toByteArray(Charsets.UTF_8)
+        } catch (_: Exception) {
+            jsPayloadBytes
         }
     }
 
@@ -267,6 +480,10 @@ class VaultManager(private val context: Context) {
             activeSlot = 0
             sessionKeyBytes = realKey
             sessionSalt = realSalt
+            secretTrainerKey = ""
+            secretVisionKey = ""
+            secretAlertsInUaToken = ""
+            sessionGeneration += 1L
         }
         return true
     }
@@ -292,6 +509,7 @@ class VaultManager(private val context: Context) {
             executeCryptoShredding()
             out.put("status", "WIPED")
             out.put("slot", 1)
+            out.put("sessionGen", getSessionGeneration())
             out.put("stateJson", "{}")
             return out.toString()
         }
@@ -300,20 +518,27 @@ class VaultManager(private val context: Context) {
             val result = readAndDecryptSlot(slot, pin)
             if (result != null) {
                 val (salt, keyBytes, jsonStr) = result
+                val (sanitizedForJs, secrets) = sanitizeStateForJsAndExtractSecrets(jsonStr)
                 metaPrefs.edit()
                     .putInt("failed_attempts", 0)
                     .putLong("lockout_until_ms", 0L)
                     .commit()
-                synchronized(sessionLock) {
+                val newGen = synchronized(sessionLock) {
                     sessionKeyBytes?.fill(0)
                     sessionSalt?.fill(0)
                     activeSlot = slot
                     sessionKeyBytes = keyBytes
                     sessionSalt = salt
+                    secretTrainerKey = secrets.first
+                    secretVisionKey = secrets.second
+                    secretAlertsInUaToken = secrets.third
+                    sessionGeneration += 1L
+                    sessionGeneration
                 }
                 out.put("status", "OK")
                 out.put("slot", slot)
-                out.put("stateJson", jsonStr)
+                out.put("sessionGen", newGen)
+                out.put("stateJson", sanitizedForJs)
                 return out.toString()
             }
         }
@@ -337,18 +562,37 @@ class VaultManager(private val context: Context) {
     }
 
     @Synchronized
-    fun saveActiveSlot(jsonPayload: ByteArray): String {
-        val (slot, keyCopy, saltCopy) = synchronized(sessionLock) {
-            val k = sessionKeyBytes ?: return "LOCKED"
-            val s = sessionSalt ?: return "LOCKED"
-            if (activeSlot !in 0..1) return "LOCKED"
-            Triple(activeSlot, k.copyOf(), s.copyOf())
+    fun saveActiveSlot(jsonPayload: ByteArray): JSONObject {
+        val out = JSONObject()
+        val snapshot = synchronized(sessionLock) {
+            val k = sessionKeyBytes ?: return out.put("status", "LOCKED")
+            val s = sessionSalt ?: return out.put("status", "LOCKED")
+            if (activeSlot !in 0..1) return out.put("status", "LOCKED")
+            Triple(activeSlot, k.copyOf(), s.copyOf()) to Triple(secretTrainerKey, secretVisionKey, secretAlertsInUaToken)
         }
+        val (slotTriple, secretsTriple) = snapshot
+        val (slot, keyCopy, saltCopy) = slotTriple
         return try {
-            writeFullFixedSlot(slot, saltCopy, keyCopy, jsonPayload)
-            "OK"
+            val fullPayload = injectNativeSecretsForStorage(
+                jsonPayload,
+                secretsTriple.first,
+                secretsTriple.second,
+                secretsTriple.third
+            )
+            val (usedBytes, maxBytes) = writeFullFixedSlot(slot, saltCopy, keyCopy, fullPayload)
+            val usagePct = ((usedBytes * 100L) / maxOf(1, maxBytes)).toInt().coerceIn(0, 100)
+            out.put("status", "OK")
+                .put("usedBytes", usedBytes)
+                .put("capacityBytes", maxBytes)
+                .put("usagePct", usagePct)
+        } catch (e: IllegalStateException) {
+            if (e.message?.startsWith("SLOT_OVERFLOW:") == true) {
+                out.put("status", "OVERFLOW").put("error", e.message)
+            } else {
+                out.put("status", "ERROR").put("error", e.message ?: "Write error")
+            }
         } catch (_: Exception) {
-            "ERROR"
+            out.put("status", "ERROR")
         } finally {
             keyCopy.fill(0)
             saltCopy.fill(0)

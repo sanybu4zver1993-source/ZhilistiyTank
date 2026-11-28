@@ -11,12 +11,32 @@ window.safeParseInt = (val, fallback = 0) => {
     return isNaN(res) ? fallback : res;
 };
 
-window.todayKey = () => {
-    const d = new Date();
+window.dayKeyFromDate = (dt) => {
+    const d = dt instanceof Date ? dt : new Date(dt);
+    if (isNaN(d.getTime())) return "";
     const y = d.getFullYear();
     const m = String(d.getMonth() + 1).padStart(2, "0");
     const day = String(d.getDate()).padStart(2, "0");
     return `${y}-${m}-${day}`;
+};
+
+window.todayKey = () => window.dayKeyFromDate(new Date());
+
+window.localDayKey = (e) => {
+    if (!e) return "";
+    if (e.day && /^\d{4}-\d{2}-\d{2}$/.test(e.day)) return e.day;
+    if (e.occurred_at) {
+        const d = new Date(e.occurred_at);
+        if (!isNaN(d.getTime())) return window.dayKeyFromDate(d);
+    }
+    return "";
+};
+
+window.addDaysToDayKey = (dayStr, deltaDays) => {
+    const parts = String(dayStr || "").split("-").map(Number);
+    if (parts.length !== 3) return window.todayKey();
+    const dt = new Date(parts[0], parts[1] - 1, parts[2] + deltaDays, 12, 0, 0, 0);
+    return window.dayKeyFromDate(dt);
 };
 
 window.escapeHtml = (s) => String(s)
@@ -101,15 +121,22 @@ function createDefaultState() {
         },
         apiKeys: {
             trainerKey: "",
+            hasTrainerKey: false,
+            trainerKeyMasked: "",
             trainerModel: "gemini-3.6-flash",
             trainerModels: ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemma-4-26b-a4b-it"],
             visionKey: "",
+            hasVisionKey: false,
+            visionKeyMasked: "",
             visionModel: "gemini-3.6-flash",
             visionModels: ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemma-4-26b-a4b-it"],
             thinkingLevel: "MEDIUM",
             visionThinkingLevel: "LOW",
             nextDnsHost: "8a5865.dns.nextdns.io",
-            alertsInUaToken: ""
+            alertsInUaToken: "",
+            hasAlertsInUaToken: false,
+            alertsInUaTokenMasked: "",
+            cascadeMigratedV2: true
         },
         cnsTriggers: ["Дроны", "Тревога", "Новости", "Недосып", "Тяж. тренировка"],
         privacy: {
@@ -128,7 +155,8 @@ window.AppState = createDefaultState();
 
 window.VaultSession = {
     unlocked: false,
-    slot: 0
+    slot: 0,
+    gen: 0
 };
 
 let saveTimer = null;
@@ -202,9 +230,46 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.dossier.waterNorm = Math.max(500, Math.round(finiteOr(merged.dossier.waterNorm, 3000)));
     if (merged.dossier.region === "Чернігівська область") merged.dossier.region = "Чернигов";
 
-    merged.apiKeys = safePlainAssign(Object.assign({}, def.apiKeys), merged.apiKeys);
-    if (!Array.isArray(merged.apiKeys.trainerModels)) merged.apiKeys.trainerModels = def.apiKeys.trainerModels;
-    if (!Array.isArray(merged.apiKeys.visionModels)) merged.apiKeys.visionModels = def.apiKeys.visionModels;
+    const cleanModelList = (list) => (Array.isArray(list) ? list : [])
+        .map(m => String(m || "").replace(/^models\//, "").trim())
+        .filter(m => m && !/transcribe|nano-banana|tts|embedding|imagen|veo|robotics|native-audio|computer-use|^gemini-2\.5-pro$/i.test(m));
+    const deadOrOldModelRe = /^(gemini-4-|gemini-3\.[78]-|gemini-2\.5-pro$|gemini-2\.0|gemini-1\.[05])|transcribe|nano-banana|tts|embedding|imagen|veo|robotics|native-audio|computer-use/i;
+    const rawApiKeys = (safeRaw.apiKeys && typeof safeRaw.apiKeys === "object" && !Array.isArray(safeRaw.apiKeys)) ? safeRaw.apiKeys : {};
+    const wasMigratedV2 = rawApiKeys.cascadeMigratedV2 === true;
+
+    merged.apiKeys = safePlainAssign(Object.assign({}, def.apiKeys), rawApiKeys);
+    merged.apiKeys.hasTrainerKey = Boolean(rawApiKeys.hasTrainerKey || (rawApiKeys.trainerKey || "").trim());
+    merged.apiKeys.trainerKeyMasked = String(rawApiKeys.trainerKeyMasked || "");
+    merged.apiKeys.hasVisionKey = Boolean(rawApiKeys.hasVisionKey || (rawApiKeys.visionKey || "").trim());
+    merged.apiKeys.visionKeyMasked = String(rawApiKeys.visionKeyMasked || "");
+    merged.apiKeys.hasAlertsInUaToken = Boolean(rawApiKeys.hasAlertsInUaToken || (rawApiKeys.alertsInUaToken || "").trim());
+    merged.apiKeys.alertsInUaTokenMasked = String(rawApiKeys.alertsInUaTokenMasked || "");
+    if (window.AndroidBridge && window.AndroidBridge.updateNativeSecret) {
+        merged.apiKeys.trainerKey = "";
+        merged.apiKeys.visionKey = "";
+        merged.apiKeys.alertsInUaToken = "";
+    }
+    merged.apiKeys.trainerModels = cleanModelList(merged.apiKeys.trainerModels);
+    merged.apiKeys.visionModels = cleanModelList(merged.apiKeys.visionModels);
+
+    if (!wasMigratedV2) {
+        merged.apiKeys.trainerModels = Array.from(new Set([...def.apiKeys.trainerModels, ...merged.apiKeys.trainerModels]));
+        merged.apiKeys.visionModels = Array.from(new Set([...def.apiKeys.visionModels, ...merged.apiKeys.visionModels]));
+        const curTrainer = String(merged.apiKeys.trainerModel || "").replace(/^models\//, "").trim();
+        const curVision = String(merged.apiKeys.visionModel || "").replace(/^models\//, "").trim();
+        merged.apiKeys.trainerModel = (!curTrainer || deadOrOldModelRe.test(curTrainer))
+            ? def.apiKeys.trainerModel
+            : curTrainer;
+        merged.apiKeys.visionModel = (!curVision || deadOrOldModelRe.test(curVision))
+            ? def.apiKeys.visionModel
+            : curVision;
+    } else {
+        if (merged.apiKeys.trainerModels.length === 0) merged.apiKeys.trainerModels = def.apiKeys.trainerModels.slice();
+        if (merged.apiKeys.visionModels.length === 0) merged.apiKeys.visionModels = def.apiKeys.visionModels.slice();
+        if (!merged.apiKeys.trainerModel) merged.apiKeys.trainerModel = def.apiKeys.trainerModel;
+        if (!merged.apiKeys.visionModel) merged.apiKeys.visionModel = def.apiKeys.visionModel;
+    }
+    merged.apiKeys.cascadeMigratedV2 = true;
 
     merged.privacy = safePlainAssign(Object.assign({}, def.privacy), merged.privacy);
     merged.privacy.hideDossierPrivateFromAi = Boolean(merged.privacy.hideDossierPrivateFromAi);
@@ -229,33 +294,185 @@ window.mergeStateWithDefaults = (rawObj) => {
     return merged;
 };
 
+let vaultOverflowWarned = false;
+
+window.recomputeDay = (dayKey) => {
+    if (!dayKey || !/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) return;
+    if (!AppState.dailyHistory) AppState.dailyHistory = {};
+
+    const allEventsForDay = (AppState.events || []).filter(e => e && window.localDayKey(e) === dayKey);
+    const activeEvents = allEventsForDay.filter(e => !e.voided);
+    const hasAnyFoodEvents = allEventsForDay.some(e => e.type === "food");
+    const activeFoodEvents = activeEvents.filter(e => e.type === "food");
+
+    let kcal = 0, b = 0, f = 0, u = 0;
+    const foodItemsRebuilt = [];
+    activeFoodEvents.forEach(e => {
+        const p = e.payload || {};
+        const ek = Math.max(0, Math.round(Number(p.Kcal) || 0));
+        const eb = Math.max(0, Math.round(Number(p.B) || 0));
+        const ef = Math.max(0, Math.round(Number(p.F) || 0));
+        const eu = Math.max(0, Math.round(Number(p.U) || 0));
+        kcal += ek;
+        b += eb;
+        f += ef;
+        u += eu;
+        foodItemsRebuilt.push({
+            eventId: e.id || "",
+            name: String(p.name || "Еда"),
+            b: eb,
+            f: ef,
+            u: eu,
+            k: ek,
+            note: String(p.note || ""),
+            time: p.time || new Date(e.occurred_at || Date.now()).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })
+        });
+    });
+
+    const today = window.todayKey();
+    if (dayKey === today && hasAnyFoodEvents) {
+        AppState.food = { totalB: b, totalF: f, totalU: u, totalKcal: kcal };
+        AppState.todayFoodItems = foodItemsRebuilt;
+    }
+
+    const cur = AppState.dailyHistory[dayKey] || {};
+    if (hasAnyFoodEvents) {
+        AppState.dailyHistory[dayKey] = Object.assign({}, cur, { kcal, b, f, u });
+    } else if (dayKey === today) {
+        AppState.dailyHistory[dayKey] = Object.assign({}, cur, {
+            kcal: Math.round(AppState.food?.totalKcal || 0),
+            b: Math.round(AppState.food?.totalB || 0),
+            f: Math.round(AppState.food?.totalF || 0),
+            u: Math.round(AppState.food?.totalU || 0)
+        });
+    }
+};
+
+function archiveEventsIntoDailyHistory(eventsList) {
+    if (!Array.isArray(eventsList) || eventsList.length === 0) return;
+    if (!AppState.dailyHistory) AppState.dailyHistory = {};
+    const perDay = {};
+
+    eventsList.forEach(e => {
+        if (!e || !e.type || e.voided) return;
+        const day = window.localDayKey(e);
+        if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+        if (!perDay[day]) {
+            perDay[day] = {
+                water: 0, kcal: 0, b: 0, f: 0, u: 0,
+                hasFoodEv: false,
+                suppsCount: 0, caffeineMg: 0, stressCount: 0,
+                sosCount: 0, workout: false, sleepHrs: 0,
+                weight: null, lastMood: "", pvtMedianMs: null
+            };
+        }
+        const d = perDay[day];
+        const p = e.payload || {};
+        if (e.type === "water") {
+            d.water += Math.max(0, Number(p.ml) || 0);
+        } else if (e.type === "food") {
+            d.hasFoodEv = true;
+            d.kcal += Math.max(0, Number(p.Kcal) || 0);
+            d.b += Math.max(0, Number(p.B) || 0);
+            d.f += Math.max(0, Number(p.F) || 0);
+            d.u += Math.max(0, Number(p.U) || 0);
+        } else if (e.type === "supp_taken") {
+            d.suppsCount += 1;
+        } else if (e.type === "caffeine") {
+            d.caffeineMg += Math.max(0, Number(p.mg) || 0);
+        } else if (e.type === "stress") {
+            d.stressCount += 1;
+        } else if (e.type === "sos_trigger") {
+            d.sosCount += 1;
+        } else if (e.type === "workout") {
+            d.workout = true;
+        } else if (e.type === "sleep") {
+            d.sleepHrs += Math.max(0, Number(p.hrs) || 0);
+        } else if (e.type === "weight" && Number(p.weightKg) > 0) {
+            d.weight = Number(p.weightKg);
+        } else if (e.type === "mood" && p.mood) {
+            d.lastMood = String(p.mood);
+        } else if (e.type === "pvt_series" && Number.isFinite(Number(p.medianMs))) {
+            d.pvtMedianMs = Number(p.medianMs);
+        }
+    });
+
+    Object.keys(perDay).forEach(day => {
+        const cur = AppState.dailyHistory[day] || {};
+        const d = perDay[day];
+        const mergedDay = {
+            ...cur,
+            water: Math.max(cur.water || 0, Math.round(d.water)),
+            kcal: d.hasFoodEv ? Math.round(d.kcal) : (cur.kcal || 0),
+            b: d.hasFoodEv ? Math.round(d.b) : (cur.b || 0),
+            f: d.hasFoodEv ? Math.round(d.f) : (cur.f || 0),
+            u: d.hasFoodEv ? Math.round(d.u) : (cur.u || 0),
+            suppsCount: Math.max(cur.suppsCount || 0, d.suppsCount),
+            caffeineMg: Math.max(cur.caffeineMg || 0, Math.round(d.caffeineMg)),
+            stressCount: Math.max(cur.stressCount || 0, d.stressCount),
+            sosCount: Math.max(cur.sosCount || 0, d.sosCount),
+            workout: Boolean(cur.workout || d.workout)
+        };
+        if (d.sleepHrs > 0) mergedDay.sleepHrs = Math.max(cur.sleepHrs || 0, Math.round(d.sleepHrs * 10) / 10);
+        if (d.weight !== null) mergedDay.weight = d.weight;
+        if (d.lastMood) mergedDay.lastMood = d.lastMood;
+        if (d.pvtMedianMs !== null) mergedDay.pvtMedianMs = d.pvtMedianMs;
+        AppState.dailyHistory[day] = mergedDay;
+    });
+}
+
 window.compactAppState = () => {
-    const now = Date.now();
-    const cutoff180Ms = now - 180 * 24 * 60 * 60 * 1000;
-    const cutoff1100Ms = now - 1100 * 24 * 60 * 60 * 1000;
-    const d1100 = new Date(cutoff1100Ms);
-    const minDay1100 = `${d1100.getFullYear()}-${String(d1100.getMonth() + 1).padStart(2, "0")}-${String(d1100.getDate()).padStart(2, "0")}`;
+    const nowDt = new Date();
+    const d365 = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate() - 365, 12, 0, 0, 0);
+    const d1100 = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate() - 1100, 12, 0, 0, 0);
+    const cutoff365Ms = d365.getTime();
+    const minDay1100 = window.dayKeyFromDate(d1100);
 
     if (Array.isArray(AppState.events)) {
-        AppState.events = AppState.events
-            .filter(e => !e.occurred_at || new Date(e.occurred_at).getTime() >= cutoff180Ms)
-            .slice(-3000);
+        const sorted = [...AppState.events].sort((a, b) => {
+            const ta = a.occurred_at ? new Date(a.occurred_at).getTime() : 0;
+            const tb = b.occurred_at ? new Date(b.occurred_at).getTime() : 0;
+            return ta - tb;
+        });
+
+        let firstKeepIdx = sorted.findIndex(e => !e.occurred_at || new Date(e.occurred_at).getTime() >= cutoff365Ms);
+        if (firstKeepIdx === -1) firstKeepIdx = sorted.length;
+        if (sorted.length - firstKeepIdx > 5000) {
+            firstKeepIdx = sorted.length - 5000;
+            const boundaryDay = sorted[firstKeepIdx] && window.localDayKey(sorted[firstKeepIdx]);
+            if (boundaryDay) {
+                while (firstKeepIdx < sorted.length) {
+                    const curDay = window.localDayKey(sorted[firstKeepIdx]);
+                    if (curDay !== boundaryDay || sorted.length - firstKeepIdx <= 4000) break;
+                    firstKeepIdx++;
+                }
+            }
+        }
+
+        if (firstKeepIdx > 0) {
+            archiveEventsIntoDailyHistory(sorted.slice(0, firstKeepIdx));
+        }
+        AppState.events = sorted.slice(firstKeepIdx);
     }
 
     if (Array.isArray(AppState.pvtHistory)) {
         const recentPvt = [];
         AppState.pvtHistory.forEach(p => {
-            if (!p.ts || p.ts >= cutoff180Ms) {
+            if (!p.ts || p.ts >= cutoff365Ms) {
                 recentPvt.push(p);
             } else if (p.date) {
                 AppState.dailyHistory[p.date] = Object.assign({}, AppState.dailyHistory[p.date] || {}, { pvtMedianMs: p.medianMs });
             }
         });
-        AppState.pvtHistory = recentPvt.slice(-500);
+        AppState.pvtHistory = recentPvt.slice(-1000);
     }
 
     if (Array.isArray(AppState.sleepLogs)) {
         AppState.sleepLogs = AppState.sleepLogs.filter(s => !s.date || s.date >= minDay1100).slice(-1100);
+    }
+
+    if (Array.isArray(AppState.workoutDays)) {
+        AppState.workoutDays = Array.from(new Set(AppState.workoutDays.filter(d => d && d >= minDay1100))).sort();
     }
 
     if (AppState.dailyHistory) {
@@ -287,8 +504,13 @@ window.onVaultSaveAck = (resStr) => {
         const res = JSON.parse(resStr);
         if (res.status === "LOCKED") {
             window.lockToStealth();
+        } else if (res.status === "OVERFLOW") {
+            showToast("⚠️ Сейф превысил 2 МБ! Экспортируй .tank бэкап и почисти старые логи.");
         } else if (res.status === "ERROR") {
             showToast("⚠️ Ошибка записи сейфа — проверь свободное место!");
+        } else if (res.status === "OK" && Number(res.usagePct) >= 75 && !vaultOverflowWarned) {
+            vaultOverflowWarned = true;
+            showToast(`⚠️ Сейф заполнен на ${res.usagePct}%. Рекомендуется .tank бэкап.`);
         }
     } catch (_) {}
 };
@@ -309,11 +531,23 @@ window.checkDailyReset = () => {
     const today = window.todayKey();
     if (AppState.lastResetDate && AppState.lastResetDate !== today) {
         const prevDay = AppState.lastResetDate;
-        AppState.dailyHistory[prevDay] = Object.assign({}, AppState.dailyHistory[prevDay] || {}, {
+        const prevAllEvents = (AppState.events || []).filter(e => window.localDayKey(e) === prevDay);
+        const prevHasFoodEv = prevAllEvents.some(e => e.type === "food");
+        archiveEventsIntoDailyHistory(prevAllEvents);
+
+        const prevHist = AppState.dailyHistory[prevDay] || {};
+        const suppsCheckedCount = Object.values(AppState.supps || {}).filter(Boolean).length;
+        AppState.dailyHistory[prevDay] = Object.assign({}, prevHist, {
             bb: AppState.bodyBattery,
-            water: (AppState.dailyHistory[prevDay]?.water || 0) + (AppState.water || 0),
-            kcal: AppState.food.totalKcal
+            water: Math.max((prevHist.water || 0), (AppState.water || 0)),
+            kcal: prevHasFoodEv ? (prevHist.kcal || 0) : Math.round(AppState.food?.totalKcal || 0),
+            b: prevHasFoodEv ? (prevHist.b || 0) : Math.round(AppState.food?.totalB || 0),
+            f: prevHasFoodEv ? (prevHist.f || 0) : Math.round(AppState.food?.totalF || 0),
+            u: prevHasFoodEv ? (prevHist.u || 0) : Math.round(AppState.food?.totalU || 0),
+            suppsCount: Math.max(prevHist.suppsCount || 0, suppsCheckedCount),
+            workout: Boolean(prevHist.workout || (AppState.workoutDays || []).includes(prevDay))
         });
+
         AppState.food = { totalB: 0, totalF: 0, totalU: 0, totalKcal: 0 };
         AppState.todayFoodItems = [];
         AppState.water = 0;
@@ -326,9 +560,12 @@ window.checkDailyReset = () => {
 };
 
 window.hydrateAllUI = () => {
+    vaultOverflowWarned = false;
     // 1. Roll over previous day BEFORE draining QuickSettings tile events
     window.checkDailyReset();
-    // 2. Drain queued QuickSettings water events (yesterday's go into dailyHistory, today's into AppState.water)
+    // 2. Reconcile today's food totals against non-voided events (single source of truth)
+    window.recomputeDay(window.todayKey());
+    // 3. Drain queued QuickSettings water events (yesterday's go into dailyHistory, today's into AppState.water)
     if (window.syncWaterFromNative) window.syncWaterFromNative();
 
     if (window.loadDossierUI) window.loadDossierUI();
@@ -358,7 +595,14 @@ window.hydrateAllUI = () => {
 
 window.wipeRuntimeSensitiveDom = () => {
     lastAirAlertActive = null;
-    if (window.clearPhotoMemory) window.clearPhotoMemory();
+    lastWeatherFetchMs = 0;
+    lastWeatherCity = "";
+    lastWeatherSummary = "";
+    if (window.clearAiRuntimeState) {
+        window.clearAiRuntimeState();
+    } else if (window.clearPhotoMemory) {
+        window.clearPhotoMemory();
+    }
     const fields = [
         "foodName", "foodB", "foodF", "foodU", "foodKcal", "smartFoodInput",
         "photoContextInput", "photoFoodNameInput", "photoFoodB", "photoFoodF", "photoFoodU", "photoFoodKcal", "photoManualNoteInput",
@@ -375,11 +619,12 @@ window.wipeRuntimeSensitiveDom = () => {
     const clearHtmlIds = [
         "chatHistory", "qrOutput", "hrvResult", "todayFoodList", "todayWaterLog",
         "suppsContainer", "quickSuppsList", "cnsInsightsList", "dailyStatsSummary", "dailyStatsTimeline",
-        "dashMoodChips", "cnsMoodChips",
+        "dashMoodChips", "cnsMoodChips", "potCalculator", "appModalBody", "sosSubTitle",
         "sosSubButtons", "foodImageStatus", "photoStatusBox", "photoLocalMlBox", "photoAiComment", "photoUncertainBox",
         "photoItemsBreakdown", "photoFoodTitle", "photoWeightRange", "geminiTestStatus",
         "trainerModelsHint", "visionModelsHint",
-        "pvtBaselineInfo", "airAlertDetail", "heatmapGrid"
+        "trainerKeyStatusHint", "visionKeyStatusHint", "alertsTokenStatusHint",
+        "smartFoodPreview", "pvtBaselineInfo", "airAlertDetail", "heatmapGrid"
     ];
     clearHtmlIds.forEach(id => {
         const el = document.getElementById(id);
@@ -388,7 +633,11 @@ window.wipeRuntimeSensitiveDom = () => {
     const privCb = document.getElementById("hidePrivateDossierFromAi");
     if (privCb) privCb.checked = false;
 
-    const hideIds = ["qrOutput", "hrvResult", "photoPreviewWrap", "photoLocalMlBox", "photoResultCard", "photoUncertainBox"];
+    const hideIds = [
+        "qrOutput", "hrvResult", "photoPreviewWrap", "photoLocalMlBox",
+        "photoResultCard", "photoUncertainBox", "potCalculator", "sosSubContainer", "nsdrDisplay",
+        "smartFoodPreview"
+    ];
     hideIds.forEach(id => {
         const el = document.getElementById(id);
         if (el) el.style.display = "none";
@@ -481,18 +730,20 @@ window.buildTimestampForDayTime = (dateStr = null, timeStr = null) => {
 };
 
 window.logEvent = (type, payload, customWhen = null) => {
-    if (!VaultSession.unlocked) return;
+    if (!VaultSession.unlocked) return null;
     if (!AppState.events) AppState.events = [];
     const when = (customWhen && customWhen.iso && customWhen.day)
         ? customWhen
         : { iso: new Date().toISOString(), day: window.todayKey() };
-    AppState.events.push({
+    const ev = {
         id: "evt_" + Date.now() + "_" + Math.floor(Math.random() * 10000),
         type,
         occurred_at: when.iso,
         day: when.day,
+        tzo: -new Date().getTimezoneOffset(),
         payload: payload || {}
-    });
+    };
+    AppState.events.push(ev);
     if (AppState.events.length > 3500) {
         window.compactAppState();
     }
@@ -500,16 +751,19 @@ window.logEvent = (type, payload, customWhen = null) => {
         window.renderDailyStatsLog();
     }
     saveUIState();
+    return ev;
 };
 
 // --- Dossier ---
 window.saveDossier = () => {
     if (!window.assertVaultUnlocked()) return;
+    const prevWeight = String(AppState.dossier?.weight || "").trim();
+    const nextWeight = String(document.getElementById("dossierWeight").value || "").trim();
     AppState.dossier = {
         year: document.getElementById("dossierYear").value,
         blood: document.getElementById("dossierBlood").value,
         height: document.getElementById("dossierHeight").value,
-        weight: document.getElementById("dossierWeight").value,
+        weight: nextWeight,
         allergies: document.getElementById("dossierAllergies").value,
         conditions: document.getElementById("dossierConditions").value,
         goal: document.getElementById("dossierGoal").value,
@@ -517,6 +771,10 @@ window.saveDossier = () => {
         region: document.getElementById("dossierRegion").value || "Чернигов",
         fullText: (document.getElementById("dossierFullText")?.value || "").trim()
     };
+    const parsedW = parseFloat(nextWeight.replace(",", "."));
+    if (nextWeight && nextWeight !== prevWeight && Number.isFinite(parsedW) && parsedW >= 30 && parsedW <= 250) {
+        window.logEvent("weight", { weightKg: Math.round(parsedW * 10) / 10, source: "dossier" });
+    }
     if (window.flushVaultNow) window.flushVaultNow(); else saveUIState();
     window.syncWaterFromNative(true);
     showToast("Досье сохранено!");
@@ -566,6 +824,9 @@ window.addCustomWater = () => {
 };
 
 window.syncWaterFromNative = (pushOnly = false) => {
+    if (!pushOnly && VaultSession.unlocked && window.checkDailyReset) {
+        window.checkDailyReset();
+    }
     if (!pushOnly && VaultSession.unlocked && VaultSession.slot === 0 && window.AndroidBridge && window.AndroidBridge.peekWaterQueue) {
         try {
             const rawQueue = window.AndroidBridge.peekWaterQueue();
@@ -626,7 +887,7 @@ window.renderTodayWaterLog = () => {
     if (!box) return;
     const today = window.todayKey();
     const entries = (AppState.events || [])
-        .filter(e => e.type === "water" && (e.day || (e.occurred_at || "").slice(0, 10)) === today)
+        .filter(e => e && !e.voided && e.type === "water" && window.localDayKey(e) === today)
         .sort((a, b) => new Date(a.occurred_at).getTime() - new Date(b.occurred_at).getTime());
 
     if (entries.length === 0) {
@@ -650,14 +911,15 @@ window.renderDailyStatsLog = () => {
     const today = window.todayKey();
     const daySet = new Set([today]);
     (AppState.events || []).forEach(e => {
-        const d = e.day || (e.occurred_at || "").slice(0, 10);
+        if (!e || e.voided) return;
+        const d = window.localDayKey(e);
         if (d) daySet.add(d);
     });
     (AppState.sleepLogs || []).forEach(s => { if (s.date) daySet.add(s.date); });
     (AppState.workoutDays || []).forEach(d => { if (d) daySet.add(d); });
     Object.keys(AppState.dailyHistory || {}).forEach(d => { if (d) daySet.add(d); });
 
-    const days = Array.from(daySet).sort().reverse().slice(0, 45);
+    const days = Array.from(daySet).sort().reverse().slice(0, 365);
     const prevSelected = sel.value;
     const chosenDay = days.includes(prevSelected) ? prevSelected : today;
 
@@ -667,32 +929,46 @@ window.renderDailyStatsLog = () => {
     }).join("");
     sel.value = chosenDay;
 
-    const dayEvents = (AppState.events || [])
-        .filter(e => (e.day || (e.occurred_at || "").slice(0, 10)) === chosenDay)
+    const dayAllEvents = (AppState.events || []).filter(e => e && window.localDayKey(e) === chosenDay);
+    const dayEvents = dayAllEvents
+        .filter(e => !e.voided)
         .sort((a, b) => new Date(a.occurred_at).getTime() - new Date(b.occurred_at).getTime());
 
     const hist = (AppState.dailyHistory && AppState.dailyHistory[chosenDay]) || {};
     const waterEventsSum = dayEvents.filter(e => e.type === "water").reduce((s, e) => s + (Number(e.payload?.ml) || 0), 0);
     const waterTotal = chosenDay === today ? (AppState.water || 0) : Math.max(waterEventsSum, hist.water || 0);
 
+    const hasFoodEventsForDay = dayAllEvents.some(e => e.type === "food");
     const foodEvents = dayEvents.filter(e => e.type === "food");
     const foodKcalEvents = foodEvents.reduce((s, e) => s + (Number(e.payload?.Kcal) || 0), 0);
-    const foodTotalKcal = chosenDay === today ? (AppState.food?.totalKcal || 0) : Math.max(foodKcalEvents, hist.kcal || 0);
-    const foodB = chosenDay === today ? (AppState.food?.totalB || 0) : foodEvents.reduce((s, e) => s + (Number(e.payload?.B) || 0), 0);
-    const foodF = chosenDay === today ? (AppState.food?.totalF || 0) : foodEvents.reduce((s, e) => s + (Number(e.payload?.F) || 0), 0);
-    const foodU = chosenDay === today ? (AppState.food?.totalU || 0) : foodEvents.reduce((s, e) => s + (Number(e.payload?.U) || 0), 0);
+    const foodB = chosenDay === today
+        ? (AppState.food?.totalB || 0)
+        : (hasFoodEventsForDay ? foodEvents.reduce((s, e) => s + (Number(e.payload?.B) || 0), 0) : (hist.b || 0));
+    const foodF = chosenDay === today
+        ? (AppState.food?.totalF || 0)
+        : (hasFoodEventsForDay ? foodEvents.reduce((s, e) => s + (Number(e.payload?.F) || 0), 0) : (hist.f || 0));
+    const foodU = chosenDay === today
+        ? (AppState.food?.totalU || 0)
+        : (hasFoodEventsForDay ? foodEvents.reduce((s, e) => s + (Number(e.payload?.U) || 0), 0) : (hist.u || 0));
+    const foodTotalKcal = chosenDay === today
+        ? (AppState.food?.totalKcal || 0)
+        : (hasFoodEventsForDay ? foodKcalEvents : (hist.kcal || 0));
 
     const suppEvents = dayEvents.filter(e => e.type === "supp_taken");
-    const sleepHrs = (AppState.sleepLogs || []).filter(s => s.date === chosenDay).reduce((s, x) => s + (Number(x.hrs) || 0), 0);
-    const hadWorkout = (AppState.workoutDays || []).includes(chosenDay) || dayEvents.some(e => e.type === "workout");
+    const suppsCount = chosenDay === today
+        ? Math.max(suppEvents.length, Object.values(AppState.supps || {}).filter(Boolean).length)
+        : Math.max(suppEvents.length, hist.suppsCount || 0);
+    const sleepHrsLogs = (AppState.sleepLogs || []).filter(s => s.date === chosenDay).reduce((s, x) => s + (Number(x.hrs) || 0), 0);
+    const sleepHrs = sleepHrsLogs > 0 ? sleepHrsLogs : (hist.sleepHrs || 0);
+    const hadWorkout = (AppState.workoutDays || []).includes(chosenDay) || dayEvents.some(e => e.type === "workout") || Boolean(hist.workout);
 
     const moodEvents = dayEvents.filter(e => e.type === "mood");
-    const lastMood = moodEvents.length > 0 ? moodEvents[moodEvents.length - 1].payload?.mood : "";
+    const lastMood = moodEvents.length > 0 ? moodEvents[moodEvents.length - 1].payload?.mood : (hist.lastMood || "");
 
     sumEl.innerHTML = `
         <div class="card bg-dark" style="padding:8px;">
             <div>💧 Вода: <b>${Math.round(waterTotal)} мл</b> · 🍗 Еда: <b>${Math.round(foodTotalKcal)} ккал</b> (Б:${Math.round(foodB)} Ж:${Math.round(foodF)} У:${Math.round(foodU)})</div>
-            <div class="mt-1">💊 БАДы/фарма: <b>${suppEvents.length}</b> · 🛌 Сон: <b>${sleepHrs > 0 ? sleepHrs + " ч" : "—"}</b> · 🏋️ Трен: <b>${hadWorkout ? "Да" : "Нет"}</b>${lastMood ? ` · 🎭 <b>${escapeHtml(lastMood)}</b>` : ""}</div>
+            <div class="mt-1">💊 БАДы/фарма: <b>${suppsCount}</b> · 🛌 Сон: <b>${sleepHrs > 0 ? sleepHrs + " ч" : "—"}</b> · 🏋️ Трен: <b>${hadWorkout ? "Да" : "Нет"}</b>${lastMood ? ` · 🎭 <b>${escapeHtml(lastMood)}</b>` : ""}</div>
         </div>
     `;
 
@@ -737,9 +1013,10 @@ window.renderDailyStatsLog = () => {
     }).filter(Boolean).join("");
 };
 
-// --- Food Totals ---
+// --- Food Totals (Single Source of Truth + Soft-Delete) ---
 window.commitFoodEntry = ({ name, b, f, u, kcal, note = "" }) => {
     if (!window.assertVaultUnlocked()) return false;
+    window.checkDailyReset();
     window.haptic(30);
     const cleanNote = String(note || "").trim();
     const cleanName = (name || (cleanNote ? cleanNote.slice(0, 60) : "Еда")).trim() || "Еда";
@@ -758,21 +1035,26 @@ window.commitFoodEntry = ({ name, b, f, u, kcal, note = "" }) => {
     }
     window.lastAiFoodPrediction = null;
 
+    const timeStr = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    const ev = window.logEvent("food", { name: cleanName, B: pb, F: pf, U: pu, Kcal: pk, note: cleanNote, time: timeStr });
+    const today = window.todayKey();
+
     AppState.food.totalB += pb;
     AppState.food.totalF += pf;
     AppState.food.totalU += pu;
     AppState.food.totalKcal += pk;
     AppState.todayFoodItems.push({
+        eventId: ev?.id || "",
         name: cleanName,
         b: pb,
         f: pf,
         u: pu,
         k: pk,
         note: cleanNote,
-        time: new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })
+        time: timeStr
     });
 
-    window.logEvent("food", { name: cleanName, B: pb, F: pf, U: pu, Kcal: pk, note: cleanNote });
+    window.recomputeDay(today);
     window.updateFoodUI();
     saveUIState();
     showToast(`✅ Добавлено: ${cleanName} (+${pk} ккал)`);
@@ -793,17 +1075,61 @@ window.saveHybridFood = () => {
         const el = document.getElementById(id);
         if (el) el.value = "";
     });
+    const prevEl = document.getElementById("smartFoodPreview");
+    if (prevEl) {
+        prevEl.style.display = "none";
+        prevEl.innerHTML = "";
+    }
     const imgStat = document.getElementById("foodImageStatus");
     if (imgStat) imgStat.innerText = "";
 };
 
 window.resetBJU = () => {
     if (!window.assertVaultUnlocked()) return;
+    const today = window.todayKey();
+    (AppState.events || []).forEach(e => {
+        if (e && e.type === "food" && window.localDayKey(e) === today) {
+            e.voided = true;
+        }
+    });
     AppState.food = { totalB: 0, totalF: 0, totalU: 0, totalKcal: 0 };
     AppState.todayFoodItems = [];
-    saveUIState();
+    if (!AppState.dailyHistory) AppState.dailyHistory = {};
+    AppState.dailyHistory[today] = Object.assign({}, AppState.dailyHistory[today] || {}, { kcal: 0, b: 0, f: 0, u: 0 });
+    window.recomputeDay(today);
     window.updateFoodUI();
+    if (window.renderDailyStatsLog) window.renderDailyStatsLog();
+    saveUIState();
     showToast("Счётчик еды за сегодня обнулён");
+};
+
+window.deleteFoodEntry = (eventId, legacyIdx = -1) => {
+    if (!window.assertVaultUnlocked()) return;
+    const today = window.todayKey();
+    let changed = false;
+    if (eventId) {
+        const target = (AppState.events || []).find(e => e && e.id === eventId && e.type === "food" && !e.voided);
+        if (target) {
+            target.voided = true;
+            changed = true;
+        }
+    }
+    if (!changed && Array.isArray(AppState.todayFoodItems) && legacyIdx >= 0 && legacyIdx < AppState.todayFoodItems.length) {
+        const removed = AppState.todayFoodItems.splice(legacyIdx, 1)[0];
+        if (removed) {
+            AppState.food.totalB = Math.max(0, (AppState.food.totalB || 0) - (removed.b || 0));
+            AppState.food.totalF = Math.max(0, (AppState.food.totalF || 0) - (removed.f || 0));
+            AppState.food.totalU = Math.max(0, (AppState.food.totalU || 0) - (removed.u || 0));
+            AppState.food.totalKcal = Math.max(0, (AppState.food.totalKcal || 0) - (removed.k || 0));
+            changed = true;
+        }
+    }
+    if (!changed) return;
+    window.recomputeDay(today);
+    window.updateFoodUI();
+    if (window.renderDailyStatsLog) window.renderDailyStatsLog();
+    saveUIState();
+    showToast("🗑 Запись удалена");
 };
 
 window.applyFoodPreset = (name, b, f, u, k) => {
@@ -815,6 +1141,18 @@ window.applyFoodPreset = (name, b, f, u, k) => {
     document.getElementById("foodKcal").value = k;
 };
 
+function bindTodayFoodListDelegation(list) {
+    if (!list || list.dataset.delegated) return;
+    list.dataset.delegated = "1";
+    list.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-del-food-idx]");
+        if (!btn) return;
+        const evId = btn.dataset.delFoodId || "";
+        const idx = safeParseInt(btn.dataset.delFoodIdx, -1);
+        window.deleteFoodEntry(evId, idx);
+    });
+}
+
 window.updateFoodUI = () => {
     document.getElementById("bCount").innerText = `${Math.round(AppState.food.totalB)}г`;
     document.getElementById("fCount").innerText = `${Math.round(AppState.food.totalF)}г`;
@@ -823,10 +1161,21 @@ window.updateFoodUI = () => {
 
     const list = document.getElementById("todayFoodList");
     if (list) {
+        bindTodayFoodListDelegation(list);
         const items = AppState.todayFoodItems || [];
-        list.innerHTML = items.length === 0
-            ? "<span class='text-muted'>Записей за сегодня пока нет</span>"
-            : items.slice(-10).reverse().map(i => `<div>• [${i.time}] <b>${escapeHtml(i.name)}</b> — ${i.k} ккал (Б:${i.b} Ж:${i.f} У:${i.u})${i.note ? ` · <i>${escapeHtml(i.note)}</i>` : ""}</div>`).join("");
+        if (items.length === 0) {
+            list.innerHTML = "<span class='text-muted'>Записей за сегодня пока нет</span>";
+        } else {
+            const startIdx = Math.max(0, items.length - 12);
+            list.innerHTML = items.slice(startIdx).reverse().map((i, revPos) => {
+                const realIdx = items.length - 1 - revPos;
+                const noteHtml = i.note ? ` · <i>${escapeHtml(i.note)}</i>` : "";
+                return `<div class="flex justify-between align-center gap-1" style="padding:2px 0;">
+                    <span style="flex:1;">• [${escapeHtml(i.time || "")}] <b>${escapeHtml(i.name)}</b> — ${i.k} ккал (Б:${i.b} Ж:${i.f} У:${i.u})${noteHtml}</span>
+                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:28px; min-width:32px; padding:2px 6px; color:var(--danger);" title="Удалить запись" data-del-food-id="${escapeHtml(i.eventId || "")}" data-del-food-idx="${realIdx}">✖</button>
+                </div>`;
+            }).join("");
+        }
     }
 };
 
@@ -939,6 +1288,7 @@ function getCityInfo() {
 }
 
 window.refreshAirAlerts = (manual = false) => {
+    if (!VaultSession.unlocked) return;
     const cbName = "onAirAlertsLoaded";
     if (manual) {
         const pill = document.getElementById("airAlertStatus");
@@ -946,9 +1296,12 @@ window.refreshAirAlerts = (manual = false) => {
         if (pill) pill.innerText = "📡 Опрос...";
         if (detail) detail.innerHTML = `<span class="text-primary">🔄 Опрос радаров тревог...</span>`;
     }
-    const token = (AppState.apiKeys && AppState.apiKeys.alertsInUaToken) || "";
+    const hasNativeAlerts = Boolean(window.AndroidBridge && window.AndroidBridge.fetchAirAlertsAsync);
+    const token = hasNativeAlerts
+        ? (AppState.apiKeys?.hasAlertsInUaToken ? "__NATIVE_ALERTS_TOKEN__" : "")
+        : ((AppState.apiKeys && AppState.apiKeys.alertsInUaToken) || "");
 
-    if (window.AndroidBridge && window.AndroidBridge.fetchAirAlertsAsync) {
+    if (hasNativeAlerts) {
         window.AndroidBridge.fetchAirAlertsAsync(token, cbName);
     } else {
         fetch("https://siren.pp.ua/api/v3/alerts")
@@ -967,10 +1320,12 @@ window.refreshAirAlerts = (manual = false) => {
 };
 
 window.onAirAlertsLoaded = (wrapperStr) => {
+    if (!VaultSession.unlocked) return;
     const pill = document.getElementById("airAlertStatus");
     const detail = document.getElementById("airAlertDetail");
     try {
         const wrapper = JSON.parse(wrapperStr);
+        if (wrapper.locked || (wrapper.sessionGen !== undefined && wrapper.sessionGen !== VaultSession.gen)) return;
         if (!wrapper.ok) throw new Error(wrapper.error || `HTTP ${wrapper.status}`);
         const data = JSON.parse(wrapper.body);
         if (
@@ -1176,8 +1531,10 @@ window.refreshWeather = (manual = false) => {
 };
 
 window.onWeatherLoaded = (wrapperStr) => {
+    if (!VaultSession.unlocked) return;
     try {
         const wrapper = JSON.parse(wrapperStr);
+        if (wrapper.locked || (wrapper.sessionGen !== undefined && wrapper.sessionGen !== VaultSession.gen)) return;
         if (!wrapper.ok) return;
         const data = JSON.parse(wrapper.body);
         if (data.current) {

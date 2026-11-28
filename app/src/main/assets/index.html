@@ -20,6 +20,10 @@
             if (window.VaultSession) {
                 window.VaultSession.unlocked = false;
                 window.VaultSession.slot = 0;
+                window.VaultSession.gen = (window.VaultSession.gen || 0) + 1;
+            }
+            if (window.AndroidBridge && window.AndroidBridge.setKeepScreenOn) {
+                window.AndroidBridge.setKeepScreenOn(false);
             }
             if (window.AndroidBridge && window.AndroidBridge.lockVaultSessionNow) {
                 window.AndroidBridge.lockVaultSessionNow();
@@ -264,11 +268,12 @@
                     <h2>🍗 Гибридный ввод БЖУ</h2>
                     <div class="card flex-col gap-2">
                         <div class="flex gap-2">
-                            <textarea id="smartFoodInput" rows="2" placeholder="Напр: 200г гречки, 3 яйца, 30г медовой смеси" style="flex:1" oninput="autoParseFood()"></textarea>
+                            <textarea id="smartFoodInput" rows="2" placeholder="Напр: 200г каши, 3 яйца, 30г медовой смеси" style="flex:1" oninput="autoParseFood()"></textarea>
                             <button class="btn btn-primary" style="width:auto; padding:0 14px;" id="btnVoiceFood" onclick="startVoiceFood()">🎤</button>
                             <button class="btn btn-success" style="width:auto; padding:0 14px;" title="Открыть ИИ-Фотографа" onclick="showModule('photographer')">📷</button>
                             <input type="file" id="foodVisionInput" accept="image/*" style="display:none" onchange="analyzeFoodImageFallback(event)">
                         </div>
+                        <div id="smartFoodPreview" class="text-xs text-primary" style="display:none; padding:4px 6px; background:#0d1117; border-radius:6px; border:1px solid var(--border);"></div>
 
                         <div class="grid-2 gap-2">
                             <button class="btn btn-outline btn-sm" onclick="applyFoodPreset('Овсянка с бананом', 12, 5, 72, 390)">Каша с бананом</button>
@@ -303,7 +308,7 @@
                     <div class="card mt-2 text-center">
                         <div class="flex justify-between align-center mb-1">
                             <h3 style="margin:0;">Съедено за сегодня</h3>
-                            <button class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" onclick="resetBJU()">Сброс дня</button>
+                            <button class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" onclick="resetBJU()">Очистить сегодня</button>
                         </div>
                         <p id="foodTotalKcal" class="text-primary font-bold text-xl">0 ккал</p>
                         <div class="grid-3 gap-2 mt-2">
@@ -578,6 +583,10 @@
                 <!-- 10. СТЕГАНОГРАФИЯ, БЭКАП И QR -->
                 <div id="module-stegano" class="module">
                     <h2>🖼 Стеганография, Бэкап и QR</h2>
+                    <label class="flex align-center gap-2 text-xs text-muted mb-2" style="cursor:pointer;">
+                        <input type="checkbox" id="backupIncludeApiKeys" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked>
+                        <span>🔑 Включать API-ключи в зашифрованный бэкап (PNG / .tank)</span>
+                    </label>
                     <div class="card flex-col gap-2 mb-2">
                         <h3>PNG-Стего (AES-256-GCM + Deflate)</h3>
                         <p class="text-xs text-muted">Сохраняет базу внутрь PNG (Alpha=255). Пересылать в мессенджерах ТОЛЬКО как файл/документ!</p>
@@ -617,14 +626,16 @@
 
                     <div class="card flex-col gap-2 mb-2">
                         <h3>🤖 Google Gemini (Ключи и Модели)</h3>
-                        <p class="text-xs text-muted">Ключи хранятся ТОЛЬКО в твоём локальном зашифрованном Vault (ничего не вшито в APK).</p>
+                        <p class="text-xs text-muted">Ключи хранятся ТОЛЬКО в нативной RAM и зашифрованном Vault (ничего не вшито в APK).</p>
 
                         <div class="input-group">
                             <label>API ключ ИИ-Тренера (чат и анализ ЦНС)</label>
                             <div class="flex gap-1">
                                 <input type="password" id="geminiTrainerKey" placeholder="Вставь AIza... или AQ... (модели подтянутся сами)" style="flex:1;" oninput="onApiKeyEdited('trainer')" onpaste="setTimeout(() => onApiKeyEdited('trainer'), 60)" onchange="onApiKeyEdited('trainer')">
                                 <button class="btn btn-outline btn-sm" style="width:auto;" onclick="loadModelsForRole('trainer')">🔄 Модели</button>
+                                <button class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" title="Удалить ключ Тренера" onclick="clearNativeSecretUI('trainer')">✖</button>
                             </div>
+                            <div id="trainerKeyStatusHint" class="text-xs text-muted"></div>
                         </div>
                         <div class="grid-2 gap-2">
                             <div class="input-group">
@@ -637,7 +648,7 @@
                                     <option value="LOW">LOW (Быстро / мин. расход)</option>
                                     <option value="MEDIUM">MEDIUM (Баланс и скорость)</option>
                                     <option value="HIGH">HIGH (Глубокий анализ)</option>
-                                    <option value="XHIGH">XHIGH (Сверхвысокий · Hydrogen)</option>
+                                    <option value="XHIGH">XHIGH (Макс · где доступно)</option>
                                 </select>
                             </div>
                         </div>
@@ -650,7 +661,9 @@
                             <div class="flex gap-1">
                                 <input type="password" id="geminiVisionKey" placeholder="Вставь AIza... или AQ... (модели подтянутся сами)" style="flex:1;" oninput="onApiKeyEdited('vision')" onpaste="setTimeout(() => onApiKeyEdited('vision'), 60)" onchange="onApiKeyEdited('vision')">
                                 <button class="btn btn-outline btn-sm" style="width:auto;" onclick="loadModelsForRole('vision')">🔄 Модели</button>
+                                <button class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" title="Удалить отдельный Vision ключ" onclick="clearNativeSecretUI('vision')">✖</button>
                             </div>
+                            <div id="visionKeyStatusHint" class="text-xs text-muted"></div>
                         </div>
                         <div class="grid-2 gap-2">
                             <div class="input-group">
@@ -678,7 +691,11 @@
 
                         <div class="input-group">
                             <label>Токен alerts.in.ua (опц., приоритет поверх siren.pp.ua)</label>
-                            <input type="password" id="alertsInUaToken" placeholder="Пусто = бесплатный siren.pp.ua (город) + ubilling" onchange="syncApiKeysFromInputs(true)">
+                            <div class="flex gap-1">
+                                <input type="password" id="alertsInUaToken" placeholder="Пусто = бесплатный siren.pp.ua (город) + ubilling" style="flex:1;" oninput="onAlertsTokenEdited()" onchange="syncApiKeysFromInputs(true)">
+                                <button class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" title="Очистить токен alerts.in.ua" onclick="clearNativeSecretUI('alerts')">✖</button>
+                            </div>
+                            <div id="alertsTokenStatusHint" class="text-xs text-muted"></div>
                         </div>
 
                         <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; margin:4px 0;">
@@ -725,6 +742,16 @@
                     <div class="flex justify-between align-center mb-2">
                         <h2 class="text-danger" style="margin:0;">🆘 SOS Протоколы (Оффлайн)</h2>
                         <button id="btnReturnToCalc" class="btn btn-outline btn-sm" style="width:auto;" onclick="exitLockscreenSOS()">🔒 К калькулятору</button>
+                    </div>
+                    <div id="sosEmergencyBanner" class="card mb-2" style="border:1px solid var(--danger); background:rgba(207,102,121,0.12); padding:10px;">
+                        <div class="text-xs font-bold text-danger mb-1">🚑 ОПАСНЫЕ СИМПТОМЫ — НЕ ЖДИ, ЗВОНИ В СКОРУЮ!</div>
+                        <p class="text-xs text-muted mb-2" style="line-height:1.35;">
+                            Боль или давление в груди, одышка, судороги, спутанность или потеря сознания, неукротимая рвота/температура — немедленно вызывай помощь. Человеку без сознания НЕ давать воду и таблетки; уложить устойчиво на бок.
+                        </p>
+                        <div class="grid-2 gap-2">
+                            <button type="button" class="btn btn-danger" style="min-height:48px;" onclick="callEmergencyService('103')">📞 103 (Скорая)</button>
+                            <button type="button" class="btn btn-outline" style="min-height:48px; border-color:var(--danger); color:var(--danger);" onclick="callEmergencyService('112')">📞 112 (Экстренная)</button>
+                        </div>
                     </div>
                     <div class="grid-3 gap-2 mb-2">
                         <button class="btn btn-danger btn-sm" onclick="showSosCategory('panic')">🚨 Паника</button>
