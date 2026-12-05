@@ -85,6 +85,12 @@ class MainActivity : ComponentActivity() {
     private var awaitingSystemResult = false
     private var systemResultDeadlineMs = 0L
 
+    @Volatile
+    private var flagSecureEnabled = true
+    @Volatile
+    private var backgroundAutoLockSec = 180L
+    private var backgroundedAtElapsedMs = 0L
+
     private lateinit var filePickerLauncher: ActivityResultLauncher<String>
     private lateinit var foodPhotoPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>
     private lateinit var foodCameraLauncher: ActivityResultLauncher<Uri>
@@ -533,11 +539,31 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    fun setFlagSecureInternal(enabled: Boolean) {
+        mainHandler.post {
+            if (enabled) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+
+    fun applyPrivacySecurityPolicy(flagSecure: Boolean, autoLockSec: Long) {
+        flagSecureEnabled = flagSecure
+        backgroundAutoLockSec = autoLockSec.coerceIn(0L, 3600L)
+        setFlagSecureInternal(VaultManager.hasActiveSession() && flagSecureEnabled)
+    }
+
     override fun onPause() {
         super.onPause()
         setKeepScreenOnInternal(false)
-        // Flush encrypted Vault state to disk when switching windows, WITHOUT locking the session.
-        // Vault locks only on explicit "🔒 Скрыть" or when the app is closed (onDestroy).
+        backgroundedAtElapsedMs = if (VaultManager.hasActiveSession() && !awaitingSystemResult) {
+            SystemClock.elapsedRealtime()
+        } else {
+            0L
+        }
+        // Flush encrypted Vault state to disk when switching windows, WITHOUT locking immediately.
         webViewRef?.evaluateJavascript(
             "window.flushVaultNow && window.flushVaultNow();",
             null
@@ -546,13 +572,47 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        val wasAwaitingSystem = awaitingSystemResult
         if (awaitingSystemResult) {
             clearExternalFlowGrace()
+        }
+        val bgAt = backgroundedAtElapsedMs
+        backgroundedAtElapsedMs = 0L
+        if (shouldAutoLockOnResume(
+                hasActiveSession = VaultManager.hasActiveSession(),
+                wasAwaitingSystemResult = wasAwaitingSystem,
+                autoLockSec = backgroundAutoLockSec,
+                backgroundedAtMs = bgAt,
+                nowElapsedMs = SystemClock.elapsedRealtime()
+            )
+        ) {
+            setFlagSecureInternal(false)
+            bridgeRef?.lockVaultSessionNow() ?: VaultManager.clearSessionInRam()
+            webViewRef?.evaluateJavascript(
+                "if (window.lockToStealth) { window.lockToStealth(true); } if (window.showToast) { window.showToast('🔒 Сейф заблокирован по таймеру'); }",
+                null
+            )
+            return
         }
         webViewRef?.evaluateJavascript(
             "window.syncWaterFromNative && window.syncWaterFromNative();",
             null
         )
+    }
+
+    companion object {
+        fun shouldAutoLockOnResume(
+            hasActiveSession: Boolean,
+            wasAwaitingSystemResult: Boolean,
+            autoLockSec: Long,
+            backgroundedAtMs: Long,
+            nowElapsedMs: Long
+        ): Boolean {
+            if (!hasActiveSession || wasAwaitingSystemResult || autoLockSec <= 0L || backgroundedAtMs <= 0L) {
+                return false
+            }
+            return (nowElapsedMs - backgroundedAtMs) >= autoLockSec * 1000L
+        }
     }
 
     override fun onDestroy() {
@@ -641,10 +701,19 @@ class WebAppInterface(
         }
     }
 
-    // --- Screen Keep-On & Emergency Dialer ---
+    // --- Screen Keep-On, Screen Privacy (FLAG_SECURE) & Emergency Dialer ---
     @JavascriptInterface
     fun setKeepScreenOn(enabled: Boolean) {
         activity.setKeepScreenOnInternal(enabled)
+    }
+
+    @JavascriptInterface
+    fun setPrivacySecurityPolicy(flagSecure: Boolean, autoLockSec: Long) {
+        if (!requireActiveSession()) {
+            activity.setFlagSecureInternal(false)
+            return
+        }
+        activity.applyPrivacySecurityPolicy(flagSecure, autoLockSec)
     }
 
     @JavascriptInterface
@@ -712,6 +781,7 @@ class WebAppInterface(
     @JavascriptInterface
     fun lockVaultSessionNow() {
         activity.setKeepScreenOnInternal(false)
+        activity.setFlagSecureInternal(false)
         aqEndpointCache.clear()
         try {
             cryptoExecutor.execute {
@@ -1528,7 +1598,8 @@ class WebAppInterface(
                     "generativelanguage.googleapis.com",
                     "aiplatform.googleapis.com",
                     "siren.pp.ua",
-                    "api.open-meteo.com"
+                    "api.open-meteo.com",
+                    "services.swpc.noaa.gov"
                 )
                 val dnsArray = JSONArray()
                 for (h in hosts) {
@@ -1550,7 +1621,7 @@ class WebAppInterface(
                 )
 
                 val weatherResp = ResilientNetwork.get(
-                    "https://api.open-meteo.com/v1/forecast?latitude=51.4982&longitude=31.2893&current=temperature_2m",
+                    "https://api.open-meteo.com/v1/forecast?latitude=51.4982&longitude=31.2893&current=temperature_2m,pressure_msl,wind_speed_10m",
                     connectTimeoutMs = 8_000,
                     readTimeoutMs = 10_000
                 )
@@ -1563,6 +1634,7 @@ class WebAppInterface(
                         .put("ms", weatherResp.elapsedMs)
                         .put("error", weatherResp.error)
                 )
+                services.put("noaa", SpaceWeatherHelper.probeNoaaDiagnostic())
                 out.put("services", services)
 
                 // 4. Live Gemini Key probes (resolve native secrets safely without JS DOM roundtrip)
@@ -1646,8 +1718,28 @@ class WebAppInterface(
             invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
             return
         }
-        val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,wind_speed_10m,weather_code&timezone=Europe%2FKyiv"
+        val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+            "&current=temperature_2m,relative_humidity_2m,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code" +
+            "&hourly=pressure_msl&forecast_days=1&wind_speed_unit=ms&timezone=Europe%2FKyiv"
         fetchHttpGetAsync(url, null, callbackName)
+    }
+
+    @JavascriptInterface
+    fun fetchGeomagneticAsync(callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
+        networkExecutor.execute {
+            val resultObj = SpaceWeatherHelper.fetchKpForecastWithFallback()
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@execute
+            }
+            resultObj.put("sessionGen", capturedGen)
+            invokeJsCallback(callbackName, resultObj.toString())
+        }
     }
 
     private fun fetchHttpGetAsync(urlString: String, bearerToken: String?, callbackName: String) {

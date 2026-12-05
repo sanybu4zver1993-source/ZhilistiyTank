@@ -1359,6 +1359,19 @@ window.callEmergencyService = (number) => {
     }
 };
 
+function logSosTriggerDedup(type) {
+    if (!VaultSession.unlocked) return;
+    const nowMs = Date.now();
+    const recent = (AppState.events || []).some(e =>
+        e && !e.voided &&
+        e.type === "sos_trigger" &&
+        e.payload?.type === type &&
+        e.occurred_at &&
+        (nowMs - new Date(e.occurred_at).getTime()) < 10 * 60 * 1000
+    );
+    if (!recent) window.logEvent("sos_trigger", { type });
+}
+
 window.showSosCategory = (category) => {
     window.haptic(30);
     const container = document.getElementById("sosSubContainer");
@@ -1375,7 +1388,7 @@ window.showSosCategory = (category) => {
         title.innerText = "🚨 ПАНИКА / ТРЕВОГА";
         title.className = "text-center text-danger";
         breath.style.display = "block";
-        if (VaultSession.unlocked) window.logEvent("sos_trigger", { type: "panic" });
+        logSosTriggerDedup("panic");
     } else if (category === "alcohol") {
         title.innerText = "🍺 АЛКОГОЛЬНЫЙ СРЫВ";
         title.className = "text-center text-warning";
@@ -1385,7 +1398,7 @@ window.showSosCategory = (category) => {
             <button class="btn btn-outline btn-sm auth-only-control" onclick="addWater(500); showToast('💧 +500мл воды учтено + выпей жидкий Гавискон')">💧 Записать +500мл воды в трекер</button>
             <button class="btn btn-outline btn-sm" onclick="showToast('💊 Янтарная кислота 100мг + Магний 400мг')">💊 Напоминание по фарме</button>
         `;
-        if (VaultSession.unlocked) window.logEvent("sos_trigger", { type: "alcohol" });
+        logSosTriggerDedup("alcohol");
     } else if (category === "drugs") {
         title.innerText = "💊 ПАВ / ВОССТАНОВЛЕНИЕ";
         title.className = "text-center text-danger";
@@ -1395,7 +1408,7 @@ window.showSosCategory = (category) => {
             <button class="btn btn-outline btn-sm" onclick="showToast('🍊 Витамин C 300мг + Магний глицинат + вода')">Сбить нагрузку (памятка)</button>
             <button class="btn btn-outline btn-sm auth-only-control" onclick="addWater(500)">💧 Записать +500мл воды для детокса</button>
         `;
-        if (VaultSession.unlocked) window.logEvent("sos_trigger", { type: "drugs" });
+        logSosTriggerDedup("drugs");
     }
 };
 

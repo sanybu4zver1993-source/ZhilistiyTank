@@ -526,7 +526,7 @@ window.AIRouter = {
         );
         const cacheKey = options.noCache
             ? null
-            : this.hashString(role + "|" + model + "|" + effectiveThinking + "|" + Boolean(options.json) + "|" + JSON.stringify(contents));
+            : this.hashString(role + "|" + model + "|" + effectiveThinking + "|" + Boolean(options.json) + "|" + (options.systemInstruction || "") + "|" + JSON.stringify(contents));
         if (cacheKey) {
             const cached = this.cache[cacheKey];
             if (cached && (Date.now() - cached.ts) <= this.CACHE_TTL_MS) {
@@ -1141,6 +1141,7 @@ window.buildWeeklyFeaturePack = () => {
         span_days: spanDays,
         insufficient_for_causality: spanDays < 14,
         dossier: effectiveDossier,
+        environment: window.getEnvironmentSnapshot ? window.getEnvironmentSnapshot() : null,
         current_recovery_score: AppState.bodyBattery || 0,
         active_caffeine_mg: window.getActiveCaffeineMg ? window.getActiveCaffeineMg() : 0,
         today_water_ml: AppState.water || 0,
@@ -2378,19 +2379,23 @@ window.onGlobalNetworkDiagnosticsResult = (resStr) => {
         const srv = d.services || {};
         const sirenOk = srv.siren?.ok;
         const weatherOk = srv.weather?.ok;
+        const noaaOk = srv.noaa?.ok;
         const sirenLine = sirenOk
             ? `<span class="text-success">✅ ОК (HTTP ${srv.siren.status}, ${escapeHtml(srv.siren.via)}, ${srv.siren.ms}мс)</span>`
             : `<span class="text-danger">❌ HTTP ${srv.siren?.status || 0} (${escapeHtml(srv.siren?.error || "недоступен")})</span>`;
         const weatherLine = weatherOk
             ? `<span class="text-success">✅ ОК (HTTP ${srv.weather.status}, ${escapeHtml(srv.weather.via)}, ${srv.weather.ms}мс)</span>`
             : `<span class="text-danger">❌ HTTP ${srv.weather?.status || 0} (${escapeHtml(srv.weather?.error || "недоступна")})</span>`;
+        const noaaLine = noaaOk
+            ? `<span class="text-success">✅ ОК (HTTP ${srv.noaa.status}, ${escapeHtml(srv.noaa.via)}, ${srv.noaa.ms}мс)</span>`
+            : `<span class="text-danger">❌ HTTP ${srv.noaa?.status || 0} (${escapeHtml(srv.noaa?.error || "недоступен")})</span>`;
 
         const trainerHtml = renderKeyDiagLine("Gemini Тренер", d.trainerKeyTest);
         const visionHtml = renderKeyDiagLine("Gemini Фотограф", d.visionKeyTest);
 
         const privDnsText = net.privateDnsActive ? `ВКЛ (${net.privateDnsHost || "системный"})` : "Выкл";
         const appNextDns = net.nextDnsProfileId ? `${net.nextDnsHost || net.nextDnsProfileId} (DoH активен)` : "Не задан";
-        const hasAnyBlock = !net.connected || (!sirenOk && !weatherOk);
+        const hasAnyBlock = !net.connected || (!sirenOk && !weatherOk && !noaaOk);
         const helpTip = hasAnyBlock
             ? `<div class="text-warning mt-1">⚠️ У самого приложения нет выхода в интернет. На Redmi/HyperOS зайди в <b>О приложении → Сетевые подключения (Трафик)</b> и проверь галочки Wi-Fi/Мобильный интернет, либо проверь настройки VPN (исключения / «Блокировать без VPN»).</div>
                <button class="btn btn-outline btn-sm mt-1" onclick="openAppTrafficSettingsUI()">📲 Открыть «О приложении» (Трафик)</button>`
@@ -2406,7 +2411,8 @@ window.onGlobalNetworkDiagnosticsResult = (resStr) => {
                 ${dnsRows}
                 <div class="mt-1"><b>3. Фоновые сервисы:</b></div>
                 <div>• <b>Радар тревог (siren.pp.ua):</b> ${sirenLine}</div>
-                <div>• <b>Погода (open-meteo):</b> ${weatherLine}</div>
+                <div>• <b>Погода, ветер и давление (open-meteo):</b> ${weatherLine}</div>
+                <div>• <b>Магнитные бури (NOAA SWPC):</b> ${noaaLine}</div>
                 <div class="mt-1"><b>4. Проверка ключей Gemini:</b></div>
                 ${trainerHtml}
                 ${visionHtml}

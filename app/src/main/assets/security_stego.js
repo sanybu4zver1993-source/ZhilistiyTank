@@ -224,6 +224,7 @@ window.onVaultSetupDone = (resStr) => {
             appBox.style.display = "flex";
             void appBox.offsetHeight;
         }
+        if (window.markVaultSynced) window.markVaultSynced(initialJson);
         window.showModule("dashboard");
         try {
             window.hydrateAllUI();
@@ -319,6 +320,9 @@ window.onVaultUnlockResult = (resStr) => {
 
             const parsedState = res.stateJson ? JSON.parse(res.stateJson) : {};
             window.AppState = window.mergeStateWithDefaults(parsedState);
+            if (window.markVaultSynced) {
+                window.markVaultSynced(JSON.stringify(window.AppState));
+            }
             if (window.AndroidBridge && window.AndroidBridge.getSecretsStatus && window.AppState.apiKeys) {
                 try {
                     const st = JSON.parse(window.AndroidBridge.getSecretsStatus() || "{}");
@@ -422,7 +426,7 @@ window.handleVersionTap = () => {
 
     window.openAppModal("🛡 Дополнительные коды (Слот 0)", `
         <div class="flex-col gap-2">
-            <p class="text-xs text-muted">Опционально задай второй (фейковый) профиль и PIN экстренного крипто-шреддинга. Пустые поля отключают соответствующий код (Слот 1 заполняется неотличимым шумом).</p>
+            <p class="text-xs text-muted">Опционально задай второй (фейковый) профиль и PIN экстренного крипто-шреддинга. Пустые поля отключают соответствующий код (при сохранении Слот 1 переинициализируется шумом, если поле пустое).</p>
             <div class="input-group">
                 <label>Подтверди текущий основной PIN</label>
                 <input type="password" id="hiddenRealPinConfirm" placeholder="Твой основной PIN">
@@ -509,7 +513,7 @@ const StegoVault = (() => {
         );
     }
 
-    async function streamTransform(uint8Data, transformStream) {
+    async function streamTransform(uint8Data, transformStream, maxOutBytes = 20 * 1024 * 1024) {
         const writer = transformStream.writable.getWriter();
         writer.write(uint8Data);
         writer.close();
@@ -519,8 +523,12 @@ const StegoVault = (() => {
         while (true) {
             const { value, done } = await reader.read();
             if (done) break;
-            chunks.push(value);
             total += value.byteLength;
+            if (total > maxOutBytes) {
+                try { await reader.cancel(); } catch (_) {}
+                throw new Error("Размер данных превышает безопасный лимит (20 МБ)");
+            }
+            chunks.push(value);
         }
         const out = new Uint8Array(total);
         let offset = 0;
@@ -727,10 +735,14 @@ function applyImportedBackupState(importedState) {
     window.hydrateAllUI();
 }
 
+let isBackupOpInFlight = false;
+
 window.exportStegoBackup = async () => {
     if (!window.assertVaultUnlocked()) return;
+    if (isBackupOpInFlight) return showToast("⏳ Подожди завершения текущей операции бэкапа...");
     const pass = (document.getElementById("steganoPassInput").value || "").trim();
     if (pass.length < 4) return showToast("Введи пароль (от 4 символов) в поле выше!");
+    isBackupOpInFlight = true;
     try {
         showToast("⏳ Упаковка PNG (AES-256-GCM)...");
         const snapshot = buildBackupSnapshot();
@@ -738,6 +750,8 @@ window.exportStegoBackup = async () => {
         window.saveFileToDownloads(`tank_stego_${window.todayKey()}.png`, "image/png", pngBytes, false);
     } catch (e) {
         showToast("❌ " + e.message);
+    } finally {
+        isBackupOpInFlight = false;
     }
 };
 
@@ -746,8 +760,10 @@ window.importStegoBackup = async (event) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    if (isBackupOpInFlight) return showToast("⏳ Подожди завершения текущей операции бэкапа...");
     const pass = (document.getElementById("steganoPassInput").value || "").trim();
     if (pass.length < 4) return showToast("Сначала введи пароль расшифровки в поле выше!");
+    isBackupOpInFlight = true;
     try {
         showToast("⏳ Расшифровка PNG...");
         const payload = await StegoVault.decodeFromPngBlob(file, pass);
@@ -756,19 +772,25 @@ window.importStegoBackup = async (event) => {
         showToast("✅ База успешно восстановлена из PNG!");
     } catch (e) {
         showToast("❌ " + e.message);
+    } finally {
+        isBackupOpInFlight = false;
     }
 };
 
 window.exportEncryptedJSON = async () => {
     if (!window.assertVaultUnlocked()) return;
+    if (isBackupOpInFlight) return showToast("⏳ Подожди завершения текущей операции бэкапа...");
     const pass = (document.getElementById("tankBackupPassInput").value || "").trim();
     if (pass.length < 4) return showToast("Введи пароль для .tank (от 4 символов)!");
+    isBackupOpInFlight = true;
     try {
         const snapshot = buildBackupSnapshot();
         const bytes = await StegoVault.encryptPayloadBytes({ AppState: snapshot, ts: new Date().toISOString() }, pass, false);
         window.saveFileToDownloads(`VeinyTank_${window.todayKey()}.tank`, "application/octet-stream", bytes, false);
     } catch (e) {
         showToast("❌ Ошибка экспорта .tank: " + e.message);
+    } finally {
+        isBackupOpInFlight = false;
     }
 };
 
@@ -777,8 +799,10 @@ window.importEncryptedJSON = async (event) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    if (isBackupOpInFlight) return showToast("⏳ Подожди завершения текущей операции бэкапа...");
     const pass = (document.getElementById("tankBackupPassInput").value || "").trim();
     if (pass.length < 4) return showToast("Сначала введи пароль от .tank в поле выше!");
+    isBackupOpInFlight = true;
     try {
         const buf = new Uint8Array(await file.arrayBuffer());
         const payload = await StegoVault.decryptPayloadBytes(buf, pass);
@@ -787,6 +811,8 @@ window.importEncryptedJSON = async (event) => {
         showToast("✅ База восстановлена из .tank!");
     } catch (e) {
         showToast("❌ " + e.message);
+    } finally {
+        isBackupOpInFlight = false;
     }
 };
 

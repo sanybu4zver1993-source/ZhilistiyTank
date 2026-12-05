@@ -140,7 +140,9 @@ function createDefaultState() {
         },
         cnsTriggers: ["Дроны", "Тревога", "Новости", "Недосып", "Тяж. тренировка"],
         privacy: {
-            hideDossierPrivateFromAi: false
+            hideDossierPrivateFromAi: false,
+            flagSecureEnabled: true,
+            backgroundAutoLockSec: 180
         },
         activePots: { green: null, white: null },
         customPotIngredients: {},
@@ -162,6 +164,11 @@ window.VaultSession = {
 let saveTimer = null;
 let alertPollInterval = null;
 let lastAirAlertActive = null;
+let lastSyncedVaultJson = null;
+
+window.markVaultSynced = (payloadStr) => {
+    lastSyncedVaultJson = typeof payloadStr === "string" ? payloadStr : null;
+};
 
 window.assertVaultUnlocked = () => {
     if (!VaultSession.unlocked) {
@@ -273,6 +280,11 @@ window.mergeStateWithDefaults = (rawObj) => {
 
     merged.privacy = safePlainAssign(Object.assign({}, def.privacy), merged.privacy);
     merged.privacy.hideDossierPrivateFromAi = Boolean(merged.privacy.hideDossierPrivateFromAi);
+    merged.privacy.flagSecureEnabled = merged.privacy.flagSecureEnabled !== false;
+    const rawAutoSec = Number(merged.privacy.backgroundAutoLockSec);
+    merged.privacy.backgroundAutoLockSec = Number.isFinite(rawAutoSec)
+        ? Math.max(0, Math.min(3600, Math.round(rawAutoSec)))
+        : 180;
 
     merged.activePots = safePlainAssign(Object.assign({}, def.activePots), merged.activePots);
     const rawTare = safePlainAssign(Object.assign({}, def.potTare), merged.potTare);
@@ -491,7 +503,7 @@ window.compactAppState = () => {
     }
 };
 
-window.flushVaultNow = () => {
+window.flushVaultNow = (force = false) => {
     if (!VaultSession.unlocked) return;
     if (saveTimer) {
         clearTimeout(saveTimer);
@@ -499,6 +511,10 @@ window.flushVaultNow = () => {
     }
     window.compactAppState();
     const payload = JSON.stringify(AppState);
+    if (!force && lastSyncedVaultJson !== null && payload === lastSyncedVaultJson) {
+        return;
+    }
+    lastSyncedVaultJson = payload;
     if (window.AndroidBridge && window.AndroidBridge.saveVaultStateAsync) {
         window.AndroidBridge.saveVaultStateAsync(payload, "onVaultSaveAck");
     } else {
@@ -549,8 +565,10 @@ window.onVaultSaveAck = (resStr) => {
         if (res.status === "LOCKED") {
             window.lockToStealth();
         } else if (res.status === "OVERFLOW") {
+            lastSyncedVaultJson = null;
             showToast("⚠️ Сейф превысил 2 МБ! Экспортируй .tank бэкап и почисти старые логи.");
         } else if (res.status === "ERROR") {
+            lastSyncedVaultJson = null;
             showToast("⚠️ Ошибка записи сейфа — проверь свободное место!");
         } else if (res.status === "OK") {
             if (window.updateVaultUsageUI) window.updateVaultUsageUI(res);
@@ -625,12 +643,14 @@ window.hydrateAllUI = () => {
     if (window.calculateRecoveryScore) window.calculateRecoveryScore();
     if (window.renderHeatmap) window.renderHeatmap();
     if (window.loadApiKeysUI) window.loadApiKeysUI();
+    if (window.loadSecurityPrivacyUI) window.loadSecurityPrivacyUI();
     if (window.updatePvtBaselineUI) window.updatePvtBaselineUI();
     if (window.renderDailyStatsLog) window.renderDailyStatsLog();
     if (window.updateVaultUsageUI) window.updateVaultUsageUI();
 
     window.refreshAirAlerts(false);
     window.refreshWeather(false);
+    window.refreshGeomagnetic(false);
 
     if (!alertPollInterval) {
         alertPollInterval = setInterval(() => {
@@ -641,11 +661,52 @@ window.hydrateAllUI = () => {
     }
 };
 
+window.applySecurityPrivacyToNative = () => {
+    if (!VaultSession.unlocked) return;
+    const p = AppState.privacy || {};
+    const flagSecure = p.flagSecureEnabled !== false;
+    const autoLockSec = Number.isFinite(Number(p.backgroundAutoLockSec)) ? Number(p.backgroundAutoLockSec) : 180;
+    if (window.AndroidBridge && window.AndroidBridge.setPrivacySecurityPolicy) {
+        window.AndroidBridge.setPrivacySecurityPolicy(Boolean(flagSecure), autoLockSec);
+    }
+};
+
+window.loadSecurityPrivacyUI = () => {
+    const p = AppState.privacy || {};
+    const flagEl = document.getElementById("settingFlagSecure");
+    if (flagEl) flagEl.checked = p.flagSecureEnabled !== false;
+    const autoEl = document.getElementById("settingBgAutoLock");
+    if (autoEl) autoEl.value = String(Number.isFinite(Number(p.backgroundAutoLockSec)) ? Number(p.backgroundAutoLockSec) : 180);
+    window.applySecurityPrivacyToNative();
+};
+
+window.updateSecurityPrivacySettings = () => {
+    if (!window.assertVaultUnlocked()) {
+        window.loadSecurityPrivacyUI();
+        return;
+    }
+    if (!AppState.privacy) AppState.privacy = {};
+    const flagEl = document.getElementById("settingFlagSecure");
+    const autoEl = document.getElementById("settingBgAutoLock");
+    if (flagEl) AppState.privacy.flagSecureEnabled = Boolean(flagEl.checked);
+    if (autoEl) AppState.privacy.backgroundAutoLockSec = Math.max(0, safeParseInt(autoEl.value, 180));
+    window.applySecurityPrivacyToNative();
+    saveUIState();
+    showToast("🛡 Настройки защиты экрана обновлены");
+};
+
 window.wipeRuntimeSensitiveDom = () => {
     lastAirAlertActive = null;
     lastWeatherFetchMs = 0;
     lastWeatherCity = "";
     lastWeatherSummary = "";
+    lastWeatherDetailHtml = "";
+    lastWeatherSnapshot = null;
+    lastGeomagFetchMs = 0;
+    lastGeomagBadgeText = "";
+    lastGeomagBadgeClass = "";
+    lastGeomagDetailHtml = "";
+    lastGeomagSnapshot = null;
     if (window.clearAiRuntimeState) {
         window.clearAiRuntimeState();
     } else if (window.clearPhotoMemory) {
@@ -672,7 +733,7 @@ window.wipeRuntimeSensitiveDom = () => {
         "photoItemsBreakdown", "photoFoodTitle", "photoWeightRange", "geminiTestStatus",
         "trainerModelsHint", "visionModelsHint",
         "trainerKeyStatusHint", "visionKeyStatusHint", "alertsTokenStatusHint",
-        "smartFoodPreview", "pvtBaselineInfo", "airAlertDetail", "heatmapGrid",
+        "smartFoodPreview", "pvtBaselineInfo", "airAlertDetail", "meteoDetailBox", "geomagDetailBox", "heatmapGrid",
         "foodKcalTargetHint", "bTarget", "fTarget", "uTarget", "progress30dSummary",
         "cnsChartStatsLine", "vaultStorageText"
     ];
@@ -680,12 +741,21 @@ window.wipeRuntimeSensitiveDom = () => {
         const el = document.getElementById(id);
         if (el) el.innerHTML = "";
     });
+    const kpBadge = document.getElementById("kpStatusBadge");
+    if (kpBadge) {
+        kpBadge.innerText = "🧲 Бури: —";
+        kpBadge.className = "";
+    }
     ["foodKcalBar", "bBar", "fBar", "uBar", "vaultStorageBar"].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.style.width = "0%";
     });
     const privCb = document.getElementById("hidePrivateDossierFromAi");
     if (privCb) privCb.checked = false;
+    const secFlagCb = document.getElementById("settingFlagSecure");
+    if (secFlagCb) secFlagCb.checked = true;
+    const bgAutoEl = document.getElementById("settingBgAutoLock");
+    if (bgAutoEl) bgAutoEl.value = "180";
 
     const hideIds = [
         "qrOutput", "hrvResult", "photoPreviewWrap", "photoLocalMlBox",
@@ -703,6 +773,7 @@ window.wipeRuntimeSensitiveDom = () => {
 window.activeModuleId = "dashboard";
 
 window.showModule = (id) => {
+    if (document.body.classList.contains("lockscreen-sos-mode") && id !== "sos") return;
     const target = document.getElementById(`module-${id}`);
     if (!target) return;
     window.activeModuleId = id;
@@ -799,7 +870,7 @@ window.logEvent = (type, payload, customWhen = null) => {
         payload: payload || {}
     };
     AppState.events.push(ev);
-    if (AppState.events.length > 3500) {
+    if (AppState.events.length > 5200) {
         window.compactAppState();
     }
     if (window.activeModuleId === "sleep" && window.renderDailyStatsLog) {
@@ -1808,7 +1879,55 @@ window.onAirAlertsLoaded = (wrapperStr) => {
 let lastWeatherFetchMs = 0;
 let lastWeatherCity = "";
 let lastWeatherSummary = "";
+let lastWeatherDetailHtml = "";
+let lastWeatherSnapshot = null;
 const WEATHER_CACHE_TTL_MS = 30 * 60 * 1000;
+
+let lastGeomagFetchMs = 0;
+let lastGeomagBadgeText = "";
+let lastGeomagBadgeClass = "";
+let lastGeomagDetailHtml = "";
+let lastGeomagSnapshot = null;
+const GEOMAG_CACHE_TTL_MS = 45 * 60 * 1000;
+
+function wmoWeatherInfo(code) {
+    const c = Number(code);
+    if (c === 0) return { icon: "☀️", text: "Ясно" };
+    if (c === 1 || c === 2) return { icon: "🌤", text: "Малооблачно" };
+    if (c === 3) return { icon: "☁️", text: "Пасмурно" };
+    if (c === 45 || c === 48) return { icon: "🌫", text: "Туман" };
+    if (c >= 51 && c <= 57) return { icon: "🌦", text: "Морось" };
+    if (c >= 61 && c <= 65) return { icon: "🌧", text: "Дождь" };
+    if (c === 66 || c === 67) return { icon: "🌧", text: "Ледяной дождь" };
+    if (c >= 71 && c <= 77) return { icon: "❄️", text: "Снег" };
+    if (c >= 80 && c <= 82) return { icon: "🌧", text: "Ливень" };
+    if (c === 85 || c === 86) return { icon: "🌨", text: "Метель" };
+    if (c >= 95) return { icon: "⛈", text: "Гроза" };
+    return { icon: "🌤", text: "Переменно" };
+}
+
+function windDegToCompass(deg) {
+    const d = Number(deg);
+    if (!Number.isFinite(d)) return "";
+    const dirs = ["С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ"];
+    const idx = Math.round((((d % 360) + 360) % 360) / 45) % 8;
+    return dirs[idx];
+}
+
+function formatWindNum(val) {
+    const n = Math.round(finiteOr(val, 0) * 10) / 10;
+    return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+window.refreshEnvironmentTelemetry = (manual = false) => {
+    window.refreshWeather(manual);
+    window.refreshGeomagnetic(manual);
+};
+
+window.getEnvironmentSnapshot = () => ({
+    weather: lastWeatherSnapshot,
+    geomagnetic: lastGeomagSnapshot
+});
 
 window.refreshWeather = (manual = false) => {
     const city = getCityInfo();
@@ -1816,16 +1935,23 @@ window.refreshWeather = (manual = false) => {
     if (!manual && lastWeatherSummary && lastWeatherCity === city.cityName && (now - lastWeatherFetchMs) < WEATHER_CACHE_TTL_MS) {
         const el = document.getElementById("weatherStatus");
         if (el) el.innerText = lastWeatherSummary;
+        const det = document.getElementById("meteoDetailBox");
+        if (det && lastWeatherDetailHtml) det.innerHTML = lastWeatherDetailHtml;
         return;
     }
-    if (manual) document.getElementById("weatherStatus").innerText = `🌤 ${city.cityName}...`;
+    if (manual) {
+        const el = document.getElementById("weatherStatus");
+        if (el) el.innerText = `🌤 ${city.cityName}...`;
+        const det = document.getElementById("meteoDetailBox");
+        if (det) det.innerHTML = `<span class="text-muted">⏳ Обновление погоды, ветра и давления (${escapeHtml(city.cityName)})...</span>`;
+    }
     if (window.AndroidBridge && window.AndroidBridge.fetchWeatherAsync) {
         window.AndroidBridge.fetchWeatherAsync(city.coords[0], city.coords[1], "onWeatherLoaded");
     } else {
-        fetch(`https://api.open-meteo.com/v1/forecast?latitude=${city.coords[0]}&longitude=${city.coords[1]}&current=temperature_2m,wind_speed_10m,weather_code&timezone=Europe%2FKyiv`)
+        fetch(`https://api.open-meteo.com/v1/forecast?latitude=${city.coords[0]}&longitude=${city.coords[1]}&current=temperature_2m,relative_humidity_2m,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code&hourly=pressure_msl&forecast_days=1&wind_speed_unit=ms&timezone=Europe%2FKyiv`)
             .then(r => r.text())
             .then(body => window.onWeatherLoaded(JSON.stringify({ ok: true, body })))
-            .catch(() => {});
+            .catch(() => window.onWeatherLoaded(JSON.stringify({ ok: false, error: "Сетевой сбой" })));
     }
 };
 
@@ -1834,19 +1960,303 @@ window.onWeatherLoaded = (wrapperStr) => {
     try {
         const wrapper = JSON.parse(wrapperStr);
         if (wrapper.locked || (wrapper.sessionGen !== undefined && wrapper.sessionGen !== VaultSession.gen)) return;
-        if (!wrapper.ok) return;
+        if (!wrapper.ok) {
+            const det = document.getElementById("meteoDetailBox");
+            if (det && !lastWeatherDetailHtml) {
+                det.innerHTML = `<span class="text-danger">Погода недоступна (${escapeHtml(wrapper.error || "оффлайн")}).</span>`;
+            }
+            return;
+        }
         const data = JSON.parse(wrapper.body);
         if (data.current) {
-            const temp = Math.round(data.current.temperature_2m);
-            const wind = Math.round(data.current.wind_speed_10m);
+            const cur = data.current;
+            const temp = Math.round(finiteOr(cur.temperature_2m, 0));
+            const tempStr = temp > 0 ? `+${temp}` : String(temp);
+            const windMsNum = Math.round(finiteOr(cur.wind_speed_10m, 0) * 10) / 10;
+            const windStr = formatWindNum(windMsNum);
+            const gustsMsNum = Math.round(finiteOr(cur.wind_gusts_10m, windMsNum) * 10) / 10;
+            const gustsStr = formatWindNum(gustsMsNum);
+            const compass = windDegToCompass(cur.wind_direction_10m);
+            const humidity = Number.isFinite(Number(cur.relative_humidity_2m)) ? Math.round(Number(cur.relative_humidity_2m)) : null;
+
+            const rawHpa = Number.isFinite(Number(cur.pressure_msl))
+                ? Number(cur.pressure_msl)
+                : (Number.isFinite(Number(cur.surface_pressure)) ? Number(cur.surface_pressure) : NaN);
+            const pressureHpa = Number.isFinite(rawHpa) ? Math.round(rawHpa) : null;
+            const pressureMm = Number.isFinite(rawHpa) ? Math.round(rawHpa * 0.750062) : null;
+
+            let trendMm3h = null;
+            if (data.hourly && Array.isArray(data.hourly.time) && Array.isArray(data.hourly.pressure_msl) && cur.time) {
+                const targetPrefix = String(cur.time).slice(0, 13);
+                let idx = data.hourly.time.findIndex(t => String(t).startsWith(targetPrefix));
+                if (idx >= 3) {
+                    const pNow = Number(data.hourly.pressure_msl[idx]);
+                    const pPrev = Number(data.hourly.pressure_msl[idx - 3]);
+                    if (Number.isFinite(pNow) && Number.isFinite(pPrev)) {
+                        trendMm3h = Math.round((pNow - pPrev) * 0.750062);
+                    }
+                }
+            }
+
+            const wmo = wmoWeatherInfo(cur.weather_code);
             const city = getCityInfo();
-            const text = `🌤 ${city.cityName}: ${temp > 0 ? "+" + temp : temp}°C · ${wind} км/ч`;
+            const headerParts = [`${wmo.icon} ${city.cityName}: ${tempStr}°C`, `💨 ${windStr}м/с`];
+            if (pressureMm !== null) headerParts.push(`${pressureMm}мм`);
+            const text = headerParts.join(" · ");
+
+            let trendHtml = `<span class="text-muted">→ стабильно</span>`;
+            if (trendMm3h !== null && Math.abs(trendMm3h) >= 2) {
+                const cls = Math.abs(trendMm3h) >= 4 ? "text-warning" : "text-primary";
+                const arrow = trendMm3h > 0 ? `↗ +${trendMm3h}` : `↘ ${trendMm3h}`;
+                trendHtml = `<span class="${cls}">${arrow} мм за 3ч</span>`;
+            }
+
+            const dirNote = compass ? ` (${escapeHtml(compass)})` : "";
+            const gustNote = gustsMsNum >= windMsNum + 1.5 ? ` · порывы до <b>${escapeHtml(gustsStr)} м/с</b>` : "";
+            const humNote = humidity !== null ? ` · Влажность: <b>${humidity}%</b>` : "";
+            const pressLine = pressureMm !== null
+                ? `🌡 Давление: <b>${pressureMm} мм рт. ст.</b> <span class="text-xs text-muted">(${pressureHpa} гПа)</span> · ${trendHtml}`
+                : `🌡 Давление: <span class="text-muted">нет данных</span>`;
+
+            const detailHtml = `
+                <div>${wmo.icon} <b>${escapeHtml(city.cityName)}: ${escapeHtml(tempStr)}°C</b> <span class="text-muted">(${escapeHtml(wmo.text)}${humNote})</span></div>
+                <div>💨 Ветер: <b>${escapeHtml(windStr)} м/с${dirNote}</b>${gustNote}</div>
+                <div>${pressLine}</div>
+            `;
+
             lastWeatherFetchMs = Date.now();
             lastWeatherCity = city.cityName;
             lastWeatherSummary = text;
-            document.getElementById("weatherStatus").innerText = text;
+            lastWeatherDetailHtml = detailHtml;
+            lastWeatherSnapshot = {
+                city: city.cityName,
+                tempC: temp,
+                condition: wmo.text,
+                windMs: windMsNum,
+                windGustsMs: gustsMsNum,
+                windDir: compass,
+                humidityPct: humidity,
+                pressureMmHg: pressureMm,
+                pressureHpa: pressureHpa,
+                pressureDelta3hMm: trendMm3h,
+                updatedAt: new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })
+            };
+
+            const wsEl = document.getElementById("weatherStatus");
+            if (wsEl) wsEl.innerText = text;
+            const detEl = document.getElementById("meteoDetailBox");
+            if (detEl) detEl.innerHTML = detailHtml;
         }
     } catch (_) {}
+};
+
+function parseNoaaUtcTs(rawTimeTag) {
+    const s = String(rawTimeTag || "").trim();
+    if (!s) return NaN;
+    const iso = s.includes("T")
+        ? (/[Z+-]\d*$/i.test(s) ? s : `${s}Z`)
+        : `${s.replace(" ", "T")}Z`;
+    return Date.parse(iso);
+}
+
+function formatKpBalls(kpVal) {
+    const b = Math.max(0, Math.min(9, Math.round(finiteOr(kpVal, 0))));
+    let word = "баллов";
+    if (b === 1) word = "балл";
+    else if (b >= 2 && b <= 4) word = "балла";
+    return `${b} ${word}`;
+}
+
+function classifyKpLevel(kpVal, rawNoaaScale = "") {
+    const kp = finiteOr(kpVal, 0);
+    const explicitScale = String(rawNoaaScale || "").trim().toUpperCase();
+    const scaleRank = (sc) => {
+        if (sc === "G5") return 5;
+        if (sc === "G4") return 4;
+        if (sc === "G3") return 3;
+        if (sc === "G2") return 2;
+        if (sc === "G1") return 1;
+        return 0;
+    };
+    let rank = 0;
+    if (kp >= 8.67) rank = 5;
+    else if (kp >= 7.67) rank = 4;
+    else if (kp >= 6.67) rank = 3;
+    else if (kp >= 5.67) rank = 2;
+    else if (kp >= 4.67) rank = 1;
+    rank = Math.max(rank, scaleRank(explicitScale));
+
+    if (rank >= 5) return { g: "G5", label: "Экстремальная буря", cls: "text-danger", shortTag: "G5" };
+    if (rank === 4) return { g: "G4", label: "Очень сильная буря", cls: "text-danger", shortTag: "G4" };
+    if (rank === 3) return { g: "G3", label: "Сильная буря", cls: "text-danger", shortTag: "G3" };
+    if (rank === 2) return { g: "G2", label: "Средняя буря", cls: "text-danger", shortTag: "G2" };
+    if (rank === 1) return { g: "G1", label: "Слабая буря", cls: "text-warning", shortTag: "G1" };
+    if (kp >= 4.0) return { g: "Kp4", label: "Умеренно (возбуждение)", cls: "text-warning", shortTag: "возб." };
+    return { g: "G0", label: "Спокойно", cls: "text-success", shortTag: "норма" };
+}
+
+function parseNoaaKpRecords(rawJsonStr) {
+    const arr = JSON.parse(rawJsonStr);
+    if (!Array.isArray(arr) || arr.length === 0) return [];
+    const records = [];
+    if (Array.isArray(arr[0])) {
+        const headers = arr[0].map(h => String(h || "").trim().toLowerCase());
+        const iTime = headers.indexOf("time_tag");
+        const iKp = headers.findIndex(h => h === "kp" || h === "kp_index");
+        const iObs = headers.indexOf("observed");
+        const iScale = headers.indexOf("noaa_scale");
+        if (iTime < 0 || iKp < 0) return [];
+        for (let i = 1; i < arr.length; i++) {
+            const row = arr[i];
+            if (!Array.isArray(row)) continue;
+            const ts = parseNoaaUtcTs(row[iTime]);
+            const kp = parseFloat(row[iKp]);
+            if (!Number.isFinite(ts) || !Number.isFinite(kp)) continue;
+            records.push({
+                ts,
+                kp,
+                status: iObs >= 0 ? String(row[iObs] || "").toLowerCase() : "observed",
+                noaaScale: iScale >= 0 && row[iScale] ? String(row[iScale]) : ""
+            });
+        }
+    } else {
+        for (const item of arr) {
+            if (!item || typeof item !== "object") continue;
+            const ts = parseNoaaUtcTs(item.time_tag);
+            const kp = parseFloat(item.Kp ?? item.kp ?? item.kp_index);
+            if (!Number.isFinite(ts) || !Number.isFinite(kp)) continue;
+            records.push({
+                ts,
+                kp,
+                status: String(item.observed || "observed").toLowerCase(),
+                noaaScale: item.noaa_scale ? String(item.noaa_scale) : ""
+            });
+        }
+    }
+    records.sort((a, b) => a.ts - b.ts);
+    return records;
+}
+
+window.refreshGeomagnetic = (manual = false) => {
+    const now = Date.now();
+    if (!manual && lastGeomagDetailHtml && (now - lastGeomagFetchMs) < GEOMAG_CACHE_TTL_MS) {
+        const kpBadge = document.getElementById("kpStatusBadge");
+        if (kpBadge && lastGeomagBadgeText) {
+            kpBadge.innerText = lastGeomagBadgeText;
+            kpBadge.className = lastGeomagBadgeClass;
+        }
+        const det = document.getElementById("geomagDetailBox");
+        if (det) det.innerHTML = lastGeomagDetailHtml;
+        return;
+    }
+    if (manual) {
+        const det = document.getElementById("geomagDetailBox");
+        if (det) det.innerHTML = `<span class="text-muted">⏳ Запрос официальных данных NOAA SWPC...</span>`;
+    }
+    if (window.AndroidBridge && window.AndroidBridge.fetchGeomagneticAsync) {
+        window.AndroidBridge.fetchGeomagneticAsync("onGeomagneticLoaded");
+    } else {
+        fetch("https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json")
+            .then(r => r.text())
+            .then(body => window.onGeomagneticLoaded(JSON.stringify({ ok: true, source: "NOAA SWPC Forecast", body })))
+            .catch(() => window.onGeomagneticLoaded(JSON.stringify({ ok: false, error: "NOAA SWPC недоступен" })));
+    }
+};
+
+window.onGeomagneticLoaded = (wrapperStr) => {
+    if (!VaultSession.unlocked) return;
+    const det = document.getElementById("geomagDetailBox");
+    const kpBadge = document.getElementById("kpStatusBadge");
+    try {
+        const wrapper = JSON.parse(wrapperStr);
+        if (wrapper.locked || (wrapper.sessionGen !== undefined && wrapper.sessionGen !== VaultSession.gen)) return;
+        if (!wrapper.ok) {
+            if (det && !lastGeomagDetailHtml) {
+                det.innerHTML = `<span class="text-danger">Магнитные бури (NOAA SWPC) недоступны (${escapeHtml(wrapper.error || "оффлайн")}).</span>`;
+            }
+            return;
+        }
+
+        const records = parseNoaaKpRecords(wrapper.body);
+        if (records.length === 0) throw new Error("Пустые данные NOAA");
+
+        const nowMs = Date.now();
+        let current = null;
+        for (const r of records) {
+            if (r.status === "observed" || r.status === "estimated" || r.ts <= nowMs) {
+                current = r;
+            }
+        }
+        if (!current) current = records[0];
+
+        const today = window.todayKey();
+        const tomorrow = window.addDaysToDayKey(today, 1);
+        const dayAfter = window.addDaysToDayKey(today, 2);
+
+        const peakForDay = (dayKey) => {
+            let best = null;
+            for (const r of records) {
+                const dk = window.dayKeyFromDate(new Date(r.ts));
+                if (dk !== dayKey) continue;
+                if (!best || r.kp > best.kp) best = r;
+            }
+            return best;
+        };
+
+        const d0Peak = peakForDay(today) || current;
+        const d1Peak = peakForDay(tomorrow);
+        const d2Peak = peakForDay(dayAfter);
+
+        const curInfo = classifyKpLevel(current.kp, current.noaaScale);
+        const d0Info = classifyKpLevel(d0Peak.kp, d0Peak.noaaScale);
+        const curTimeStr = new Date(current.ts).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        const statusTag = current.status === "estimated" ? "оценка" : (current.status === "predicted" ? "прогноз" : "замер");
+
+        const badgeKp = d0Peak.kp > current.kp + 0.5 ? d0Peak : current;
+        const badgeInfo = classifyKpLevel(badgeKp.kp, badgeKp.noaaScale);
+        const badgeText = `🧲 Бури: ${formatKpBalls(badgeKp.kp)}`;
+
+        const renderDayPill = (label, peakObj) => {
+            if (!peakObj) return `${label}: <span class="text-muted">—</span>`;
+            const inf = classifyKpLevel(peakObj.kp, peakObj.noaaScale);
+            return `${label}: <b class="${inf.cls}">${escapeHtml(formatKpBalls(peakObj.kp))}</b>`;
+        };
+
+        const viaNote = wrapper.via ? ` · ${escapeHtml(wrapper.via)}` : "";
+        const adviceLine = d0Peak.kp >= 4.67
+            ? `<div class="text-xs text-warning mt-1">⚠️ Пик сегодня ${escapeHtml(formatKpBalls(d0Peak.kp))} (${escapeHtml(d0Info.label.toLowerCase())}) — держи воду, магний и не перегружай ЦНС.</div>`
+            : "";
+
+        const detailHtml = `
+            <div>🧲 <b>Магнитные бури:</b> <span class="${curInfo.cls} font-bold">${escapeHtml(formatKpBalls(current.kp))} — ${escapeHtml(curInfo.label)}</span> <span class="text-xs text-muted">(NOAA · ${escapeHtml(statusTag)} ${escapeHtml(curTimeStr)}${viaNote})</span></div>
+            <div class="text-xs text-muted mt-1">📅 По дням: ${renderDayPill("Сегодня", d0Peak)} · ${renderDayPill("Завтра", d1Peak)} · ${renderDayPill("Послезавтра", d2Peak)}</div>
+            ${adviceLine}
+        `;
+
+        lastGeomagFetchMs = Date.now();
+        lastGeomagBadgeText = badgeText;
+        lastGeomagBadgeClass = badgeInfo.cls;
+        lastGeomagDetailHtml = detailHtml;
+        lastGeomagSnapshot = {
+            source: wrapper.source || "NOAA SWPC",
+            currentKp: Math.round(current.kp * 10) / 10,
+            currentLevel: curInfo.label,
+            todayPeakKp: Math.round(d0Peak.kp * 10) / 10,
+            todayLevel: d0Info.label,
+            tomorrowPeakKp: d1Peak ? Math.round(d1Peak.kp * 10) / 10 : null,
+            dayAfterPeakKp: d2Peak ? Math.round(d2Peak.kp * 10) / 10 : null
+        };
+
+        if (kpBadge) {
+            kpBadge.innerText = badgeText;
+            kpBadge.className = badgeInfo.cls;
+        }
+        if (det) det.innerHTML = detailHtml;
+    } catch (e) {
+        if (det && !lastGeomagDetailHtml) {
+            det.innerHTML = `<span class="text-danger">Ошибка данных NOAA SWPC (${escapeHtml(e.message || "разбор")}).</span>`;
+        }
+    }
 };
 
 // --- Native File Save Helper ---
@@ -1939,13 +2349,14 @@ window.verifyDomContract = () => {
         "statsDaySelect", "dailyStatsSummary", "dailyStatsTimeline",
         "dashMoodChips", "cnsMoodChips", "hidePrivateDossierFromAi",
         "photoPreviewImg", "photoResultCard", "photoManualNoteInput", "dossierFullText",
-        "trainerModelSelect", "visionModelSelect", "appVersionBadge"
+        "trainerModelSelect", "visionModelSelect", "appVersionBadge",
+        "settingFlagSecure", "settingBgAutoLock", "meteoDetailBox", "geomagDetailBox", "kpStatusBadge"
     ];
     const missing = requiredIds.filter(id => !document.getElementById(id));
     if (missing.length > 0) {
         console.error("DOM contract missing IDs:", missing);
     }
-    const requiredFns = ["lockToStealth", "saveDossier", "analyzePhotographerTextNote", "runGlobalNetworkDiagnosticsUI"];
+    const requiredFns = ["lockToStealth", "saveDossier", "analyzePhotographerTextNote", "runGlobalNetworkDiagnosticsUI", "updateSecurityPrivacySettings", "refreshEnvironmentTelemetry"];
     const missingFns = requiredFns.filter(fn => typeof window[fn] !== "function");
     if (missingFns.length > 0) {
         console.error("JS contract missing functions:", missingFns);

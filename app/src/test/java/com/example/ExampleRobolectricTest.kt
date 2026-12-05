@@ -140,4 +140,83 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(state.has("privateDnsActive"))
     org.junit.Assert.assertNotNull(ResilientNetwork.httpClient.dns)
   }
+
+  @Test
+  fun `MainActivity shouldAutoLockOnResume respects external flows and timeout`() {
+    // Active session exceeding timeout should lock
+    assertEquals(
+      true,
+      MainActivity.shouldAutoLockOnResume(
+        hasActiveSession = true,
+        wasAwaitingSystemResult = false,
+        autoLockSec = 180L,
+        backgroundedAtMs = 10_000L,
+        nowElapsedMs = 195_000L
+      )
+    )
+    // Waiting on external camera/gallery/voice intent must NOT auto-lock
+    assertEquals(
+      false,
+      MainActivity.shouldAutoLockOnResume(
+        hasActiveSession = true,
+        wasAwaitingSystemResult = true,
+        autoLockSec = 180L,
+        backgroundedAtMs = 10_000L,
+        nowElapsedMs = 300_000L
+      )
+    )
+    // Timeout disabled (0) must NOT auto-lock
+    assertEquals(
+      false,
+      MainActivity.shouldAutoLockOnResume(
+        hasActiveSession = true,
+        wasAwaitingSystemResult = false,
+        autoLockSec = 0L,
+        backgroundedAtMs = 10_000L,
+        nowElapsedMs = 999_999L
+      )
+    )
+    // Before timeout expires must NOT auto-lock
+    assertEquals(
+      false,
+      MainActivity.shouldAutoLockOnResume(
+        hasActiveSession = true,
+        wasAwaitingSystemResult = false,
+        autoLockSec = 180L,
+        backgroundedAtMs = 10_000L,
+        nowElapsedMs = 100_000L
+      )
+    )
+  }
+
+  @Test
+  fun `VaultManager usage JSON reports unlocked false when session cleared`() {
+    VaultManager.clearSessionInRam()
+    val usage = VaultManager.getVaultUsageJson()
+    assertEquals(false, usage.getBoolean("unlocked"))
+    assertEquals(false, usage.has("usedBytes"))
+  }
+
+  @Test
+  fun `SpaceWeatherHelper validates NOAA Kp forecast and observed payloads accurately`() {
+    val forecastJson = """
+      [
+        ["time_tag", "kp", "observed", "noaa_scale"],
+        ["2026-12-05 00:00:00", "2.67", "observed", null],
+        ["2026-12-05 03:00:00", "5.00", "predicted", "G1"]
+      ]
+    """.trimIndent()
+    assertEquals(true, SpaceWeatherHelper.isValidNoaaKpPayload(forecastJson))
+
+    val objJson = """
+      [
+        {"time_tag": "2026-12-05T00:00:00", "Kp": 3.33, "observed": "estimated"}
+      ]
+    """.trimIndent()
+    assertEquals(true, SpaceWeatherHelper.isValidNoaaKpPayload(objJson))
+
+    assertEquals(false, SpaceWeatherHelper.isValidNoaaKpPayload("<html>503</html>"))
+    assertEquals(false, SpaceWeatherHelper.isValidNoaaKpPayload("[]"))
+    assertEquals(false, SpaceWeatherHelper.isValidNoaaKpPayload("{\"error\":\"unavailable\"}"))
+  }
 }
