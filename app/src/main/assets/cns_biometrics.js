@@ -1390,6 +1390,40 @@ window.updateCaffeineUI = () => {
     if (warn) warn.style.display = total > 200 ? "block" : "none";
 };
 
+function parseSuppExpiryDaysLeft(expiresAt) {
+    const raw = String(expiresAt || "").trim();
+    if (!raw) return null;
+    let ms = NaN;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+        const [y, m, d] = raw.split("-").map(Number);
+        ms = new Date(y, m - 1, d, 23, 59, 59).getTime();
+    } else if (/^\d{2}\.\d{4}$/.test(raw)) {
+        const [m, y] = raw.split(".").map(Number);
+        ms = new Date(y, m, 0, 23, 59, 59).getTime();
+    } else if (/^\d{2}\.\d{2}\.\d{4}$/.test(raw)) {
+        const [d, m, y] = raw.split(".").map(Number);
+        ms = new Date(y, m - 1, d, 23, 59, 59).getTime();
+    }
+    if (!Number.isFinite(ms)) return null;
+    return Math.ceil((ms - Date.now()) / 86400000);
+}
+
+function formatDosePerUnit(item) {
+    const val = Number(item?.doseMg) || 0;
+    const u = String(item?.doseUnit || "мг").trim();
+    if (val <= 0) return "";
+    return `${val} ${u}`;
+}
+
+function syncSuppFlagFromCount(key) {
+    if (!AppState.suppTakenCounts) AppState.suppTakenCounts = {};
+    if (!AppState.supps) AppState.supps = {};
+    const cnt = Math.max(0, Math.round(Number(AppState.suppTakenCounts[key]) || 0));
+    AppState.suppTakenCounts[key] = cnt;
+    AppState.supps[key] = cnt > 0;
+    return cnt;
+}
+
 function bindSuppsContainerDelegation(el) {
     if (!el || el.dataset.delegated) return;
     el.dataset.delegated = "1";
@@ -1398,42 +1432,304 @@ function bindSuppsContainerDelegation(el) {
         if (!cb) return;
         window.toggleSupp(cb.dataset.suppId, cb.checked);
     });
+    el.addEventListener("click", (e) => {
+        const stepBtn = e.target.closest("button[data-supp-step]");
+        if (stepBtn) {
+            e.preventDefault();
+            const key = stepBtn.dataset.suppKey;
+            const delta = safeParseInt(stepBtn.dataset.suppStep, 1);
+            window.takeSuppDose(key, delta);
+            return;
+        }
+        const editBtn = e.target.closest("button[data-supp-edit]");
+        if (editBtn) {
+            e.preventDefault();
+            window.openEditSupplementModal(editBtn.dataset.suppEdit);
+            return;
+        }
+        const archBtn = e.target.closest("button[data-supp-archive]");
+        if (archBtn) {
+            e.preventDefault();
+            window.toggleArchiveSupplementDirect(archBtn.dataset.suppArchive);
+        }
+    });
 }
+
+window.toggleArchiveSupplementDirect = (key) => {
+    if (!window.assertVaultUnlocked()) return;
+    const item = AppState.suppMeta?.[key];
+    if (!item) return;
+    item.archived = !item.archived;
+    if (item.archived) {
+        AppState.supps[key] = false;
+    }
+    saveUIState();
+    window.renderSupps();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    showToast(item.archived ? `📦 Скрыто в архив: ${item.label}` : `♻️ Возвращено в стек: ${item.label}`);
+};
 
 window.renderSupps = () => {
     const container = document.getElementById("suppsContainer");
     const quick = document.getElementById("quickSuppsList");
+    const summaryBar = document.getElementById("suppsDailySummaryBar");
     bindSuppsContainerDelegation(container);
     bindSuppsContainerDelegation(quick);
 
     const meta = AppState.suppMeta || window.DEFAULT_SUPP_META;
     const showArchived = Boolean(document.getElementById("showArchivedSuppsToggle")?.checked);
+    const counts = AppState.suppTakenCounts || {};
 
-    const buildRows = (prefix, includeArchived) => Object.keys(meta)
+    // Compute daily intake & warnings summary across active supplements
+    if (summaryBar) {
+        const activeKeys = Object.keys(meta).filter(k => meta[k] && !meta[k].archived);
+        let totalPillsToday = 0;
+        let totalDailyNorm = 0;
+        let completedSupps = 0;
+        let totalMgToday = 0;
+        const lowStockNames = [];
+        const expiryWarns = [];
+
+        activeKeys.forEach(k => {
+            const it = meta[k];
+            const daily = Math.max(1, Math.round(Number(it.dailyDose) || 1));
+            const taken = counts[k] !== undefined
+                ? Math.max(0, Math.round(Number(counts[k]) || 0))
+                : (AppState.supps?.[k] ? daily : 0);
+            totalPillsToday += taken;
+            totalDailyNorm += daily;
+            if (taken >= daily) completedSupps += 1;
+
+            const dVal = Number(it.doseMg) || 0;
+            const dUnit = String(it.doseUnit || "мг").toLowerCase();
+            if (taken > 0 && dVal > 0 && (dUnit === "мг" || dUnit === "mg")) {
+                totalMgToday += Math.round(taken * dVal);
+            }
+
+            const stock = Math.max(0, Math.round(Number(AppState.suppsInventory?.[k]) || 0));
+            const daysLeft = Math.floor(stock / daily);
+            if (stock === 0 || stock < 10 || daysLeft < 5) {
+                lowStockNames.push(`${it.label} (${stock})`);
+            }
+            const expDays = parseSuppExpiryDaysLeft(it.expiresAt);
+            if (expDays !== null && expDays <= 14) {
+                expiryWarns.push(expDays < 0 ? `ПРОСРОЧЕН ${it.label}` : `${it.label} (${expDays}д)`);
+            }
+        });
+
+        const mgStr = totalMgToday > 0 ? ` · Актив: <b>${totalMgToday} мг</b>` : "";
+        let warnLine = "";
+        if (expiryWarns.length > 0) {
+            warnLine += `<div class="text-danger mt-1">⏰ Срок годности: ${escapeHtml(expiryWarns.slice(0, 3).join(", "))}</div>`;
+        }
+        if (lowStockNames.length > 0) {
+            warnLine += `<div class="text-warning mt-1">🪫 Мало / на исходе: ${escapeHtml(lowStockNames.slice(0, 4).join(", "))}</div>`;
+        }
+        summaryBar.innerHTML = `
+            <div class="card bg-dark text-xs" style="padding:8px 10px; border-color:rgba(3,218,198,0.35);">
+                <div class="flex justify-between align-center flex-wrap gap-1">
+                    <span>💊 Принято сегодня: <b class="text-success">${totalPillsToday}/${totalDailyNorm}</b> (${completedSupps}/${activeKeys.length} позиций)${mgStr}</span>
+                </div>
+                ${warnLine}
+            </div>
+        `;
+    }
+
+    const buildRows = (prefix, includeArchived, isQuickView) => Object.keys(meta)
         .filter(key => includeArchived || !meta[key].archived)
         .map(key => {
             const item = meta[key];
-            const isChecked = Boolean(AppState.supps[key]);
-            const stock = AppState.suppsInventory[key] ?? 0;
+            const dailyDose = Math.max(1, Math.round(Number(item.dailyDose) || 1));
+            const takenCount = counts[key] !== undefined
+                ? Math.max(0, Math.round(Number(counts[key]) || 0))
+                : (AppState.supps?.[key] ? dailyDose : 0);
+            const isChecked = takenCount > 0;
+            const normMet = takenCount >= dailyDose;
+            const stock = Math.max(0, Math.round(Number(AppState.suppsInventory?.[key]) || 0));
             const unit = item.unit || "шт";
-            const takenTime = isChecked && AppState.suppTakenTimes?.[key] ? ` <span class="text-success font-bold text-xs">✓ ${escapeHtml(AppState.suppTakenTimes[key])}</span>` : "";
-            const lotInfo = item.lot ? ` <span class="text-xs text-muted">(${escapeHtml(item.lot)})</span>` : "";
-            const archBadge = item.archived ? ` <span class="badge-pill">архив</span>` : "";
-            const stockHtml = stock < 10
-                ? `<span class="text-danger font-bold text-xs"> (${stock} ${escapeHtml(unit)})</span>`
-                : `<span class="text-muted text-xs"> (${stock} ${escapeHtml(unit)})</span>`;
+            const doseStr = formatDosePerUnit(item);
+            const totalTodayDoseVal = (Number(item.doseMg) || 0) * takenCount;
+            const takenTime = isChecked && AppState.suppTakenTimes?.[key]
+                ? `<span class="text-success font-bold text-xs">✓ ${escapeHtml(AppState.suppTakenTimes[key])}</span>`
+                : "";
+            const daysLeft = Math.floor(stock / dailyDose);
+            const stockClass = (stock < 10 || daysLeft < 5) ? "text-danger font-bold" : "text-muted";
+            const stockHtml = `<span class="${stockClass} text-xs">Банка: ${stock} ${escapeHtml(unit)} (~${daysLeft} дн)</span>`;
+
+            let expiryHtml = "";
+            if (item.expiresAt) {
+                const expDays = parseSuppExpiryDaysLeft(item.expiresAt);
+                if (expDays !== null && expDays < 0) {
+                    expiryHtml = `<span class="supp-badge-exp">🔴 Просрочен (${escapeHtml(item.expiresAt)})</span>`;
+                } else if (expDays !== null && expDays <= 14) {
+                    expiryHtml = `<span class="supp-badge-warn">🟠 До ${escapeHtml(item.expiresAt)} (${expDays}д)</span>`;
+                } else {
+                    expiryHtml = `<span class="text-xs text-muted">📅 до ${escapeHtml(item.expiresAt)}</span>`;
+                }
+            }
+            const lotInfo = item.lot ? `<span class="text-xs text-muted">(${escapeHtml(item.lot)})</span>` : "";
+            const doseBadge = doseStr ? `<span class="badge-pill">${escapeHtml(doseStr)}</span>` : "";
+            const normBadge = normMet
+                ? `<span class="supp-badge-ok">✓ ${takenCount}/${dailyDose} ${escapeHtml(unit)}${totalTodayDoseVal > 0 ? ` · ${Math.round(totalTodayDoseVal)} ${escapeHtml(item.doseUnit || "мг")}` : ""}</span>`
+                : `<span class="text-xs ${takenCount > 0 ? "text-warning font-bold" : "text-muted"}">Сегодня: ${takenCount}/${dailyDose} ${escapeHtml(unit)}</span>`;
+            const archBadge = item.archived ? `<span class="badge-pill">архив</span>` : "";
             const archClass = item.archived ? " supp-archived" : "";
 
+            if (isQuickView) {
+                return `
+                    <div class="card bg-gray flex justify-between align-center gap-2${archClass}" style="padding:9px 10px; opacity:${normMet ? 0.72 : 1};">
+                        <input type="checkbox" id="${prefix}_${escapeHtml(key)}" class="checkbox" data-supp-id="${escapeHtml(key)}" ${isChecked ? "checked" : ""}>
+                        <label for="${prefix}_${escapeHtml(key)}" style="flex:1; cursor:pointer; font-size:13px;">
+                            <div class="flex align-center flex-wrap gap-1">
+                                <span>${escapeHtml(item.label)}</span>
+                                ${doseBadge}
+                                ${takenTime}
+                            </div>
+                            <div class="flex align-center flex-wrap gap-2 mt-1">${normBadge} ${stockHtml}</div>
+                        </label>
+                        <div class="flex gap-1 align-center" style="flex-shrink:0;">
+                            <button type="button" class="supp-stepper-btn" data-supp-step="+1" data-supp-key="${escapeHtml(key)}" title="+1 ${escapeHtml(unit)}">+1</button>
+                            ${takenCount > 0 ? `<button type="button" class="supp-stepper-btn supp-stepper-minus" data-supp-step="-1" data-supp-key="${escapeHtml(key)}" title="-1 ${escapeHtml(unit)}">-1</button>` : ""}
+                        </div>
+                    </div>
+                `;
+            }
+
             return `
-                <div class="card bg-gray flex gap-2 align-center${archClass}" style="padding:10px; opacity:${isChecked ? 0.65 : (item.archived ? 0.5 : 1)};">
-                    <input type="checkbox" id="${prefix}_${escapeHtml(key)}" class="checkbox" data-supp-id="${escapeHtml(key)}" ${isChecked ? "checked" : ""}>
-                    <label for="${prefix}_${escapeHtml(key)}" style="flex:1; cursor:pointer; font-size:13px;">${escapeHtml(item.label)}${takenTime}${lotInfo}${stockHtml}${archBadge}</label>
+                <div class="card bg-gray supp-card flex-col gap-2${archClass}" style="padding:10px 12px; opacity:${normMet ? 0.78 : (item.archived ? 0.55 : 1)};">
+                    <div class="flex align-center gap-2">
+                        <input type="checkbox" id="${prefix}_${escapeHtml(key)}" class="checkbox" data-supp-id="${escapeHtml(key)}" ${isChecked ? "checked" : ""}>
+                        <label for="${prefix}_${escapeHtml(key)}" style="flex:1; cursor:pointer; font-size:14px; font-weight:700;">
+                            <div class="flex align-center flex-wrap gap-1">
+                                <span>${escapeHtml(item.label)}</span>
+                                ${doseBadge}
+                                ${archBadge}
+                            </div>
+                        </label>
+                        <div class="flex gap-1" style="flex-shrink:0;">
+                            <button type="button" class="supp-icon-btn" data-supp-edit="${escapeHtml(key)}" title="Редактировать БАД">✏️</button>
+                            <button type="button" class="supp-icon-btn" data-supp-archive="${escapeHtml(key)}" title="${item.archived ? "Вернуть из архива" : "Скрыть в архив"}">${item.archived ? "♻️" : "📦"}</button>
+                        </div>
+                    </div>
+                    <div class="flex justify-between align-center flex-wrap gap-1" style="padding-left:32px;">
+                        <div class="flex flex-wrap align-center gap-2">
+                            ${normBadge}
+                            ${takenTime}
+                        </div>
+                        <div class="flex gap-1 align-center">
+                            <button type="button" class="supp-stepper-btn supp-stepper-minus" data-supp-step="-1" data-supp-key="${escapeHtml(key)}" ${takenCount <= 0 ? "disabled" : ""}>-1</button>
+                            <button type="button" class="supp-stepper-btn" data-supp-step="+1" data-supp-key="${escapeHtml(key)}">+1</button>
+                            <button type="button" class="supp-stepper-btn" data-supp-step="+2" data-supp-key="${escapeHtml(key)}">+2</button>
+                        </div>
+                    </div>
+                    <div class="flex justify-between align-center flex-wrap gap-2 text-xs" style="padding-left:32px;">
+                        ${stockHtml}
+                        <div class="flex flex-wrap gap-2">${expiryHtml}${lotInfo}</div>
+                    </div>
                 </div>
             `;
         }).join("") || "<p class='text-xs text-muted'>Нет активных добавок. Нажми ➕ БАД или включи архив.</p>";
 
-    if (container) container.innerHTML = buildRows("supp", showArchived);
-    if (quick) quick.innerHTML = buildRows("qsupp", false);
+    if (container) container.innerHTML = buildRows("supp", showArchived, false);
+    if (quick) quick.innerHTML = buildRows("qsupp", false, true);
+};
+
+window.takeSuppDose = (key, delta = 1) => {
+    if (!window.assertVaultUnlocked()) {
+        window.renderSupps();
+        return;
+    }
+    if (window.checkDailyReset) window.checkDailyReset();
+    window.haptic(25);
+    if (!AppState.suppTakenTimes) AppState.suppTakenTimes = {};
+    if (!AppState.suppTakenCounts) AppState.suppTakenCounts = {};
+    const today = window.todayKey();
+    const item = AppState.suppMeta?.[key];
+    const label = item?.label || key;
+    const unit = item?.unit || "шт";
+    const dailyDose = Math.max(1, Math.round(Number(item?.dailyDose) || 1));
+    const curCount = AppState.suppTakenCounts[key] !== undefined
+        ? Math.max(0, Math.round(Number(AppState.suppTakenCounts[key]) || 0))
+        : (AppState.supps?.[key] ? dailyDose : 0);
+
+    const step = Math.round(Number(delta) || 0);
+    if (step === 0) return;
+
+    if (step > 0) {
+        const avail = Math.max(0, Math.round(Number(AppState.suppsInventory?.[key]) || 0));
+        if (avail <= 0) {
+            showToast(`❌ ${label}: банка пуста! Пополни в ✏️ или ⚙️ Банки.`);
+            window.renderSupps();
+            return;
+        }
+        const actualAdd = Math.min(step, avail);
+        const nowTime = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        AppState.suppTakenCounts[key] = curCount + actualAdd;
+        syncSuppFlagFromCount(key);
+        AppState.suppTakenTimes[key] = nowTime;
+        AppState.suppsInventory[key] = avail - actualAdd;
+
+        window.logEvent("supp_taken", {
+            key,
+            label,
+            time: nowTime,
+            count: actualAdd,
+            doseMg: Number(item?.doseMg) || 0,
+            doseUnit: item?.doseUnit || "мг",
+            remaining: AppState.suppsInventory[key]
+        });
+
+        const afterTotal = AppState.suppTakenCounts[key];
+        const leftDays = Math.floor(AppState.suppsInventory[key] / dailyDose);
+        if (AppState.suppsInventory[key] < 10 || leftDays < 5) {
+            showToast(`⚠️ ${label}: +${actualAdd} ${unit} (${afterTotal}/${dailyDose}). В банке мало: ${AppState.suppsInventory[key]} ${unit}`);
+        } else {
+            showToast(`💊 ${label}: +${actualAdd} ${unit} · Сегодня ${afterTotal}/${dailyDose}`);
+        }
+    } else {
+        const actualSub = Math.min(Math.abs(step), curCount);
+        if (actualSub <= 0) {
+            AppState.suppTakenCounts[key] = 0;
+            syncSuppFlagFromCount(key);
+            delete AppState.suppTakenTimes[key];
+            window.renderSupps();
+            return;
+        }
+        AppState.suppTakenCounts[key] = curCount - actualSub;
+        const leftTaken = syncSuppFlagFromCount(key);
+        if (leftTaken <= 0) {
+            delete AppState.suppTakenTimes[key];
+        }
+        AppState.suppsInventory[key] = Math.max(0, Math.round(Number(AppState.suppsInventory?.[key]) || 0)) + actualSub;
+
+        // Reduce/void matching today's supp_taken events cleanly
+        let remToVoid = actualSub;
+        const events = AppState.events || [];
+        for (let i = events.length - 1; i >= 0 && remToVoid > 0; i--) {
+            const e = events[i];
+            if (e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === today && e.payload?.key === key) {
+                const evCnt = Math.max(1, Math.round(Number(e.payload?.count) || 1));
+                if (evCnt <= remToVoid) {
+                    e.voided = true;
+                    remToVoid -= evCnt;
+                } else {
+                    e.payload.count = evCnt - remToVoid;
+                    remToVoid = 0;
+                }
+            }
+        }
+        if (AppState.dailyHistory && AppState.dailyHistory[today]) {
+            AppState.dailyHistory[today].suppsCount = (AppState.events || []).filter(
+                e => e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === today
+            ).reduce((s, e) => s + Math.max(1, Math.round(Number(e.payload?.count) || 1)), 0);
+        }
+        showToast(`↩️ ${label}: -${actualSub} ${unit} (возвращено в банку)`);
+    }
+
+    saveUIState();
+    window.renderSupps();
+    if (window.renderDailyStatsLog) window.renderDailyStatsLog();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
 };
 
 window.toggleSupp = (key, checkedState) => {
@@ -1442,101 +1738,180 @@ window.toggleSupp = (key, checkedState) => {
         return;
     }
     if (window.checkDailyReset) window.checkDailyReset();
-    window.haptic(30);
-    if (!AppState.suppTakenTimes) AppState.suppTakenTimes = {};
-    const today = window.todayKey();
+    if (!AppState.suppTakenCounts) AppState.suppTakenCounts = {};
+    const item = AppState.suppMeta?.[key];
+    const dailyDose = Math.max(1, Math.round(Number(item?.dailyDose) || 1));
+    const curCount = AppState.suppTakenCounts[key] !== undefined
+        ? Math.max(0, Math.round(Number(AppState.suppTakenCounts[key]) || 0))
+        : (AppState.supps?.[key] ? dailyDose : 0);
 
     if (checkedState) {
-        if (AppState.supps[key]) {
-            window.renderSupps();
-            return;
-        }
-        if ((AppState.suppsInventory[key] || 0) <= 0) {
-            showToast("❌ Банка пуста! Пополни остатки или скрой в ⚙️ Банки.");
-            window.renderSupps();
-            return;
-        }
-        const nowTime = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-        AppState.supps[key] = true;
-        AppState.suppTakenTimes[key] = nowTime;
-        AppState.suppsInventory[key] -= 1;
-        const label = AppState.suppMeta?.[key]?.label || key;
-        const unit = AppState.suppMeta?.[key]?.unit || "шт";
-        window.logEvent("supp_taken", { key, label, time: nowTime, remaining: AppState.suppsInventory[key] });
-        if (AppState.suppsInventory[key] < 10) {
-            showToast(`⚠️ Осталось мало: ${AppState.suppsInventory[key]} ${unit}`);
-        }
+        const needed = Math.max(1, dailyDose - curCount);
+        window.takeSuppDose(key, needed);
     } else {
-        const wasChecked = Boolean(AppState.supps[key]);
-        AppState.supps[key] = false;
-        delete AppState.suppTakenTimes[key];
-
-        // Void today's active supp_taken events for this key and refund stock accurately
-        let voidedCount = 0;
-        (AppState.events || []).forEach(e => {
-            if (e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === today && e.payload?.key === key) {
-                e.voided = true;
-                voidedCount += 1;
-            }
-        });
-        const refundCount = voidedCount > 0 ? voidedCount : (wasChecked ? 1 : 0);
-        if (refundCount > 0 && AppState.suppsInventory && Number.isFinite(Number(AppState.suppsInventory[key]))) {
-            AppState.suppsInventory[key] += refundCount;
-        }
-        if (AppState.dailyHistory && AppState.dailyHistory[today]) {
-            AppState.dailyHistory[today].suppsCount = (AppState.events || []).filter(
-                e => e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === today
-            ).length;
-        }
-        if (refundCount > 0) {
-            showToast(`↩️ Приём отменён (+${refundCount} возвращено в банку)`);
+        if (curCount > 0) {
+            window.takeSuppDose(key, -curCount);
+        } else {
+            AppState.supps[key] = false;
+            delete AppState.suppTakenTimes?.[key];
+            saveUIState();
+            window.renderSupps();
         }
     }
-    saveUIState();
-    window.renderSupps();
-    if (window.renderDailyStatsLog) window.renderDailyStatsLog();
 };
 
-window.openAddSupplementModal = () => {
-    if (!window.assertVaultUnlocked()) return;
-    window.openAppModal("➕ Новая добавка в стек", `
+function buildSuppFormHtml(existing) {
+    const item = existing || {
+        id: "",
+        label: "",
+        doseMg: "",
+        doseUnit: "мг",
+        dailyDose: 1,
+        unit: "шт",
+        stock: 30,
+        expiresAt: "",
+        lot: ""
+    };
+    const dUnit = item.doseUnit || "мг";
+    const sUnit = item.unit || "шт";
+    const mkOpt = (cur, val, lbl) => `<option value="${val}" ${cur === val ? "selected" : ""}>${lbl}</option>`;
+    return `
         <div class="flex-col gap-2">
             <div class="input-group">
-                <label>Название и дозировка</label>
-                <input type="text" id="newSuppName" placeholder="Напр: Цинк пиколинат 25mg">
+                <label>Название добавки / препарата</label>
+                <input type="text" id="suppFormName" value="${escapeHtml(item.label || "")}" placeholder="Напр: Omega-3 NOW Ultra">
+            </div>
+            <div class="grid-3 gap-2">
+                <div class="input-group">
+                    <label>Дозировка (число)</label>
+                    <input type="number" step="0.1" id="suppFormDoseMg" value="${escapeHtml(item.doseMg ?? "")}" placeholder="1000">
+                </div>
+                <div class="input-group">
+                    <label>Ед. дозы</label>
+                    <select id="suppFormDoseUnit">
+                        ${mkOpt(dUnit, "мг", "мг")}
+                        ${mkOpt(dUnit, "МЕ", "МЕ (IU)")}
+                        ${mkOpt(dUnit, "г", "г")}
+                        ${mkOpt(dUnit, "мкг", "мкг")}
+                        ${mkOpt(dUnit, "мл", "мл")}
+                        ${mkOpt(dUnit, "табл", "табл")}
+                    </select>
+                </div>
+                <div class="input-group">
+                    <label>Норма / день</label>
+                    <input type="number" min="1" max="20" id="suppFormDailyDose" value="${escapeHtml(item.dailyDose ?? 1)}">
+                </div>
             </div>
             <div class="grid-2 gap-2">
                 <div class="input-group">
-                    <label>Количество (шт)</label>
-                    <input type="number" id="newSuppStock" value="30">
+                    <label>Остаток в банке</label>
+                    <input type="number" min="0" id="suppFormStock" value="${escapeHtml(item.stock ?? 30)}">
                 </div>
                 <div class="input-group">
-                    <label>Серия / Срок (опц.)</label>
-                    <input type="text" id="newSuppLot" placeholder="до 10.2027">
+                    <label>Единица учёта</label>
+                    <select id="suppFormUnit">
+                        ${mkOpt(sUnit, "шт", "шт (табл/капс)")}
+                        ${mkOpt(sUnit, "капс", "капс")}
+                        ${mkOpt(sUnit, "порц", "порц (мерка)")}
+                        ${mkOpt(sUnit, "доз", "доз (приём)")}
+                        ${mkOpt(sUnit, "мл", "мл")}
+                    </select>
                 </div>
             </div>
-            <button class="btn btn-success mt-1" onclick="saveNewSupplementFromModal()">✅ Добавить в стек</button>
+            <div class="grid-2 gap-2">
+                <div class="input-group">
+                    <label>Принять до / Срок годности</label>
+                    <input type="date" id="suppFormExpiresAt" value="${escapeHtml(/^\d{4}-\d{2}-\d{2}$/.test(item.expiresAt || "") ? item.expiresAt : "")}">
+                </div>
+                <div class="input-group">
+                    <label>Заметка / серия (опц.)</label>
+                    <input type="text" id="suppFormLot" value="${escapeHtml(item.lot || "")}" placeholder="После еды / курс 30д">
+                </div>
+            </div>
         </div>
+    `;
+}
+
+window.openAddSupplementModal = () => {
+    if (!window.assertVaultUnlocked()) return;
+    window.openAppModal("➕ Новый БАД в стек", `
+        ${buildSuppFormHtml(null)}
+        <button class="btn btn-success mt-2" onclick="saveNewSupplementFromModal()">✅ Добавить в стек</button>
     `);
 };
 
 window.saveNewSupplementFromModal = () => {
     if (!window.assertVaultUnlocked()) return;
-    const rawName = (document.getElementById("newSuppName").value || "").trim();
-    const stock = Math.max(0, safeParseInt(document.getElementById("newSuppStock").value, 30));
-    const lot = (document.getElementById("newSuppLot").value || "").trim();
+    const rawName = (document.getElementById("suppFormName")?.value || "").trim();
     if (!rawName) return showToast("Укажи название добавки!");
+
+    const doseMg = Math.max(0, Number(document.getElementById("suppFormDoseMg")?.value) || 0);
+    const doseUnit = (document.getElementById("suppFormDoseUnit")?.value || "мг").trim();
+    const dailyDose = Math.max(1, safeParseInt(document.getElementById("suppFormDailyDose")?.value, 1));
+    const stock = Math.max(0, safeParseInt(document.getElementById("suppFormStock")?.value, 30));
+    const unit = (document.getElementById("suppFormUnit")?.value || "шт").trim();
+    const expiresAt = (document.getElementById("suppFormExpiresAt")?.value || "").trim();
+    const lot = (document.getElementById("suppFormLot")?.value || "").trim();
 
     const id = "supp_" + Date.now().toString(36);
     const label = /^[^\w\sа-яА-ЯёЁ]/.test(rawName) ? rawName : `💊 ${rawName}`;
-    AppState.suppMeta[id] = { id, label, unit: "шт", lot, archived: false };
+    AppState.suppMeta[id] = {
+        id,
+        label,
+        doseMg,
+        doseUnit,
+        dailyDose,
+        unit,
+        expiresAt,
+        lot,
+        archived: false
+    };
     AppState.supps[id] = false;
+    if (!AppState.suppTakenCounts) AppState.suppTakenCounts = {};
+    AppState.suppTakenCounts[id] = 0;
     AppState.suppsInventory[id] = stock;
-    window.logEvent("supp_added", { id, label, stock });
+    window.logEvent("supp_added", { id, label, stock, doseMg, doseUnit, dailyDose, expiresAt });
     saveUIState();
     window.closeAppModal();
     window.renderSupps();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     showToast(`✅ Добавлено: ${rawName}`);
+};
+
+window.openEditSupplementModal = (key) => {
+    if (!window.assertVaultUnlocked()) return;
+    const item = AppState.suppMeta?.[key];
+    if (!item) return;
+    window.openAppModal(`✏️ Настройка: ${item.label}`, `
+        ${buildSuppFormHtml({ ...item, stock: AppState.suppsInventory?.[key] ?? 0 })}
+        <div class="grid-2 gap-2 mt-2">
+            <button class="btn btn-outline" onclick="toggleArchiveSupplementDirect('${escapeHtml(key)}'); closeAppModal();">${item.archived ? "♻️ Из архива" : "📦 В архив"}</button>
+            <button class="btn btn-success" onclick="saveEditedSupplementFromModal('${escapeHtml(key)}')">💾 Сохранить</button>
+        </div>
+    `);
+};
+
+window.saveEditedSupplementFromModal = (key) => {
+    if (!window.assertVaultUnlocked()) return;
+    const item = AppState.suppMeta?.[key];
+    if (!item) return;
+    const rawName = (document.getElementById("suppFormName")?.value || "").trim();
+    if (!rawName) return showToast("Название не может быть пустым!");
+
+    item.label = rawName;
+    item.doseMg = Math.max(0, Number(document.getElementById("suppFormDoseMg")?.value) || 0);
+    item.doseUnit = (document.getElementById("suppFormDoseUnit")?.value || "мг").trim();
+    item.dailyDose = Math.max(1, safeParseInt(document.getElementById("suppFormDailyDose")?.value, 1));
+    item.unit = (document.getElementById("suppFormUnit")?.value || "шт").trim();
+    item.expiresAt = (document.getElementById("suppFormExpiresAt")?.value || "").trim();
+    item.lot = (document.getElementById("suppFormLot")?.value || "").trim();
+    AppState.suppsInventory[key] = Math.max(0, safeParseInt(document.getElementById("suppFormStock")?.value, 0));
+
+    saveUIState();
+    window.closeAppModal();
+    window.renderSupps();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    showToast(`✅ Сохранено: ${rawName}`);
 };
 
 window.toggleArchiveSupplementInModal = (key) => {
@@ -1557,22 +1932,38 @@ window.openSuppsInventoryModal = () => {
         const item = meta[key];
         const archText = item.archived ? "♻️ Вернуть" : "📦 В архив";
         return `
-            <div class="card bg-dark mb-1" style="padding:8px;">
+            <div class="card bg-dark mb-1 supp-inv-row" data-inv-search="${escapeHtml((item.label || key).toLowerCase())}" style="padding:8px;">
                 <div class="flex justify-between align-center mb-1 gap-1">
                     <span class="text-xs font-bold">${escapeHtml(item.label)}</span>
                     <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:30px; padding:2px 8px;" data-action="toggle-archive-supp" data-supp-id="${escapeHtml(key)}">${archText}</button>
                 </div>
-                <div class="grid-2 gap-1">
-                    <input type="number" data-inv-qty="${escapeHtml(key)}" value="${AppState.suppsInventory[key] ?? 0}" placeholder="Кол-во">
-                    <input type="text" data-inv-lot="${escapeHtml(key)}" value="${escapeHtml(item.lot || "")}" placeholder="Срок / серия">
+                <div class="grid-4 gap-1">
+                    <div class="input-group">
+                        <label style="font-size:10px;">Остаток</label>
+                        <input type="number" style="min-height:34px;padding:4px 6px;font-size:12px;" data-inv-qty="${escapeHtml(key)}" value="${AppState.suppsInventory[key] ?? 0}">
+                    </div>
+                    <div class="input-group">
+                        <label style="font-size:10px;">Норма/д</label>
+                        <input type="number" min="1" max="20" style="min-height:34px;padding:4px 6px;font-size:12px;" data-inv-daily="${escapeHtml(key)}" value="${item.dailyDose ?? 1}">
+                    </div>
+                    <div class="input-group">
+                        <label style="font-size:10px;">${escapeHtml(item.doseUnit || "мг")}</label>
+                        <input type="number" step="0.1" style="min-height:34px;padding:4px 6px;font-size:12px;" data-inv-mg="${escapeHtml(key)}" value="${item.doseMg ?? 0}">
+                    </div>
+                    <div class="input-group">
+                        <label style="font-size:10px;">Годен до</label>
+                        <input type="text" style="min-height:34px;padding:4px 6px;font-size:12px;" data-inv-exp="${escapeHtml(key)}" value="${escapeHtml(item.expiresAt || "")}" placeholder="ГГГГ-ММ-ДД">
+                    </div>
                 </div>
+                <input type="text" class="mt-1" style="min-height:32px;padding:4px 6px;font-size:11px;" data-inv-lot="${escapeHtml(key)}" value="${escapeHtml(item.lot || "")}" placeholder="Заметка / курс / серия">
             </div>
         `;
     }).join("");
 
-    window.openAppModal("⚙️ Остатки, сроки и архив БАДов", `
+    window.openAppModal("⚙️ Банки, дозы, сроки и архив БАДов", `
+        <input type="text" id="suppInvFilterInput" class="mb-2" placeholder="🔍 Быстрый поиск по названию..." oninput="filterSuppInventoryModal(this.value)">
         <div id="suppInventoryModalList" class="flex-col gap-1">${rows}</div>
-        <button class="btn btn-success mt-2" onclick="saveSuppsInventoryModal()">💾 Сохранить банки</button>
+        <button class="btn btn-success mt-2" onclick="saveSuppsInventoryModal()">💾 Сохранить все банки</button>
     `);
 
     const listEl = document.getElementById("suppInventoryModalList");
@@ -1584,6 +1975,14 @@ window.openSuppsInventoryModal = () => {
     }
 };
 
+window.filterSuppInventoryModal = (q) => {
+    const query = String(q || "").toLowerCase().trim();
+    document.querySelectorAll("#suppInventoryModalList .supp-inv-row").forEach(el => {
+        const hay = el.dataset.invSearch || "";
+        el.style.display = (!query || hay.includes(query)) ? "block" : "none";
+    });
+};
+
 window.saveSuppsInventoryModal = () => {
     if (!window.assertVaultUnlocked()) return;
     const meta = AppState.suppMeta || window.DEFAULT_SUPP_META;
@@ -1593,6 +1992,18 @@ window.saveSuppsInventoryModal = () => {
             const k = inp.dataset.invQty;
             AppState.suppsInventory[k] = Math.max(0, safeParseInt(inp.value, 0));
         });
+        modalBody.querySelectorAll("input[data-inv-daily]").forEach(inp => {
+            const k = inp.dataset.invDaily;
+            if (meta[k]) meta[k].dailyDose = Math.max(1, safeParseInt(inp.value, 1));
+        });
+        modalBody.querySelectorAll("input[data-inv-mg]").forEach(inp => {
+            const k = inp.dataset.invMg;
+            if (meta[k]) meta[k].doseMg = Math.max(0, Number(inp.value) || 0);
+        });
+        modalBody.querySelectorAll("input[data-inv-exp]").forEach(inp => {
+            const k = inp.dataset.invExp;
+            if (meta[k]) meta[k].expiresAt = (inp.value || "").trim();
+        });
         modalBody.querySelectorAll("input[data-inv-lot]").forEach(inp => {
             const k = inp.dataset.invLot;
             if (meta[k]) meta[k].lot = (inp.value || "").trim();
@@ -1601,7 +2012,8 @@ window.saveSuppsInventoryModal = () => {
     saveUIState();
     window.closeAppModal();
     window.renderSupps();
-    showToast("✅ Остатки БАДов обновлены!");
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    showToast("✅ Остатки, дозировки и сроки БАДов обновлены!");
 };
 
 // --- SOS Protocols (Safe in Lockscreen Mode + Drift-Free NSDR + 432Hz Chime) ---

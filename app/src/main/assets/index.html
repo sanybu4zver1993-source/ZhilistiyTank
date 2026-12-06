@@ -354,7 +354,10 @@
                 <!-- 3.5. ИИ-ФОТОГРАФ ЕДЫ -->
                 <div id="module-photographer" class="module">
                     <div class="flex justify-between align-center mb-2 gap-2">
-                        <h2 style="margin:0;">📷 ИИ-Фотограф</h2>
+                        <div class="flex align-center gap-2">
+                            <img id="visionHeaderAvatarImg" class="avatar-header-thumb" src="avatars/avatar_photographer.jpg" alt="Аватар Фотографа" onclick="openAvatarPickerModal('vision')" title="Сменить аватар Фотографа">
+                            <h2 style="margin:0;">📷 ИИ-Фотограф</h2>
+                        </div>
                         <span id="visionModelBadge" class="badge-pill">Модель не выбрана</span>
                     </div>
 
@@ -411,7 +414,10 @@
                         </div>
                         <p id="photoWeightRange" class="text-sm text-primary font-bold"></p>
 
-                        <div id="photoAiComment" class="ai-comment-box text-sm"></div>
+                        <div class="flex gap-2 align-center">
+                            <img id="photoResultAvatarImg" class="chat-avatar-circle" src="avatars/avatar_photographer.jpg" alt="Аватар Фотографа" onclick="openAvatarPickerModal('vision')" title="Сменить аватар Фотографа">
+                            <div id="photoAiComment" class="ai-comment-box text-sm" style="flex:1;"></div>
+                        </div>
 
                         <div id="photoUncertainBox" class="uncertain-box text-xs" style="display:none;"></div>
 
@@ -648,8 +654,9 @@
                         </div>
                         <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer;">
                             <input type="checkbox" id="showArchivedSuppsToggle" class="checkbox" style="width:18px;height:18px;" onchange="renderSupps()">
-                            Показать скрытые / закончившиеся
+                            Показать скрытые / архивные БАДы
                         </label>
+                        <div id="suppsDailySummaryBar"></div>
                         <div id="suppsContainer" class="flex-col gap-2"></div>
                     </div>
                 </div>
@@ -657,7 +664,10 @@
                 <!-- 9. ИИ-ТРЕНЕР -->
                 <div id="module-chat" class="module">
                     <div class="flex justify-between align-center mb-2 gap-2">
-                        <h2 style="margin:0;">💬 ИИ-Тренер</h2>
+                        <div class="flex align-center gap-2">
+                            <img id="trainerHeaderAvatarImg" class="avatar-header-thumb" src="avatars/avatar_trainer.jpg" alt="Аватар Вики" onclick="openAvatarPickerModal('trainer')" title="Сменить аватар Вики">
+                            <h2 style="margin:0;">💬 Вика · Тренер</h2>
+                        </div>
                         <span id="chatModelBadge" class="badge-pill">Модель не выбрана</span>
                     </div>
                     <div id="chatKeyStatusHint" class="text-xs text-warning mb-2" style="display:none;"></div>
@@ -754,7 +764,7 @@
                                 <select id="geminiThinkingSelect" onchange="syncApiKeysFromInputs(true)">
                                     <option value="MINIMAL">MINIMAL (Мин. thinking · макс. скорость)</option>
                                     <option value="LOW">LOW (Быстро / мин. расход)</option>
-                                    <option value="MEDIUM">MEDIUM (Баланс и скорость)</option>
+                                    <option value="MEDIUM" selected>MEDIUM (По умолчанию · баланс)</option>
                                     <option value="HIGH">HIGH (Глубокий анализ)</option>
                                     <option value="XHIGH">XHIGH (Макс · где доступно)</option>
                                 </select>
@@ -783,7 +793,7 @@
                                 <select id="visionThinkingSelect" onchange="syncApiKeysFromInputs(true)">
                                     <option value="MINIMAL">MINIMAL (Мин. thinking · макс. скорость)</option>
                                     <option value="LOW">LOW (Быстро для фото)</option>
-                                    <option value="MEDIUM">MEDIUM (Средний / баланс)</option>
+                                    <option value="MEDIUM" selected>MEDIUM (По умолчанию · баланс)</option>
                                     <option value="HIGH">HIGH (Высокий / сложные блюда)</option>
                                     <option value="XHIGH">XHIGH (Сверхвысокий · макс.)</option>
                                 </select>
@@ -830,6 +840,24 @@
                             ℹ️ Приватность Google: на бесплатном ключе AI Studio промпты могут использоваться для обучения; на платном (Paid Billing) — нет.
                         </div>
 
+                        <div class="card bg-dark flex-col gap-2" style="padding:10px; border-color:rgba(187,134,252,0.35);">
+                            <div class="text-xs font-bold text-primary">🎨 Аватары Вики-Тренера и Фотографа</div>
+                            <div class="grid-2 gap-2">
+                                <button type="button" class="btn btn-outline btn-sm flex align-center justify-center gap-2" onclick="openAvatarPickerModal('trainer')">
+                                    <img id="settingsTrainerAvatarImg" class="avatar-header-thumb" src="avatars/avatar_trainer.jpg" alt="Вика" style="width:28px;height:28px;">
+                                    <span>Вика-Тренер</span>
+                                </button>
+                                <button type="button" class="btn btn-outline btn-sm flex align-center justify-center gap-2" onclick="openAvatarPickerModal('vision')">
+                                    <img id="settingsVisionAvatarImg" class="avatar-header-thumb" src="avatars/avatar_photographer.jpg" alt="Фотограф" style="width:28px;height:28px;">
+                                    <span>Фотограф</span>
+                                </button>
+                            </div>
+                            <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer;">
+                                <input type="checkbox" id="shareAvatarWithAiToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="toggleShareAvatarWithAi(this.checked)">
+                                <span>👀 Показывать нейронке свою аватарку и описание образа</span>
+                            </label>
+                        </div>
+
                         <div class="grid-2 gap-2">
                             <button class="btn btn-primary" onclick="saveSettings()">💾 Сохранить API</button>
                             <button class="btn btn-outline" id="btnTestGeminiKey" onclick="runGlobalNetworkDiagnosticsUI()">🌐 Проверка связи</button>
@@ -853,7 +881,7 @@
                         <div class="grid-2 gap-2">
                             <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:44px;">
                                 <input type="checkbox" id="coachPushAiToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="updateCoachPushSettingsUI()">
-                                <span>🤖 Генерация через Gemini (Lite/Gemma · 15с)</span>
+                                <span>🤖 Генерация через Gemini (Lite/Gemma · MEDIUM · 22с)</span>
                             </label>
                             <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:44px;">
                                 <input type="checkbox" id="coachPushLockscreenToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="updateCoachPushSettingsUI()">

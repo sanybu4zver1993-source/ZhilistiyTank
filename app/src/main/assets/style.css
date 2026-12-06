@@ -519,3 +519,139 @@ textarea, input[type="text"], input[type="number"], input[type="password"], sele
     transform: scale(0.94);
     background: rgba(255, 92, 119, 0.14);
 }
+
+/* Circular Avatars & Chat Bubbles */
+.avatar-header-thumb {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 2px solid var(--primary);
+    box-shadow: 0 0 10px rgba(187, 134, 252, 0.35);
+    cursor: pointer;
+    flex-shrink: 0;
+    background: #0d1117;
+}
+
+.chat-avatar-circle {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 1.5px solid var(--success);
+    box-shadow: 0 0 8px rgba(3, 218, 198, 0.25);
+    cursor: pointer;
+    flex-shrink: 0;
+    background: #0d1117;
+}
+
+.chat-bubble-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    width: 100%;
+}
+
+.chat-bubble-user {
+    justify-content: flex-end;
+}
+
+.chat-bubble-ai {
+    justify-content: flex-start;
+}
+
+.chat-msg-user {
+    background: rgba(187, 134, 252, 0.14);
+    border: 1px solid rgba(187, 134, 252, 0.32);
+    border-radius: 12px 12px 2px 12px;
+    padding: 8px 10px;
+    max-width: 86%;
+    text-align: right;
+    word-break: break-word;
+}
+
+.chat-msg-ai {
+    background: #161b22;
+    border: 1px solid var(--border);
+    border-radius: 12px 12px 12px 2px;
+    padding: 8px 10px;
+    max-width: 85%;
+    text-align: left;
+    word-break: break-word;
+}
+
+/* Supplements v5 Steppers & Status Badges */
+.supp-card {
+    transition: opacity 0.2s, border-color 0.2s;
+}
+
+.supp-stepper-btn {
+    min-width: 34px;
+    min-height: 30px;
+    padding: 2px 8px;
+    border-radius: 8px;
+    border: 1px solid rgba(3, 218, 198, 0.5);
+    background: rgba(3, 218, 198, 0.12);
+    color: var(--success);
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.supp-stepper-btn:active {
+    transform: scale(0.94);
+}
+
+.supp-stepper-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.supp-stepper-minus {
+    border-color: rgba(255, 92, 119, 0.45);
+    background: rgba(255, 92, 119, 0.1);
+    color: var(--danger);
+}
+
+.supp-icon-btn {
+    min-width: 32px;
+    min-height: 32px;
+    padding: 2px 6px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--nav-bg);
+    color: var(--text-main);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.supp-badge-ok {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    background: rgba(3, 218, 198, 0.16);
+    color: var(--success);
+}
+
+.supp-badge-warn {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    background: rgba(241, 196, 15, 0.16);
+    color: var(--warning);
+}
+
+.supp-badge-exp {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    background: rgba(255, 92, 119, 0.18);
+    color: var(--danger);
+}
+

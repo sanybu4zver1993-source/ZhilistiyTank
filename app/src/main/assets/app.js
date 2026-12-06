@@ -72,16 +72,16 @@ window.closeAppModal = () => {
 };
 
 window.DEFAULT_SUPP_META = {
-    mag: { id: "mag", label: "💊 Магний глицинат 400mg", unit: "шт", lot: "", archived: false },
-    taurine: { id: "taurine", label: "⚡ Таурин 1000mg", unit: "шт", lot: "", archived: false },
-    creatine: { id: "creatine", label: "🏋️ Креатин моногидрат 5г", unit: "порц", lot: "", archived: false },
-    omega: { id: "omega", label: "🐟 Omega-3 1000mg", unit: "шт", lot: "", archived: false },
-    d3: { id: "d3", label: "☀️ D3 + K2-MK7 5000IU", unit: "шт", lot: "", archived: false },
-    multi: { id: "multi", label: "💊 Мультивитамины", unit: "шт", lot: "", archived: false },
-    b2: { id: "b2", label: "💊 Витамин B2 100mg", unit: "шт", lot: "", archived: false },
-    c300: { id: "c300", label: "🍊 Витамин C 300mg", unit: "шт", lot: "", archived: false },
-    gaviscon: { id: "gaviscon", label: "🧴 Гавискон (жидкость / суспензия) 10-20мл", unit: "доз", lot: "", archived: false },
-    succinic: { id: "succinic", label: "💊 Янтарная кислота 50mg", unit: "шт", lot: "", archived: false }
+    mag: { id: "mag", label: "💊 Магний глицинат", doseMg: 400, doseUnit: "мг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
+    taurine: { id: "taurine", label: "⚡ Таурин", doseMg: 1000, doseUnit: "мг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
+    creatine: { id: "creatine", label: "🏋️ Креатин моногидрат", doseMg: 5000, doseUnit: "мг", dailyDose: 1, unit: "порц", expiresAt: "", lot: "", archived: false },
+    omega: { id: "omega", label: "🐟 Omega-3", doseMg: 1000, doseUnit: "мг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
+    d3: { id: "d3", label: "☀️ D3 + K2-MK7", doseMg: 5000, doseUnit: "МЕ", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
+    multi: { id: "multi", label: "💊 Мультивитамины", doseMg: 1, doseUnit: "табл", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
+    b2: { id: "b2", label: "💊 Витамин B2", doseMg: 100, doseUnit: "мг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
+    c300: { id: "c300", label: "🍊 Витамин C", doseMg: 300, doseUnit: "мг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
+    gaviscon: { id: "gaviscon", label: "🧴 Гавискон (жидкость)", doseMg: 15, doseUnit: "мл", dailyDose: 1, unit: "доз", expiresAt: "", lot: "", archived: false },
+    succinic: { id: "succinic", label: "💊 Янтарная кислота", doseMg: 50, doseUnit: "мг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false }
 };
 
 window.DEFAULT_SQUAT_PLAN_TEXT = `ПРИСЕДАНИЯ: ПЛАН
@@ -127,6 +127,11 @@ window.DEFAULT_WEEKLY_WORKOUT_TEXT = `Пн: Грудь/Плечи — отжим
 Вс: Итоги — замер талии, отдых и режим`;
 
 window.DEFAULT_GEMINI_CASCADE = [
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
     "gemini-flash-lite-latest",
@@ -144,6 +149,7 @@ function createDefaultState() {
             multi: false, b2: false, c300: false, gaviscon: false, succinic: false
         },
         suppTakenTimes: {},
+        suppTakenCounts: {},
         suppsInventory: {
             mag: 30, taurine: 60, creatine: 60, omega: 30, d3: 30,
             multi: 30, b2: 30, c300: 30, gaviscon: 20, succinic: 30
@@ -161,6 +167,18 @@ function createDefaultState() {
         dailyHistory: {},
         bodyBattery: 85,
         events: [],
+        dailyChatLog: {
+            day: window.todayKey(),
+            trainer: [],
+            photographer: []
+        },
+        avatars: {
+            trainerCustom: "",
+            trainerDesc: "Кибер-жена Вика: брюнетка с высоким хвостом, неоновый визор у уха и стильная тёмно-фиолетовая техно-куртка",
+            visionCustom: "",
+            visionDesc: "Фотограф: платиновая блондинка с каре в бело-циановом кибер-бомбере с голографической камерой",
+            shareAvatarWithAi: true
+        },
         lastResetDate: window.todayKey(),
         dossier: {
             year: "",
@@ -178,15 +196,15 @@ function createDefaultState() {
             trainerKey: "",
             hasTrainerKey: false,
             trainerKeyMasked: "",
-            trainerModel: "gemini-3.5-flash-lite",
+            trainerModel: "gemini-4-hydrogen",
             trainerModels: window.DEFAULT_GEMINI_CASCADE.slice(),
             visionKey: "",
             hasVisionKey: false,
             visionKeyMasked: "",
-            visionModel: "gemini-3.5-flash-lite",
+            visionModel: "gemini-4-hydrogen",
             visionModels: window.DEFAULT_GEMINI_CASCADE.slice(),
-            thinkingLevel: "MINIMAL",
-            visionThinkingLevel: "MINIMAL",
+            thinkingLevel: "MEDIUM",
+            visionThinkingLevel: "MEDIUM",
             trainerStyle: "cheeky_wife",
             visionStyle: "cheeky_wife",
             syncAiStyles: true,
@@ -194,7 +212,8 @@ function createDefaultState() {
             alertsInUaToken: "",
             hasAlertsInUaToken: false,
             alertsInUaTokenMasked: "",
-            cascadeMigratedV4: true
+            cascadeMigratedV4: true,
+            cascadeMigratedV5: true
         },
         coachPush: {
             enabled: false,
@@ -274,16 +293,28 @@ window.mergeStateWithDefaults = (rawObj) => {
 
     merged.supps = safePlainAssign(Object.assign({}, def.supps), merged.supps);
     merged.suppTakenTimes = safePlainAssign({}, merged.suppTakenTimes);
+    merged.suppTakenCounts = safePlainAssign({}, merged.suppTakenCounts);
+    Object.keys(merged.supps).forEach(k => {
+        if (merged.supps[k] && !(Number(merged.suppTakenCounts[k]) > 0)) {
+            merged.suppTakenCounts[k] = 1;
+        }
+    });
     merged.suppsInventory = safePlainAssign(Object.assign({}, def.suppsInventory), merged.suppsInventory);
 
     const mergedMeta = Object.assign({}, def.suppMeta);
     if (safeRaw.suppMeta && typeof safeRaw.suppMeta === "object" && !Array.isArray(safeRaw.suppMeta)) {
         for (const k of Object.keys(safeRaw.suppMeta)) {
             if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
-            mergedMeta[k] = safePlainAssign(
-                Object.assign({ id: k, label: k, unit: "шт", lot: "", archived: false }, mergedMeta[k] || {}),
-                safeRaw.suppMeta[k]
-            );
+            const baseItem = mergedMeta[k] || { id: k, label: k, doseMg: 0, doseUnit: "мг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false };
+            const item = safePlainAssign(Object.assign({}, baseItem), safeRaw.suppMeta[k]);
+            item.doseMg = Math.max(0, finiteOr(item.doseMg, baseItem.doseMg || 0));
+            item.doseUnit = String(item.doseUnit || baseItem.doseUnit || "мг").trim() || "мг";
+            item.dailyDose = Math.max(1, Math.min(20, Math.round(finiteOr(item.dailyDose, baseItem.dailyDose || 1))));
+            item.unit = String(item.unit || baseItem.unit || "шт").trim() || "шт";
+            item.expiresAt = String(item.expiresAt || "").trim();
+            item.lot = String(item.lot || "").trim();
+            item.archived = Boolean(item.archived);
+            mergedMeta[k] = item;
         }
     }
     if (mergedMeta.gaviscon) {
@@ -304,9 +335,8 @@ window.mergeStateWithDefaults = (rawObj) => {
     const cleanModelList = (list) => (Array.isArray(list) ? list : [])
         .map(m => String(m || "").replace(/^models\//, "").trim())
         .filter(m => m && !/transcribe|nano-banana|tts|embedding|imagen|veo|robotics|native-audio|computer-use|^gemini-2\.5-pro$/i.test(m));
-    const heavyOrDeadModelRe = /^(gemini-4-hydrogen|gemini-3\.[68]-flash|gemini-3\.5-flash$|gemini-3-flash-preview|gemini-2\.[05]-flash$|gemini-2\.0|gemini-1\.[05])|transcribe|nano-banana|tts|embedding|imagen|veo|robotics|native-audio|computer-use/i;
     const rawApiKeys = (safeRaw.apiKeys && typeof safeRaw.apiKeys === "object" && !Array.isArray(safeRaw.apiKeys)) ? safeRaw.apiKeys : {};
-    const wasMigratedV4 = rawApiKeys.cascadeMigratedV4 === true;
+    const wasMigratedV5 = rawApiKeys.cascadeMigratedV5 === true;
 
     merged.apiKeys = safePlainAssign(Object.assign({}, def.apiKeys), rawApiKeys);
     merged.apiKeys.hasTrainerKey = Boolean(rawApiKeys.hasTrainerKey || (rawApiKeys.trainerKey || "").trim());
@@ -323,19 +353,18 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.apiKeys.trainerModels = cleanModelList(merged.apiKeys.trainerModels);
     merged.apiKeys.visionModels = cleanModelList(merged.apiKeys.visionModels);
 
-    if (!wasMigratedV4) {
-        merged.apiKeys.trainerModels = def.apiKeys.trainerModels.slice();
-        merged.apiKeys.visionModels = def.apiKeys.visionModels.slice();
-        const curTrainer = String(merged.apiKeys.trainerModel || "").replace(/^models\//, "").trim();
-        const curVision = String(merged.apiKeys.visionModel || "").replace(/^models\//, "").trim();
-        merged.apiKeys.trainerModel = (!curTrainer || heavyOrDeadModelRe.test(curTrainer))
-            ? def.apiKeys.trainerModel
-            : curTrainer;
-        merged.apiKeys.visionModel = (!curVision || heavyOrDeadModelRe.test(curVision))
-            ? def.apiKeys.visionModel
-            : curVision;
-        merged.apiKeys.thinkingLevel = "MINIMAL";
-        merged.apiKeys.visionThinkingLevel = "MINIMAL";
+    if (!wasMigratedV5) {
+        const mergeOrdered = (existing) => {
+            const base = def.apiKeys.trainerModels.slice();
+            (existing || []).forEach(m => { if (!base.includes(m)) base.push(m); });
+            return base;
+        };
+        merged.apiKeys.trainerModels = mergeOrdered(merged.apiKeys.trainerModels);
+        merged.apiKeys.visionModels = mergeOrdered(merged.apiKeys.visionModels);
+        merged.apiKeys.trainerModel = def.apiKeys.trainerModel;
+        merged.apiKeys.visionModel = def.apiKeys.visionModel;
+        merged.apiKeys.thinkingLevel = "MEDIUM";
+        merged.apiKeys.visionThinkingLevel = "MEDIUM";
     } else {
         if (merged.apiKeys.trainerModels.length === 0) merged.apiKeys.trainerModels = def.apiKeys.trainerModels.slice();
         if (merged.apiKeys.visionModels.length === 0) merged.apiKeys.visionModels = def.apiKeys.visionModels.slice();
@@ -346,6 +375,26 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.apiKeys.visionStyle = String(merged.apiKeys.visionStyle || merged.apiKeys.trainerStyle || "cheeky_wife");
     merged.apiKeys.syncAiStyles = merged.apiKeys.syncAiStyles !== false;
     merged.apiKeys.cascadeMigratedV4 = true;
+    merged.apiKeys.cascadeMigratedV5 = true;
+
+    const today = window.todayKey();
+    const rawDailyChat = (safeRaw.dailyChatLog && typeof safeRaw.dailyChatLog === "object") ? safeRaw.dailyChatLog : {};
+    if (rawDailyChat.day === today) {
+        merged.dailyChatLog = {
+            day: today,
+            trainer: Array.isArray(rawDailyChat.trainer) ? rawDailyChat.trainer.slice(-60) : [],
+            photographer: Array.isArray(rawDailyChat.photographer) ? rawDailyChat.photographer.slice(-30) : []
+        };
+    } else {
+        merged.dailyChatLog = { day: today, trainer: [], photographer: [] };
+    }
+
+    merged.avatars = safePlainAssign(Object.assign({}, def.avatars), safeRaw.avatars);
+    merged.avatars.trainerCustom = String(merged.avatars.trainerCustom || "");
+    merged.avatars.trainerDesc = String(merged.avatars.trainerDesc || def.avatars.trainerDesc);
+    merged.avatars.visionCustom = String(merged.avatars.visionCustom || "");
+    merged.avatars.visionDesc = String(merged.avatars.visionDesc || def.avatars.visionDesc);
+    merged.avatars.shareAvatarWithAi = merged.avatars.shareAvatarWithAi !== false;
 
     merged.coachPush = safePlainAssign(Object.assign({}, def.coachPush), merged.coachPush);
     merged.coachPush.enabled = Boolean(merged.coachPush.enabled);
@@ -475,7 +524,7 @@ function archiveEventsIntoDailyHistory(eventsList) {
             d.f += Math.max(0, Number(p.F) || 0);
             d.u += Math.max(0, Number(p.U) || 0);
         } else if (e.type === "supp_taken") {
-            d.suppsCount += 1;
+            d.suppsCount += Math.max(1, Math.round(Number(p.count) || 1));
         } else if (e.type === "caffeine") {
             d.caffeineMg += Math.max(0, Number(p.mg) || 0);
         } else if (e.type === "stress") {
@@ -707,9 +756,13 @@ window.checkDailyReset = () => {
         AppState.water = 0;
         for (const k in AppState.supps) AppState.supps[k] = false;
         AppState.suppTakenTimes = {};
+        AppState.suppTakenCounts = {};
+        AppState.dailyChatLog = { day: today, trainer: [], photographer: [] };
         AppState.lastResetDate = today;
         window.compactAppState();
         saveUIState();
+    } else if (!AppState.dailyChatLog || AppState.dailyChatLog.day !== today) {
+        AppState.dailyChatLog = { day: today, trainer: [], photographer: [] };
     }
 };
 
@@ -733,6 +786,8 @@ window.hydrateAllUI = () => {
     if (window.renderHeatmap) window.renderHeatmap();
     if (window.renderWorkoutPlanUI) window.renderWorkoutPlanUI();
     if (window.loadApiKeysUI) window.loadApiKeysUI();
+    if (window.renderAiAvatarsUI) window.renderAiAvatarsUI();
+    if (window.restoreTodayChatsFromState) window.restoreTodayChatsFromState();
     if (window.loadCoachPushSettingsUI) window.loadCoachPushSettingsUI();
     if (window.loadSecurityPrivacyUI) window.loadSecurityPrivacyUI();
     if (window.updatePvtBaselineUI) window.updatePvtBaselineUI();
@@ -828,7 +883,8 @@ window.wipeRuntimeSensitiveDom = () => {
         "trainerKeyStatusHint", "visionKeyStatusHint", "alertsTokenStatusHint",
         "smartFoodPreview", "pvtBaselineInfo", "airAlertDetail", "meteoDetailBox", "geomagDetailBox", "heatmapGrid",
         "foodKcalTargetHint", "bTarget", "fTarget", "uTarget", "progress30dSummary",
-        "cnsChartStatsLine", "vaultStorageText", "coachPushStatusText", "chatPhotoAttachBar"
+        "cnsChartStatsLine", "vaultStorageText", "coachPushStatusText", "chatPhotoAttachBar",
+        "suppsDailySummaryBar"
     ];
     clearHtmlIds.forEach(id => {
         const el = document.getElementById(id);
@@ -846,6 +902,14 @@ window.wipeRuntimeSensitiveDom = () => {
     ["foodKcalBar", "bBar", "fBar", "uBar", "vaultStorageBar"].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.style.width = "0%";
+    });
+    ["trainerHeaderAvatarImg", "settingsTrainerAvatarImg"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.src = "avatars/avatar_trainer.jpg";
+    });
+    ["visionHeaderAvatarImg", "photoResultAvatarImg", "settingsVisionAvatarImg"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.src = "avatars/avatar_photographer.jpg";
     });
     const privCb = document.getElementById("hidePrivateDossierFromAi");
     if (privCb) privCb.checked = false;
@@ -1197,22 +1261,27 @@ window.deleteTimelineEvent = (eventId) => {
         if (window.renderHeatmap) window.renderHeatmap();
     } else if (ev.type === "supp_taken") {
         const key = ev.payload?.key;
+        const cnt = Math.max(1, Math.round(Number(ev.payload?.count) || 1));
         if (key && AppState.suppsInventory && Number.isFinite(Number(AppState.suppsInventory[key]))) {
-            AppState.suppsInventory[key] += 1;
+            AppState.suppsInventory[key] += cnt;
         }
-        if (evDay === today && key && AppState.supps && Object.prototype.hasOwnProperty.call(AppState.supps, key)) {
-            const stillTaken = (AppState.events || []).some(
-                e => e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === today && e.payload?.key === key
-            );
-            if (!stillTaken) {
-                AppState.supps[key] = false;
-                if (AppState.suppTakenTimes) delete AppState.suppTakenTimes[key];
+        if (evDay === today && key) {
+            if (!AppState.suppTakenCounts) AppState.suppTakenCounts = {};
+            const curC = Math.max(0, Number(AppState.suppTakenCounts[key]) || (AppState.supps?.[key] ? 1 : 0));
+            const remEvCount = (AppState.events || [])
+                .filter(e => e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === today && e.payload?.key === key)
+                .reduce((s, e) => s + Math.max(1, Math.round(Number(e.payload?.count) || 1)), 0);
+            const nextC = remEvCount > 0 ? remEvCount : Math.max(0, curC - cnt);
+            AppState.suppTakenCounts[key] = nextC;
+            if (AppState.supps && Object.prototype.hasOwnProperty.call(AppState.supps, key)) {
+                AppState.supps[key] = nextC > 0;
             }
+            if (nextC <= 0 && AppState.suppTakenTimes) delete AppState.suppTakenTimes[key];
         }
         if (AppState.dailyHistory && AppState.dailyHistory[evDay]) {
-            const remSupps = (AppState.events || []).filter(
-                e => e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === evDay
-            ).length;
+            const remSupps = (AppState.events || [])
+                .filter(e => e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === evDay)
+                .reduce((s, e) => s + Math.max(1, Math.round(Number(e.payload?.count) || 1)), 0);
             AppState.dailyHistory[evDay].suppsCount = remSupps;
         }
         if (window.renderSupps) window.renderSupps();

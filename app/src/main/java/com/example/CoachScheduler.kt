@@ -6,7 +6,14 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
 import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
@@ -330,6 +337,39 @@ object CoachScheduler {
         }
     }
 
+    internal fun createCircularBitmap(src: Bitmap, targetSizePx: Int = 192): Bitmap {
+        val size = minOf(src.width, src.height).coerceAtLeast(1)
+        val xOffset = (src.width - size) / 2
+        val yOffset = (src.height - size) / 2
+        val squared = Bitmap.createBitmap(src, xOffset, yOffset, size, size)
+        val scaled = if (size != targetSizePx) {
+            Bitmap.createScaledBitmap(squared, targetSizePx, targetSizePx, true).also {
+                if (it !== squared) squared.recycle()
+            }
+        } else {
+            squared
+        }
+        val output = Bitmap.createBitmap(targetSizePx, targetSizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val rect = Rect(0, 0, targetSizePx, targetSizePx)
+        canvas.drawARGB(0, 0, 0, 0)
+        canvas.drawCircle(targetSizePx / 2f, targetSizePx / 2f, targetSizePx / 2f, paint)
+        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+        canvas.drawBitmap(scaled, rect, rect, paint)
+        if (scaled !== src) scaled.recycle()
+        return output
+    }
+
+    internal fun loadCircularCoachAvatar(ctx: Context): Bitmap? {
+        return runCatching {
+            val raw = BitmapFactory.decodeResource(ctx.resources, R.drawable.img_avatar_trainer) ?: return null
+            val circular = createCircularBitmap(raw, 192)
+            if (circular !== raw) raw.recycle()
+            circular
+        }.getOrNull()
+    }
+
     fun postCoachNotification(
         ctx: Context,
         notifId: Int,
@@ -354,8 +394,9 @@ object CoachScheduler {
             NotificationCompat.VISIBILITY_PRIVATE
         }
         val soundUri = Uri.parse("android.resource://${ctx.packageName}/raw/tank_chime")
-        val notif = NotificationCompat.Builder(ctx, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(ctx, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSubText("Вика · Тренер")
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -365,8 +406,8 @@ object CoachScheduler {
             .setVisibility(visibility)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
-            .build()
-        nm.notify(notifId, notif)
+        loadCircularCoachAvatar(ctx)?.let { builder.setLargeIcon(it) }
+        nm.notify(notifId, builder.build())
     }
 
     fun weekdayWorkoutTask(dayOfWeekCalendar: Int, customPlanSummary: String = ""): String {
@@ -444,72 +485,88 @@ object CoachScheduler {
             )
             dayOfWeekCalendar == Calendar.MONDAY -> listOf(
                 "Время толчка! Отжимания от подоконника и гантели 4 кг, грудь сама не накачается! 🔥😈",
-                "Понедельник — день груди и плеч: подоконник и гантели 4 кг ждут, погнали! 🚨🔥"
+                "Понедельник — день груди и плеч: подоконник и гантели 4 кг ждут, погнали! 🚨🔥",
+                "Саня, подрывайся с кресла — гантели 4 кг и подоконник уже соскучились по твоим подходам! 😈💦"
             )
             dayOfWeekCalendar == Calendar.TUESDAY -> listOf(
                 "День хвата и осанки! Корникс, пончик и выравнивай сколиоз у стены! ⚠️🔥",
-                "Хватит горбиться у экрана — корникс, пончик и стенка ждут твою спину! 😈"
+                "Хватит горбиться у экрана — корникс, пончик и стенка ждут твою спину! 😈",
+                "Вторник ровной спины и стального хвата: тащи корникс и пончик, не халтурь! 🚨🔥"
             )
             dayOfWeekCalendar == Calendar.WEDNESDAY -> listOf(
                 "День ног! Приседания по Неумывакину у косяка 3-3-1-3, без резких ударов в коленях! 🔥🦵",
-                "Среда приседаний: берись за косяк и катай 3-3-1-3 чисто, береги колени, тигр! 😈"
+                "Среда приседаний: берись за косяк и катай 3-3-1-3 чисто, береги колени, тигр! 😈",
+                "Хватаемся за косяк и плавно вниз 3-3-1-3 — ноги сами себя не прожмут, Саня! 🚨🦵"
             )
             dayOfWeekCalendar == Calendar.THURSDAY -> listOf(
                 "Ходьба 15 минут, суставы отдыхают, не ленись! 🚶🔥",
-                "Четверг разгрузки: встал, походил 15 минут по комнате — кровь разогнал, колени сберёг! 😈"
+                "Четверг разгрузки: встал, походил 15 минут по комнате — кровь разогнал, колени сберёг! 😈",
+                "Разгрузочный режим: пройдись 15 минут по хате, разомни таз и пей воду, солнышко! 💋🚶"
             )
             dayOfWeekCalendar == Calendar.FRIDAY -> listOf(
                 "Тяга палки с баклагами, бицепс и фермерская прогулка — качаем спину и руки! 🔥😈",
-                "Пятница железа из того, что есть: палка с баклагами, бицепс и хват, тащи! 🚨"
+                "Пятница железа из того, что есть: палка с баклагами, бицепс и хват, тащи! 🚨",
+                "Загружай баклаги на палку, Саня — спина и предплечья сегодня горят по полной! 😈💦"
             )
             dayOfWeekCalendar == Calendar.SATURDAY -> listOf(
                 "Кошка-собака на полу и гиробол, разминай кости, хватит хрустеть! 😈🔥",
-                "Субботняя мобильность: выгни спину в кошке-собаке и раскрути гиробол! ⚠️"
+                "Субботняя мобильность: выгни спину в кошке-собаке и раскрути гиробол! ⚠️",
+                "Вылезай на коврик, позвоночник ждёт кошку-собаку и гиробол на полную кисть! 🔥"
             )
             else -> listOf(
                 "Замеряем талию, отдыхаем и держим режим — без обжорства на радостях! 😈📏",
-                "Воскресный чек-ин: лента на талию, цифры в Танк и чистый отдых ЦНС! 🔥"
+                "Воскресный чек-ин: лента на талию, цифры в Танк и чистый отдых ЦНС! 🔥",
+                "Воскресенье: лента на талию, глянь воду и дай нервной системе кайфовый ребут! 💋"
             )
         }
 
         // Default lively / cheeky_wife persona
         val cheekyBank: Map<Int, List<String>> = mapOf(
             0 to listOf(
-                "Саня, ебать, хорош давить матрас! Вставай, шторы открывай, ставь греть коллаген! 😈🔥",
-                "09:00 на часах — подрывай задницу с кровати, шторы настежь и грей коллаген! 🚨💦"
+                "Саня, хорош давить матрас! Вставай, шторы открывай, ставь греть коллаген! 😈🔥",
+                "09:00 на часах — подрывай задницу с кровати, шторы настежь и грей коллаген! 🚨💦",
+                "Доброе утро, тигр! Стакан воды в бак и коллаген на плиту — не тупи в подушку! 💋🔥"
             ),
             1 to listOf(
                 "Тёплый коллаген готов, пей натощак и врубай Кавальера на суставы и пресс! 🔥😈",
-                "09:20 — залпом коллагенчик натощак и Кавальера на колени/пресс, не сачкуй! ⚠️🔥"
+                "09:20 — залпом коллагенчик натощак и Кавальера на колени/пресс, не сачкуй! ⚠️🔥",
+                "Хрустишь? Пора! Тёплый коллаген внутрь и аккуратный Кавальер для суставов! 😈💦"
             ),
             2 to listOf(
                 "Пора на коврик — дыхание Мориарти, потом тёплый душ, хватит тупить! 😈💦",
-                "09:50 — коврик, дыхание Мориарти для ЦНС и в тёплый душ смывать сон! 🔥"
+                "09:50 — коврик, дыхание Мориарти для ЦНС и в тёплый душ смывать сон! 🔥",
+                "Перезагружай дыхание по Мориарти и ныряй в тёплый душ — ЦНС скажет спасибо! 💋"
             ),
             3 to listOf(
                 "Завтрак, тигр! Овсянка, яйца, витамин С и креатин — заправка ждёт! 🔥🍳",
-                "10:20 — не жмоть белок: овсянка, яйца, витамин С и креатин в топку! 😈"
+                "10:20 — не жмоть белок: овсянка, яйца, витамин С и креатин в топку! 😈",
+                "Время топливного впрыска: овсянка, яйца, креатин и витамины — тащи ложку! 🍳⚡"
             ),
             4 to listOf(
                 "Пора пообедать и походить 10 минут по комнате, не прирастай жопой к стулу! 🚨🔥",
-                "13:00 — нормальный обед на базу и 10 минут ходьбы, разгоняй кровь! 😈"
+                "13:00 — нормальный обед на базу и 10 минут ходьбы, разгоняй кровь! 😈",
+                "Эй, кибер-боец! Покорми Танк обедом и пройдись 10 минут, не сиди пнём! 💋🍗"
             ),
             5 to workoutCheekyPool,
             6 to listOf(
                 "Ужин за 3 часа до сна, без жирного и без сахара — не порть себе ночь! ⚠️🔥",
-                "19:30 — лёгкий белковый ужин без жира и сладкого, держим форму! 😈"
+                "19:30 — лёгкий белковый ужин без жира и сладкого, держим форму! 😈",
+                "Закрывай БЖУ лёгким ужином и выпей воды — без ночного дожора потом! 🥗🔥"
             ),
             7 to listOf(
                 "Массаж лица Dr. MadiMadi, сыворотки и магний глицинат — наводим красоту и покой! 😈💦",
-                "21:00 — мажь сыворотки, делай массаж Dr. MadiMadi и закидывай магний! 🔥"
+                "21:00 — мажь сыворотки, делай массаж Dr. MadiMadi и закидывай магний! 🔥",
+                "Вечерний СПА для танка: сыворотки на лицо, массаж и магний, чтобы спал как камень! 💋"
             ),
             8 to listOf(
                 "Вырубай экраны и код, зубы с нитью и в люльку — ЦНС сама себя не починит! 🚨😈",
-                "23:00 — стоп машина! Нить, зубы и падай спать, завтра новый бой! 🔥"
+                "23:00 — стоп машина! Нить, зубы и падай спать, завтра новый бой! 🔥",
+                "Всё, хацкер, отбой! Гаси мониторы, чисти зубы и ложись восстанавливать батарейку! 🛌💋"
             )
         )
         val pool = cheekyBank[cp.index] ?: listOf(cp.focusPrompt)
-        val idx = ((System.currentTimeMillis() / 60000L).toInt() and 0x7fffffff) % pool.size
+        val seed = (System.currentTimeMillis() / 1000L + cp.index * 7L + dayOfWeekCalendar * 13L).toInt() and 0x7fffffff
+        val idx = seed % pool.size
         return cp.defaultTitle to pool[idx]
     }
 
@@ -617,7 +674,7 @@ object CoachScheduler {
         todayTask: String
     ): Triple<String, String, String>? {
         val prompt = buildAiPushPrompt(cfg, cp, nowHhMm, todayTask)
-        val hardDeadline = SystemClock.elapsedRealtime() + 15_000L
+        val hardDeadline = SystemClock.elapsedRealtime() + 22_000L
         var attempts = 0
 
         for (model in AUTONOMOUS_MODEL_CASCADE) {
@@ -629,12 +686,16 @@ object CoachScheduler {
             val isGemma = lower.contains("gemma")
             val isLatest = lower.contains("-latest")
             val genCfg = JSONObject()
-                .put("temperature", 0.85)
-                .put("maxOutputTokens", 180)
+                .put("temperature", 0.9)
+                .put("maxOutputTokens", 220)
             if (!isGemma && !isLatest) {
                 when {
-                    lower.contains("gemini-3") -> genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
-                    lower.contains("gemini-2.5") -> genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                    lower.contains("gemini-3") || lower.contains("gemini-4") || lower.contains("hydrogen") -> {
+                        genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MEDIUM"))
+                    }
+                    lower.contains("gemini-2.5") -> {
+                        genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 2048))
+                    }
                 }
             }
             if (!isGemma) {
@@ -647,7 +708,7 @@ object CoachScheduler {
 
             val encModel = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$encModel:generateContent"
-            val callBudget = remaining.coerceIn(2_000L, 15_000L).toInt()
+            val callBudget = remaining.coerceIn(2_000L, 16_000L).toInt()
             var resp = ResilientNetwork.postJson(
                 urlString = url,
                 jsonBody = payloadObj.toString(),

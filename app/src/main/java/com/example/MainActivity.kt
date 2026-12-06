@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPhotoCallbackName: String? = null
     private var pendingPhotoSessionGen: Long = -1L
+    private var pendingPhotoMaxDim: Int = 1024
     private var pendingCameraFile: File? = null
     private var pendingVoiceCallbackName: String? = null
     private var pendingVoiceSessionGen: Long = -1L
@@ -150,8 +151,10 @@ class MainActivity : ComponentActivity() {
             clearExternalFlowGrace()
             val cbName = pendingPhotoCallbackName
             val capturedGen = pendingPhotoSessionGen
+            val targetMaxDim = pendingPhotoMaxDim.coerceIn(128, 1280)
             pendingPhotoCallbackName = null
             pendingPhotoSessionGen = -1L
+            pendingPhotoMaxDim = 1024
             if (cbName == null) return@registerForActivityResult
 
             if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen) {
@@ -169,7 +172,7 @@ class MainActivity : ComponentActivity() {
                     if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen) {
                         JSONObject().put("ok", false).put("locked", true).toString()
                     } else {
-                        val b64 = decodeAndCompressUriToBase64(applicationContext, uri, 1024)
+                        val b64 = decodeAndCompressUriToBase64(applicationContext, uri, targetMaxDim)
                         if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen) {
                             JSONObject().put("ok", false).put("locked", true).toString()
                         } else if (b64 != null) {
@@ -409,10 +412,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    fun launchFoodPhotoPicker(callbackName: String) {
+    fun launchFoodPhotoPicker(callbackName: String, maxDim: Int = 1024) {
         mainHandler.post {
             pendingPhotoCallbackName = callbackName
             pendingPhotoSessionGen = VaultManager.getSessionGeneration()
+            pendingPhotoMaxDim = maxDim
             try {
                 launchExternalSystemFlow(ttlMs = 120_000L) {
                     foodPhotoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -420,6 +424,7 @@ class MainActivity : ComponentActivity() {
             } catch (e: Exception) {
                 pendingPhotoCallbackName = null
                 pendingPhotoSessionGen = -1L
+                pendingPhotoMaxDim = 1024
                 invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", e.message ?: "Галерея недоступна").toString())
             }
         }
@@ -1140,7 +1145,16 @@ class WebAppInterface(
             invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
             return
         }
-        activity.launchFoodPhotoPicker(callbackName)
+        activity.launchFoodPhotoPicker(callbackName, 1024)
+    }
+
+    @JavascriptInterface
+    fun pickAvatarPhotoAsync(callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        activity.launchFoodPhotoPicker(callbackName, 256)
     }
 
     @JavascriptInterface
@@ -1274,6 +1288,7 @@ class WebAppInterface(
                 listOf(
                     "gemini-4-hydrogen",
                     "gemini-3.8-flash",
+                    "gemini-3.7-flash",
                     "gemini-3.6-flash",
                     "gemini-3.5-flash",
                     "gemini-3-flash-preview",
@@ -1639,13 +1654,13 @@ class WebAppInterface(
             when {
                 lower.contains("gemini-3") || lower.contains("gemini-4") ||
                     lower.contains("hydrogen") || lower.contains("carbon") || lower.contains("argon") -> {
-                    genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+                    genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MEDIUM"))
                 }
                 lower.contains("gemini-2.5-pro") -> {
-                    genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 128))
+                    genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 2048))
                 }
                 lower.contains("gemini-2.5") -> {
-                    genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                    genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 2048))
                 }
             }
         }

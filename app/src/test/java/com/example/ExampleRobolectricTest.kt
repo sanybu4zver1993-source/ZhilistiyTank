@@ -361,4 +361,31 @@ class ExampleRobolectricTest {
     assertEquals("", wiped.dossierSummary)
     assertEquals("", wiped.liveStateSummary)
   }
+
+  @Test
+  fun `CoachScheduler builds circular avatar bitmap and rich offline notification variants`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val bmp = CoachScheduler.loadCircularCoachAvatar(context)
+    org.junit.Assert.assertNotNull(bmp)
+    bmp?.let {
+      assertEquals(it.width, it.height)
+      assertEquals(android.graphics.Bitmap.Config.ARGB_8888, it.config)
+      // Corner pixel outside circular mask should be transparent (alpha == 0)
+      assertEquals(0, android.graphics.Color.alpha(it.getPixel(0, 0)))
+    }
+
+    for (cpIdx in 0 until CoachScheduler.DAILY_CHECKPOINTS.size) {
+      val (t, b) = CoachScheduler.pickOfflineFallback(
+        checkpointIndex = cpIdx,
+        dayOfWeekCalendar = java.util.Calendar.WEDNESDAY,
+        style = "cheeky_wife",
+        workoutPlanSummary = ""
+      )
+      org.junit.Assert.assertTrue("Title must not be blank for checkpoint $cpIdx", t.isNotBlank())
+      org.junit.Assert.assertTrue("Body must not be blank for checkpoint $cpIdx", b.isNotBlank())
+      if (cpIdx == 5) {
+        org.junit.Assert.assertTrue("Wednesday workout push must preserve 3-3-1-3", b.contains("3-3-1-3"))
+      }
+    }
+  }
 }
