@@ -1003,6 +1003,28 @@ class WebAppInterface(
     }
 
     @JavascriptInterface
+    fun openCoachChannelSettings() {
+        mainHandler.post {
+            CoachScheduler.ensureCoachChannel(context)
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    putExtra(Settings.EXTRA_CHANNEL_ID, CoachScheduler.CHANNEL_ID)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                }
+            }
+            try {
+                activity.startActivity(intent)
+            } catch (_: Exception) {
+                openAppDetailsSettings()
+            }
+        }
+    }
+
+    @JavascriptInterface
     fun showNotification(title: String, message: String) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channelId = "tank_alerts"
@@ -1029,6 +1051,86 @@ class WebAppInterface(
             .setAutoCancel(true)
             .build()
         nm.notify((System.currentTimeMillis() % Int.MAX_VALUE).toInt(), notification)
+    }
+
+    @JavascriptInterface
+    fun syncCoachPushConfig(configJson: String): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("slotAllowed", false).toString()
+        }
+        return try {
+            val req = JSONObject(configJson)
+            val enabled = req.optBoolean("enabled", false)
+            if (!enabled) {
+                CoachScheduler.clearAll(context)
+                return JSONObject().put("ok", true).put("enabled", false).put("exact", false).toString()
+            }
+            val rawMode = req.optString("scheduleMode", "full_day").ifBlank { "full_day" }
+            val mode = if (rawMode == "sparse_3h") "sparse_3h" else "full_day"
+            val cfg = CoachScheduler.PushConfig(
+                enabled = true,
+                aiEnabled = req.optBoolean("aiEnabled", true),
+                style = req.optString("style", "cheeky_wife").ifBlank { "cheeky_wife" },
+                scheduleMode = mode,
+                lockscreenVisible = req.optBoolean("lockscreenVisible", true),
+                trainerKey = VaultManager.getNativeSecret("trainerKey"),
+                visionKey = VaultManager.getNativeSecret("visionKey"),
+                nextDnsHost = req.optString("nextDnsHost", ResilientNetwork.DEFAULT_NEXTDNS_HOST).trim(),
+                dossierSummary = req.optString("dossierSummary", "").take(1200),
+                workoutPlanSummary = req.optString("workoutPlanSummary", "").take(800),
+                suppsSummary = req.optString("suppsSummary", "").take(400),
+                liveStateDay = req.optString("liveStateDay", "").take(20),
+                liveStateSummary = req.optString("liveStateSummary", "").take(900)
+            )
+            CoachScheduler.saveConfig(context, cfg)
+            val exactOk = CoachScheduler.scheduleAllCheckpoints(context, mode)
+            JSONObject()
+                .put("ok", true)
+                .put("enabled", true)
+                .put("exact", exactOk)
+                .put("scheduleMode", mode)
+                .toString()
+        } catch (e: Exception) {
+            JSONObject().put("ok", false).put("error", e.message ?: "Ошибка планировщика").toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun testCoachNotificationNowAsync(checkpointIdx: Int, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
+        networkExecutor.execute {
+            val resObj = try {
+                val modelUsed = CoachScheduler.generateAndDispatchCoachPush(
+                    context,
+                    checkpointIdx.coerceIn(0, CoachScheduler.DAILY_CHECKPOINTS.lastIndex),
+                    isTestNow = true
+                )
+                JSONObject().put("ok", true).put("model", modelUsed)
+            } catch (t: Throwable) {
+                JSONObject().put("ok", false).put("error", t.message ?: "Push failed")
+            }
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@execute
+            }
+            resObj.put("sessionGen", capturedGen)
+            invokeJsCallback(callbackName, resObj.toString())
+        }
+    }
+
+    @JavascriptInterface
+    fun copyTextToClipboard(text: String): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("VeinyTank", text))
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     // --- Native Food Photo Compression & Optional Voice Input ---
@@ -1170,13 +1272,15 @@ class WebAppInterface(
 
             val fallbackList = JSONArray(
                 listOf(
+                    "gemini-4-hydrogen",
+                    "gemini-3.8-flash",
                     "gemini-3.6-flash",
                     "gemini-3.5-flash",
                     "gemini-3-flash-preview",
                     "gemini-2.5-flash",
                     "gemini-3.5-flash-lite",
-                    "gemini-flash-lite-latest",
                     "gemini-3.1-flash-lite",
+                    "gemini-flash-lite-latest",
                     "gemini-2.5-flash-lite",
                     "gemma-4-26b-a4b-it"
                 )
@@ -1224,26 +1328,27 @@ class WebAppInterface(
                     fun modelPriorityScore(id: String): Int {
                         val l = id.lowercase()
                         return when {
-                            l == "gemini-3.6-flash" -> 0
-                            l == "gemini-3.5-flash" -> 1
-                            l == "gemini-3-flash-preview" -> 2
-                            l == "gemini-2.5-flash" -> 3
-                            l == "gemini-3.5-flash-lite" -> 4
-                            l == "gemini-flash-lite-latest" -> 5
-                            l == "gemini-3.1-flash-lite" -> 6
-                            l == "gemini-2.5-flash-lite" -> 7
-                            l == "gemma-4-26b-a4b-it" -> 8
-                            l == "gemini-3.7-flash" -> 9
-                            l == "gemini-3.8-flash" -> 10
-                            l == "gemini-4-hydrogen" -> 11
-                            l.contains("gemini-3.6") -> 12
-                            l.contains("gemini-3.5") -> 13
-                            l.contains("gemini-3") -> 14
-                            l.contains("gemini-2.5") -> 15
-                            l.contains("gemma-4") -> 16
-                            l.contains("gemini-4") || l.contains("hydrogen") || l.contains("carbon") || l.contains("neon") || l.contains("argon") -> 17
-                            l.contains("flash") -> 18
-                            l.contains("pro") -> 19
+                            l == "gemini-4-hydrogen" -> 0
+                            l == "gemini-3.8-flash" -> 1
+                            l == "gemini-3.7-flash" -> 2
+                            l == "gemini-3.6-flash" -> 3
+                            l == "gemini-3.5-flash" -> 4
+                            l == "gemini-3-flash-preview" -> 5
+                            l == "gemini-2.5-flash" -> 6
+                            l == "gemini-3.5-flash-lite" -> 7
+                            l == "gemini-3.1-flash-lite" -> 8
+                            l == "gemini-flash-lite-latest" -> 9
+                            l == "gemini-2.5-flash-lite" -> 10
+                            l == "gemma-4-26b-a4b-it" -> 11
+                            l.contains("hydrogen") || l.contains("gemini-4") -> 12
+                            l.contains("gemini-3.8") || l.contains("gemini-3.7") -> 13
+                            l.contains("gemini-3.6") -> 14
+                            l.contains("gemini-3.5") -> 15
+                            l.contains("gemini-3") -> 16
+                            l.contains("gemini-2.5") -> 17
+                            l.contains("gemma-4") -> 18
+                            l.contains("flash") -> 19
+                            l.contains("pro") -> 20
                             else -> 25
                         }
                     }
@@ -1534,7 +1639,7 @@ class WebAppInterface(
             when {
                 lower.contains("gemini-3") || lower.contains("gemini-4") ||
                     lower.contains("hydrogen") || lower.contains("carbon") || lower.contains("argon") -> {
-                    genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "LOW"))
+                    genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
                 }
                 lower.contains("gemini-2.5-pro") -> {
                     genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 128))
@@ -1558,7 +1663,7 @@ class WebAppInterface(
             cleanModel = modelId,
             payloadJson = buildProbePayload(modelId, includeThinking = true),
             isDiagnosticProbe = true,
-            deadlineMs = 18_000L
+            deadlineMs = 15_000L
         )
         if (!res.optBoolean("ok", false) && res.optInt("status", 0) == 400) {
             res = callGeminiWithFallback(
@@ -1638,7 +1743,7 @@ class WebAppInterface(
                 out.put("services", services)
 
                 // 4. Live Gemini Key probes (resolve native secrets safely without JS DOM roundtrip)
-                val cleanTrainerModel = trainerModelId.trim().ifEmpty { "gemini-3.6-flash" }.removePrefix("models/")
+                val cleanTrainerModel = trainerModelId.trim().ifEmpty { "gemini-3.5-flash-lite" }.removePrefix("models/")
                 val cleanVisionModel = visionModelId.trim().ifEmpty { cleanTrainerModel }.removePrefix("models/")
                 val cleanTrainer = trainerKey.trim().let {
                     if (it == "__NATIVE_TRAINER__" || it.isEmpty()) VaultManager.getNativeSecret("trainerKey") else it

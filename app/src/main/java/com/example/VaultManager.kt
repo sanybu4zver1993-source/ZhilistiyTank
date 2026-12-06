@@ -752,6 +752,7 @@ class VaultManager(private val context: Context) {
         }
         metaPrefs.edit().clear().commit()
         WaterSyncBus.clearAll(context)
+        CoachScheduler.clearAll(context)
         Handler(Looper.getMainLooper()).post {
             try {
                 webViewWipeHook?.invoke()

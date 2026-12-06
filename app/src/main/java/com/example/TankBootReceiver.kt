@@ -6,8 +6,17 @@ import android.content.Intent
 
 class TankBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
-            WaterSyncBus.rescheduleOnBoot(context)
+        val action = intent.action ?: return
+        if (
+            action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_TIME_CHANGED ||
+            action == Intent.ACTION_TIMEZONE_CHANGED ||
+            action == "android.intent.action.QUICKBOOT_POWERON" ||
+            action == "com.htc.intent.action.QUICKBOOT_POWERON"
+        ) {
+            val appCtx = context.applicationContext
+            WaterSyncBus.rescheduleOnBoot(appCtx)
+            CoachScheduler.rescheduleOnBootIfEnabled(appCtx)
         }
     }
 }

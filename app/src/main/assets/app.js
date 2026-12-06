@@ -84,10 +84,60 @@ window.DEFAULT_SUPP_META = {
     succinic: { id: "succinic", label: "💊 Янтарная кислота 50mg", unit: "шт", lot: "", archived: false }
 };
 
+window.DEFAULT_SQUAT_PLAN_TEXT = `ПРИСЕДАНИЯ: ПЛАН
+
+ТЕХНИКА
+- Стопы вместе
+- Руки на опоре на уровне пупка, руки прямые, отклон назад
+- Приседать только коленями
+- Голени вперёд не уходят
+- Спина прямая
+
+ТЕМП (каждый повтор)
+- Вниз 3 с
+- Пауза внизу 3 с
+- Вверх 1 с (без рывка)
+- Пауза вверху 3 с
+
+ДНИ: Пн, Ср, Пт
+Отдых между подходами 2 мин
+
+НЕДЕЛЯ 1
+- 3 подхода по 10 · Полглубины
+НЕДЕЛЯ 2
+- 4 подхода по 10 · Полглубины
+НЕДЕЛЯ 3
+- 4 подхода по 10 · До уровня колен
+НЕДЕЛЯ 4
+- 5 подходов по 10 · До уровня колен
+
+ДАЛЬШЕ (с 5-й недели)
+- Довести до 5×12, затем добавлять отягощение (рюкзак +5 кг) или полную глубину без потери техники и темпа 3-3-1-3.
+
+ПРАВИЛА
+- При ЦНС (Body Battery) ≤ 20 или боли в коленях — режим DELOAD (вдвое меньше или отдых).
+- Дыхание: плавный вдох вниз, спокойный выдох вверх, без рывков.`;
+
+window.DEFAULT_WEEKLY_WORKOUT_TEXT = `Пн: Грудь/Плечи — отжимания от подоконника и гантели 4 кг
+Вт: Осанка / Хват — корникс, пончик и выравнивание сколиоза у стены
+Ср: Ноги — приседания по Неумывакину у косяка 3-3-1-3 (без резких ударов в коленях)
+Чт: Отдых — ходьба 15 минут, суставы отдыхают
+Пт: Спина / Руки — тяга палки с баклагами, бицепс и фермерская прогулка
+Сб: Мобильность / Хват — кошка-собака на полу и гиробол
+Вс: Итоги — замер талии, отдых и режим`;
+
+window.DEFAULT_GEMINI_CASCADE = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemma-4-26b-a4b-it"
+];
+
 function createDefaultState() {
     return {
         food: { totalB: 0, totalF: 0, totalU: 0, totalKcal: 0 },
         todayFoodItems: [],
+        photoMealsLog: [],
         water: 0,
         supps: {
             mag: false, taurine: false, creatine: false, omega: false, d3: false,
@@ -101,6 +151,11 @@ function createDefaultState() {
         suppMeta: JSON.parse(JSON.stringify(window.DEFAULT_SUPP_META)),
         caffeineDoses: [],
         workoutDays: [],
+        workoutPlan: {
+            currentWeek: 1,
+            squatPlanText: window.DEFAULT_SQUAT_PLAN_TEXT,
+            weeklyScheduleText: window.DEFAULT_WEEKLY_WORKOUT_TEXT
+        },
         sleepLogs: [],
         pvtHistory: [],
         dailyHistory: {},
@@ -123,20 +178,29 @@ function createDefaultState() {
             trainerKey: "",
             hasTrainerKey: false,
             trainerKeyMasked: "",
-            trainerModel: "gemini-3.6-flash",
-            trainerModels: ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemma-4-26b-a4b-it"],
+            trainerModel: "gemini-3.5-flash-lite",
+            trainerModels: window.DEFAULT_GEMINI_CASCADE.slice(),
             visionKey: "",
             hasVisionKey: false,
             visionKeyMasked: "",
-            visionModel: "gemini-3.6-flash",
-            visionModels: ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemma-4-26b-a4b-it"],
-            thinkingLevel: "MEDIUM",
-            visionThinkingLevel: "LOW",
+            visionModel: "gemini-3.5-flash-lite",
+            visionModels: window.DEFAULT_GEMINI_CASCADE.slice(),
+            thinkingLevel: "MINIMAL",
+            visionThinkingLevel: "MINIMAL",
+            trainerStyle: "cheeky_wife",
+            visionStyle: "cheeky_wife",
+            syncAiStyles: true,
             nextDnsHost: "8a5865.dns.nextdns.io",
             alertsInUaToken: "",
             hasAlertsInUaToken: false,
             alertsInUaTokenMasked: "",
-            cascadeMigratedV2: true
+            cascadeMigratedV4: true
+        },
+        coachPush: {
+            enabled: false,
+            aiEnabled: true,
+            lockscreenVisible: true,
+            scheduleMode: "full_day"
         },
         cnsTriggers: ["Дроны", "Тревога", "Новости", "Недосып", "Тяж. тренировка"],
         privacy: {
@@ -240,9 +304,9 @@ window.mergeStateWithDefaults = (rawObj) => {
     const cleanModelList = (list) => (Array.isArray(list) ? list : [])
         .map(m => String(m || "").replace(/^models\//, "").trim())
         .filter(m => m && !/transcribe|nano-banana|tts|embedding|imagen|veo|robotics|native-audio|computer-use|^gemini-2\.5-pro$/i.test(m));
-    const deadOrOldModelRe = /^(gemini-4-|gemini-3\.[78]-|gemini-2\.5-pro$|gemini-2\.0|gemini-1\.[05])|transcribe|nano-banana|tts|embedding|imagen|veo|robotics|native-audio|computer-use/i;
+    const heavyOrDeadModelRe = /^(gemini-4-hydrogen|gemini-3\.[68]-flash|gemini-3\.5-flash$|gemini-3-flash-preview|gemini-2\.[05]-flash$|gemini-2\.0|gemini-1\.[05])|transcribe|nano-banana|tts|embedding|imagen|veo|robotics|native-audio|computer-use/i;
     const rawApiKeys = (safeRaw.apiKeys && typeof safeRaw.apiKeys === "object" && !Array.isArray(safeRaw.apiKeys)) ? safeRaw.apiKeys : {};
-    const wasMigratedV2 = rawApiKeys.cascadeMigratedV2 === true;
+    const wasMigratedV4 = rawApiKeys.cascadeMigratedV4 === true;
 
     merged.apiKeys = safePlainAssign(Object.assign({}, def.apiKeys), rawApiKeys);
     merged.apiKeys.hasTrainerKey = Boolean(rawApiKeys.hasTrainerKey || (rawApiKeys.trainerKey || "").trim());
@@ -259,24 +323,45 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.apiKeys.trainerModels = cleanModelList(merged.apiKeys.trainerModels);
     merged.apiKeys.visionModels = cleanModelList(merged.apiKeys.visionModels);
 
-    if (!wasMigratedV2) {
-        merged.apiKeys.trainerModels = Array.from(new Set([...def.apiKeys.trainerModels, ...merged.apiKeys.trainerModels]));
-        merged.apiKeys.visionModels = Array.from(new Set([...def.apiKeys.visionModels, ...merged.apiKeys.visionModels]));
+    if (!wasMigratedV4) {
+        merged.apiKeys.trainerModels = def.apiKeys.trainerModels.slice();
+        merged.apiKeys.visionModels = def.apiKeys.visionModels.slice();
         const curTrainer = String(merged.apiKeys.trainerModel || "").replace(/^models\//, "").trim();
         const curVision = String(merged.apiKeys.visionModel || "").replace(/^models\//, "").trim();
-        merged.apiKeys.trainerModel = (!curTrainer || deadOrOldModelRe.test(curTrainer))
+        merged.apiKeys.trainerModel = (!curTrainer || heavyOrDeadModelRe.test(curTrainer))
             ? def.apiKeys.trainerModel
             : curTrainer;
-        merged.apiKeys.visionModel = (!curVision || deadOrOldModelRe.test(curVision))
+        merged.apiKeys.visionModel = (!curVision || heavyOrDeadModelRe.test(curVision))
             ? def.apiKeys.visionModel
             : curVision;
+        merged.apiKeys.thinkingLevel = "MINIMAL";
+        merged.apiKeys.visionThinkingLevel = "MINIMAL";
     } else {
         if (merged.apiKeys.trainerModels.length === 0) merged.apiKeys.trainerModels = def.apiKeys.trainerModels.slice();
         if (merged.apiKeys.visionModels.length === 0) merged.apiKeys.visionModels = def.apiKeys.visionModels.slice();
         if (!merged.apiKeys.trainerModel) merged.apiKeys.trainerModel = def.apiKeys.trainerModel;
         if (!merged.apiKeys.visionModel) merged.apiKeys.visionModel = def.apiKeys.visionModel;
     }
-    merged.apiKeys.cascadeMigratedV2 = true;
+    merged.apiKeys.trainerStyle = String(merged.apiKeys.trainerStyle || "cheeky_wife");
+    merged.apiKeys.visionStyle = String(merged.apiKeys.visionStyle || merged.apiKeys.trainerStyle || "cheeky_wife");
+    merged.apiKeys.syncAiStyles = merged.apiKeys.syncAiStyles !== false;
+    merged.apiKeys.cascadeMigratedV4 = true;
+
+    merged.coachPush = safePlainAssign(Object.assign({}, def.coachPush), merged.coachPush);
+    merged.coachPush.enabled = Boolean(merged.coachPush.enabled);
+    merged.coachPush.aiEnabled = merged.coachPush.aiEnabled !== false;
+    merged.coachPush.lockscreenVisible = merged.coachPush.lockscreenVisible !== false;
+    merged.coachPush.scheduleMode = merged.coachPush.scheduleMode === "sparse_3h" ? "sparse_3h" : "full_day";
+
+    merged.workoutPlan = safePlainAssign(Object.assign({}, def.workoutPlan), merged.workoutPlan);
+    merged.workoutPlan.currentWeek = Math.max(1, Math.min(52, Math.round(finiteOr(merged.workoutPlan.currentWeek, 1))));
+    if (!String(merged.workoutPlan.squatPlanText || "").trim()) {
+        merged.workoutPlan.squatPlanText = def.workoutPlan.squatPlanText;
+    }
+    const prevWeekly = String(merged.workoutPlan.weeklyScheduleText || "").trim();
+    if (!prevWeekly || prevWeekly.startsWith("Пн: Приседания Неумывакина (темп 3-3-1-3) + кор")) {
+        merged.workoutPlan.weeklyScheduleText = def.workoutPlan.weeklyScheduleText;
+    }
 
     merged.privacy = safePlainAssign(Object.assign({}, def.privacy), merged.privacy);
     merged.privacy.hideDossierPrivateFromAi = Boolean(merged.privacy.hideDossierPrivateFromAi);
@@ -297,6 +382,7 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.dailyHistory = safePlainAssign({}, merged.dailyHistory);
 
     if (!Array.isArray(merged.events)) merged.events = [];
+    if (!Array.isArray(merged.photoMealsLog)) merged.photoMealsLog = [];
     if (!Array.isArray(merged.sleepLogs)) merged.sleepLogs = [];
     if (!Array.isArray(merged.workoutDays)) merged.workoutDays = [];
     if (!Array.isArray(merged.caffeineDoses)) merged.caffeineDoses = [];
@@ -522,6 +608,9 @@ window.flushVaultNow = (force = false) => {
             sessionStorage.setItem(`vt_fallback_slot_${VaultSession.slot}`, payload);
         } catch (_) {}
     }
+    if (AppState.coachPush?.enabled && window.syncCoachPushToNative) {
+        window.syncCoachPushToNative(true);
+    }
 };
 
 window.updateVaultUsageUI = (overrideRes = null) => {
@@ -642,11 +731,14 @@ window.hydrateAllUI = () => {
     if (window.updateCaffeineUI) window.updateCaffeineUI();
     if (window.calculateRecoveryScore) window.calculateRecoveryScore();
     if (window.renderHeatmap) window.renderHeatmap();
+    if (window.renderWorkoutPlanUI) window.renderWorkoutPlanUI();
     if (window.loadApiKeysUI) window.loadApiKeysUI();
+    if (window.loadCoachPushSettingsUI) window.loadCoachPushSettingsUI();
     if (window.loadSecurityPrivacyUI) window.loadSecurityPrivacyUI();
     if (window.updatePvtBaselineUI) window.updatePvtBaselineUI();
     if (window.renderDailyStatsLog) window.renderDailyStatsLog();
     if (window.updateVaultUsageUI) window.updateVaultUsageUI();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
 
     window.refreshAirAlerts(false);
     window.refreshWeather(false);
@@ -656,6 +748,7 @@ window.hydrateAllUI = () => {
         alertPollInterval = setInterval(() => {
             if (VaultSession.unlocked && !document.hidden) {
                 window.refreshAirAlerts(false);
+                window.refreshGeomagnetic(false);
             }
         }, 45000);
     }
@@ -718,7 +811,7 @@ window.wipeRuntimeSensitiveDom = () => {
         "dossierYear", "dossierBlood", "dossierHeight", "dossierWeight", "dossierAllergies", "dossierConditions", "dossierFullText",
         "chatInput", "steganoPassInput", "tankBackupPassInput",
         "oldCurrentPin", "newCurrentPin", "geminiTrainerKey", "geminiVisionKey", "nextDnsHostInput", "alertsInUaToken",
-        "customWaterInput", "qrInputText"
+        "customWaterInput", "qrInputText", "squatPlanTextarea", "weeklyWorkoutTextarea"
     ];
     fields.forEach(id => {
         const el = document.getElementById(id);
@@ -735,12 +828,16 @@ window.wipeRuntimeSensitiveDom = () => {
         "trainerKeyStatusHint", "visionKeyStatusHint", "alertsTokenStatusHint",
         "smartFoodPreview", "pvtBaselineInfo", "airAlertDetail", "meteoDetailBox", "geomagDetailBox", "heatmapGrid",
         "foodKcalTargetHint", "bTarget", "fTarget", "uTarget", "progress30dSummary",
-        "cnsChartStatsLine", "vaultStorageText"
+        "cnsChartStatsLine", "vaultStorageText", "coachPushStatusText", "chatPhotoAttachBar"
     ];
     clearHtmlIds.forEach(id => {
         const el = document.getElementById(id);
         if (el) el.innerHTML = "";
     });
+    const chatAttachEl = document.getElementById("chatPhotoAttachBar");
+    if (chatAttachEl) chatAttachEl.style.display = "none";
+    const squatPacerEl = document.getElementById("squatPacerDisplay");
+    if (squatPacerEl) squatPacerEl.innerText = "ГОТОВ · 3-3-1-3";
     const kpBadge = document.getElementById("kpStatusBadge");
     if (kpBadge) {
         kpBadge.innerText = "🧲 Бури: —";
@@ -904,6 +1001,7 @@ window.saveDossier = () => {
     if (window.flushVaultNow) window.flushVaultNow(); else saveUIState();
     window.syncWaterFromNative(true);
     if (window.updateFoodUI) window.updateFoodUI();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     if (window.activeModuleId === "sleep" && window.renderCnsDashboard) window.renderCnsDashboard();
     showToast("Досье сохранено!");
 };
@@ -1319,7 +1417,7 @@ window.renderDailyStatsLog = () => {
 };
 
 // --- Food Totals (Single Source of Truth + Soft-Delete) ---
-window.commitFoodEntry = ({ name, b, f, u, kcal, note = "" }) => {
+window.commitFoodEntry = ({ name, b, f, u, kcal, note = "", extraMeta = null }) => {
     if (!window.assertVaultUnlocked()) return false;
     window.checkDailyReset();
     window.haptic(30);
@@ -1341,7 +1439,16 @@ window.commitFoodEntry = ({ name, b, f, u, kcal, note = "" }) => {
     window.lastAiFoodPrediction = null;
 
     const timeStr = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-    const ev = window.logEvent("food", { name: cleanName, B: pb, F: pf, U: pu, Kcal: pk, note: cleanNote, time: timeStr });
+    const payload = { name: cleanName, B: pb, F: pf, U: pu, Kcal: pk, note: cleanNote, time: timeStr };
+    if (extraMeta && typeof extraMeta === "object") {
+        if (extraMeta.source) payload.source = String(extraMeta.source);
+        if (extraMeta.gramsEst) payload.gramsEst = Math.round(Number(extraMeta.gramsEst) || 0);
+        if (extraMeta.gramsMin) payload.gramsMin = Math.round(Number(extraMeta.gramsMin) || 0);
+        if (extraMeta.gramsMax) payload.gramsMax = Math.round(Number(extraMeta.gramsMax) || 0);
+        if (Array.isArray(extraMeta.items) && extraMeta.items.length > 0) payload.items = extraMeta.items.slice(0, 10);
+        if (extraMeta.photographerVerdict) payload.photographerVerdict = String(extraMeta.photographerVerdict).slice(0, 320);
+    }
+    const ev = window.logEvent("food", payload);
     const today = window.todayKey();
 
     AppState.food.totalB += pb;
@@ -1888,7 +1995,7 @@ let lastGeomagBadgeText = "";
 let lastGeomagBadgeClass = "";
 let lastGeomagDetailHtml = "";
 let lastGeomagSnapshot = null;
-const GEOMAG_CACHE_TTL_MS = 45 * 60 * 1000;
+const GEOMAG_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 
 function wmoWeatherInfo(code) {
     const c = Number(code);
@@ -2060,11 +2167,16 @@ function parseNoaaUtcTs(rawTimeTag) {
 }
 
 function formatKpBalls(kpVal) {
-    const b = Math.max(0, Math.min(9, Math.round(finiteOr(kpVal, 0))));
-    let word = "баллов";
-    if (b === 1) word = "балл";
-    else if (b >= 2 && b <= 4) word = "балла";
-    return `${b} ${word}`;
+    const rounded = Math.round(Math.max(0, Math.min(9, finiteOr(kpVal, 0))) * 10) / 10;
+    const isWhole = Math.abs(rounded - Math.round(rounded)) < 0.05;
+    if (isWhole) {
+        const b = Math.round(rounded);
+        let word = "баллов";
+        if (b === 1) word = "балл";
+        else if (b >= 2 && b <= 4) word = "балла";
+        return `${b} ${word}`;
+    }
+    return `${rounded.toFixed(1)} балла`;
 }
 
 function classifyKpLevel(kpVal, rawNoaaScale = "") {
@@ -2209,12 +2321,13 @@ window.onGeomagneticLoaded = (wrapperStr) => {
 
         const curInfo = classifyKpLevel(current.kp, current.noaaScale);
         const d0Info = classifyKpLevel(d0Peak.kp, d0Peak.noaaScale);
+        const nowTimeStr = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
         const curTimeStr = new Date(current.ts).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
         const statusTag = current.status === "estimated" ? "оценка" : (current.status === "predicted" ? "прогноз" : "замер");
 
-        const badgeKp = d0Peak.kp > current.kp + 0.5 ? d0Peak : current;
+        const badgeKp = current;
         const badgeInfo = classifyKpLevel(badgeKp.kp, badgeKp.noaaScale);
-        const badgeText = `🧲 Бури: ${formatKpBalls(badgeKp.kp)}`;
+        const badgeText = `🧲 ${nowTimeStr} · ${formatKpBalls(badgeKp.kp)}`;
 
         const renderDayPill = (label, peakObj) => {
             if (!peakObj) return `${label}: <span class="text-muted">—</span>`;
@@ -2228,7 +2341,7 @@ window.onGeomagneticLoaded = (wrapperStr) => {
             : "";
 
         const detailHtml = `
-            <div>🧲 <b>Магнитные бури:</b> <span class="${curInfo.cls} font-bold">${escapeHtml(formatKpBalls(current.kp))} — ${escapeHtml(curInfo.label)}</span> <span class="text-xs text-muted">(NOAA · ${escapeHtml(statusTag)} ${escapeHtml(curTimeStr)}${viaNote})</span></div>
+            <div>🧲 <b>Магнитная буря:</b> <span class="text-primary font-bold">${escapeHtml(nowTimeStr)}</span> · <span class="${curInfo.cls} font-bold">${escapeHtml(formatKpBalls(current.kp))} — ${escapeHtml(curInfo.label)}</span> <span class="text-xs text-muted">(NOAA · ${escapeHtml(statusTag)} ${escapeHtml(curTimeStr)}${viaNote} · обн. раз в 2ч)</span></div>
             <div class="text-xs text-muted mt-1">📅 По дням: ${renderDayPill("Сегодня", d0Peak)} · ${renderDayPill("Завтра", d1Peak)} · ${renderDayPill("Послезавтра", d2Peak)}</div>
             ${adviceLine}
         `;
@@ -2239,6 +2352,7 @@ window.onGeomagneticLoaded = (wrapperStr) => {
         lastGeomagDetailHtml = detailHtml;
         lastGeomagSnapshot = {
             source: wrapper.source || "NOAA SWPC",
+            observedClock: nowTimeStr,
             currentKp: Math.round(current.kp * 10) / 10,
             currentLevel: curInfo.label,
             todayPeakKp: Math.round(d0Peak.kp * 10) / 10,
@@ -2350,13 +2464,17 @@ window.verifyDomContract = () => {
         "dashMoodChips", "cnsMoodChips", "hidePrivateDossierFromAi",
         "photoPreviewImg", "photoResultCard", "photoManualNoteInput", "dossierFullText",
         "trainerModelSelect", "visionModelSelect", "appVersionBadge",
-        "settingFlagSecure", "settingBgAutoLock", "meteoDetailBox", "geomagDetailBox", "kpStatusBadge"
+        "settingFlagSecure", "settingBgAutoLock", "meteoDetailBox", "geomagDetailBox", "kpStatusBadge",
+        "visionStyleSelect", "trainerStyleSelect", "settingsAiStyleSelect",
+        "squatPlanTextarea", "weeklyWorkoutTextarea", "coachPushEnabledToggle",
+        "coachScheduleModeSelect", "chatPhotoAttachBar", "btnPhotoChat",
+        "squatPacerDisplay", "btnToggleSquatPacer"
     ];
     const missing = requiredIds.filter(id => !document.getElementById(id));
     if (missing.length > 0) {
         console.error("DOM contract missing IDs:", missing);
     }
-    const requiredFns = ["lockToStealth", "saveDossier", "analyzePhotographerTextNote", "runGlobalNetworkDiagnosticsUI", "updateSecurityPrivacySettings", "refreshEnvironmentTelemetry"];
+    const requiredFns = ["lockToStealth", "saveDossier", "analyzePhotographerTextNote", "runGlobalNetworkDiagnosticsUI", "updateSecurityPrivacySettings", "refreshEnvironmentTelemetry", "saveWorkoutPlan", "updateCoachPushSettingsUI"];
     const missingFns = requiredFns.filter(fn => typeof window[fn] !== "function");
     if (missingFns.length > 0) {
         console.error("JS contract missing functions:", missingFns);

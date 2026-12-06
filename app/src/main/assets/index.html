@@ -360,6 +360,23 @@
 
                     <div id="visionKeyStatusHint" class="text-xs text-warning mb-2" style="display:none;"></div>
 
+                    <div class="card flex-col gap-2 mb-2" style="padding:10px;">
+                        <div class="grid-2 gap-2 align-center">
+                            <div class="input-group" style="margin:0;">
+                                <label>🎭 Стиль общения</label>
+                                <select id="visionStyleSelect" onchange="onAiStyleChanged('vision', this.value)">
+                                    <option value="cheeky_wife">😈 Дерзкая кибер-жена (с юмором)</option>
+                                    <option value="strict_coach">🦾 Жёсткий тренер (по цифрам)</option>
+                                    <option value="calm_med">🩺 Спокойный врач (мягко)</option>
+                                </select>
+                            </div>
+                            <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:48px;">
+                                <input type="checkbox" id="visionSyncStyleCheck" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="onSyncAiStylesChanged(this.checked)">
+                                <span>🔗 Синхр. с Тренером и Пушами</span>
+                            </label>
+                        </div>
+                    </div>
+
                     <div class="card flex-col gap-2 mb-2">
                         <p class="text-xs text-muted">
                             Сфоткай тарелку или выбери фото из галереи. ИИ честно оценит граммовку, белки, жиры, углеводы и скажет прямо, если где-то скрытый жир или непонятная каша.
@@ -399,6 +416,8 @@
                         <div id="photoUncertainBox" class="uncertain-box text-xs" style="display:none;"></div>
 
                         <div id="photoItemsBreakdown" class="flex-col gap-1 text-xs text-muted"></div>
+
+                        <button type="button" class="btn btn-outline btn-sm mt-1" id="btnDiscussPhotoWithTrainer" onclick="discussLastPhotoWithTrainer()">💬 Обсудить блюдо с Тренером</button>
                     </div>
 
                     <div id="photoManualEntryCard" class="card flex-col gap-2">
@@ -548,6 +567,38 @@
                         </div>
                     </div>
 
+                    <div id="squatPlanCard" class="card flex-col gap-2 mb-2" style="border-color:rgba(3,218,198,0.4);">
+                        <div class="flex justify-between align-center gap-2">
+                            <h3 style="margin:0;">🦵 Приседания (Неумывакин-гибрид)</h3>
+                            <span id="squatWeekLabel" class="badge-pill">Неделя 1</span>
+                        </div>
+                        <div class="card bg-dark flex-col gap-2 text-center" style="padding:10px; border-color:rgba(0,229,255,0.35);">
+                            <div id="squatPacerTargetText" class="text-xs text-primary font-bold">Цель: 3 × 10 (полглубины) · Темп 3-3-1-3 · Отдых 2 мин</div>
+                            <div id="squatPacerDisplay" style="font-size:17px; font-family:monospace; font-weight:800; color:var(--text-main);">ГОТОВ · 3-3-1-3</div>
+                            <div class="flex gap-2">
+                                <button type="button" id="btnToggleSquatPacer" class="btn btn-primary btn-sm" style="flex:1;" onclick="toggleSquatPacer()">▶ Старт присед 3-3-1-3</button>
+                                <button type="button" id="btnSkipSquatRest" class="btn btn-outline btn-sm" style="width:auto; display:none;" onclick="skipSquatRest()">⏭ Пропустить отдых</button>
+                            </div>
+                        </div>
+                        <div class="grid-3 gap-2">
+                            <button type="button" class="btn btn-outline btn-sm" onclick="adjustSquatWeek(-1)">➖ Неделя</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="adjustSquatWeek(1)">➕ Неделя</button>
+                            <button type="button" class="btn btn-success btn-sm" onclick="logSquatWorkout()">🦵 Зачесть присед</button>
+                        </div>
+                        <div class="input-group">
+                            <label>План приседаний (редактируется; Тренер и Пуши видят)</label>
+                            <textarea id="squatPlanTextarea" rows="8" style="font-size:12px; line-height:1.35;"></textarea>
+                        </div>
+                        <div class="input-group">
+                            <label>Сплит по дням недели (Пн–Вс · для пуша 15:00)</label>
+                            <textarea id="weeklyWorkoutTextarea" rows="5" style="font-size:12px; line-height:1.35;"></textarea>
+                        </div>
+                        <div class="grid-2 gap-2">
+                            <button type="button" class="btn btn-primary btn-sm" onclick="saveWorkoutPlan()">💾 Сохранить план</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="resetWorkoutPlan()">↩️ Сбросить базовый</button>
+                        </div>
+                    </div>
+
                     <div id="workoutBlock3" class="card text-xs text-muted">
                         Бездрейфовый таймер + мягкий звуковой гонг в конце. При Body Battery ≤ 20 автоматически включается режим DELOAD.
                     </div>
@@ -610,18 +661,28 @@
                         <span id="chatModelBadge" class="badge-pill">Модель не выбрана</span>
                     </div>
                     <div id="chatKeyStatusHint" class="text-xs text-warning mb-2" style="display:none;"></div>
+                    <div class="input-group mb-2">
+                        <label>🎭 Характер Тренера (синхронизируется с Фотографом и Пушами)</label>
+                        <select id="trainerStyleSelect" onchange="onAiStyleChanged('trainer', this.value)">
+                            <option value="cheeky_wife">😈 Дерзкая кибер-жена (с юмором и подколками)</option>
+                            <option value="strict_coach">🦾 Жёсткий тренер (сухо и по цифрам)</option>
+                            <option value="calm_med">🩺 Спокойный врач-нейробиолог</option>
+                        </select>
+                    </div>
                     <div class="grid-2 gap-2 mb-2">
                         <button class="btn btn-outline btn-sm" onclick="generate14DayDigest()">📊 Разбор за 14 дней</button>
                         <button class="btn btn-outline btn-sm" onclick="clearTrainerChat()">🧹 Очистить чат</button>
                     </div>
                     <div class="card flex-col gap-2" style="min-height: 54vh; display:flex; flex-direction:column;">
                         <div id="chatHistory" style="flex:1; min-height:240px; max-height:52vh; overflow-y:auto; background:#0d1117; padding:10px; border-radius:8px; display:flex; flex-direction:column; gap:10px;">
-                            <div class="text-muted text-sm text-center">Укажи свой Gemini API ключ в ⚙️ Настройки. Пиши или диктуй 🎤, что съел, выпил (воду/витамины) и во сколько — сама запишу в базу и статистику.</div>
+                            <div class="text-muted text-sm text-center">Укажи свой Gemini API ключ в ⚙️ Настройки. Пиши, диктуй 🎤 или прикрепляй фото 📷 — всё учту и запишу в статистику.</div>
                         </div>
+                        <div id="chatPhotoAttachBar" class="card bg-dark align-center gap-2" style="display:none; padding:6px 8px; border-color:rgba(0,229,255,0.4);"></div>
                         <div class="flex gap-2 align-center">
                             <textarea id="chatInput" rows="2" placeholder="Напиши или надиктуй: вопрос, еда, вода, витамины, сон..." style="flex:1; min-height:48px; resize:none;"></textarea>
-                            <button id="btnVoiceChat" type="button" class="btn btn-outline" style="width:auto; min-width:52px; padding:0 12px;" onclick="startVoiceChat()" title="Голосовой ввод">🎤</button>
-                            <button id="chatSendBtn" type="button" class="btn btn-primary" style="width:auto; min-width:52px;" onclick="sendChatMessage()">🚀</button>
+                            <button id="btnPhotoChat" type="button" class="btn btn-outline" style="width:auto; min-width:48px; min-height:48px; padding:0 10px;" onclick="attachPhotoForChatUI()" title="Прикрепить фото">📷</button>
+                            <button id="btnVoiceChat" type="button" class="btn btn-outline" style="width:auto; min-width:48px; min-height:48px; padding:0 10px;" onclick="startVoiceChat()" title="Голосовой ввод">🎤</button>
+                            <button id="chatSendBtn" type="button" class="btn btn-primary" style="width:auto; min-width:50px; min-height:48px;" onclick="sendChatMessage()">🚀</button>
                         </div>
                     </div>
                 </div>
@@ -691,6 +752,7 @@
                             <div class="input-group">
                                 <label>Thinking (Тренер)</label>
                                 <select id="geminiThinkingSelect" onchange="syncApiKeysFromInputs(true)">
+                                    <option value="MINIMAL">MINIMAL (Мин. thinking · макс. скорость)</option>
                                     <option value="LOW">LOW (Быстро / мин. расход)</option>
                                     <option value="MEDIUM">MEDIUM (Баланс и скорость)</option>
                                     <option value="HIGH">HIGH (Глубокий анализ)</option>
@@ -719,6 +781,7 @@
                             <div class="input-group">
                                 <label>Thinking (Фотограф)</label>
                                 <select id="visionThinkingSelect" onchange="syncApiKeysFromInputs(true)">
+                                    <option value="MINIMAL">MINIMAL (Мин. thinking · макс. скорость)</option>
                                     <option value="LOW">LOW (Быстро для фото)</option>
                                     <option value="MEDIUM">MEDIUM (Средний / баланс)</option>
                                     <option value="HIGH">HIGH (Высокий / сложные блюда)</option>
@@ -744,6 +807,21 @@
                             <div id="alertsTokenStatusHint" class="text-xs text-muted"></div>
                         </div>
 
+                        <div class="grid-2 gap-2">
+                            <div class="input-group">
+                                <label>🎭 Стиль общения ИИ</label>
+                                <select id="settingsAiStyleSelect" onchange="onAiStyleChanged('trainer', this.value)">
+                                    <option value="cheeky_wife">😈 Дерзкая кибер-жена</option>
+                                    <option value="strict_coach">🦾 Жёсткий тренер</option>
+                                    <option value="calm_med">🩺 Спокойный врач</option>
+                                </select>
+                            </div>
+                            <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:48px;">
+                                <input type="checkbox" id="settingsSyncStyleCheck" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="onSyncAiStylesChanged(this.checked)">
+                                <span>🔗 Синхронизировать стиль (Фотограф + Тренер + Пуши)</span>
+                            </label>
+                        </div>
+
                         <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; margin:4px 0;">
                             <input type="checkbox" id="hidePrivateDossierFromAi" class="checkbox" style="width:18px;height:18px; flex-shrink:0;" onchange="toggleAiPrivacyFilter(this.checked)">
                             <span>🕵️ Скрывать личные данные досье от ИИ (год, кровь, аллергии, диагнозы, SOS и заметки ко сну)</span>
@@ -760,14 +838,44 @@
                     </div>
 
                     <div class="card flex-col gap-2 mb-2" style="border-color:rgba(241,196,15,0.4);">
-                        <h3 class="text-warning" style="margin:0;">🛠 HyperOS / Android 15 (Redmi 13C)</h3>
-                        <p id="exactAlarmStatusText" class="text-xs text-muted">Проверка прав AlarmManager...</p>
-                        <p id="batteryOptStatusText" class="text-xs text-muted">Проверка режима экономии АКБ...</p>
+                        <h3 class="text-warning" style="margin:0;">📣 Автономная AI-пиналка и HyperOS 2.0</h3>
+                        <label class="flex align-center gap-2 text-sm font-bold" style="cursor:pointer; min-height:48px;">
+                            <input type="checkbox" id="coachPushEnabledToggle" class="checkbox" style="width:20px;height:20px;flex-shrink:0;" onchange="updateCoachPushSettingsUI()">
+                            <span>🚀 Включить автономные AI-пуши</span>
+                        </label>
+                        <div class="input-group">
+                            <label>⏱ Частота расписания</label>
+                            <select id="coachScheduleModeSelect" onchange="updateCoachPushSettingsUI()">
+                                <option value="full_day">Полный день (9 точек: 09:00 → 23:00)</option>
+                                <option value="sparse_3h">Каждые 2–3.5 часа (5 точек: 09:20, 10:20, 15:00, 19:30, 21:00)</option>
+                            </select>
+                        </div>
                         <div class="grid-2 gap-2">
+                            <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:44px;">
+                                <input type="checkbox" id="coachPushAiToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="updateCoachPushSettingsUI()">
+                                <span>🤖 Генерация через Gemini (Lite/Gemma · 15с)</span>
+                            </label>
+                            <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:44px;">
+                                <input type="checkbox" id="coachPushLockscreenToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="updateCoachPushSettingsUI()">
+                                <span>🔓 Показывать текст на экране блокировки</span>
+                            </label>
+                        </div>
+                        <div id="coachPushStatusText" class="text-xs text-muted"></div>
+                        <p id="exactAlarmStatusText" class="text-xs text-muted" style="margin:0;">Проверка прав AlarmManager...</p>
+                        <p id="batteryOptStatusText" class="text-xs text-muted" style="margin:0;">Проверка режима экономии АКБ...</p>
+                        <div class="grid-2 gap-2">
+                            <button class="btn btn-primary btn-sm" id="btnTestCoachPush" onclick="testCoachNotificationUI()">🤖 Тест AI-пиналки</button>
+                            <button class="btn btn-outline btn-sm" onclick="testNotificationBridge()">🔔 Базовый тест</button>
                             <button class="btn btn-outline btn-sm" onclick="openExactAlarmSettingsUI()">⏰ Право будильника</button>
-                            <button class="btn btn-outline btn-sm" onclick="testNotificationBridge()">🔔 Тест пуша</button>
                             <button class="btn btn-outline btn-sm" onclick="openBatteryOptimizationUI()">🔋 Без экономии АКБ</button>
+                            <button class="btn btn-outline btn-sm" onclick="openCoachChannelSettingsUI()">🔊 Звук и канал</button>
                             <button class="btn btn-outline btn-sm" onclick="openAutoStartUI()">🚀 Автозапуск HyperOS</button>
+                        </div>
+                        <div class="card bg-dark flex-col gap-1 text-xs text-muted" style="padding:8px;">
+                            <div class="font-bold text-main">🛠 Команды Shizuku (UID 2000) для Redmi 13C / HyperOS:</div>
+                            <button type="button" class="btn btn-outline btn-sm text-left" style="font-family:monospace; font-size:11px; justify-content:flex-start;" onclick="copyShizukuCmd('dumpsys deviceidle whitelist +com.veinytank.app')">📋 whitelist Doze: +com.veinytank.app</button>
+                            <button type="button" class="btn btn-outline btn-sm text-left" style="font-family:monospace; font-size:11px; justify-content:flex-start;" onclick="copyShizukuCmd('appops set com.veinytank.app SCHEDULE_EXACT_ALARM allow')">📋 exact alarm: SCHEDULE_EXACT_ALARM allow</button>
+                            <button type="button" class="btn btn-outline btn-sm text-left" style="font-family:monospace; font-size:11px; justify-content:flex-start;" onclick="copyShizukuCmd('cmd appops set com.veinytank.app RUN_IN_BACKGROUND allow')">📋 фоновая работа: cmd appops RUN_IN_BACKGROUND allow</button>
                         </div>
                     </div>
 

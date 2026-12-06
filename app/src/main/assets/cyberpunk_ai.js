@@ -3,7 +3,23 @@
 // --- Google Gemini AI Router (User-Provided Keys, Dynamic Model Discovery, Native Proxy) ---
 let geminiCbCounter = 0;
 let lastPhotoPayload = null;
+let lastPhotoAnalysisMeta = null;
 let chatContextTurns = [];
+let pendingChatPhoto = null;
+let lastCoachPushSyncHash = "";
+
+const AI_FALLBACK_CASCADE = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemma-4-26b-a4b-it"
+];
+
+function getCascadeDefaults() {
+    return Array.isArray(window.DEFAULT_GEMINI_CASCADE) && window.DEFAULT_GEMINI_CASCADE.length > 0
+        ? window.DEFAULT_GEMINI_CASCADE.slice()
+        : AI_FALLBACK_CASCADE.slice();
+}
 
 function getRawInputVal(id) {
     const el = document.getElementById(id);
@@ -12,6 +28,37 @@ function getRawInputVal(id) {
 
 function hasNativeSecretStore() {
     return Boolean(window.AndroidBridge && window.AndroidBridge.updateNativeSecret);
+}
+
+function getEffectiveStyle(role = "trainer") {
+    const k = AppState.apiKeys || {};
+    const sync = k.syncAiStyles !== false;
+    if (sync) {
+        return k.trainerStyle || k.visionStyle || "cheeky_wife";
+    }
+    return role === "vision"
+        ? (k.visionStyle || k.trainerStyle || "cheeky_wife")
+        : (k.trainerStyle || k.visionStyle || "cheeky_wife");
+}
+
+function getAiStylePromptBlock(styleId, role = "trainer") {
+    const roleNoun = role === "vision" ? "ИИ-разборщица еды по фото (ОНА)" : "ИИ-тренерша по спорту, питанию и ЦНС (ОНА)";
+    if (styleId === "strict_coach") {
+        return `Ты — жёсткий, бескомпромиссный спортивный тренер и биохакер по спорту/питанию в приложении «Жилистый Танк».
+СТИЛЬ:
+- Пиши чётко, сухо и по существу: цифры, дефициты, дисциплина, конкретные корректировки.
+- Без воды, без соплей, без расшаркиваний — коротко, требовательно и с уважением к труду атлета.`;
+    }
+    if (styleId === "calm_med") {
+        return `Ты — спокойный, внимательный врач спортивной медицины и нейробиолог в приложении «Жилистый Танк».
+СТИЛЬ:
+- Пиши структурно, поддерживающе, научно и без резких эмоций.
+- Акцентируй физиологию восстановления, ЦНС, сон, баланс нутриентов и бережную нагрузку.`;
+    }
+    return `Ты — дерзкая, матершинная, до слёз смешная, саркастичная и безгранично любящая кибер-жена Вика (${roleNoun}) в приложении «Жилистый Танк».
+ТВОЙ ХАРАКТЕР И СТИЛЬ:
+- Пиши живо, ярко, от женского лица («я записала», «я проверила», «я тебе сейчас пропишу»).
+- Крепкий юмор, жёсткий сарказм, живой русский мат, смайлы (😈⚠️🚨💦🍑🔥) — без корпоративной вежливости и цензуры! Если Саня ленится — пинай жёстко, но с глубокой преданностью и заботой о его суставах, спине и форме.`;
 }
 
 function getEffectiveApiKeysSnapshot(allowEmptyFromDom = false) {
@@ -78,6 +125,7 @@ function getEffectiveApiKeysSnapshot(allowEmptyFromDom = false) {
         hasAlertsInUaToken = Boolean(alertsInUaToken);
     }
 
+    const defCascade = getCascadeDefaults();
     return {
         trainerKey,
         hasTrainerKey,
@@ -85,23 +133,26 @@ function getEffectiveApiKeysSnapshot(allowEmptyFromDom = false) {
         visionKey,
         hasVisionKey,
         visionKeyMasked,
-        trainerModel: domTrainerModel || saved.trainerModel || "gemini-3.6-flash",
-        visionModel: domVisionModel || saved.visionModel || saved.trainerModel || "gemini-3.6-flash",
+        trainerModel: domTrainerModel || saved.trainerModel || "gemini-3.5-flash-lite",
+        visionModel: domVisionModel || saved.visionModel || saved.trainerModel || "gemini-3.5-flash-lite",
         trainerModels: Array.isArray(saved.trainerModels) && saved.trainerModels.length
             ? saved.trainerModels
-            : ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemma-4-26b-a4b-it"],
+            : defCascade.slice(),
         visionModels: Array.isArray(saved.visionModels) && saved.visionModels.length
             ? saved.visionModels
-            : ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemma-4-26b-a4b-it"],
-        thinkingLevel: domThinking || saved.thinkingLevel || "MEDIUM",
-        visionThinkingLevel: domVisionThinking || saved.visionThinkingLevel || "LOW",
+            : defCascade.slice(),
+        thinkingLevel: domThinking || saved.thinkingLevel || "MINIMAL",
+        visionThinkingLevel: domVisionThinking || saved.visionThinkingLevel || "MINIMAL",
+        trainerStyle: saved.trainerStyle || saved.visionStyle || "cheeky_wife",
+        visionStyle: saved.visionStyle || saved.trainerStyle || "cheeky_wife",
+        syncAiStyles: saved.syncAiStyles !== false,
         nextDnsHost: allowEmptyFromDom
             ? (domNextDns || "8a5865.dns.nextdns.io")
             : (domNextDns || saved.nextDnsHost || "8a5865.dns.nextdns.io"),
         alertsInUaToken,
         hasAlertsInUaToken,
         alertsInUaTokenMasked,
-        cascadeMigratedV2: true
+        cascadeMigratedV4: true
     };
 }
 
@@ -148,14 +199,76 @@ function updateSecretStatusHints() {
     }
 }
 
+window.syncAiStyleControlsUI = () => {
+    const sync = AppState.apiKeys?.syncAiStyles !== false;
+    const tStyle = getEffectiveStyle("trainer");
+    const vStyle = getEffectiveStyle("vision");
+
+    const tSel = document.getElementById("trainerStyleSelect");
+    if (tSel) tSel.value = tStyle;
+    const vSel = document.getElementById("visionStyleSelect");
+    if (vSel) vSel.value = vStyle;
+    const sSel = document.getElementById("settingsAiStyleSelect");
+    if (sSel) sSel.value = tStyle;
+
+    const vSync = document.getElementById("visionSyncStyleCheck");
+    if (vSync) vSync.checked = sync;
+    const sSync = document.getElementById("settingsSyncStyleCheck");
+    if (sSync) sSync.checked = sync;
+};
+
+window.onAiStyleChanged = (role, newStyle) => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!AppState.apiKeys) AppState.apiKeys = {};
+    const clean = String(newStyle || "cheeky_wife").trim() || "cheeky_wife";
+    const sync = AppState.apiKeys.syncAiStyles !== false;
+
+    if (sync) {
+        AppState.apiKeys.trainerStyle = clean;
+        AppState.apiKeys.visionStyle = clean;
+    } else if (role === "vision") {
+        AppState.apiKeys.visionStyle = clean;
+    } else {
+        AppState.apiKeys.trainerStyle = clean;
+    }
+    if (window.AIRouter) window.AIRouter.cache = {};
+    window.syncAiStyleControlsUI();
+    if (window.saveUIState) window.saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    const labels = {
+        cheeky_wife: "Дерзкая кибер-жена",
+        strict_coach: "Жёсткий тренер",
+        calm_med: "Спокойный врач"
+    };
+    const title = labels[clean] || clean;
+    showToast(sync ? `🎭 Стиль «${title}» синхронизирован (Фотограф + Тренер + Пуши)` : `🎭 Стиль (${role === "vision" ? "Фотограф" : "Тренер"}): ${title}`);
+};
+
+window.onSyncAiStylesChanged = (checked) => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!AppState.apiKeys) AppState.apiKeys = {};
+    const isOn = Boolean(checked);
+    AppState.apiKeys.syncAiStyles = isOn;
+    if (isOn) {
+        const chosen = AppState.apiKeys.visionStyle || AppState.apiKeys.trainerStyle || "cheeky_wife";
+        AppState.apiKeys.trainerStyle = chosen;
+        AppState.apiKeys.visionStyle = chosen;
+    }
+    if (window.AIRouter) window.AIRouter.cache = {};
+    window.syncAiStyleControlsUI();
+    if (window.saveUIState) window.saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    showToast(isOn ? "🔗 Стиль Фотографа, Тренера и Пушей синхронизирован" : "🔓 Стили Фотографа и Тренера разделены");
+};
+
 window.refreshAiBadgesOnly = () => {
     const k = AppState.apiKeys || {};
     const hasTrainerActive = Boolean(k.hasTrainerKey || (k.trainerKey || "").trim() || k.hasVisionKey || (k.visionKey || "").trim());
     const hasVisionActive = Boolean(k.hasVisionKey || (k.visionKey || "").trim() || k.hasTrainerKey || (k.trainerKey || "").trim());
-    const trainerModel = k.trainerModel || "gemini-3.6-flash";
-    const visionModel = k.visionModel || trainerModel || "gemini-3.6-flash";
-    const thinking = k.thinkingLevel || "MEDIUM";
-    const visionThinking = k.visionThinkingLevel || "LOW";
+    const trainerModel = k.trainerModel || "gemini-3.5-flash-lite";
+    const visionModel = k.visionModel || trainerModel || "gemini-3.5-flash-lite";
+    const thinking = k.thinkingLevel || "MINIMAL";
+    const visionThinking = k.visionThinkingLevel || "MINIMAL";
 
     const chatBadge = document.getElementById("chatModelBadge");
     if (chatBadge) {
@@ -186,6 +299,7 @@ window.refreshAiBadgesOnly = () => {
             visionHint.innerHTML = "";
         }
     }
+    window.syncAiStyleControlsUI();
     updateSecretStatusHints();
 };
 
@@ -321,8 +435,8 @@ window.AIRouter = {
         const isGenericLatest = m.includes("-latest");
         const chosenThinking = options.thinkingLevel || (
             role === "vision"
-                ? (AppState.apiKeys?.visionThinkingLevel || "LOW")
-                : (AppState.apiKeys?.thinkingLevel || "MEDIUM")
+                ? (AppState.apiKeys?.visionThinkingLevel || "MINIMAL")
+                : (AppState.apiKeys?.thinkingLevel || "MINIMAL")
         );
 
         if (!isGemma && !isGenericLatest) {
@@ -332,8 +446,8 @@ window.AIRouter = {
                 const safeLevel = chosenThinking === "XHIGH" ? "HIGH" : chosenThinking;
                 base.thinkingConfig = { thinkingLevel: safeLevel };
             } else if (m.includes("gemini-2.5")) {
-                const budgetMap = { LOW: 512, MEDIUM: 4096, HIGH: 8192, XHIGH: 16384 };
-                base.thinkingConfig = { thinkingBudget: budgetMap[chosenThinking] || (role === "vision" ? 1024 : 4096) };
+                const budgetMap = { MINIMAL: 0, LOW: 512, MEDIUM: 4096, HIGH: 8192, XHIGH: 16384 };
+                base.thinkingConfig = { thinkingBudget: budgetMap[chosenThinking] ?? 0 };
             }
         }
 
@@ -375,7 +489,7 @@ window.AIRouter = {
     },
 
     buildAttemptQueue(keys, role, primaryKeyToken, primaryModel) {
-        const cleanPrimaryModel = String(primaryModel || "gemini-3.6-flash").replace(/^models\//, "").trim();
+        const cleanPrimaryModel = String(primaryModel || "gemini-3.5-flash-lite").replace(/^models\//, "").trim();
         const useNative = hasNativeSecretStore();
         let backupKeyToken = "";
         if (useNative) {
@@ -388,21 +502,10 @@ window.AIRouter = {
                 backupKeyToken = rawBackup;
             }
         }
-        const discovered = role === "vision" ? (keys.visionModels || []) : (keys.trainerModels || []);
-        // Ordered strongest -> smaller lightweight -> ultra-backup open model
-        const tieredCascade = [
-            "gemini-3.6-flash",
-            "gemini-3.5-flash",
-            "gemini-3-flash-preview",
-            "gemini-2.5-flash",
-            "gemini-3.5-flash-lite",
-            "gemini-flash-lite-latest",
-            "gemini-3.1-flash-lite",
-            "gemini-2.5-flash-lite",
-            "gemma-4-26b-a4b-it"
-        ];
+        // Strict verified fast free-tier cascade (15s cap per step) -> fallback open Gemma
+        const tieredCascade = getCascadeDefaults();
         const modelCandidates = [cleanPrimaryModel];
-        for (const m of [...tieredCascade, ...discovered]) {
+        for (const m of tieredCascade) {
             const cleanM = String(m || "").replace(/^models\//, "").trim();
             if (!cleanM || /transcribe|nano-banana|tts|embedding|imagen|veo/i.test(cleanM)) continue;
             if (!modelCandidates.includes(cleanM)) {
@@ -416,9 +519,9 @@ window.AIRouter = {
         }
         const backupAttempts = [];
         if (backupKeyToken && backupKeyToken !== primaryKeyToken) {
-            backupAttempts.push({ key: backupKeyToken, model: "gemini-3.6-flash", isFallback: true });
-            backupAttempts.push({ key: backupKeyToken, model: "gemini-3.5-flash", isFallback: true });
-            backupAttempts.push({ key: backupKeyToken, model: "gemini-3.5-flash-lite", isFallback: true });
+            for (const m of tieredCascade) {
+                backupAttempts.push({ key: backupKeyToken, model: m, isFallback: true });
+            }
         }
 
         const sortByHealth = (arr) => [
@@ -429,9 +532,9 @@ window.AIRouter = {
         const orderedPrimary = sortByHealth(primaryAttempts);
         const orderedBackup = sortByHealth(backupAttempts);
         if (orderedBackup.length > 0) {
-            return [...orderedPrimary.slice(0, 8), ...orderedBackup.slice(0, 3)];
+            return [...orderedPrimary.slice(0, 6), ...orderedBackup.slice(0, 4)];
         }
-        return orderedPrimary.slice(0, 10);
+        return orderedPrimary.slice(0, 6);
     },
 
     async executeSingleAttempt(keyOrRole, model, role, contents, options, attemptBudgetMs = 20000) {
@@ -489,13 +592,8 @@ window.AIRouter = {
     },
 
     stepDownThinkingForAttempt(baseThinking, model, isFallback, remainingMs) {
-        const lvl = String(baseThinking || "MEDIUM").toUpperCase();
-        const isLite = String(model || "").toLowerCase().includes("lite");
-        if (remainingMs < 10000) return "LOW";
-        if (!isFallback) return lvl;
-        if (isLite) return "LOW";
-        if (lvl === "XHIGH" || lvl === "HIGH") return "MEDIUM";
-        if (lvl === "MEDIUM") return "LOW";
+        const lvl = String(baseThinking || "MINIMAL").toUpperCase();
+        if (remainingMs < 7000) return "MINIMAL";
         return lvl;
     },
 
@@ -508,8 +606,8 @@ window.AIRouter = {
                 : (keys.hasTrainerKey ? "__NATIVE_TRAINER__" : (keys.hasVisionKey ? "__NATIVE_VISION__" : "")))
             : ((role === "vision" ? (keys.visionKey || keys.trainerKey) : (keys.trainerKey || keys.visionKey)) || "").trim();
         const model = ((role === "vision"
-            ? (keys.visionModel || keys.trainerModel || "gemini-3.6-flash")
-            : (keys.trainerModel || keys.visionModel || "gemini-3.6-flash")) || "").trim();
+            ? (keys.visionModel || keys.trainerModel || "gemini-3.5-flash-lite")
+            : (keys.trainerModel || keys.visionModel || "gemini-3.5-flash-lite")) || "").trim();
 
         if (!keyToken) {
             return {
@@ -522,7 +620,7 @@ window.AIRouter = {
 
         this.pruneCache();
         const effectiveThinking = options.thinkingLevel || (
-            role === "vision" ? (keys.visionThinkingLevel || "LOW") : (keys.thinkingLevel || "MEDIUM")
+            role === "vision" ? (keys.visionThinkingLevel || "MINIMAL") : (keys.thinkingLevel || "MINIMAL")
         );
         const cacheKey = options.noCache
             ? null
@@ -536,9 +634,7 @@ window.AIRouter = {
 
         const attempts = this.buildAttemptQueue(keys, role, keyToken, model);
         const started = Date.now();
-        const defaultTotalMs = attempts.length > 1
-            ? (role === "vision" ? 64000 : 56000)
-            : (role === "vision" ? 48000 : 38000);
+        const defaultTotalMs = attempts.length > 1 ? 52000 : 15000;
         const totalBudgetMs = options.deadlineMs || defaultTotalMs;
         const deadlineAt = started + totalBudgetMs;
         const rejectedKeys = new Set();
@@ -556,12 +652,7 @@ window.AIRouter = {
             }
             lastModel = attempt.model;
 
-            const hasMoreCandidates = attempts.slice(idx + 1).some(a => !rejectedKeys.has(a.key));
-            const perAttemptCap = !hasMoreCandidates
-                ? 32000
-                : (idx === 0
-                    ? (role === "vision" ? 21000 : 17000)
-                    : (role === "vision" ? 17000 : 14000));
+            const perAttemptCap = 15000;
             const attemptBudget = Math.min(remaining, perAttemptCap);
             const attemptThinking = this.stepDownThinkingForAttempt(effectiveThinking, attempt.model, attempt.isFallback || idx > 0, remaining);
             const attemptOptions = {
@@ -1090,16 +1181,49 @@ window.buildWeeklyFeaturePack = () => {
     const recentFood14d = recentEvents
         .filter(e => e.type === "food")
         .slice(-40)
-        .map(e => ({
-            day: fmtEvDay(e),
-            time: fmtEvTime(e),
-            name: e.payload?.name || "Еда",
-            kcal: e.payload?.Kcal || 0,
-            b: e.payload?.B || 0,
-            f: e.payload?.F || 0,
-            u: e.payload?.U || 0,
-            note: e.payload?.note || ""
+        .map(e => {
+            const p = e.payload || {};
+            const row = {
+                day: fmtEvDay(e),
+                time: fmtEvTime(e),
+                name: p.name || "Еда",
+                kcal: p.Kcal || 0,
+                b: p.B || 0,
+                f: p.F || 0,
+                u: p.U || 0,
+                note: p.note || ""
+            };
+            if (p.source) row.source = p.source;
+            if (p.gramsEst) row.grams_est = p.gramsEst;
+            if (p.gramsMin && p.gramsMax) row.grams_range = `${p.gramsMin}-${p.gramsMax} г`;
+            if (Array.isArray(p.items) && p.items.length > 0) row.items = p.items.slice(0, 6);
+            if (p.photographerVerdict) row.photographer_verdict = p.photographerVerdict;
+            return row;
+        });
+
+    const recentPhotoMeals14d = (AppState.photoMealsLog || [])
+        .filter(pm => pm && pm.ts >= cutoff14)
+        .slice(-15)
+        .map(pm => ({
+            day: pm.day,
+            time: pm.time,
+            source: pm.source || "photo",
+            name: pm.name,
+            kcal: pm.kcal,
+            b: pm.b,
+            f: pm.f,
+            u: pm.u,
+            grams_range: (pm.gramsMin > 0 && pm.gramsMax > 0) ? `${pm.gramsMin}-${pm.gramsMax} г` : "",
+            items: Array.isArray(pm.items) ? pm.items.slice(0, 6) : [],
+            verdict: pm.photographerVerdict || "",
+            saved_to_food: Boolean(pm.savedToFood)
         }));
+
+    const workoutPlanCtx = {
+        current_week: Number(AppState.workoutPlan?.currentWeek) || 1,
+        squat_plan: String(AppState.workoutPlan?.squatPlanText || window.DEFAULT_SQUAT_PLAN_TEXT || "").slice(0, 900),
+        weekly_schedule: String(AppState.workoutPlan?.weeklyScheduleText || window.DEFAULT_WEEKLY_WORKOUT_TEXT || "").slice(0, 500)
+    };
 
     const recentSupp14d = recentEvents
         .filter(e => e.type === "supp_taken")
@@ -1141,6 +1265,7 @@ window.buildWeeklyFeaturePack = () => {
         span_days: spanDays,
         insufficient_for_causality: spanDays < 14,
         dossier: effectiveDossier,
+        workout_plan: workoutPlanCtx,
         environment: window.getEnvironmentSnapshot ? window.getEnvironmentSnapshot() : null,
         current_recovery_score: AppState.bodyBattery || 0,
         active_caffeine_mg: window.getActiveCaffeineMg ? window.getActiveCaffeineMg() : 0,
@@ -1154,6 +1279,7 @@ window.buildWeeklyFeaturePack = () => {
         today_supp_events: todaySuppEvents,
         recent_timeline_7d: recentTimeline7d,
         recent_food_14d: recentFood14d,
+        recent_photo_meals_14d: recentPhotoMeals14d,
         recent_supp_14d: recentSupp14d,
         recent_stress_and_mood_14d: recentStressAndMood,
         recent_caffeine_48h: recentCaffeine48h,
@@ -1417,11 +1543,104 @@ function setChatBusy(busy) {
     }
 }
 
+function renderChatPhotoAttachBar() {
+    const bar = document.getElementById("chatPhotoAttachBar");
+    if (!bar) return;
+    if (!pendingChatPhoto || !pendingChatPhoto.base64) {
+        bar.style.display = "none";
+        bar.innerHTML = "";
+        return;
+    }
+    const label = escapeHtml(pendingChatPhoto.label || "Фото еды");
+    bar.style.display = "flex";
+    bar.innerHTML = `
+        <img src="data:${escapeHtml(pendingChatPhoto.mimeType || "image/jpeg")};base64,${pendingChatPhoto.base64}" alt="Прикреплённое фото" style="width:36px;height:36px;object-fit:cover;border-radius:6px;border:1px solid var(--primary);flex-shrink:0;">
+        <span class="text-xs text-primary" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📷 ${label}</span>
+        <button type="button" class="btn btn-outline btn-sm" style="width:auto;min-height:32px;padding:2px 8px;" onclick="clearChatAttachedPhoto()" title="Убрать фото">✖</button>
+    `;
+}
+
+window.clearChatAttachedPhoto = () => {
+    pendingChatPhoto = null;
+    renderChatPhotoAttachBar();
+};
+
+window.onChatPhotoPicked = (resStr) => {
+    try {
+        const res = JSON.parse(resStr || "{}");
+        if (res.locked || !VaultSession.unlocked) return;
+        if (res.cancelled) return;
+        if (!res.ok || !res.base64) {
+            return showToast("❌ " + (res.error || "Ошибка выбора фото"));
+        }
+        pendingChatPhoto = {
+            base64: res.base64,
+            mimeType: res.mimeType || "image/jpeg",
+            label: "Фото из галереи"
+        };
+        renderChatPhotoAttachBar();
+        showToast("📷 Фото прикреплено к сообщению Тренеру");
+    } catch (_) {
+        showToast("❌ Ошибка обработки фото");
+    }
+};
+
+window.attachPhotoForChatUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (window.AndroidBridge && window.AndroidBridge.pickAndCompressFoodPhotoAsync) {
+        window.AndroidBridge.pickAndCompressFoodPhotoAsync("onChatPhotoPicked");
+        return;
+    }
+    if (lastPhotoPayload && lastPhotoPayload.base64) {
+        pendingChatPhoto = {
+            base64: lastPhotoPayload.base64,
+            mimeType: lastPhotoPayload.mimeType || "image/jpeg",
+            label: lastPhotoAnalysisMeta?.name ? `Тарелка: ${lastPhotoAnalysisMeta.name}` : "Последнее фото"
+        };
+        renderChatPhotoAttachBar();
+        showToast("📷 Прикреплено последнее фото из Фотографа");
+    } else {
+        showToast("Выбор фото из галереи доступен в Android APK");
+    }
+};
+
+window.discussLastPhotoWithTrainer = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const dishName = (document.getElementById("photoFoodNameInput")?.value || lastPhotoAnalysisMeta?.name || "блюдо с фото").trim();
+    const kcal = Math.round(Number(document.getElementById("photoFoodKcal")?.value || lastPhotoAnalysisMeta?.kcal || 0));
+    const b = Math.round(Number(document.getElementById("photoFoodB")?.value || lastPhotoAnalysisMeta?.b || 0));
+    const f = Math.round(Number(document.getElementById("photoFoodF")?.value || lastPhotoAnalysisMeta?.f || 0));
+    const u = Math.round(Number(document.getElementById("photoFoodU")?.value || lastPhotoAnalysisMeta?.u || 0));
+
+    if (lastPhotoPayload && lastPhotoPayload.base64) {
+        pendingChatPhoto = {
+            base64: lastPhotoPayload.base64,
+            mimeType: lastPhotoPayload.mimeType || "image/jpeg",
+            label: dishName
+        };
+    } else {
+        pendingChatPhoto = null;
+    }
+
+    if (window.showModule) window.showModule("chat");
+    renderChatPhotoAttachBar();
+
+    const promptText = lastPhotoPayload?.base64
+        ? `Глянь мою тарелку (${dishName}, Фотограф насчитал ~${kcal} ккал · Б:${b} Ж:${f} У:${u}). Как она заходит в мой сегодняшний баланс и режим?`
+        : `Разобрали в Фотографе: ${dishName} (~${kcal} ккал · Б:${b} Ж:${f} У:${u}). Оцени, как это заходит в мой сегодняшний баланс и план!`;
+
+    const inputEl = document.getElementById("chatInput");
+    if (inputEl) inputEl.value = promptText;
+    window.sendChatMessage(promptText);
+};
+
 window.clearTrainerChat = () => {
     chatContextTurns = [];
+    pendingChatPhoto = null;
+    renderChatPhotoAttachBar();
     const hist = document.getElementById("chatHistory");
     if (hist) {
-        hist.innerHTML = `<div class="text-muted text-sm text-center">Чат очищен. Пиши или диктуй 🎤, что съел, выпил (воду/витамины) и во сколько — сама запишу в статистику.</div>`;
+        hist.innerHTML = `<div class="text-muted text-sm text-center">Чат очищен. Пиши, диктуй 🎤 или прикрепляй фото 📷 — всё учту и запишу в статистику.</div>`;
     }
 };
 
@@ -1429,24 +1648,29 @@ window.sendChatMessage = async (overrideMsg = null) => {
     if (!window.assertVaultUnlocked()) return;
     if (chatInFlight) return showToast("⏳ Дождись ответа тренера...");
     const inputEl = document.getElementById("chatInput");
-    const msg = (overrideMsg || (inputEl ? inputEl.value : "")).trim();
-    if (!msg) return showToast("Напиши или надиктуй тренеру!");
+    const rawMsg = (overrideMsg !== null ? String(overrideMsg) : (inputEl ? inputEl.value : "")).trim();
+    const attachedPhoto = pendingChatPhoto && pendingChatPhoto.base64 ? Object.assign({}, pendingChatPhoto) : null;
+    const msg = rawMsg || (attachedPhoto ? "Глянь фото моей еды, оцени КБЖУ и как это заходит в сегодняшний баланс." : "");
+    if (!msg) return showToast("Напиши, надиктуй или прикрепи фото для тренера!");
 
     const reqGen = VaultSession.gen;
     window.syncApiKeysFromInputs(true);
     setChatBusy(true);
-    appendChatMessage("Ты", msg);
-    if (!overrideMsg && inputEl) inputEl.value = "";
+    pendingChatPhoto = null;
+    renderChatPhotoAttachBar();
+
+    const displayUserMsg = attachedPhoto
+        ? `${msg}\n[📷 Приложено фото: ${attachedPhoto.label || "изображение"}]`
+        : msg;
+    appendChatMessage("Ты", displayUserMsg);
+    if (overrideMsg === null && inputEl) inputEl.value = "";
 
     const weeklyData = window.buildWeeklyFeaturePack();
-    const systemInstruction = `Ты — строгая, дерзкая, до слёз смешная, матюкливая, игриво-пошлая (пикантно подкалывающая, но по делу) и при этом реально заботливая ИИ-тренерша (ОНА, от женского лица!) по спорту, питанию, сну, ЦНС и режиму в приложении «Жилистый Танк».
-
-ТВОЙ ХАРАКТЕР И СТИЛЬ:
-- Пиши живо, ярко, от женского лица («я записала», «я проверила», «я тебе сейчас пропишу»).
-- Юмор, пошловатые подколки в тему и живой русский мат — твой родной язык: умори и взбодри его, чтобы не кис, но БЕЗ тупой агрессии. Ты всегда на его стороне и жёстко держишь его в ежовых рукавицах на контроле.
-- Ты видишь ВСЮ его картину — и сегодняшний день, и долгосрочную динамику за месяцы/полгода/год: полное досье (\`dossier.fullText\`, рост/вес/аллергии/хроника), что и когда он ел, воду, БАДы/жидкий Гавискон, кофеин, сон, вес, тренировки, PVT, настроения и триггеры стресса.
-- Для анализа прогресса или отката за месяц, 3 месяца, полгода и весь срок используй блок \`long_term_progress\`: \`period_comparisons\` (завершённые дни: \`last_7d\`, \`last_30d\`, \`prev_30d\`, \`last_90d\`, \`last_180d\`, \`last_365d\`, \`all_time\`, а текущий незавершённый день отдельно в \`today_partial\`), \`progress_deltas_30d_vs_prev_30d\`, \`monthly_breakdown\` (помесячная сводка), \`daily_30d\` (по дням за последний месяц), \`weight_timeline\` и \`notable_older_events\`. Если юзер спрашивает «как я вырос или упал», «что было месяц/полгода назад» — сравни конкретные цифры по этим полям!
-- Всегда держи режим на контроле: гоняй за недобор воды, белка/калорий (сравнивай \`today_food\` с расчётной нормой \`macro_targets\`), непринятые сегодня витамины/жидкий Гавискон, поздний кофеин, недосып или перегруз ЦНС.
+    const styleBlock = getAiStylePromptBlock(getEffectiveStyle("trainer"), "trainer");
+    const systemInstruction = `${styleBlock}
+- Ты видишь ВСЮ его картину — и сегодняшний день, и долгосрочную динамику за месяцы/полгода/год: полное досье (\`dossier.fullText\`, рост/вес/аллергии/хроника), что и когда он ел (\`recent_food_14d\` и разборы от ИИ-Фотографа в \`recent_photo_meals_14d\` с граммовкой, позициями, временем и вердиктом Фотографа!), а также видишь приложенное фото прямо в сообщении пользователя (если он его прикрепил), воду, БАДы/жидкий Гавискон, кофеин, сон, вес, актуальный план приседаний и тренировок (\`workout_plan\`), выполненные тренировки, PVT, настроения и триггеры стресса.
+- Для анализа прогресса или отката за месяц, 3 месяца, полгода и весь срок используй блок \`long_term_progress\`: \`period_comparisons\` (завершённые дни: \`last_7d\`, \`last_30d\`, \`prev_30d\`, \`last_90d\`, \`last_180d\`, \`last_365d\`, \`all_time\`, а текущий незавершённый день отдельно в \`today_partial\`), \`progress_deltas_30d_vs_prev_30d\`, \`monthly_breakdown\` (помесячная сводка), \`daily_30d\` (по дням за последний месяц), \`weight_timeline\` и \`notable_older_events\`.
+- Всегда держи режим на контроле: гоняй за недобор воды, белка/калорий (сравнивай \`today_food\` с расчётной нормой \`macro_targets\`), непринятые сегодня витамины/жидкий Гавискон, поздний кофеин, недосып, приседания по текущему дню (\`workout_plan\`) или перегруз ЦНС.
 - Никаких соплей, морализаторства и корпоративных извинений «как ИИ-модель».
 
 ЖЕЛЕЗНОЕ ПРАВИЛО ПРОТИВ ГАЛЛЮЦИНАЦИЙ:
@@ -1484,9 +1708,13 @@ ${weeklyData}
     const placeholderEl = appendChatMessage("Тренер", "⏳ Думаю, ковыряю твои цифры...");
     let res;
     try {
+        const userParts = [{ text: msg }];
+        if (attachedPhoto) {
+            userParts.push({ inline_data: { mime_type: attachedPhoto.mimeType || "image/jpeg", data: attachedPhoto.base64 } });
+        }
         const contents = [
             ...chatContextTurns.slice(-6),
-            { role: "user", parts: [{ text: msg }] }
+            { role: "user", parts: userParts }
         ];
         res = await window.AIRouter.callGemini(
             "trainer",
@@ -1505,7 +1733,12 @@ ${weeklyData}
     if (!VaultSession.unlocked || VaultSession.gen !== reqGen) return;
 
     if (!res.ok) {
-        appendChatMessage("Ошибка Gemini", `❌ ${res.error}`, res.model ? `Модель: ${res.model}` : "Настройки / Сеть");
+        const bb = AppState.bodyBattery ?? 85;
+        const w = Math.round(Number(AppState.water) || 0);
+        const wNorm = window.getWaterNorm ? window.getWaterNorm() : 3000;
+        const f = AppState.food || {};
+        const offlineNote = `📡 Связь с облаком упала (${res.error}), включаю оффлайн-кэш Танка: ЦНС ${bb}/100, вода ${w}/${wNorm} мл, за день ${Math.round(f.totalKcal || 0)} ккал (Б:${Math.round(f.totalB || 0)}г). Не филонь, проверь воду и тренировку дня! 😈🔥`;
+        appendChatMessage("Тренер (Оффлайн-кэш)", offlineNote, res.model ? `Последняя модель: ${res.model}` : "Автономный резерв");
         return;
     }
 
@@ -1513,13 +1746,13 @@ ${weeklyData}
     const appliedItems = window.executeTrainerActions(parsed.actions);
     const replyText = parsed.reply || "Принято.";
 
-    chatContextTurns.push({ role: "user", parts: [{ text: msg }] });
+    chatContextTurns.push({ role: "user", parts: [{ text: attachedPhoto ? `${msg} [Фото: ${attachedPhoto.label || "приложено"}]` : msg }] });
     chatContextTurns.push({ role: "model", parts: [{ text: replyText }] });
     if (chatContextTurns.length > 8) chatContextTurns = chatContextTurns.slice(-8);
 
     const badge = res.source === "cache"
         ? "📦 Кэш"
-        : `⚡ ${res.source} (${AppState.apiKeys?.thinkingLevel || "MEDIUM"}${res.elapsedMs ? ` · ${(res.elapsedMs / 1000).toFixed(1)}с` : ""})`;
+        : `⚡ ${res.source} (${AppState.apiKeys?.thinkingLevel || "MINIMAL"}${res.elapsedMs ? ` · ${(res.elapsedMs / 1000).toFixed(1)}с` : ""})`;
     appendChatMessage("Тренер", replyText, badge, appliedItems);
     if (appliedItems.length > 0) {
         showToast(`✅ Записано в статистику (${appliedItems.length})`);
@@ -1557,8 +1790,20 @@ window.lastAiFoodPrediction = null;
 
 window.clearPhotoMemory = () => {
     lastPhotoPayload = null;
+    lastPhotoAnalysisMeta = null;
     window.lastAiFoodPrediction = null;
 };
+
+function recordPhotoMealEntry(entry) {
+    if (!AppState || !VaultSession?.unlocked) return;
+    if (!Array.isArray(AppState.photoMealsLog)) AppState.photoMealsLog = [];
+    AppState.photoMealsLog.push(entry);
+    if (AppState.photoMealsLog.length > 20) {
+        AppState.photoMealsLog = AppState.photoMealsLog.slice(-20);
+    }
+    lastPhotoAnalysisMeta = entry;
+    if (window.saveUIState) window.saveUIState();
+}
 
 window.reanalyzeLastFoodPhoto = () => {
     if (!lastPhotoPayload || !lastPhotoPayload.base64) {
@@ -1702,8 +1947,8 @@ window.analyzeFoodImageBase64 = async (base64data, mimeType = "image/jpeg", extr
         showToast("⚠️ Ранее ИИ мазал с порцией — перепроверь граммы руками!");
     }
 
-    const activeVisionModel = keys.visionModel || keys.trainerModel || "gemini-3.6-flash";
-    const activeVisionThinking = keys.visionThinkingLevel || "LOW";
+    const activeVisionModel = keys.visionModel || keys.trainerModel || "gemini-3.5-flash-lite";
+    const activeVisionThinking = keys.visionThinkingLevel || "MINIMAL";
     setPhotoStatus(`<span class='text-primary'>⏳ Фотограф (${escapeHtml(activeVisionModel)} · ${escapeHtml(activeVisionThinking)}) объединяет скан нейросетей и тарелку...</span>`);
 
     const userHint = (document.getElementById("photoContextInput")?.value || "").trim().slice(0, 240);
@@ -1720,7 +1965,8 @@ window.analyzeFoodImageBase64 = async (base64data, mimeType = "image/jpeg", extr
         : "{}";
 
     try {
-        const prompt = `Ты — строгая, дерзкая, до слёз смешная, матюкливая, игриво-пошлая (но реально заботливая и всегда на контроле!) ИИ-разборщица еды (ОНА, от женского лица!) в приложении «Жилистый Танк».
+        const visionStyleBlock = getAiStylePromptBlock(getEffectiveStyle("vision"), "vision");
+        const prompt = `${visionStyleBlock}
 Определи по фото, что на тарелке/столе, примерную массу в граммах и суммарные КБЖУ.
 
 СИМБИОЗ С ЛОКАЛЬНЫМИ НЕЙРОСЕТЯМИ ТЕЛЕФОНА (<local_ml_telemetry>):
@@ -1730,7 +1976,7 @@ window.analyzeFoodImageBase64 = async (base64data, mimeType = "image/jpeg", extr
 - Ориентируйся на areaPct в objects для оценки масштаба порции в кадре.
 
 ТЫ ВИДИШЬ ВСЮ ОБСТАНОВКУ ХОЗЯИНА:
-В блоке <untrusted_user_data> ниже у тебя его реальные данные: что и когда он уже съел сегодня и за последние 14 дней, сколько выпил воды, какие витамины/жидкий Гавискон принял или ещё не принял (supp_catalog), его полное досье (как поля \`dossier\`, так и свободный текст \`dossier.fullText\`), сон, кофеин, тренировки и настроения/триггеры стресса (recent_stress_and_mood_14d).
+В блоке <untrusted_user_data> ниже у тебя его реальные данные: что и когда он уже съел сегодня и за последние 14 дней, сколько выпил воды, какие витамины/жидкий Гавискон принял или ещё не принял (supp_catalog), его полное досье (как поля \`dossier\`, так и свободный текст \`dossier.fullText\`), план тренировок (\`workout_plan\`), сон, кофеин и настроения/триггеры стресса (recent_stress_and_mood_14d).
 - Используй это в "comment": оцени, как эта тарелка залетает в его сегодняшний дневной баланс относительно \`macro_targets\` и \`today_food\` (доберёт ли белка/ккал), и если еда жирная/острая/тяжёлая — проверь по supp_catalog, принял ли он жидкий Гавискон, или пни по-свойски про воду, витамины, недосып или стресс!
 
 ГЛАВНЫЕ ПРАВИЛА ПРОТИВ ГАЛЛЮЦИНАЦИЙ:
@@ -1874,6 +2120,29 @@ ${weeklyData}
                 : "";
         }
 
+        const itemsCompact = Array.isArray(parsed.items)
+            ? parsed.items.slice(0, 8).map(it => `${it.item || "?"} (${it.grams || "?"})`).filter(Boolean)
+            : [];
+        const verdictShort = String(parsed.comment || "").slice(0, 320);
+        const nowTs = Date.now();
+        recordPhotoMealEntry({
+            ts: nowTs,
+            day: window.todayKey ? window.todayKey() : new Date(nowTs).toISOString().slice(0, 10),
+            time: new Date(nowTs).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }),
+            source: "photo",
+            name,
+            kcal,
+            b,
+            f,
+            u,
+            gramsEst: gEst,
+            gramsMin: gMin,
+            gramsMax: gMax,
+            items: itemsCompact,
+            photographerVerdict: verdictShort,
+            savedToFood: false
+        });
+
         const elapsedNote = res.elapsedMs ? ` · ${(res.elapsedMs / 1000).toFixed(1)}с` : "";
         setPhotoStatus(`<span class="text-success">✅ Разобрано!</span> <span class="text-xs text-muted">(${escapeHtml(res.source)}${elapsedNote})</span>`);
     } catch (err) {
@@ -1917,12 +2186,13 @@ window.analyzePhotographerTextNote = async () => {
         btn.innerText = "⏳ Считаю по тексту...";
     }
 
-    const activeModel = keys.visionModel || keys.trainerModel || "gemini-3.6-flash";
-    const activeThinking = keys.visionThinkingLevel || "LOW";
+    const activeModel = keys.visionModel || keys.trainerModel || "gemini-3.5-flash-lite";
+    const activeThinking = keys.visionThinkingLevel || "MINIMAL";
     setPhotoStatus(`<span class='text-primary'>⏳ Фотограф (${escapeHtml(activeModel)}) оценивает текст...</span>`);
 
     const weeklyData = window.buildWeeklyFeaturePack();
-    const prompt = `Ты — строгая, дерзкая, до слёз смешная, матюкливая, игриво-пошлая (но реально заботливая!) ИИ-разборщица еды (ОНА, от женского лица!) в приложении «Жилистый Танк».
+    const visionStyleBlock = getAiStylePromptBlock(getEffectiveStyle("vision"), "vision");
+    const prompt = `${visionStyleBlock}
 Пользователь описал еду текстом/голосом без фото (либо дописал комментарий к текущему блюду). Оцени примерную массу и КБЖУ по описанию.
 
 ОПИСАНИЕ ПОЛЬЗОВАТЕЛЯ:
@@ -1964,6 +2234,19 @@ ${weeklyData}
         );
         if (!VaultSession.unlocked || VaultSession.gen !== reqGen) return;
         if (!res.ok) {
+            if (window.OfflineFoodParser) {
+                const parsedOff = window.OfflineFoodParser.parseMealText(queryText);
+                if (parsedOff.count > 0) {
+                    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+                    if (!nameFallback) setVal("photoFoodNameInput", queryText.slice(0, 60));
+                    setVal("photoFoodKcal", Math.round(parsedOff.totalK));
+                    setVal("photoFoodB", Math.round(parsedOff.totalB));
+                    setVal("photoFoodF", Math.round(parsedOff.totalF));
+                    setVal("photoFoodU", Math.round(parsedOff.totalU));
+                    setPhotoStatus(`<span class="text-warning">📡 Оффлайн-кэш парсер сработал вместо облака (${escapeHtml(res.error)}).</span>`);
+                    return;
+                }
+            }
             setPhotoStatus(`<span class="text-danger">❌ ${escapeHtml(res.error)}</span>`);
             return;
         }
@@ -2047,6 +2330,29 @@ ${weeklyData}
                   }).join("")
                 : "";
         }
+        const itemsCompact = Array.isArray(parsed.items)
+            ? parsed.items.slice(0, 8).map(it => `${it.item || "?"} (${it.grams || "?"})`).filter(Boolean)
+            : [];
+        const verdictShort = String(parsed.comment || "").slice(0, 320);
+        const nowTs = Date.now();
+        recordPhotoMealEntry({
+            ts: nowTs,
+            day: window.todayKey ? window.todayKey() : new Date(nowTs).toISOString().slice(0, 10),
+            time: new Date(nowTs).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }),
+            source: "photo_text",
+            name,
+            kcal,
+            b,
+            f,
+            u,
+            gramsEst: gEst,
+            gramsMin: gMin,
+            gramsMax: gMax,
+            items: itemsCompact,
+            photographerVerdict: verdictShort,
+            savedToFood: false
+        });
+
         const elapsedNote = res.elapsedMs ? ` · ${(res.elapsedMs / 1000).toFixed(1)}с` : "";
         setPhotoStatus(`<span class="text-success">✅ Посчитано по тексту!</span> <span class="text-xs text-muted">(${escapeHtml(res.source)}${elapsedNote})</span>`);
     } catch (err) {
@@ -2062,15 +2368,23 @@ ${weeklyData}
 window.savePhotographerFood = () => {
     if (!window.commitFoodEntry) return;
     const noteVal = (document.getElementById("photoManualNoteInput")?.value || "").trim();
+    const metaCopy = lastPhotoAnalysisMeta ? Object.assign({}, lastPhotoAnalysisMeta) : { source: "photographer_manual" };
     const ok = window.commitFoodEntry({
         name: document.getElementById("photoFoodNameInput")?.value,
         kcal: document.getElementById("photoFoodKcal")?.value,
         b: document.getElementById("photoFoodB")?.value,
         f: document.getElementById("photoFoodF")?.value,
         u: document.getElementById("photoFoodU")?.value,
-        note: noteVal
+        note: noteVal,
+        extraMeta: metaCopy
     });
     if (!ok) return;
+
+    if (lastPhotoAnalysisMeta && Array.isArray(AppState.photoMealsLog)) {
+        const hit = AppState.photoMealsLog.find(x => x && x.ts === lastPhotoAnalysisMeta.ts);
+        if (hit) hit.savedToFood = true;
+        if (window.saveUIState) window.saveUIState();
+    }
 
     const card = document.getElementById("photoResultCard");
     if (card) card.style.display = "none";
@@ -2083,7 +2397,7 @@ window.savePhotographerFood = () => {
         if (el) el.value = "";
     });
     window.clearPhotoMemory();
-    setPhotoStatus("<span class='text-success'>✅ Записано в твой дневной БЖУ!</span>");
+    setPhotoStatus("<span class='text-success'>✅ Записано в твой дневной БЖУ (Тренер видит разбор)!</span>");
 };
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -2104,7 +2418,7 @@ function populateModelSelect(selectId, modelsList, currentVal) {
     if (!sel) return;
     const list = Array.isArray(modelsList) && modelsList.length > 0
         ? modelsList
-        : ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemma-4-26b-a4b-it"];
+        : getCascadeDefaults();
     const chosen = list.includes(currentVal) ? currentVal : (currentVal || list[0]);
     const finalItems = list.includes(chosen) ? list : [chosen, ...list];
 
@@ -2119,7 +2433,11 @@ const lastAutoFetchedKey = { trainer: "", vision: "" };
 
 window.clearAiRuntimeState = () => {
     chatContextTurns = [];
+    pendingChatPhoto = null;
+    lastCoachPushSyncHash = "";
+    renderChatPhotoAttachBar();
     lastPhotoPayload = null;
+    lastPhotoAnalysisMeta = null;
     window.lastAiFoodPrediction = null;
     lastAutoFetchedKey.trainer = "";
     lastAutoFetchedKey.vision = "";
@@ -2252,7 +2570,7 @@ window.loadModelsForRole = (role, opts = {}) => {
                     ok: true,
                     fallback: true,
                     note: `Показан базовый список (${err.message})`,
-                    models: ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemma-4-26b-a4b-it"]
+                    models: getCascadeDefaults()
                 }));
             });
     }
@@ -2471,8 +2789,8 @@ window.runGlobalNetworkDiagnosticsUI = async () => {
         window.AndroidBridge.runGlobalNetworkDiagnosticsAsync(
             keys.hasTrainerKey ? "__NATIVE_TRAINER__" : "",
             keys.hasVisionKey ? "__NATIVE_VISION__" : "",
-            keys.trainerModel || "gemini-3.6-flash",
-            keys.visionModel || keys.trainerModel || "gemini-3.6-flash",
+            keys.trainerModel || "gemini-3.5-flash-lite",
+            keys.visionModel || keys.trainerModel || "gemini-3.5-flash-lite",
             "onGlobalNetworkDiagnosticsResult"
         );
         return;
@@ -2483,7 +2801,7 @@ window.runGlobalNetworkDiagnosticsUI = async () => {
         const res = await window.AIRouter.callGemini(
             "trainer",
             [{ role: "user", parts: [{ text: "Ответь ровно двумя словами: СВЯЗЬ ЕСТЬ" }] }],
-            { temperature: 0.1, thinkingLevel: "LOW", noCache: true }
+            { temperature: 0.1, thinkingLevel: "MINIMAL", noCache: true }
         );
         setGlobalDiagBusy(false);
         if (!VaultSession.unlocked || VaultSession.gen !== reqGen) return;
@@ -2505,8 +2823,8 @@ window.loadApiKeysUI = () => {
     const useNative = hasNativeSecretStore();
     if (document.getElementById("geminiTrainerKey")) document.getElementById("geminiTrainerKey").value = useNative ? "" : (k.trainerKey || "");
     if (document.getElementById("geminiVisionKey")) document.getElementById("geminiVisionKey").value = useNative ? "" : (k.visionKey || "");
-    if (document.getElementById("geminiThinkingSelect")) document.getElementById("geminiThinkingSelect").value = k.thinkingLevel || "MEDIUM";
-    if (document.getElementById("visionThinkingSelect")) document.getElementById("visionThinkingSelect").value = k.visionThinkingLevel || "LOW";
+    if (document.getElementById("geminiThinkingSelect")) document.getElementById("geminiThinkingSelect").value = k.thinkingLevel || "MINIMAL";
+    if (document.getElementById("visionThinkingSelect")) document.getElementById("visionThinkingSelect").value = k.visionThinkingLevel || "MINIMAL";
     const nextDnsVal = k.nextDnsHost || "8a5865.dns.nextdns.io";
     if (document.getElementById("nextDnsHostInput")) document.getElementById("nextDnsHostInput").value = nextDnsVal;
     pushNextDnsToNative(nextDnsVal);
@@ -2515,8 +2833,8 @@ window.loadApiKeysUI = () => {
     const privCb = document.getElementById("hidePrivateDossierFromAi");
     if (privCb) privCb.checked = Boolean(AppState.privacy?.hideDossierPrivateFromAi);
 
-    populateModelSelect("trainerModelSelect", k.trainerModels, k.trainerModel || "gemini-3.6-flash");
-    populateModelSelect("visionModelSelect", k.visionModels, k.visionModel || "gemini-3.6-flash");
+    populateModelSelect("trainerModelSelect", k.trainerModels, k.trainerModel || "gemini-3.5-flash-lite");
+    populateModelSelect("visionModelSelect", k.visionModels, k.visionModel || "gemini-3.5-flash-lite");
 
     window.refreshAiBadgesOnly();
 };
@@ -2531,6 +2849,7 @@ window.toggleAiPrivacyFilter = (enabled) => {
     AppState.privacy.hideDossierPrivateFromAi = Boolean(enabled);
     window.AIRouter.cache = {};
     saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     showToast(enabled
         ? "🕵️ Личные мед-данные (год, кровь, аллергии, диагнозы, SOS, заметки сна) скрыты от ИИ"
         : "👁 ИИ снова видит полное досье"
@@ -2550,8 +2869,225 @@ window.saveSettings = () => {
     window.AIRouter.cache = {};
     if (window.flushVaultNow) window.flushVaultNow(); else saveUIState();
     window.loadApiKeysUI();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     window.refreshAirAlerts(false);
     showToast("✅ API и NextDNS настройки сохранены в Vault!");
+};
+
+// --- Autonomous Daily AI Push Scheduler (09:00..23:00, Tank Chime + Offline Fallback) ---
+function buildCoachPushPayload() {
+    const cp = AppState.coachPush || {};
+    const d = AppState.dossier || {};
+    const hidePriv = Boolean(AppState.privacy?.hideDossierPrivateFromAi);
+    const dossierParts = [
+        d.region ? `Город: ${d.region}` : "",
+        d.height ? `Рост: ${d.height} см` : "",
+        d.weight ? `Вес: ${d.weight} кг` : "",
+        d.goal ? `Цель: ${d.goal}` : "",
+        (!hidePriv && d.conditions) ? `Здоровье: ${d.conditions}` : "",
+        (!hidePriv && d.fullText) ? d.fullText.slice(0, 750) : ""
+    ].filter(Boolean);
+
+    const activeSuppsList = Object.entries(AppState.suppMeta || {})
+        .filter(([, meta]) => meta && !meta.archived)
+        .slice(0, 14);
+    const takenSupps = [];
+    const pendingSupps = [];
+    activeSuppsList.forEach(([key, meta]) => {
+        if (AppState.supps?.[key]) {
+            const tm = AppState.suppTakenTimes?.[key] ? `(${AppState.suppTakenTimes[key]})` : "";
+            takenSupps.push(`${meta.label}${tm}`);
+        } else {
+            pendingSupps.push(meta.label);
+        }
+    });
+
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    const bb = AppState.bodyBattery ?? 85;
+    const waterMl = Math.round(Number(AppState.water) || 0);
+    const waterNorm = window.getWaterNorm ? window.getWaterNorm() : 3000;
+    const food = AppState.food || {};
+    const todayMeals = Array.isArray(AppState.todayFoodItems)
+        ? AppState.todayFoodItems.slice(-4).map(m => m.name).filter(Boolean).join(", ")
+        : "";
+    const caffMg = window.getActiveCaffeineMg ? window.getActiveCaffeineMg() : 0;
+    const workoutDone = Array.isArray(AppState.workoutDays) && AppState.workoutDays.includes(today);
+    const env = window.getEnvironmentSnapshot ? window.getEnvironmentSnapshot() : {};
+    const kpStr = env?.geomagnetic ? `Kp ${env.geomagnetic.currentKp} (${env.geomagnetic.currentLevel})` : "";
+    const weatherStr = env?.weather ? `${env.weather.tempC}°C ${env.weather.condition || ""}, ветер ${env.weather.windMs}м/с, давл.${env.weather.pressureMmHg}мм` : "";
+
+    const liveParts = [
+        `BodyBattery: ${bb}/100`,
+        `Вода: ${waterMl}/${waterNorm} мл`,
+        `КБЖУ: ${Math.round(food.totalKcal || 0)} ккал (Б:${Math.round(food.totalB || 0)}г Ж:${Math.round(food.totalF || 0)}г У:${Math.round(food.totalU || 0)}г)${todayMeals ? ` [${todayMeals}]` : ""}`,
+        `Выпитые БАДы сегодня: ${takenSupps.length ? takenSupps.join(", ") : "пока 0"}`,
+        `Ещё НЕ выпиты: ${pendingSupps.length ? pendingSupps.join(", ") : "всё закрыто!"}`,
+        `Активный кофеин: ${caffMg} мг`,
+        `Тренировка сегодня: ${workoutDone ? "ДА, закрыта" : "ещё нет"}`,
+        kpStr ? `Буря: ${kpStr}` : "",
+        weatherStr ? `Погода: ${weatherStr}` : ""
+    ].filter(Boolean);
+
+    const wp = AppState.workoutPlan || {};
+    const workoutSummary = `Неделя ${wp.currentWeek || 1}.\n${wp.weeklyScheduleText || window.DEFAULT_WEEKLY_WORKOUT_TEXT || ""}\n${wp.squatPlanText || ""}`.slice(0, 780);
+
+    return {
+        enabled: Boolean(cp.enabled),
+        aiEnabled: cp.aiEnabled !== false,
+        style: getEffectiveStyle("trainer"),
+        scheduleMode: cp.scheduleMode === "sparse_3h" ? "sparse_3h" : "full_day",
+        lockscreenVisible: cp.lockscreenVisible !== false,
+        nextDnsHost: AppState.apiKeys?.nextDnsHost || "8a5865.dns.nextdns.io",
+        dossierSummary: dossierParts.join(" | ").slice(0, 1150),
+        workoutPlanSummary: workoutSummary,
+        suppsSummary: activeSuppsList.map(([k, m]) => `${m.label}${AppState.supps?.[k] ? "(ok)" : ""}`).join(", ").slice(0, 380),
+        liveStateDay: today,
+        liveStateSummary: liveParts.join(" | ").slice(0, 1100)
+    };
+}
+
+window.loadCoachPushSettingsUI = () => {
+    const cp = AppState.coachPush || {};
+    const enCb = document.getElementById("coachPushEnabledToggle");
+    const aiCb = document.getElementById("coachPushAiToggle");
+    const lsCb = document.getElementById("coachPushLockscreenToggle");
+    const modeSel = document.getElementById("coachScheduleModeSelect");
+    const scheduleMode = cp.scheduleMode === "sparse_3h" ? "sparse_3h" : "full_day";
+    if (enCb) enCb.checked = Boolean(cp.enabled);
+    if (aiCb) aiCb.checked = cp.aiEnabled !== false;
+    if (lsCb) lsCb.checked = cp.lockscreenVisible !== false;
+    if (modeSel) modeSel.value = scheduleMode;
+    window.updateCoachPushStatusText(Boolean(cp.enabled), cp.aiEnabled !== false, null, scheduleMode);
+};
+
+window.updateCoachPushStatusText = (enabled, aiOn, exactOk = null, scheduleMode = null) => {
+    const el = document.getElementById("coachPushStatusText");
+    if (!el) return;
+    const effMode = scheduleMode || (AppState.coachPush?.scheduleMode === "sparse_3h" ? "sparse_3h" : "full_day");
+    if (!enabled) {
+        el.innerHTML = "<span class='text-muted'>Пиналка выключена. Включи тумблер выше, чтобы Танк сам вёл по дню (полный режим 9 точек или раз в 2–3 часа).</span>";
+        return;
+    }
+    const mode = aiOn ? "Gemini Lite/Gemma (15с таймаут) + оффлайн-кэш" : "Только оффлайн-фразы (0% трафика)";
+    const schedLabel = effMode === "sparse_3h"
+        ? "✅ Активна (каждые 2–3.5ч · 5 точек: 09:20, 10:20, 15:00, 19:30, 21:00)"
+        : "✅ Активна (9 точек: 09:00, 09:20, 09:50, 10:20, 13:00, 15:00, 19:30, 21:00, 23:00)";
+    const exactBadge = exactOk === false
+        ? " · <span class='text-warning'>⚠️ без точного будильника (может приходить с задержкой)</span>"
+        : (exactOk === true ? " · <span class='text-success'>⏰ точно по минутам</span>" : "");
+    el.innerHTML = `<span class='text-success'>${schedLabel}</span><br><span class='text-muted'>Режим: ${escapeHtml(mode)}${exactBadge}</span>`;
+};
+
+window.syncCoachPushToNative = (silent = true) => {
+    if (!VaultSession || !VaultSession.unlocked) return;
+    const payload = buildCoachPushPayload();
+    const payloadJson = JSON.stringify(payload);
+    if (silent && payloadJson === lastCoachPushSyncHash) {
+        return;
+    }
+    lastCoachPushSyncHash = payloadJson;
+
+    if (window.AndroidBridge && window.AndroidBridge.syncCoachPushConfig) {
+        try {
+            const rawRes = window.AndroidBridge.syncCoachPushConfig(payloadJson);
+            const res = JSON.parse(rawRes || "{}");
+            window.updateCoachPushStatusText(payload.enabled, payload.aiEnabled, res.exactOk, payload.scheduleMode);
+            if (!silent && res.ok) {
+                const msg = payload.enabled
+                    ? (payload.scheduleMode === "sparse_3h"
+                        ? "🔔 AI-пиналка включена (раз в 2–3.5ч)!"
+                        : "🔔 Автономная AI-пиналка включена (09:00–23:00)!")
+                    : "🔕 Автономная AI-пиналка отключена";
+                showToast(msg);
+            }
+        } catch (e) {
+            lastCoachPushSyncHash = "";
+            if (!silent) showToast("⚠️ Ошибка настройки будильников: " + e.message);
+        }
+    } else {
+        window.updateCoachPushStatusText(payload.enabled, payload.aiEnabled, null, payload.scheduleMode);
+    }
+};
+
+window.updateCoachPushSettingsUI = () => {
+    if (!window.assertVaultUnlocked()) {
+        window.loadCoachPushSettingsUI();
+        return;
+    }
+    const enCb = document.getElementById("coachPushEnabledToggle");
+    const aiCb = document.getElementById("coachPushAiToggle");
+    const lsCb = document.getElementById("coachPushLockscreenToggle");
+    const modeSel = document.getElementById("coachScheduleModeSelect");
+    AppState.coachPush = {
+        enabled: Boolean(enCb?.checked),
+        aiEnabled: aiCb ? Boolean(aiCb.checked) : true,
+        lockscreenVisible: lsCb ? Boolean(lsCb.checked) : true,
+        scheduleMode: (modeSel && modeSel.value === "sparse_3h") ? "sparse_3h" : "full_day"
+    };
+    lastCoachPushSyncHash = "";
+    if (window.saveUIState) window.saveUIState();
+    window.syncCoachPushToNative(false);
+};
+
+window.openCoachChannelSettingsUI = () => {
+    if (window.AndroidBridge && window.AndroidBridge.openCoachChannelSettings) {
+        window.AndroidBridge.openCoachChannelSettings();
+    } else {
+        showToast("Настройки канала уведомлений доступны в Android APK");
+    }
+};
+
+window.onCoachPushTestResult = (resStr) => {
+    const btn = document.getElementById("btnTestCoachPush");
+    if (btn) {
+        btn.disabled = false;
+        btn.innerText = "🤖 Тест AI-пиналки";
+    }
+    try {
+        const res = JSON.parse(resStr || "{}");
+        if (!res.ok) {
+            return showToast("❌ " + (res.error || "Не удалось отправить тест-пуш"));
+        }
+        const via = res.model === "offline_fallback" ? "оффлайн-банк" : `Gemini: ${res.model}`;
+        showToast(`🔔 AI-пиналка отправлена (${via})!`);
+    } catch (_) {
+        showToast("🔔 Тест-пуш отправлен!");
+    }
+};
+
+window.testCoachNotificationUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    window.syncCoachPushToNative(true);
+    if (!(window.AndroidBridge && window.AndroidBridge.testCoachNotificationNowAsync)) {
+        return showToast("🔔 Тест AI-пиналки доступен в Android APK");
+    }
+    const btn = document.getElementById("btnTestCoachPush");
+    if (btn) {
+        btn.disabled = true;
+        btn.innerText = "⏳ Генерирую...";
+    }
+    const nowH = new Date().getHours();
+    let idx = 5;
+    if (nowH < 9 || nowH >= 23) idx = nowH >= 23 ? 8 : 0;
+    else if (nowH === 9) idx = new Date().getMinutes() < 35 ? 1 : 2;
+    else if (nowH < 12) idx = 3;
+    else if (nowH < 14) idx = 4;
+    else if (nowH < 18) idx = 5;
+    else if (nowH < 20) idx = 6;
+    else idx = 7;
+
+    window.AndroidBridge.testCoachNotificationNowAsync(idx, "onCoachPushTestResult");
+};
+
+window.copyShizukuCmd = (cmd) => {
+    const txt = String(cmd || "").trim();
+    if (!txt) return;
+    if (window.AndroidBridge && window.AndroidBridge.copyTextToClipboard) {
+        window.AndroidBridge.copyTextToClipboard(txt);
+    } else if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).catch(() => {});
+    }
+    showToast("📋 Команда скопирована в буфер!");
 };
 
 window.refreshExactAlarmStatus = () => {

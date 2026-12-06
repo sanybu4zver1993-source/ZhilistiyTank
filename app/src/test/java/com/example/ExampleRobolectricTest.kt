@@ -219,4 +219,146 @@ class ExampleRobolectricTest {
     assertEquals(false, SpaceWeatherHelper.isValidNoaaKpPayload("[]"))
     assertEquals(false, SpaceWeatherHelper.isValidNoaaKpPayload("{\"error\":\"unavailable\"}"))
   }
+
+  @Test
+  fun `CoachScheduler cascade matches verified 4-model list and schedules 9 checkpoints`() {
+    assertEquals(
+      listOf(
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-flash-lite-latest",
+        "gemma-4-26b-a4b-it"
+      ),
+      CoachScheduler.AUTONOMOUS_MODEL_CASCADE
+    )
+    org.junit.Assert.assertFalse(CoachScheduler.AUTONOMOUS_MODEL_CASCADE.contains("gemini-4-hydrogen"))
+    assertEquals(9, CoachScheduler.DAILY_CHECKPOINTS.size)
+    assertEquals(9 to 0, CoachScheduler.DAILY_CHECKPOINTS[0].hour to CoachScheduler.DAILY_CHECKPOINTS[0].minute)
+    assertEquals(23 to 0, CoachScheduler.DAILY_CHECKPOINTS[8].hour to CoachScheduler.DAILY_CHECKPOINTS[8].minute)
+
+    val calMorning = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.DECEMBER, 6, 8, 0, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val nextSameDay = CoachScheduler.computeNextTriggerMillis(9, 0, calMorning.timeInMillis)
+    val resSameDay = java.util.Calendar.getInstance().apply { timeInMillis = nextSameDay }
+    assertEquals(6, resSameDay.get(java.util.Calendar.DAY_OF_MONTH))
+    assertEquals(9, resSameDay.get(java.util.Calendar.HOUR_OF_DAY))
+
+    val calLate = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.DECEMBER, 6, 10, 0, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val nextTomorrow = CoachScheduler.computeNextTriggerMillis(9, 0, calLate.timeInMillis)
+    val resTomorrow = java.util.Calendar.getInstance().apply { timeInMillis = nextTomorrow }
+    assertEquals(7, resTomorrow.get(java.util.Calendar.DAY_OF_MONTH))
+    assertEquals(9, resTomorrow.get(java.util.Calendar.HOUR_OF_DAY))
+  }
+
+  @Test
+  fun `CoachScheduler default 7-day split custom override and offline fallbacks work cleanly`() {
+    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.MONDAY).contains("подоконника"))
+    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.TUESDAY).contains("Корникс".lowercase(), ignoreCase = true))
+    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.WEDNESDAY).contains("Неумывакину"))
+    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.THURSDAY).contains("Ходьба", ignoreCase = true))
+    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.FRIDAY).contains("баклагами"))
+    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.SATURDAY).contains("гиробол"))
+    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.SUNDAY).contains("талии"))
+
+    val customPlan = """
+      Неделя 2.
+      Пн: Присед Неумывакина 4x10 + планка
+      Вт: Спина + турник
+    """.trimIndent()
+    assertEquals(
+      "Присед Неумывакина 4x10 + планка",
+      CoachScheduler.weekdayWorkoutTask(java.util.Calendar.MONDAY, customPlan)
+    )
+    assertEquals(
+      "Спина + турник",
+      CoachScheduler.weekdayWorkoutTask(java.util.Calendar.TUESDAY, customPlan)
+    )
+
+    val (_, cheekyWed) = CoachScheduler.pickOfflineFallback(
+      checkpointIndex = 5,
+      dayOfWeekCalendar = java.util.Calendar.WEDNESDAY,
+      style = "cheeky_wife",
+      workoutPlanSummary = ""
+    )
+    org.junit.Assert.assertTrue(cheekyWed.contains("3-3-1-3"))
+
+    val (_, strictBody) = CoachScheduler.pickOfflineFallback(
+      checkpointIndex = 5,
+      dayOfWeekCalendar = java.util.Calendar.MONDAY,
+      style = "strict_coach",
+      workoutPlanSummary = customPlan
+    )
+    org.junit.Assert.assertTrue(strictBody.contains("Присед Неумывакина 4x10 + планка"))
+
+    val (_, calmBody) = CoachScheduler.pickOfflineFallback(
+      checkpointIndex = 1,
+      dayOfWeekCalendar = java.util.Calendar.WEDNESDAY,
+      style = "calm_med",
+      workoutPlanSummary = ""
+    )
+    org.junit.Assert.assertTrue(calmBody.contains("коллаген"))
+  }
+
+  @Test
+  fun `CoachScheduler parses JSON push responses and persists-wipes config cleanly`() {
+    val mdJson = "```json\n{\"title\":\"🦾 Подъём!\",\"body\":\"Вода и коллаген ждут, Саня!\"}\n```"
+    val (title, body) = CoachScheduler.parsePushTitleBody(mdJson, "Заголовок")
+    assertEquals("🦾 Подъём!", title)
+    assertEquals("Вода и коллаген ждут, Саня!", body)
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val calToday = java.util.Calendar.getInstance()
+    val todayIso = String.format(
+      "%04d-%02d-%02d",
+      calToday.get(java.util.Calendar.YEAR),
+      calToday.get(java.util.Calendar.MONTH) + 1,
+      calToday.get(java.util.Calendar.DAY_OF_MONTH)
+    )
+    val cfg = CoachScheduler.PushConfig(
+      enabled = true,
+      aiEnabled = true,
+      style = "strict_coach",
+      scheduleMode = "sparse_3h",
+      lockscreenVisible = false,
+      dossierSummary = "Рост 180, вес 75",
+      workoutPlanSummary = "Пн: Приседания 3x10",
+      suppsSummary = "Магний, D3",
+      liveStateDay = todayIso,
+      liveStateSummary = "BodyBattery: 82/100 | Вода: 1750/3000 мл | Тренировка сегодня: ещё нет"
+    )
+    CoachScheduler.saveConfig(context, cfg)
+    val loaded = CoachScheduler.loadConfig(context)
+    assertEquals(true, loaded.enabled)
+    assertEquals("strict_coach", loaded.style)
+    assertEquals("sparse_3h", loaded.scheduleMode)
+    assertEquals(false, loaded.lockscreenVisible)
+    assertEquals("Рост 180, вес 75", loaded.dossierSummary)
+    assertEquals(todayIso, loaded.liveStateDay)
+    org.junit.Assert.assertTrue(loaded.liveStateSummary.contains("1750/3000"))
+
+    val prompt = CoachScheduler.buildAiPushPrompt(
+      loaded,
+      CoachScheduler.DAILY_CHECKPOINTS[5],
+      "15:00",
+      "Приседания Неумывакина"
+    )
+    org.junit.Assert.assertTrue(prompt.contains("Живая статистика СЕГОДНЯ ($todayIso)"))
+    org.junit.Assert.assertTrue(prompt.contains("BodyBattery: 82/100"))
+
+    assertEquals(9, CoachScheduler.checkpointsForMode("full_day").size)
+    assertEquals(5, CoachScheduler.checkpointsForMode("sparse_3h").size)
+    CoachScheduler.scheduleAllCheckpoints(context, "sparse_3h")
+
+    CoachScheduler.clearAll(context)
+    val wiped = CoachScheduler.loadConfig(context)
+    assertEquals(false, wiped.enabled)
+    assertEquals("full_day", wiped.scheduleMode)
+    assertEquals("", wiped.dossierSummary)
+    assertEquals("", wiped.liveStateSummary)
+  }
 }

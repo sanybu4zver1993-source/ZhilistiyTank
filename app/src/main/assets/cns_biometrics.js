@@ -260,6 +260,25 @@ function playGentleChime432() {
     } catch (_) {}
 }
 
+function playSquatCueTone(freq = 520, dur = 0.09, gainVal = 0.14) {
+    try {
+        const ctx = unlockAudioCtx();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.exponentialRampToValueAtTime(gainVal, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + dur + 0.02);
+    } catch (_) {}
+}
+
 window.getActiveCaffeineMg = () => {
     let active = 0;
     const now = Date.now();
@@ -849,6 +868,7 @@ window.renderHeatmap = () => {
 
 window.updateWorkoutUI = () => {
     window.renderHeatmap();
+    if (window.renderWorkoutPlanUI) window.renderWorkoutPlanUI();
     const bb = AppState.bodyBattery ?? 85;
     const wTitle = document.getElementById("workoutModeTitle");
     const block2 = document.getElementById("workoutBlock2");
@@ -944,6 +964,278 @@ window.completeWorkout = () => {
     window.renderHeatmap();
     saveUIState();
     showToast("🏋️ Тренировка закрыта и отмечена в календаре!");
+};
+
+// --- Squat Plan (Неумывакин-гибрид) & Weekly Split Editor ---
+function ensureWorkoutPlanState() {
+    if (!AppState.workoutPlan || typeof AppState.workoutPlan !== "object") {
+        AppState.workoutPlan = {};
+    }
+    if (!Number.isFinite(Number(AppState.workoutPlan.currentWeek)) || Number(AppState.workoutPlan.currentWeek) < 1) {
+        AppState.workoutPlan.currentWeek = 1;
+    }
+    if (!AppState.workoutPlan.squatPlanText) {
+        AppState.workoutPlan.squatPlanText = window.DEFAULT_SQUAT_PLAN_TEXT || "";
+    }
+    if (!AppState.workoutPlan.weeklyScheduleText) {
+        AppState.workoutPlan.weeklyScheduleText = window.DEFAULT_WEEKLY_WORKOUT_TEXT || "";
+    }
+    return AppState.workoutPlan;
+}
+
+function getSquatTargetForWeek(weekNum, isDeload = false) {
+    const w = Math.max(1, Math.round(Number(weekNum) || 1));
+    let sets = 3;
+    let reps = 10;
+    let depth = "полглубины";
+    if (w === 2) { sets = 4; reps = 10; depth = "полглубины"; }
+    else if (w === 3) { sets = 4; reps = 10; depth = "до уровня колен"; }
+    else if (w === 4) { sets = 5; reps = 10; depth = "до уровня колен"; }
+    else if (w >= 5) { sets = 5; reps = 12; depth = "до колен / полная прогрессия"; }
+    if (isDeload) {
+        sets = Math.max(2, Math.ceil(sets / 2));
+        depth += " · DELOAD";
+    }
+    return { week: w, sets, reps, depth };
+}
+
+window.renderWorkoutPlanUI = () => {
+    const wp = ensureWorkoutPlanState();
+    const weekEl = document.getElementById("squatWeekLabel");
+    if (weekEl) weekEl.innerText = `Неделя ${wp.currentWeek}`;
+    const sqEl = document.getElementById("squatPlanTextarea");
+    if (sqEl) sqEl.value = wp.squatPlanText || "";
+    const wkEl = document.getElementById("weeklyWorkoutTextarea");
+    if (wkEl) wkEl.value = wp.weeklyScheduleText || "";
+    const targetEl = document.getElementById("squatPacerTargetText");
+    if (targetEl) {
+        const isDeload = (AppState.bodyBattery ?? 85) <= 20;
+        const t = getSquatTargetForWeek(wp.currentWeek, isDeload);
+        targetEl.innerText = `Цель: ${t.sets} × ${t.reps} (${t.depth}) · Темп 3-3-1-3 · Отдых 2 мин`;
+    }
+};
+
+window.adjustSquatWeek = (delta) => {
+    if (!window.assertVaultUnlocked()) return;
+    window.haptic(25);
+    const wp = ensureWorkoutPlanState();
+    wp.currentWeek = Math.max(1, Math.min(52, (Number(wp.currentWeek) || 1) + Number(delta || 0)));
+    window.renderWorkoutPlanUI();
+    saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    showToast(`🦵 Неделя приседаний: ${wp.currentWeek}`);
+};
+
+window.saveWorkoutPlan = () => {
+    if (!window.assertVaultUnlocked()) return;
+    window.haptic(30);
+    const wp = ensureWorkoutPlanState();
+    const sqEl = document.getElementById("squatPlanTextarea");
+    const wkEl = document.getElementById("weeklyWorkoutTextarea");
+    if (sqEl) wp.squatPlanText = sqEl.value.trim() || window.DEFAULT_SQUAT_PLAN_TEXT || "";
+    if (wkEl) wp.weeklyScheduleText = wkEl.value.trim() || window.DEFAULT_WEEKLY_WORKOUT_TEXT || "";
+    if (window.flushVaultNow) window.flushVaultNow(); else saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    showToast("✅ План приседаний и недели сохранён!");
+};
+
+window.resetWorkoutPlan = () => {
+    if (!window.assertVaultUnlocked()) return;
+    window.haptic(30);
+    AppState.workoutPlan = {
+        currentWeek: 1,
+        squatPlanText: window.DEFAULT_SQUAT_PLAN_TEXT || "",
+        weeklyScheduleText: window.DEFAULT_WEEKLY_WORKOUT_TEXT || ""
+    };
+    window.renderWorkoutPlanUI();
+    saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    showToast("↩️ Восстановлен базовый план Неумывакин-гибрид");
+};
+
+window.logSquatWorkout = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (window.checkDailyReset) window.checkDailyReset();
+    window.haptic(50);
+    const wp = ensureWorkoutPlanState();
+    const wk = wp.currentWeek || 1;
+    const today = window.todayKey();
+    if (!AppState.workoutDays.includes(today)) {
+        AppState.workoutDays.push(today);
+    }
+    const note = `Приседания Неумывакина (темп 3-3-1-3 · Неделя ${wk})`;
+    window.logEvent("workout", { date: today, kind: "squats_neumyvakin", week: wk, note });
+    window.calculateRecoveryScore();
+    window.renderHeatmap();
+    if (window.renderDailyStatsLog) window.renderDailyStatsLog();
+    saveUIState();
+    showToast(`🦵 Засчитано: ${note}`);
+};
+
+// --- Interactive Squat Hybrid Tempo Pacer (3s down -> 3s pause -> 1s up -> 3s pause + 2m rest) ---
+const SQUAT_TEMPO_STEPS = [
+    { key: "down", label: "⬇️ ВНИЗ", durationMs: 3000, freq: 340 },
+    { key: "hold_low", label: "⏸ ПАУЗА ВНИЗУ", durationMs: 3000, freq: 440 },
+    { key: "up", label: "⬆️ ВВЕРХ", durationMs: 1000, freq: 620 },
+    { key: "hold_top", label: "🧍 ПАУЗА ВВЕРХУ", durationMs: 3000, freq: 500 }
+];
+const SQUAT_REST_DURATION_MS = 120000;
+
+let squatPacerInterval = null;
+let squatPacerState = null;
+
+function updateSquatPacerUI() {
+    const dispEl = document.getElementById("squatPacerDisplay");
+    const btnToggle = document.getElementById("btnToggleSquatPacer");
+    const btnSkip = document.getElementById("btnSkipSquatRest");
+    if (!squatPacerState) {
+        if (dispEl) dispEl.innerText = "ГОТОВ · 3-3-1-3";
+        if (btnToggle) {
+            btnToggle.innerText = "▶ Старт присед 3-3-1-3";
+            btnToggle.className = "btn btn-primary btn-sm";
+        }
+        if (btnSkip) btnSkip.style.display = "none";
+        return;
+    }
+
+    const s = squatPacerState;
+    const remMs = Math.max(0, s.phaseEndsAt - Date.now());
+    if (btnToggle) {
+        btnToggle.innerText = "⏹ Стоп";
+        btnToggle.className = "btn btn-danger btn-sm";
+    }
+    if (s.mode === "rest") {
+        const remSec = Math.ceil(remMs / 1000);
+        const m = Math.floor(remSec / 60);
+        const sec = remSec % 60;
+        if (dispEl) {
+            dispEl.innerText = `☕ ОТДЫХ ${m}:${String(sec).padStart(2, "0")} · след. подход ${s.set + 1}/${s.target.sets}`;
+        }
+        if (btnSkip) btnSkip.style.display = "block";
+    } else {
+        const step = SQUAT_TEMPO_STEPS[s.stepIndex];
+        const remSec = (remMs / 1000).toFixed(1);
+        if (dispEl) {
+            dispEl.innerText = `Подход ${s.set}/${s.target.sets} · Повт. ${s.rep}/${s.target.reps} · ${step.label} ${remSec}с`;
+        }
+        if (btnSkip) btnSkip.style.display = "none";
+    }
+}
+
+function advanceSquatPacerPhase() {
+    if (!squatPacerState) return;
+    const s = squatPacerState;
+    const now = Date.now();
+
+    if (s.mode === "rest") {
+        s.set += 1;
+        s.rep = 1;
+        s.mode = "rep";
+        s.stepIndex = 0;
+        s.phaseEndsAt = now + SQUAT_TEMPO_STEPS[0].durationMs;
+        window.haptic([50, 40, 50]);
+        playSquatCueTone(SQUAT_TEMPO_STEPS[0].freq, 0.14);
+        return;
+    }
+
+    if (s.stepIndex + 1 < SQUAT_TEMPO_STEPS.length) {
+        s.stepIndex += 1;
+        const nextStep = SQUAT_TEMPO_STEPS[s.stepIndex];
+        s.phaseEndsAt = now + nextStep.durationMs;
+        window.haptic(nextStep.key === "up" ? 40 : 20);
+        playSquatCueTone(nextStep.freq, 0.09);
+        return;
+    }
+
+    if (s.rep < s.target.reps) {
+        s.rep += 1;
+        s.stepIndex = 0;
+        const firstStep = SQUAT_TEMPO_STEPS[0];
+        s.phaseEndsAt = now + firstStep.durationMs;
+        window.haptic(25);
+        playSquatCueTone(firstStep.freq, 0.1);
+        return;
+    }
+
+    if (s.set < s.target.sets) {
+        s.mode = "rest";
+        s.phaseEndsAt = now + SQUAT_REST_DURATION_MS;
+        window.haptic([60, 50, 60]);
+        playSquatCueTone(720, 0.18, 0.18);
+        showToast(`✅ Подход ${s.set}/${s.target.sets} выполнен! Отдых 2 минуты.`);
+        return;
+    }
+
+    // All sets finished!
+    clearInterval(squatPacerInterval);
+    squatPacerInterval = null;
+    squatPacerState = null;
+    setNativeKeepScreenOn(false);
+    window.haptic([100, 70, 120]);
+    playGentleChime432();
+    updateSquatPacerUI();
+    if (VaultSession.unlocked && window.logSquatWorkout) {
+        window.logSquatWorkout();
+    }
+}
+
+window.stopSquatPacer = (silent = false) => {
+    clearInterval(squatPacerInterval);
+    squatPacerInterval = null;
+    const wasRunning = Boolean(squatPacerState);
+    squatPacerState = null;
+    setNativeKeepScreenOn(false);
+    updateSquatPacerUI();
+    if (wasRunning && !silent) {
+        window.haptic(25);
+        showToast("⏹ Темп-таймер приседаний остановлен");
+    }
+};
+
+window.skipSquatRest = () => {
+    if (!squatPacerState || squatPacerState.mode !== "rest") return;
+    window.haptic(25);
+    unlockAudioCtx();
+    squatPacerState.phaseEndsAt = Date.now();
+    advanceSquatPacerPhase();
+    updateSquatPacerUI();
+};
+
+window.toggleSquatPacer = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (squatPacerState) {
+        window.stopSquatPacer(false);
+        return;
+    }
+    window.haptic(35);
+    unlockAudioCtx();
+    setNativeKeepScreenOn(true);
+    const wp = ensureWorkoutPlanState();
+    const isDeload = (AppState.bodyBattery ?? 85) <= 20;
+    const target = getSquatTargetForWeek(wp.currentWeek, isDeload);
+    const firstStep = SQUAT_TEMPO_STEPS[0];
+    squatPacerState = {
+        target,
+        set: 1,
+        rep: 1,
+        mode: "rep",
+        stepIndex: 0,
+        phaseEndsAt: Date.now() + firstStep.durationMs
+    };
+    playSquatCueTone(firstStep.freq, 0.14);
+    updateSquatPacerUI();
+    clearInterval(squatPacerInterval);
+    squatPacerInterval = setInterval(() => {
+        if (!squatPacerState) {
+            clearInterval(squatPacerInterval);
+            squatPacerInterval = null;
+            return;
+        }
+        if (Date.now() >= squatPacerState.phaseEndsAt) {
+            advanceSquatPacerPhase();
+        }
+        updateSquatPacerUI();
+    }, 100);
 };
 
 // --- PVT Reaction Test (rAF Vblank Calibration + event.timeStamp + pointerdown) ---
@@ -1324,6 +1616,7 @@ window.stopAllSosTimers = () => {
     nsdrInterval = null;
     clearInterval(isoTimerInterval);
     isoTimerInterval = null;
+    if (window.stopSquatPacer) window.stopSquatPacer(true);
     clearTimeout(pvtTimeout);
     pvtTimeout = null;
     pvtState = "idle";
