@@ -118,13 +118,13 @@ window.DEFAULT_SQUAT_PLAN_TEXT = `ПРИСЕДАНИЯ: ПЛАН
 - При ЦНС (Body Battery) ≤ 20 или боли в коленях — режим DELOAD (вдвое меньше или отдых).
 - Дыхание: плавный вдох вниз, спокойный выдох вверх, без рывков.`;
 
-window.DEFAULT_WEEKLY_WORKOUT_TEXT = `Пн: Грудь/Плечи — отжимания от подоконника и гантели 4 кг
-Вт: Осанка / Хват — корникс, пончик и выравнивание сколиоза у стены
-Ср: Ноги — приседания по Неумывакину у косяка 3-3-1-3 (без резких ударов в коленях)
-Чт: Отдых — ходьба 15 минут, суставы отдыхают
-Пт: Спина / Руки — тяга палки с баклагами, бицепс и фермерская прогулка
-Сб: Мобильность / Хват — кошка-собака на полу и гиробол
-Вс: Итоги — замер талии, отдых и режим`;
+window.DEFAULT_WEEKLY_WORKOUT_TEXT = `Пн: Грудь и плечи — базовые отжимания и жим в подконтрольном темпе
+Вт: Осанка и хват — вытяжение позвоночника, тяга и статика на кисти
+Ср: Ноги — приседания 3-3-1-3 без резких ударов в коленях
+Чт: Восстановление — ходьба 15 минут и лёгкая растяжка
+Пт: Спина и руки — тяги, бицепс и укрепление предплечий
+Сб: Мобильность и хват — разминка спины («кошка-собака») и кисти
+Вс: Итоги — замер талии, сон и восстановление ЦНС`;
 
 window.DEFAULT_GEMINI_CASCADE = [
     "gemini-4-hydrogen",
@@ -177,7 +177,18 @@ function createDefaultState() {
             trainerDesc: "Кибер-жена Вика: брюнетка с высоким хвостом, неоновый визор у уха и стильная тёмно-фиолетовая техно-куртка",
             visionCustom: "",
             visionDesc: "Фотограф: платиновая блондинка с каре в бело-циановом кибер-бомбере с голографической камерой",
+            userCustom: "",
+            userDesc: "Атлет: тренируется по плану, следит за ЦНС, режимом и суставами",
             shareAvatarWithAi: true
+        },
+        dossierGallery: [],
+        galleryAiPolicy: {
+            autoArchiveMeals: true,
+            weeklyPhysiqueDigest: false,
+            weeklyMealDigest: false,
+            neverSendToCloudAi: false,
+            lastWeeklyPhysiqueAt: 0,
+            lastWeeklyMealAt: 0
         },
         lastResetDate: window.todayKey(),
         dossier: {
@@ -189,18 +200,34 @@ function createDefaultState() {
             conditions: "",
             goal: "maintenance",
             waterNorm: 3000,
-            region: "Чернигов",
+            region: "",
             fullText: ""
         },
         apiKeys: {
             trainerKey: "",
             hasTrainerKey: false,
             trainerKeyMasked: "",
+            trainerBackupKey: "",
+            hasTrainerBackupKey: false,
+            trainerBackupKeyMasked: "",
+            trainerCustomUrl: "",
+            trainerCustomKey: "",
+            hasTrainerCustomKey: false,
+            trainerCustomKeyMasked: "",
+            trainerCustomModel: "",
             trainerModel: "gemini-4-hydrogen",
             trainerModels: window.DEFAULT_GEMINI_CASCADE.slice(),
             visionKey: "",
             hasVisionKey: false,
             visionKeyMasked: "",
+            visionBackupKey: "",
+            hasVisionBackupKey: false,
+            visionBackupKeyMasked: "",
+            visionCustomUrl: "",
+            visionCustomKey: "",
+            hasVisionCustomKey: false,
+            visionCustomKeyMasked: "",
+            visionCustomModel: "",
             visionModel: "gemini-4-hydrogen",
             visionModels: window.DEFAULT_GEMINI_CASCADE.slice(),
             thinkingLevel: "MEDIUM",
@@ -208,7 +235,7 @@ function createDefaultState() {
             trainerStyle: "cheeky_wife",
             visionStyle: "cheeky_wife",
             syncAiStyles: true,
-            nextDnsHost: "8a5865.dns.nextdns.io",
+            nextDnsHost: "",
             alertsInUaToken: "",
             hasAlertsInUaToken: false,
             alertsInUaTokenMasked: "",
@@ -227,6 +254,7 @@ function createDefaultState() {
             flagSecureEnabled: true,
             backgroundAutoLockSec: 180
         },
+        macros: [],
         activePots: { green: null, white: null },
         customPotIngredients: {},
         potTare: { green: 0, white: 0 },
@@ -341,13 +369,29 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.apiKeys = safePlainAssign(Object.assign({}, def.apiKeys), rawApiKeys);
     merged.apiKeys.hasTrainerKey = Boolean(rawApiKeys.hasTrainerKey || (rawApiKeys.trainerKey || "").trim());
     merged.apiKeys.trainerKeyMasked = String(rawApiKeys.trainerKeyMasked || "");
+    merged.apiKeys.hasTrainerBackupKey = Boolean(rawApiKeys.hasTrainerBackupKey || (rawApiKeys.trainerBackupKey || "").trim());
+    merged.apiKeys.trainerBackupKeyMasked = String(rawApiKeys.trainerBackupKeyMasked || "");
+    merged.apiKeys.hasTrainerCustomKey = Boolean(rawApiKeys.hasTrainerCustomKey || (rawApiKeys.trainerCustomKey || "").trim());
+    merged.apiKeys.trainerCustomKeyMasked = String(rawApiKeys.trainerCustomKeyMasked || "");
+    merged.apiKeys.trainerCustomUrl = String(rawApiKeys.trainerCustomUrl || "").trim();
+    merged.apiKeys.trainerCustomModel = String(rawApiKeys.trainerCustomModel || "").trim();
     merged.apiKeys.hasVisionKey = Boolean(rawApiKeys.hasVisionKey || (rawApiKeys.visionKey || "").trim());
     merged.apiKeys.visionKeyMasked = String(rawApiKeys.visionKeyMasked || "");
+    merged.apiKeys.hasVisionBackupKey = Boolean(rawApiKeys.hasVisionBackupKey || (rawApiKeys.visionBackupKey || "").trim());
+    merged.apiKeys.visionBackupKeyMasked = String(rawApiKeys.visionBackupKeyMasked || "");
+    merged.apiKeys.hasVisionCustomKey = Boolean(rawApiKeys.hasVisionCustomKey || (rawApiKeys.visionCustomKey || "").trim());
+    merged.apiKeys.visionCustomKeyMasked = String(rawApiKeys.visionCustomKeyMasked || "");
+    merged.apiKeys.visionCustomUrl = String(rawApiKeys.visionCustomUrl || "").trim();
+    merged.apiKeys.visionCustomModel = String(rawApiKeys.visionCustomModel || "").trim();
     merged.apiKeys.hasAlertsInUaToken = Boolean(rawApiKeys.hasAlertsInUaToken || (rawApiKeys.alertsInUaToken || "").trim());
     merged.apiKeys.alertsInUaTokenMasked = String(rawApiKeys.alertsInUaTokenMasked || "");
     if (window.AndroidBridge && window.AndroidBridge.updateNativeSecret) {
         merged.apiKeys.trainerKey = "";
+        merged.apiKeys.trainerBackupKey = "";
+        merged.apiKeys.trainerCustomKey = "";
         merged.apiKeys.visionKey = "";
+        merged.apiKeys.visionBackupKey = "";
+        merged.apiKeys.visionCustomKey = "";
         merged.apiKeys.alertsInUaToken = "";
     }
     merged.apiKeys.trainerModels = cleanModelList(merged.apiKeys.trainerModels);
@@ -378,23 +422,42 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.apiKeys.cascadeMigratedV5 = true;
 
     const today = window.todayKey();
+    const yesterday = window.addDaysToDayKey ? window.addDaysToDayKey(today, -1) : today;
+    const chatRetentionMs = 48 * 60 * 60 * 1000;
+    const nowMs = Date.now();
     const rawDailyChat = (safeRaw.dailyChatLog && typeof safeRaw.dailyChatLog === "object") ? safeRaw.dailyChatLog : {};
-    if (rawDailyChat.day === today) {
-        merged.dailyChatLog = {
-            day: today,
-            trainer: Array.isArray(rawDailyChat.trainer) ? rawDailyChat.trainer.slice(-60) : [],
-            photographer: Array.isArray(rawDailyChat.photographer) ? rawDailyChat.photographer.slice(-30) : []
-        };
-    } else {
-        merged.dailyChatLog = { day: today, trainer: [], photographer: [] };
-    }
+    const keepRecentChatItem = (m) => {
+        if (!m || typeof m !== "object") return false;
+        if (Number.isFinite(Number(m.ts))) return (nowMs - Number(m.ts)) <= chatRetentionMs;
+        return rawDailyChat.day === today || rawDailyChat.day === yesterday;
+    };
+    merged.dailyChatLog = {
+        day: today,
+        trainer: Array.isArray(rawDailyChat.trainer) ? rawDailyChat.trainer.filter(keepRecentChatItem).slice(-100) : [],
+        photographer: Array.isArray(rawDailyChat.photographer) ? rawDailyChat.photographer.filter(keepRecentChatItem).slice(-40) : []
+    };
 
     merged.avatars = safePlainAssign(Object.assign({}, def.avatars), safeRaw.avatars);
     merged.avatars.trainerCustom = String(merged.avatars.trainerCustom || "");
-    merged.avatars.trainerDesc = String(merged.avatars.trainerDesc || def.avatars.trainerDesc);
+    merged.avatars.trainerDesc = String(merged.avatars.trainerDesc || def.avatars.trainerDesc).slice(0, 2500);
     merged.avatars.visionCustom = String(merged.avatars.visionCustom || "");
-    merged.avatars.visionDesc = String(merged.avatars.visionDesc || def.avatars.visionDesc);
+    merged.avatars.visionDesc = String(merged.avatars.visionDesc || def.avatars.visionDesc).slice(0, 2500);
+    merged.avatars.userCustom = String(merged.avatars.userCustom || "");
+    merged.avatars.userDesc = String(merged.avatars.userDesc || def.avatars.userDesc).slice(0, 2500);
     merged.avatars.shareAvatarWithAi = merged.avatars.shareAvatarWithAi !== false;
+
+    merged.dossierGallery = Array.isArray(safeRaw.dossierGallery)
+        ? safeRaw.dossierGallery.filter(g => g && typeof g === "object" && typeof g.id === "string" && g.id.length > 0).slice(-250)
+        : [];
+    const rawPol = (safeRaw.galleryAiPolicy && typeof safeRaw.galleryAiPolicy === "object") ? safeRaw.galleryAiPolicy : {};
+    merged.galleryAiPolicy = {
+        autoArchiveMeals: rawPol.autoArchiveMeals !== false,
+        weeklyPhysiqueDigest: Boolean(rawPol.weeklyPhysiqueDigest ?? rawPol.weeklyPhysiqueEnabled),
+        weeklyMealDigest: Boolean(rawPol.weeklyMealDigest ?? rawPol.weeklyMealDigestEnabled),
+        neverSendToCloudAi: Boolean(rawPol.neverSendToCloudAi),
+        lastWeeklyPhysiqueAt: Math.max(0, finiteOr(rawPol.lastWeeklyPhysiqueAt ?? rawPol.lastPhysiqueCheckTs, 0)),
+        lastWeeklyMealAt: Math.max(0, finiteOr(rawPol.lastWeeklyMealAt ?? rawPol.lastMealDigestTs, 0))
+    };
 
     merged.coachPush = safePlainAssign(Object.assign({}, def.coachPush), merged.coachPush);
     merged.coachPush.enabled = Boolean(merged.coachPush.enabled);
@@ -437,6 +500,7 @@ window.mergeStateWithDefaults = (rawObj) => {
     if (!Array.isArray(merged.caffeineDoses)) merged.caffeineDoses = [];
     if (!Array.isArray(merged.todayFoodItems)) merged.todayFoodItems = [];
     if (!Array.isArray(merged.pvtHistory)) merged.pvtHistory = [];
+    if (!Array.isArray(merged.macros)) merged.macros = [];
     if (!Array.isArray(merged.cnsTriggers)) merged.cnsTriggers = def.cnsTriggers;
     return merged;
 };
@@ -732,6 +796,12 @@ window.addEventListener("pagehide", () => {
 
 window.checkDailyReset = () => {
     const today = window.todayKey();
+    const chatRetentionMs = 48 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+    const pruneChatList = (arr, limit) => (Array.isArray(arr) ? arr : [])
+        .filter(m => m && (!Number.isFinite(Number(m.ts)) || (nowMs - Number(m.ts)) <= chatRetentionMs))
+        .slice(-limit);
+
     if (AppState.lastResetDate && AppState.lastResetDate !== today) {
         const prevDay = AppState.lastResetDate;
         const prevAllEvents = (AppState.events || []).filter(e => window.localDayKey(e) === prevDay);
@@ -739,7 +809,8 @@ window.checkDailyReset = () => {
         archiveEventsIntoDailyHistory(prevAllEvents);
 
         const prevHist = AppState.dailyHistory[prevDay] || {};
-        const suppsCheckedCount = Object.values(AppState.supps || {}).filter(Boolean).length;
+        const suppsCountsSum = Object.values(AppState.suppTakenCounts || {}).reduce((s, c) => s + Math.max(0, Math.round(Number(c) || 0)), 0);
+        const suppsCheckedCount = Math.max(suppsCountsSum, Object.values(AppState.supps || {}).filter(Boolean).length);
         AppState.dailyHistory[prevDay] = Object.assign({}, prevHist, {
             bb: AppState.bodyBattery,
             water: Math.max((prevHist.water || 0), (AppState.water || 0)),
@@ -757,12 +828,20 @@ window.checkDailyReset = () => {
         for (const k in AppState.supps) AppState.supps[k] = false;
         AppState.suppTakenTimes = {};
         AppState.suppTakenCounts = {};
-        AppState.dailyChatLog = { day: today, trainer: [], photographer: [] };
+        AppState.dailyChatLog = {
+            day: today,
+            trainer: pruneChatList(AppState.dailyChatLog?.trainer, 100),
+            photographer: pruneChatList(AppState.dailyChatLog?.photographer, 40)
+        };
         AppState.lastResetDate = today;
         window.compactAppState();
         saveUIState();
     } else if (!AppState.dailyChatLog || AppState.dailyChatLog.day !== today) {
-        AppState.dailyChatLog = { day: today, trainer: [], photographer: [] };
+        AppState.dailyChatLog = {
+            day: today,
+            trainer: pruneChatList(AppState.dailyChatLog?.trainer, 100),
+            photographer: pruneChatList(AppState.dailyChatLog?.photographer, 40)
+        };
     }
 };
 
@@ -787,13 +866,20 @@ window.hydrateAllUI = () => {
     if (window.renderWorkoutPlanUI) window.renderWorkoutPlanUI();
     if (window.loadApiKeysUI) window.loadApiKeysUI();
     if (window.renderAiAvatarsUI) window.renderAiAvatarsUI();
+    if (window.syncCoachNotificationAvatarToNative) window.syncCoachNotificationAvatarToNative();
+    if (window.renderDossierGalleryUI) window.renderDossierGalleryUI();
     if (window.restoreTodayChatsFromState) window.restoreTodayChatsFromState();
+    if (window.restoreLastPhotographerResultFromState) window.restoreLastPhotographerResultFromState();
     if (window.loadCoachPushSettingsUI) window.loadCoachPushSettingsUI();
     if (window.loadSecurityPrivacyUI) window.loadSecurityPrivacyUI();
     if (window.updatePvtBaselineUI) window.updatePvtBaselineUI();
     if (window.renderDailyStatsLog) window.renderDailyStatsLog();
     if (window.updateVaultUsageUI) window.updateVaultUsageUI();
     if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    if (window.maybeRunWeeklyGalleryDigests) window.maybeRunWeeklyGalleryDigests();
+    if (window.refreshBlackoutUI) window.refreshBlackoutUI(false);
+    if (window.refreshAutomationStatusUI) window.refreshAutomationStatusUI();
+    if (window.renderQuickMacrosUI) window.renderQuickMacrosUI();
 
     window.refreshAirAlerts(false);
     window.refreshWeather(false);
@@ -848,6 +934,7 @@ window.wipeRuntimeSensitiveDom = () => {
     lastWeatherFetchMs = 0;
     lastWeatherCity = "";
     lastWeatherSummary = "";
+    lastWeatherSummaryHtml = "";
     lastWeatherDetailHtml = "";
     lastWeatherSnapshot = null;
     lastGeomagFetchMs = 0;
@@ -855,6 +942,7 @@ window.wipeRuntimeSensitiveDom = () => {
     lastGeomagBadgeClass = "";
     lastGeomagDetailHtml = "";
     lastGeomagSnapshot = null;
+    window.lastBlackoutSnapshot = null;
     if (window.clearAiRuntimeState) {
         window.clearAiRuntimeState();
     } else if (window.clearPhotoMemory) {
@@ -864,9 +952,14 @@ window.wipeRuntimeSensitiveDom = () => {
         "foodName", "foodB", "foodF", "foodU", "foodKcal", "smartFoodInput",
         "photoContextInput", "photoFoodNameInput", "photoFoodB", "photoFoodF", "photoFoodU", "photoFoodKcal", "photoManualNoteInput",
         "dossierYear", "dossierBlood", "dossierHeight", "dossierWeight", "dossierAllergies", "dossierConditions", "dossierFullText",
+        "dossierUserDesc", "galleryWeightInput", "galleryNoteInput",
         "chatInput", "steganoPassInput", "tankBackupPassInput",
-        "oldCurrentPin", "newCurrentPin", "geminiTrainerKey", "geminiVisionKey", "nextDnsHostInput", "alertsInUaToken",
-        "customWaterInput", "qrInputText", "squatPlanTextarea", "weeklyWorkoutTextarea"
+        "oldCurrentPin", "newCurrentPin",
+        "geminiTrainerKey", "geminiTrainerBackupKey", "trainerCustomUrl", "trainerCustomKey", "trainerCustomModel",
+        "geminiVisionKey", "geminiVisionBackupKey", "visionCustomUrl", "visionCustomKey", "visionCustomModel",
+        "nextDnsHostInput", "alertsInUaToken",
+        "customWaterInput", "qrInputText", "squatPlanTextarea", "weeklyWorkoutTextarea",
+        "blackoutInputText", "termuxScriptPathInput", "termuxScriptArgsInput", "macroTitleInput", "macroPayloadInput"
     ];
     fields.forEach(id => {
         const el = document.getElementById(id);
@@ -880,11 +973,14 @@ window.wipeRuntimeSensitiveDom = () => {
         "sosSubButtons", "foodImageStatus", "photoStatusBox", "photoLocalMlBox", "photoAiComment", "photoUncertainBox",
         "photoItemsBreakdown", "photoFoodTitle", "photoWeightRange", "geminiTestStatus",
         "trainerModelsHint", "visionModelsHint",
-        "trainerKeyStatusHint", "visionKeyStatusHint", "alertsTokenStatusHint",
+        "trainerKeyStatusHint", "trainerBackupKeyStatusHint", "trainerCustomKeyHint",
+        "visionKeyStatusHint", "visionBackupKeyStatusHint", "visionCustomKeyHint",
+        "alertsTokenStatusHint",
         "smartFoodPreview", "pvtBaselineInfo", "airAlertDetail", "meteoDetailBox", "geomagDetailBox", "heatmapGrid",
         "foodKcalTargetHint", "bTarget", "fTarget", "uTarget", "progress30dSummary",
         "cnsChartStatsLine", "vaultStorageText", "coachPushStatusText", "chatPhotoAttachBar",
-        "suppsDailySummaryBar"
+        "suppsDailySummaryBar", "dossierGalleryGrid", "galleryIntegrityStatus",
+        "blackoutDetailBox", "blackoutAiWindowHint", "automationCapabilitiesBox", "automationTokenDisplay", "macrosListContainer"
     ];
     clearHtmlIds.forEach(id => {
         const el = document.getElementById(id);
@@ -899,6 +995,15 @@ window.wipeRuntimeSensitiveDom = () => {
         kpBadge.innerText = "🧲 Бури: —";
         kpBadge.className = "";
     }
+    const boBadge = document.getElementById("blackoutStatusBadge");
+    if (boBadge) {
+        boBadge.innerText = "⚡ Свет: —";
+        boBadge.className = "";
+    }
+    const autoNotifCb = document.getElementById("autoBlackoutNotifToggle");
+    if (autoNotifCb) autoNotifCb.checked = false;
+    const proDet = document.getElementById("proIntegrationsDetails");
+    if (proDet) proDet.open = false;
     ["foodKcalBar", "bBar", "fBar", "uBar", "vaultStorageBar"].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.style.width = "0%";
@@ -911,12 +1016,20 @@ window.wipeRuntimeSensitiveDom = () => {
         const el = document.getElementById(id);
         if (el) el.src = "avatars/avatar_photographer.jpg";
     });
+    const userAvEl = document.getElementById("dossierUserAvatarImg");
+    if (userAvEl && window.DEFAULT_USER_AVATAR_SVG) {
+        userAvEl.src = window.DEFAULT_USER_AVATAR_SVG;
+    }
     const privCb = document.getElementById("hidePrivateDossierFromAi");
     if (privCb) privCb.checked = false;
     const secFlagCb = document.getElementById("settingFlagSecure");
     if (secFlagCb) secFlagCb.checked = true;
     const bgAutoEl = document.getElementById("settingBgAutoLock");
     if (bgAutoEl) bgAutoEl.value = "180";
+    ["galleryAutoArchiveMealsToggle", "galleryWeeklyPhysiqueToggle", "galleryWeeklyMealToggle", "galleryNeverCloudToggle"].forEach(id => {
+        const cb = document.getElementById(id);
+        if (cb) cb.checked = id === "galleryAutoArchiveMealsToggle";
+    });
 
     const hideIds = [
         "qrOutput", "hrvResult", "photoPreviewWrap", "photoLocalMlBox",
@@ -949,6 +1062,9 @@ window.showModule = (id) => {
             if (window.renderCnsInsights) window.renderCnsInsights();
             if (window.renderDailyStatsLog) window.renderDailyStatsLog();
         }, 50);
+    }
+    if (id === "dossier" && window.renderDossierGalleryUI) {
+        window.renderDossierGalleryUI();
     }
     if ((id === "chat" || id === "photographer") && window.loadApiKeysUI) {
         window.loadApiKeysUI();
@@ -1055,7 +1171,7 @@ window.saveDossier = () => {
         conditions: document.getElementById("dossierConditions").value,
         goal: document.getElementById("dossierGoal").value,
         waterNorm: Math.max(500, safeParseInt(document.getElementById("dossierWaterNorm").value, 3000)),
-        region: document.getElementById("dossierRegion").value || "Чернигов",
+        region: document.getElementById("dossierRegion").value || "",
         fullText: (document.getElementById("dossierFullText")?.value || "").trim()
     };
     const parsedW = parseFloat(nextWeight.replace(",", "."));
@@ -1080,7 +1196,7 @@ window.loadDossierUI = () => {
     document.getElementById("dossierConditions").value = d.conditions || "";
     document.getElementById("dossierGoal").value = d.goal || "maintenance";
     document.getElementById("dossierWaterNorm").value = d.waterNorm || 3000;
-    document.getElementById("dossierRegion").value = d.region || "Чернигов";
+    document.getElementById("dossierRegion").value = d.region || "";
     const fullEl = document.getElementById("dossierFullText");
     if (fullEl) fullEl.value = d.fullText || "";
 };
@@ -1424,9 +1540,12 @@ window.renderDailyStatsLog = () => {
         : (hasFoodEventsForDay ? foodKcalEvents : (hist.kcal || 0));
 
     const suppEvents = dayEvents.filter(e => e.type === "supp_taken");
+    const suppEventsCountSum = suppEvents.reduce((s, e) => s + Math.max(1, Math.round(Number(e.payload?.count) || 1)), 0);
+    const liveTakenSum = Object.values(AppState.suppTakenCounts || {}).reduce((s, c) => s + Math.max(0, Math.round(Number(c) || 0)), 0);
+    const checkedSuppsFallback = Object.values(AppState.supps || {}).filter(Boolean).length;
     const suppsCount = chosenDay === today
-        ? Math.max(suppEvents.length, Object.values(AppState.supps || {}).filter(Boolean).length)
-        : Math.max(suppEvents.length, hist.suppsCount || 0);
+        ? Math.max(suppEventsCountSum, liveTakenSum, checkedSuppsFallback)
+        : Math.max(suppEventsCountSum, hist.suppsCount || 0);
     const sleepHrsLogs = (AppState.sleepLogs || []).filter(s => s.date === chosenDay).reduce((s, x) => s + (Number(x.hrs) || 0), 0);
     const sleepHrs = sleepHrsLogs > 0 ? sleepHrsLogs : (hist.sleepHrs || 0);
     const hadWorkout = (AppState.workoutDays || []).includes(chosenDay) || dayEvents.some(e => e.type === "workout") || Boolean(hist.workout);
@@ -1828,16 +1947,30 @@ function formatAlertTimestamp(raw) {
 }
 
 function getCityInfo() {
-    const key = (AppState.dossier && AppState.dossier.region) || "Чернигов";
-    return { cityName: CITY_MAP[key] ? key : "Чернигов", ...(CITY_MAP[key] || CITY_MAP["Чернигов"]) };
+    const key = String((AppState.dossier && AppState.dossier.region) || "").trim();
+    if (!key || !CITY_MAP[key]) {
+        return { hasCity: false, cityName: "", coords: null };
+    }
+    return { hasCity: true, cityName: key, ...CITY_MAP[key] };
 }
 
 window.refreshAirAlerts = (manual = false) => {
     if (!VaultSession.unlocked) return;
+    const city = getCityInfo();
+    const pill = document.getElementById("airAlertStatus");
+    const detail = document.getElementById("airAlertDetail");
+    if (!city.hasCity) {
+        if (pill) {
+            pill.className = "alert-pill";
+            pill.innerText = "📡 Город?";
+        }
+        if (detail) {
+            detail.innerHTML = `<span class="text-muted">Выбери город в <b>🗃 Досье → Город / Регион</b>, чтобы включить радар тревог.</span>`;
+        }
+        return;
+    }
     const cbName = "onAirAlertsLoaded";
     if (manual) {
-        const pill = document.getElementById("airAlertStatus");
-        const detail = document.getElementById("airAlertDetail");
         if (pill) pill.innerText = "📡 Опрос...";
         if (detail) detail.innerHTML = `<span class="text-primary">🔄 Опрос радаров тревог...</span>`;
     }
@@ -1886,6 +2019,7 @@ window.onAirAlertsLoaded = (wrapperStr) => {
             throw new Error(String(data.error));
         }
         const city = getCityInfo();
+        if (!city.hasCity) return;
 
         let isActive = false;
         let scopeLabel = `${city.cityName} (обл.)`;
@@ -2066,20 +2200,48 @@ let lastGeomagDetailHtml = "";
 let lastGeomagSnapshot = null;
 const GEOMAG_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 
-function wmoWeatherInfo(code) {
+let lastWeatherSummaryHtml = "";
+
+function wmoWeatherInfo(code, tempC = null) {
     const c = Number(code);
-    if (c === 0) return { icon: "☀️", text: "Ясно" };
-    if (c === 1 || c === 2) return { icon: "🌤", text: "Малооблачно" };
-    if (c === 3) return { icon: "☁️", text: "Пасмурно" };
-    if (c === 45 || c === 48) return { icon: "🌫", text: "Туман" };
-    if (c >= 51 && c <= 57) return { icon: "🌦", text: "Морось" };
-    if (c >= 61 && c <= 65) return { icon: "🌧", text: "Дождь" };
-    if (c === 66 || c === 67) return { icon: "🌧", text: "Ледяной дождь" };
-    if (c >= 71 && c <= 77) return { icon: "❄️", text: "Снег" };
-    if (c >= 80 && c <= 82) return { icon: "🌧", text: "Ливень" };
-    if (c === 85 || c === 86) return { icon: "🌨", text: "Метель" };
-    if (c >= 95) return { icon: "⛈", text: "Гроза" };
-    return { icon: "🌤", text: "Переменно" };
+    let info = { icon: "🌤", text: "Переменно" };
+    if (c === 0) info = { icon: "☀️", text: "Ясно" };
+    else if (c === 1 || c === 2) info = { icon: "🌤", text: "Малооблачно" };
+    else if (c === 3) info = { icon: "☁️", text: "Пасмурно" };
+    else if (c === 45 || c === 48) info = { icon: "🌫", text: "Туман" };
+    else if (c >= 51 && c <= 57) info = { icon: "🌦", text: "Морось" };
+    else if (c >= 61 && c <= 65) info = { icon: "🌧", text: "Дождь" };
+    else if (c === 66 || c === 67) info = { icon: "🧊", text: "Ледяной дождь" };
+    else if (c >= 71 && c <= 77) info = { icon: "❄️", text: "Снег" };
+    else if (c >= 80 && c <= 82) info = { icon: "🌧", text: "Ливень" };
+    else if (c === 85 || c === 86) info = { icon: "🌨", text: "Метель" };
+    else if (c >= 95) info = { icon: "⛈", text: "Гроза" };
+
+    if (tempC !== null && Number.isFinite(Number(tempC))) {
+        const t = Number(tempC);
+        if (t <= -10) {
+            info.icon = "🥶";
+        } else if (t <= 0) {
+            if (info.icon === "☀️" || info.icon === "🌤" || info.icon === "☁️" || info.icon === "🌫") {
+                info.icon = "❄️";
+            }
+        } else if (t >= 30 && (c === 0 || c === 1 || c === 2)) {
+            info.icon = "🥵";
+        }
+    }
+    return info;
+}
+
+function classifyPressureMm(pressureMm) {
+    if (pressureMm === null || !Number.isFinite(Number(pressureMm))) {
+        return { status: "unknown", label: "нет данных", cls: "text-muted" };
+    }
+    const mm = Number(pressureMm);
+    if (mm < 740) return { status: "very_low", label: "резко пониженное", cls: "press-very-low" };
+    if (mm < 748) return { status: "low", label: "пониженное", cls: "press-low" };
+    if (mm <= 765) return { status: "normal", label: "норма", cls: "press-norm" };
+    if (mm < 775) return { status: "high", label: "повышенное", cls: "press-high" };
+    return { status: "very_high", label: "высокое!", cls: "press-very-high" };
 }
 
 function windDegToCompass(deg) {
@@ -2101,16 +2263,28 @@ window.refreshEnvironmentTelemetry = (manual = false) => {
 };
 
 window.getEnvironmentSnapshot = () => ({
+    home_environment: "Закрытый домашний контур (учитывай уличную t°, влажность, ветер, давление 748–765 мм рт. ст. и график света)",
     weather: lastWeatherSnapshot,
-    geomagnetic: lastGeomagSnapshot
+    geomagnetic: lastGeomagSnapshot,
+    blackout: window.lastBlackoutSnapshot || null
 });
 
 window.refreshWeather = (manual = false) => {
     const city = getCityInfo();
-    const now = Date.now();
-    if (!manual && lastWeatherSummary && lastWeatherCity === city.cityName && (now - lastWeatherFetchMs) < WEATHER_CACHE_TTL_MS) {
+    if (!city.hasCity) {
         const el = document.getElementById("weatherStatus");
-        if (el) el.innerText = lastWeatherSummary;
+        if (el) el.innerText = "🌤 Выбери город";
+        const det = document.getElementById("meteoDetailBox");
+        if (det) det.innerHTML = `<span class="text-muted">Укажи город в <b>🗃 Досье</b> для прогноза погоды, ветра и давления.</span>`;
+        return;
+    }
+    const now = Date.now();
+    if (!manual && (lastWeatherSummaryHtml || lastWeatherSummary) && lastWeatherCity === city.cityName && (now - lastWeatherFetchMs) < WEATHER_CACHE_TTL_MS) {
+        const el = document.getElementById("weatherStatus");
+        if (el) {
+            if (lastWeatherSummaryHtml) el.innerHTML = lastWeatherSummaryHtml;
+            else el.innerText = lastWeatherSummary;
+        }
         const det = document.getElementById("meteoDetailBox");
         if (det && lastWeatherDetailHtml) det.innerHTML = lastWeatherDetailHtml;
         return;
@@ -2160,6 +2334,7 @@ window.onWeatherLoaded = (wrapperStr) => {
                 : (Number.isFinite(Number(cur.surface_pressure)) ? Number(cur.surface_pressure) : NaN);
             const pressureHpa = Number.isFinite(rawHpa) ? Math.round(rawHpa) : null;
             const pressureMm = Number.isFinite(rawHpa) ? Math.round(rawHpa * 0.750062) : null;
+            const pressInfo = classifyPressureMm(pressureMm);
 
             let trendMm3h = null;
             if (data.hourly && Array.isArray(data.hourly.time) && Array.isArray(data.hourly.pressure_msl) && cur.time) {
@@ -2174,11 +2349,17 @@ window.onWeatherLoaded = (wrapperStr) => {
                 }
             }
 
-            const wmo = wmoWeatherInfo(cur.weather_code);
+            const wmo = wmoWeatherInfo(cur.weather_code, temp);
             const city = getCityInfo();
+            if (!city.hasCity) return;
             const headerParts = [`${wmo.icon} ${city.cityName}: ${tempStr}°C`, `💨 ${windStr}м/с`];
             if (pressureMm !== null) headerParts.push(`${pressureMm}мм`);
             const text = headerParts.join(" · ");
+
+            const pressHeaderHtml = pressureMm !== null
+                ? ` · <span class="${pressInfo.cls}" title="Давление: ${escapeHtml(pressInfo.label)} (норма 748–765 мм рт. ст.)">${pressureMm}мм</span>`
+                : "";
+            const headerHtml = `${wmo.icon} ${escapeHtml(city.cityName)}: ${escapeHtml(tempStr)}°C · 💨 ${escapeHtml(windStr)}м/с${pressHeaderHtml}`;
 
             let trendHtml = `<span class="text-muted">→ стабильно</span>`;
             if (trendMm3h !== null && Math.abs(trendMm3h) >= 2) {
@@ -2191,7 +2372,7 @@ window.onWeatherLoaded = (wrapperStr) => {
             const gustNote = gustsMsNum >= windMsNum + 1.5 ? ` · порывы до <b>${escapeHtml(gustsStr)} м/с</b>` : "";
             const humNote = humidity !== null ? ` · Влажность: <b>${humidity}%</b>` : "";
             const pressLine = pressureMm !== null
-                ? `🌡 Давление: <b>${pressureMm} мм рт. ст.</b> <span class="text-xs text-muted">(${pressureHpa} гПа)</span> · ${trendHtml}`
+                ? `🌡 Давление: <span class="${pressInfo.cls}">${pressureMm} мм рт. ст. (${escapeHtml(pressInfo.label)})</span> <span class="text-xs text-muted">(норма 748–765 · ${pressureHpa} гПа)</span> · ${trendHtml}`
                 : `🌡 Давление: <span class="text-muted">нет данных</span>`;
 
             const detailHtml = `
@@ -2203,6 +2384,7 @@ window.onWeatherLoaded = (wrapperStr) => {
             lastWeatherFetchMs = Date.now();
             lastWeatherCity = city.cityName;
             lastWeatherSummary = text;
+            lastWeatherSummaryHtml = headerHtml;
             lastWeatherDetailHtml = detailHtml;
             lastWeatherSnapshot = {
                 city: city.cityName,
@@ -2213,13 +2395,16 @@ window.onWeatherLoaded = (wrapperStr) => {
                 windDir: compass,
                 humidityPct: humidity,
                 pressureMmHg: pressureMm,
+                pressureStatus: pressInfo.status,
+                pressureLabel: pressInfo.label,
+                pressureNormRange: "748-765 мм рт. ст.",
                 pressureHpa: pressureHpa,
                 pressureDelta3hMm: trendMm3h,
                 updatedAt: new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })
             };
 
             const wsEl = document.getElementById("weatherStatus");
-            if (wsEl) wsEl.innerText = text;
+            if (wsEl) wsEl.innerHTML = headerHtml;
             const detEl = document.getElementById("meteoDetailBox");
             if (detEl) detEl.innerHTML = detailHtml;
         }
@@ -2484,7 +2669,7 @@ window.exportMedicalReportTxt = () => {
     let report = "\uFEFF";
     report += "=== МЕДИЧНИЙ ЗВІТ / ПАЦІЄНТ ===\n\n";
     report += `Дата генерації: ${new Date().toLocaleString("uk-UA")}\n`;
-    report += `Місто: ${d.region || "Чернигов"}\n`;
+    report += `Місто: ${d.region || "Не вказано"}\n`;
     report += `Рік народження: ${d.year || "—"} | Зріст: ${d.height || "—"} см | Вага: ${d.weight || "—"} кг\n`;
     report += `Група крові: ${d.blood || "—"}\n`;
     report += `Алергії: ${d.allergies || "Не вказано"}\n`;
@@ -2537,13 +2722,15 @@ window.verifyDomContract = () => {
         "visionStyleSelect", "trainerStyleSelect", "settingsAiStyleSelect",
         "squatPlanTextarea", "weeklyWorkoutTextarea", "coachPushEnabledToggle",
         "coachScheduleModeSelect", "chatPhotoAttachBar", "btnPhotoChat",
-        "squatPacerDisplay", "btnToggleSquatPacer"
+        "squatPacerDisplay", "btnToggleSquatPacer",
+        "blackoutStatusBadge", "blackoutCard", "blackoutDetailBox",
+        "proIntegrationsDetails", "automationCapabilitiesBox", "macrosListContainer"
     ];
     const missing = requiredIds.filter(id => !document.getElementById(id));
     if (missing.length > 0) {
         console.error("DOM contract missing IDs:", missing);
     }
-    const requiredFns = ["lockToStealth", "saveDossier", "analyzePhotographerTextNote", "runGlobalNetworkDiagnosticsUI", "updateSecurityPrivacySettings", "refreshEnvironmentTelemetry", "saveWorkoutPlan", "updateCoachPushSettingsUI"];
+    const requiredFns = ["lockToStealth", "saveDossier", "analyzePhotographerTextNote", "runGlobalNetworkDiagnosticsUI", "updateSecurityPrivacySettings", "refreshEnvironmentTelemetry", "saveWorkoutPlan", "updateCoachPushSettingsUI", "refreshBlackoutUI", "ingestBlackoutTextUI", "refreshAutomationStatusUI"];
     const missingFns = requiredFns.filter(fn => typeof window[fn] !== "function");
     if (missingFns.length > 0) {
         console.error("JS contract missing functions:", missingFns);

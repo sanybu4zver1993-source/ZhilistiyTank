@@ -69,11 +69,11 @@
         <div id="vaultSetupContainer" style="display:none; flex-direction:column; width:100%; max-width:340px;" class="card gap-2">
             <h2 class="text-primary text-center mb-1">🔐 Создание Крипто-Сейфа</h2>
             <p class="text-xs text-muted text-center mb-1">
-                AES-256-GCM + TrustZone TEE. Задай PIN или формулу для калькулятора (от 4 символов, например: 4815 или 1993+1961).
+                AES-256-GCM + TrustZone TEE. Задай PIN или формулу для калькулятора (от 4 символов, например: 4815 или 35+17).
             </p>
             <div class="input-group">
                 <label>PIN-код доступа</label>
-                <input type="text" id="setupRealPin" placeholder="Напр: 4815 или 1993+1961" autocomplete="off">
+                <input type="text" id="setupRealPin" placeholder="Напр: 4815 или 35+17" autocomplete="off">
             </div>
             <button id="btnInitVault" class="btn btn-success mt-1" onclick="completeVaultSetup()">Создать и войти</button>
         </div>
@@ -128,8 +128,9 @@
             <div class="status-bar" id="statusBar">
                 <span id="batteryStatus">🔋 ЦНС: --</span>
                 <button id="airAlertStatus" class="alert-pill" onclick="refreshAirAlerts(true)">📡 Радар тревог...</button>
-                <span id="weatherStatus" onclick="refreshEnvironmentTelemetry(true)" style="cursor:pointer;">🌤 Чернигов...</span>
+                <span id="weatherStatus" onclick="refreshEnvironmentTelemetry(true)" style="cursor:pointer;">🌤 Город...</span>
                 <span id="kpStatusBadge" onclick="refreshEnvironmentTelemetry(true)" style="cursor:pointer;" title="Магнитные бури (NOAA SWPC)">🧲 Бури: —</span>
+                <span id="blackoutStatusBadge" onclick="showModule('dashboard')" style="cursor:pointer;" title="График отключений света">⚡ Свет: —</span>
             </div>
         </header>
 
@@ -161,7 +162,23 @@
                             <h3 style="margin:0;">🚨 Воздушная тревога</h3>
                             <button class="btn btn-outline btn-sm" style="width:auto;" onclick="refreshAirAlerts(true)">🔄 Обновить</button>
                         </div>
-                        <p id="airAlertDetail" class="text-sm text-muted">Проверка статуса по г. Чернигов...</p>
+                        <p id="airAlertDetail" class="text-sm text-muted">Выбери город в Досье для проверки тревог...</p>
+                    </div>
+
+                    <div id="blackoutCard" class="card mb-2" style="border-color:rgba(241,196,15,0.35);">
+                        <div class="flex justify-between align-center mb-1">
+                            <h3 style="margin:0;">⚡ График света (ЧОЕ / ДТЭК / текст)</h3>
+                            <button class="btn btn-outline btn-sm" style="width:auto;" onclick="refreshBlackoutUI(true)">🔄</button>
+                        </div>
+                        <div id="blackoutDetailBox" class="text-sm text-muted mb-1">График не загружен. Вставь текст от бота/Облэнерго или «Поделиться» из Telegram в «Жилистый Танк» (разбор 0 токенов!).</div>
+                        <div id="blackoutAiWindowHint" class="text-xs text-muted mb-2"></div>
+                        <div class="input-group mb-1">
+                            <textarea id="blackoutInputText" rows="3" placeholder="Вставь сообщение: Початок: 07-12-2026 09:30 / Закінчення: 07-12-2026 13:00 или 16:30-20:00..."></textarea>
+                        </div>
+                        <div class="grid-2 gap-2">
+                            <button type="button" class="btn btn-primary btn-sm" onclick="ingestBlackoutTextUI()">⚡ Загрузить график</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="clearBlackoutUI()">🧹 Очистить</button>
+                        </div>
                     </div>
 
                     <div id="meteoSpaceCard" class="card mb-2">
@@ -205,7 +222,7 @@
                         <div class="grid-2 gap-2">
                             <div class="input-group">
                                 <label>Год рождения</label>
-                                <input type="number" id="dossierYear" placeholder="1993" onchange="saveDossier()">
+                                <input type="number" id="dossierYear" placeholder="1995" onchange="saveDossier()">
                             </div>
                             <div class="input-group">
                                 <label>Группа крови</label>
@@ -253,6 +270,7 @@
                         <div class="input-group">
                             <label>Город / Регион радара и погоды</label>
                             <select id="dossierRegion" onchange="saveDossier(); refreshAirAlerts(true); refreshWeather(true);">
+                                <option value="">🌍 Не выбран (укажи город)</option>
                                 <option value="Чернигов">Чернигов</option>
                                 <option value="Киев">Киев</option>
                                 <option value="Сумы">Сумы</option>
@@ -274,6 +292,81 @@
                                 <button type="button" class="btn btn-success btn-sm" onclick="saveDossier()">💾 Сохранить досье</button>
                             </div>
                         </div>
+                    </div>
+
+                    <div class="card flex-col gap-2 mt-2" style="border-color:rgba(187,134,252,0.4);">
+                        <h3 style="margin:0;">👤 Моя аватарка и внешность (для Тренера и Фотографа)</h3>
+                        <div class="flex align-center gap-2">
+                            <img id="dossierUserAvatarImg" class="avatar-dossier-preview" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Crect width='80' height='80' rx='40' fill='%23161b22'/%3E%3Ccircle cx='40' cy='30' r='13' fill='%23bb86fc'/%3E%3Cpath d='M16 70c4-14 14-20 24-20s20 6 24 20' fill='%2303dac6'/%3E%3C/svg%3E" alt="Мой аватар">
+                            <div class="flex-col gap-1" style="flex:1;">
+                                <div class="grid-3 gap-1">
+                                    <button type="button" class="btn btn-primary btn-sm" onclick="takeUserAvatarCameraUI()">📸 Камера</button>
+                                    <button type="button" class="btn btn-outline btn-sm" onclick="pickUserAvatarUI()">🖼 Фото</button>
+                                    <button type="button" class="btn btn-outline btn-sm" onclick="resetUserAvatarUI()">🔄 Сброс</button>
+                                </div>
+                                <span class="text-xs text-muted">Отображается в твоих пузырях чата. Можно описать внешность до 2500 симв.</span>
+                            </div>
+                        </div>
+                        <div class="input-group">
+                            <label>Как я выгляжу / мой образ и цели по телу (до 2500 симв.)</label>
+                            <textarea id="dossierUserDesc" rows="4" maxlength="2500" placeholder="Опиши телосложение, травмы визуально, что качаешь или хочешь сушить..."></textarea>
+                        </div>
+                        <button type="button" class="btn btn-success btn-sm" onclick="saveUserAppearanceDescUI()">💾 Сохранить аватар и описание</button>
+                    </div>
+
+                    <div class="card flex-col gap-2 mt-2" style="border-color:rgba(3,218,198,0.4);">
+                        <div class="flex justify-between align-center gap-2">
+                            <h3 style="margin:0;">📸 Крипто-галерея прогресса и блюд</h3>
+                            <span class="badge-pill">AES-256 + SHA-256</span>
+                        </div>
+                        <p class="text-xs text-muted">Хранится строго в закрытом приватном контейнере (Слот 0, без EXIF, скрыто через .nomedia). При «Скрыть» DOM мгновенно очищается.</p>
+
+                        <div class="grid-2 gap-2">
+                            <div class="input-group"><label>Вес к фото (кг, опц.)</label><input type="number" step="0.1" id="galleryWeightInput" placeholder="Напр: 78.2"></div>
+                            <div class="input-group"><label>Заметка (опц.)</label><input type="text" id="galleryNoteInput" placeholder="Утро натощак / обед"></div>
+                        </div>
+
+                        <div class="grid-2 gap-2">
+                            <button type="button" class="btn btn-primary btn-sm" onclick="captureGalleryPhotoUI('physique', true)">📸 Сфоткать форму</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="captureGalleryPhotoUI('physique', false)">🖼 Форма из галереи</button>
+                            <button type="button" class="btn btn-success btn-sm" onclick="captureGalleryPhotoUI('meal', true)">🍗 Сфоткать блюдо</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="captureGalleryPhotoUI('meal', false)">🖼 Блюдо из галереи</button>
+                        </div>
+
+                        <div class="card bg-dark flex-col gap-1" style="padding:8px;">
+                            <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer;">
+                                <input type="checkbox" id="galleryAutoArchiveMealsToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="updateGalleryPolicyUI()">
+                                <span>🥗 Автосохранять фото блюд от Фотографа в галерею</span>
+                            </label>
+                            <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer;">
+                                <input type="checkbox" id="galleryWeeklyPhysiqueToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" onchange="updateGalleryPolicyUI()">
+                                <span>💪 Раз в 7 дней: авто-разбор моей формы у Тренера (экономия лимитов)</span>
+                            </label>
+                            <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer;">
+                                <input type="checkbox" id="galleryWeeklyMealToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" onchange="updateGalleryPolicyUI()">
+                                <span>📊 Раз в 7 дней: недельный фото-отчёт по блюдам у Фотографа</span>
+                            </label>
+                            <label class="flex align-center gap-2 text-xs text-warning" style="cursor:pointer;">
+                                <input type="checkbox" id="galleryNeverCloudToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" onchange="updateGalleryPolicyUI()">
+                                <span>🔒 Никогда не отправлять фото моей формы в облачный ИИ</span>
+                            </label>
+                        </div>
+
+                        <div class="grid-3 gap-1">
+                            <button type="button" class="btn btn-primary btn-sm" onclick="runPhysiqueCheckNowUI()">🧠 Разбор тела</button>
+                            <button type="button" class="btn btn-success btn-sm" onclick="runWeeklyMealDigestUI()">📊 Отчёт блюд</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="verifyGalleryIntegrityUI()">🔍 SHA-256</button>
+                        </div>
+
+                        <div id="galleryIntegrityStatus" class="text-xs text-muted"></div>
+
+                        <div class="flex gap-1 flex-wrap" id="galleryFilterTabs">
+                            <button type="button" class="chart-tab-btn active" data-gallery-filter="all" onclick="setGalleryFilter('all')">Все</button>
+                            <button type="button" class="chart-tab-btn" data-gallery-filter="physique" onclick="setGalleryFilter('physique')">💪 Форма</button>
+                            <button type="button" class="chart-tab-btn" data-gallery-filter="meal" onclick="setGalleryFilter('meal')">🍗 Блюда</button>
+                        </div>
+
+                        <div id="dossierGalleryGrid" class="gallery-grid"></div>
                     </div>
                 </div>
 
@@ -416,14 +509,23 @@
 
                         <div class="flex gap-2 align-center">
                             <img id="photoResultAvatarImg" class="chat-avatar-circle" src="avatars/avatar_photographer.jpg" alt="Аватар Фотографа" onclick="openAvatarPickerModal('vision')" title="Сменить аватар Фотографа">
-                            <div id="photoAiComment" class="ai-comment-box text-sm" style="flex:1;"></div>
+                            <div style="flex:1;">
+                                <div id="photoAiComment" class="ai-comment-box text-sm"></div>
+                                <div class="chat-msg-footer">
+                                    <span class="text-xs text-muted">Вердикт Фотографа</span>
+                                    <button type="button" id="btnCopyPhotoComment" class="chat-copy-btn" onclick="copyLastPhotoComment()" title="Копировать вердикт">📋</button>
+                                </div>
+                            </div>
                         </div>
 
                         <div id="photoUncertainBox" class="uncertain-box text-xs" style="display:none;"></div>
 
                         <div id="photoItemsBreakdown" class="flex-col gap-1 text-xs text-muted"></div>
 
-                        <button type="button" class="btn btn-outline btn-sm mt-1" id="btnDiscussPhotoWithTrainer" onclick="discussLastPhotoWithTrainer()">💬 Обсудить блюдо с Тренером</button>
+                        <div class="grid-2 gap-2 mt-1">
+                            <button type="button" class="btn btn-outline btn-sm" id="btnDiscussPhotoWithTrainer" onclick="discussLastPhotoWithTrainer()">💬 К Тренеру</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="runWeeklyMealDigestUI()">📊 Отчёт блюд (7д)</button>
+                        </div>
                     </div>
 
                     <div id="photoManualEntryCard" class="card flex-col gap-2">
@@ -754,6 +856,14 @@
                             </div>
                             <div id="trainerKeyStatusHint" class="text-xs text-muted"></div>
                         </div>
+                        <div class="input-group">
+                            <label>Резервный Google ключ Тренера #2 (опц., при 429/лимите)</label>
+                            <div class="flex gap-1">
+                                <input type="password" id="geminiTrainerBackupKey" placeholder="Второй AIza... ключ Google AI Studio" style="flex:1;" oninput="syncApiKeysFromInputs(true)" onchange="syncApiKeysFromInputs(true)">
+                                <button class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" title="Удалить резервный ключ Тренера" onclick="clearNativeSecretUI('trainerBackup')">✖</button>
+                            </div>
+                            <div id="trainerBackupKeyStatusHint" class="text-xs text-muted"></div>
+                        </div>
                         <div class="grid-2 gap-2">
                             <div class="input-group">
                                 <label>Модель Тренера</label>
@@ -783,6 +893,14 @@
                             </div>
                             <div id="visionKeyStatusHint" class="text-xs text-muted"></div>
                         </div>
+                        <div class="input-group">
+                            <label>Резервный Google ключ Фотографа #2 (опц.)</label>
+                            <div class="flex gap-1">
+                                <input type="password" id="geminiVisionBackupKey" placeholder="Второй AIza... ключ для Фотографа" style="flex:1;" oninput="syncApiKeysFromInputs(true)" onchange="syncApiKeysFromInputs(true)">
+                                <button class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" title="Удалить резервный ключ Фотографа" onclick="clearNativeSecretUI('visionBackup')">✖</button>
+                            </div>
+                            <div id="visionBackupKeyStatusHint" class="text-xs text-muted"></div>
+                        </div>
                         <div class="grid-2 gap-2">
                             <div class="input-group">
                                 <label>Модель Фотографа (Vision)</label>
@@ -803,9 +921,61 @@
 
                         <hr class="border-gray" style="margin:6px 0;">
 
+                        <div class="card bg-dark flex-col gap-2" style="padding:10px; border-color:rgba(56,189,248,0.35);">
+                            <div class="text-xs font-bold" style="color:#38bdf8;">🛰 Универсальный OpenAI-совместимый резерв (если упал весь Google)</div>
+                            <p class="text-xs text-muted">Z.AI GLM, Groq, Cerebras и OpenRouter имеют бесплатный тир. У xAI Grok $0 фри-кредитов нет (только платный). Работает только по HTTPS без локальных IP.</p>
+
+                            <div class="text-xs font-bold text-primary">💬 Резерв для Тренера и AI-пушей</div>
+                            <div class="preset-chip-row">
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'zai')">🟢 Z.AI GLM Free</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'groq')">⚡ Groq Llama</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'cerebras')">🧠 Cerebras</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'openrouter')">🛰 OpenRouter Free</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'grok')">💸 xAI Grok (платный)</button>
+                            </div>
+                            <div class="input-group"><label>Endpoint URL (https://.../chat/completions)</label><input type="url" id="trainerCustomUrl" placeholder="https://api.groq.com/openai/v1/chat/completions" onchange="syncApiKeysFromInputs(true)"></div>
+                            <div class="grid-2 gap-2">
+                                <div class="input-group">
+                                    <label>API Key (Bearer)</label>
+                                    <div class="flex gap-1">
+                                        <input type="password" id="trainerCustomKey" placeholder="gsk_... / csk_..." style="flex:1;" oninput="syncApiKeysFromInputs(true)" onchange="syncApiKeysFromInputs(true)">
+                                        <button type="button" class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" onclick="clearNativeSecretUI('trainerCustom')">✖</button>
+                                    </div>
+                                    <div id="trainerCustomKeyHint" class="text-xs text-muted"></div>
+                                </div>
+                                <div class="input-group"><label>Model ID</label><input type="text" id="trainerCustomModel" placeholder="llama-3.3-70b-versatile" onchange="syncApiKeysFromInputs(true)"></div>
+                            </div>
+                            <button type="button" class="btn btn-outline btn-sm" id="btnTestTrainerCustom" onclick="testCustomProviderUI('trainer')">🧪 Тест резерва Тренера</button>
+
+                            <hr class="border-gray" style="margin:4px 0;">
+
+                            <div class="text-xs font-bold text-success">📷 Резерв для Фотографа (Vision)</div>
+                            <div class="preset-chip-row">
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('vision', 'groq_vision')">⚡ Groq Vision</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('vision', 'openrouter_vision')">🛰 OpenRouter Vision Free</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('vision', 'zai_vision')">🟢 Z.AI GLM-4.6V Free</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('vision', 'grok')">💸 xAI Grok (платный)</button>
+                            </div>
+                            <div class="input-group"><label>Endpoint URL Vision (https://.../chat/completions)</label><input type="url" id="visionCustomUrl" placeholder="https://api.groq.com/openai/v1/chat/completions" onchange="syncApiKeysFromInputs(true)"></div>
+                            <div class="grid-2 gap-2">
+                                <div class="input-group">
+                                    <label>Vision API Key</label>
+                                    <div class="flex gap-1">
+                                        <input type="password" id="visionCustomKey" placeholder="gsk_... / sk-or-..." style="flex:1;" oninput="syncApiKeysFromInputs(true)" onchange="syncApiKeysFromInputs(true)">
+                                        <button type="button" class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" onclick="clearNativeSecretUI('visionCustom')">✖</button>
+                                    </div>
+                                    <div id="visionCustomKeyHint" class="text-xs text-muted"></div>
+                                </div>
+                                <div class="input-group"><label>Vision Model ID</label><input type="text" id="visionCustomModel" placeholder="meta-llama/llama-4-scout-17b-16e-instruct" onchange="syncApiKeysFromInputs(true)"></div>
+                            </div>
+                            <button type="button" class="btn btn-outline btn-sm" id="btnTestVisionCustom" onclick="testCustomProviderUI('vision')">🧪 Тест резерва Фотографа</button>
+                        </div>
+
+                        <hr class="border-gray" style="margin:6px 0;">
+
                         <div class="input-group">
                             <label>NextDNS профиль (DoT / DoH обход DNS)</label>
-                            <input type="text" id="nextDnsHostInput" placeholder="8a5865.dns.nextdns.io" onchange="syncApiKeysFromInputs(true)">
+                            <input type="text" id="nextDnsHostInput" placeholder="abcdef.dns.nextdns.io (опц.)" onchange="syncApiKeysFromInputs(true)">
                         </div>
 
                         <div class="input-group">
@@ -881,7 +1051,7 @@
                         <div class="grid-2 gap-2">
                             <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:44px;">
                                 <input type="checkbox" id="coachPushAiToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="updateCoachPushSettingsUI()">
-                                <span>🤖 Генерация через Gemini (Lite/Gemma · MEDIUM · 22с)</span>
+                                <span>🤖 Генерация через Gemini (Lite/Gemma · MINIMAL · 15с + кэш)</span>
                             </label>
                             <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:44px;">
                                 <input type="checkbox" id="coachPushLockscreenToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="updateCoachPushSettingsUI()">
@@ -923,6 +1093,79 @@
                             </select>
                         </div>
                     </div>
+
+                    <details id="proIntegrationsDetails" class="card mb-2" style="border-color:rgba(3,218,198,0.38);">
+                        <summary style="cursor:pointer; font-weight:700; color:var(--success); padding:4px 0;">
+                            🔌 Профи-интеграции: Shizuku, Termux, MacroDroid и Макросы
+                        </summary>
+                        <div class="flex-col gap-2 mt-2">
+                            <p class="text-xs text-muted" style="line-height:1.35; margin:0;">
+                                🔒 <b>Приватность:</b> все логи, фото и токены шифруются локально AES-256-GCM и <u>никуда не отправляются</u> без твоего прямого запроса к выбранному AI. При блокировке экрана или обходе блокировок рекомендуем свой профиль NextDNS (DoT/DoH). <i>Шифрованный архив галереи (.tankgal) и мультиязычный i18n выйдут в Части 2.</i>
+                            </p>
+
+                            <div class="flex justify-between align-center gap-2">
+                                <span class="text-xs font-bold text-primary">📊 Статус прав и связок:</span>
+                                <button type="button" class="btn btn-outline btn-sm" style="width:auto;" onclick="refreshAutomationStatusUI()">🔄</button>
+                            </div>
+                            <div id="automationCapabilitiesBox" class="card bg-dark text-xs text-muted" style="padding:8px; line-height:1.45;">Загрузка...</div>
+
+                            <div class="grid-2 gap-2">
+                                <button type="button" class="btn btn-primary btn-sm" onclick="requestAutomationPermissionsUI()">⚡ Права Termux / Shizuku</button>
+                                <button type="button" class="btn btn-outline btn-sm" onclick="openNotifListenerSettingsUI()">🔔 Доступ к увед.</button>
+                                <button type="button" class="btn btn-outline btn-sm" onclick="openAccessibilitySettingsUI()">♿ Спец. возможности</button>
+                                <button type="button" class="btn btn-outline btn-sm" onclick="openExternalAutomationAppUI('moe.shizuku.privileged.api')">🛡 Открыть Shizuku</button>
+                                <button type="button" class="btn btn-outline btn-sm" onclick="openExternalAutomationAppUI('com.termux')">📟 Открыть Termux</button>
+                                <button type="button" class="btn btn-outline btn-sm" onclick="openExternalAutomationAppUI('com.arlosoft.macrodroid')">🤖 Открыть MacroDroid</button>
+                            </div>
+
+                            <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:44px;">
+                                <input type="checkbox" id="autoBlackoutNotifToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" onchange="toggleAutoBlackoutNotifUI(this.checked)">
+                                <span>📡 Авто-перехват пушей про свет (только строки с графиком ГПВ / Початок / Закінчення)</span>
+                            </label>
+
+                            <div class="card bg-dark flex-col gap-1" style="padding:8px;">
+                                <div class="text-xs font-bold text-warning">🔑 Локальный токен приёмника (MacroDroid / Termux):</div>
+                                <div class="flex align-center justify-between gap-2">
+                                    <code id="automationTokenDisplay" class="text-xs" style="word-break:break-all; color:var(--success);">—</code>
+                                    <div class="flex gap-1" style="flex-shrink:0;">
+                                        <button type="button" class="btn btn-outline btn-sm" style="width:auto;" onclick="copyAutomationTokenUI()">📋</button>
+                                        <button type="button" class="btn btn-outline btn-sm" style="width:auto;" onclick="rotateAutomationTokenUI()">🔄</button>
+                                    </div>
+                                </div>
+                                <div class="grid-2 gap-1 mt-1">
+                                    <button type="button" class="btn btn-outline btn-sm" onclick="copyAutomationTemplateUI('macrodroid_blackout')">📋 MacroDroid: Свет</button>
+                                    <button type="button" class="btn btn-outline btn-sm" onclick="copyAutomationTemplateUI('macrodroid_water')">📋 MacroDroid: Вода</button>
+                                    <button type="button" class="btn btn-outline btn-sm" onclick="copyAutomationTemplateUI('termux_blackout')">📋 Termux: Свет</button>
+                                    <button type="button" class="btn btn-outline btn-sm" onclick="copyAutomationTemplateUI('termux_water')">📋 Termux: Вода</button>
+                                </div>
+                            </div>
+
+                            <div class="card bg-dark flex-col gap-2" style="padding:8px;">
+                                <div class="text-xs font-bold text-primary">📟 Быстрый запуск скрипта Termux:</div>
+                                <input type="text" id="termuxScriptPathInput" placeholder="/data/data/com.termux/files/home/tank_sync.sh">
+                                <input type="text" id="termuxScriptArgsInput" placeholder="Аргументы (опц., через пробел)">
+                                <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer;">
+                                    <input type="checkbox" id="termuxScriptBgToggle" class="checkbox" style="width:16px;height:16px;flex-shrink:0;" checked>
+                                    <span>Тихий фон (RUN_COMMAND_BACKGROUND)</span>
+                                </label>
+                                <button type="button" class="btn btn-primary btn-sm" onclick="runTermuxScriptUI()">▶ Запустить скрипт Termux</button>
+                            </div>
+
+                            <div class="card bg-dark flex-col gap-2" style="padding:8px;">
+                                <div class="text-xs font-bold text-success">⚙️ Быстрые макросы Танка:</div>
+                                <input type="text" id="macroTitleInput" placeholder="Название кнопки (напр: +250мл / Утренний скрипт)">
+                                <select id="macroActionSelect">
+                                    <option value="water">💧 Добавить воду (мл)</option>
+                                    <option value="blackout_text">⚡ Применить шаблон графика</option>
+                                    <option value="termux">📟 Запустить Termux-скрипт (путь)</option>
+                                    <option value="coach_prompt">💬 Спросить Вику-Тренера</option>
+                                </select>
+                                <input type="text" id="macroPayloadInput" placeholder="Значение: 250 / путь к .sh / текст запроса">
+                                <button type="button" class="btn btn-success btn-sm" onclick="addQuickMacroUI()">➕ Добавить макрос</button>
+                                <div id="macrosListContainer" class="flex-col gap-1 mt-1"></div>
+                            </div>
+                        </div>
+                    </details>
 
                     <div id="vaultStorageCard" class="card flex-col gap-1 mb-2">
                         <div class="flex justify-between align-center gap-2">

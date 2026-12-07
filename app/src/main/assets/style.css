@@ -655,3 +655,156 @@ textarea, input[type="text"], input[type="number"], input[type="password"], sele
     color: var(--danger);
 }
 
+/* Atmospheric Pressure Norms (5 levels: <740, 740-747, 748-765, 766-774, >=775 mmHg) */
+.press-very-low {
+    color: #00d4ff;
+    font-weight: 800;
+}
+
+.press-low {
+    color: #38bdf8;
+    font-weight: 700;
+}
+
+.press-norm {
+    color: #e6edf3;
+    font-weight: 600;
+}
+
+.press-high {
+    color: #ff7b5c;
+    font-weight: 700;
+}
+
+.press-very-high {
+    color: #ff2e4c;
+    font-weight: 800;
+}
+
+/* Compact Square Copy Button under Chat Bubbles & Photographer Verdict */
+.chat-msg-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+}
+
+.chat-copy-btn {
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.chat-copy-btn:active {
+    transform: scale(0.92);
+    border-color: var(--primary);
+    color: var(--primary);
+}
+
+.avatar-user-thumb {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 1.5px solid var(--primary);
+    box-shadow: 0 0 8px rgba(187, 134, 252, 0.3);
+    cursor: pointer;
+    flex-shrink: 0;
+    background: #0d1117;
+}
+
+.avatar-dossier-preview {
+    width: 76px;
+    height: 76px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 2px solid var(--primary);
+    box-shadow: 0 0 14px rgba(187, 134, 252, 0.3);
+    background: #0d1117;
+    flex-shrink: 0;
+}
+
+/* Encrypted Dossier Gallery */
+.gallery-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+}
+
+.gallery-card {
+    position: relative;
+    background: #0d1117;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    cursor: pointer;
+}
+
+.gallery-thumb {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    object-fit: cover;
+    background: #11161d;
+    display: block;
+}
+
+.gallery-card-meta {
+    padding: 4px 6px;
+    font-size: 10px;
+    line-height: 1.25;
+    color: var(--text-muted);
+}
+
+.gallery-kind-badge {
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    padding: 1px 5px;
+    border-radius: 6px;
+    font-size: 10px;
+    font-weight: 700;
+    background: rgba(13, 17, 23, 0.82);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.preset-chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.preset-chip {
+    padding: 5px 9px;
+    min-height: 32px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--nav-bg);
+    color: var(--text-main);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.preset-chip:active {
+    transform: scale(0.95);
+    border-color: var(--primary);
+}
+
+

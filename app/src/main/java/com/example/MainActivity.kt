@@ -5,10 +5,12 @@ import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -28,6 +30,7 @@ import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.util.Base64
 import android.util.Log
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.ConsoleMessage
@@ -79,6 +82,7 @@ class MainActivity : ComponentActivity() {
     private var pendingPhotoCallbackName: String? = null
     private var pendingPhotoSessionGen: Long = -1L
     private var pendingPhotoMaxDim: Int = 1024
+    private var pendingGallerySaveId: String? = null
     private var pendingCameraFile: File? = null
     private var pendingVoiceCallbackName: String? = null
     private var pendingVoiceSessionGen: Long = -1L
@@ -97,6 +101,19 @@ class MainActivity : ComponentActivity() {
     private lateinit var foodCameraLauncher: ActivityResultLauncher<Uri>
     private lateinit var voiceFoodLauncher: ActivityResultLauncher<Intent>
     private lateinit var notifPermissionLauncher: ActivityResultLauncher<String>
+    private lateinit var automationPermLauncher: ActivityResultLauncher<Array<String>>
+    private var blackoutReceiverRegistered = false
+
+    private val blackoutUpdateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            mainHandler.post {
+                webViewRef?.evaluateJavascript(
+                    "window.onNativeBlackoutUpdated && window.onNativeBlackoutUpdated();",
+                    null
+                )
+            }
+        }
+    }
 
     private val imageExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -152,9 +169,11 @@ class MainActivity : ComponentActivity() {
             val cbName = pendingPhotoCallbackName
             val capturedGen = pendingPhotoSessionGen
             val targetMaxDim = pendingPhotoMaxDim.coerceIn(128, 1280)
+            val galleryId = pendingGallerySaveId
             pendingPhotoCallbackName = null
             pendingPhotoSessionGen = -1L
             pendingPhotoMaxDim = 1024
+            pendingGallerySaveId = null
             if (cbName == null) return@registerForActivityResult
 
             if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen) {
@@ -171,6 +190,17 @@ class MainActivity : ComponentActivity() {
                 val res = try {
                     if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen) {
                         JSONObject().put("ok", false).put("locked", true).toString()
+                    } else if (galleryId != null) {
+                        if (VaultManager.getActiveSlot() != 0) {
+                            JSONObject().put("ok", false).put("error", "Галерея доступна только в основном контуре").toString()
+                        } else {
+                            val saveObj = VaultGalleryManager.saveEncryptedPhotoFromUri(applicationContext, galleryId, uri, targetMaxDim)
+                            if (saveObj.optBoolean("ok", false)) {
+                                val thumbObj = VaultGalleryManager.loadDecryptedPhotoBase64(applicationContext, galleryId, true)
+                                saveObj.put("thumbBase64", thumbObj.optString("base64", ""))
+                            }
+                            saveObj.toString()
+                        }
                     } else {
                         val b64 = decodeAndCompressUriToBase64(applicationContext, uri, targetMaxDim)
                         if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen) {
@@ -192,9 +222,13 @@ class MainActivity : ComponentActivity() {
             clearExternalFlowGrace()
             val cbName = pendingPhotoCallbackName
             val capturedGen = pendingPhotoSessionGen
+            val targetMaxDim = pendingPhotoMaxDim.coerceIn(128, 1280)
+            val galleryId = pendingGallerySaveId
             val tempFile = pendingCameraFile
             pendingPhotoCallbackName = null
             pendingPhotoSessionGen = -1L
+            pendingPhotoMaxDim = 1024
+            pendingGallerySaveId = null
             pendingCameraFile = null
             if (cbName == null) {
                 tempFile?.delete()
@@ -217,8 +251,19 @@ class MainActivity : ComponentActivity() {
                 val res = try {
                     if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen) {
                         JSONObject().put("ok", false).put("locked", true).toString()
+                    } else if (galleryId != null) {
+                        if (VaultManager.getActiveSlot() != 0) {
+                            JSONObject().put("ok", false).put("error", "Галерея доступна только в основном контуре").toString()
+                        } else {
+                            val saveObj = VaultGalleryManager.saveEncryptedPhotoFromUri(applicationContext, galleryId, Uri.fromFile(tempFile), targetMaxDim)
+                            if (saveObj.optBoolean("ok", false)) {
+                                val thumbObj = VaultGalleryManager.loadDecryptedPhotoBase64(applicationContext, galleryId, true)
+                                saveObj.put("thumbBase64", thumbObj.optString("base64", ""))
+                            }
+                            saveObj.toString()
+                        }
                     } else {
-                        val b64 = decodeAndCompressUriToBase64(applicationContext, Uri.fromFile(tempFile), 1024)
+                        val b64 = decodeAndCompressUriToBase64(applicationContext, Uri.fromFile(tempFile), targetMaxDim)
                         if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen) {
                             JSONObject().put("ok", false).put("locked", true).toString()
                         } else if (b64 != null) {
@@ -266,6 +311,26 @@ class MainActivity : ComponentActivity() {
             clearExternalFlowGrace()
         }
 
+        automationPermLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
+            clearExternalFlowGrace()
+            mainHandler.post {
+                webViewRef?.evaluateJavascript(
+                    "window.refreshAutomationStatusUI && window.refreshAutomationStatusUI();",
+                    null
+                )
+            }
+        }
+
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                blackoutUpdateReceiver,
+                IntentFilter(BlackoutManager.ACTION_BLACKOUT_UPDATED),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            blackoutReceiverRegistered = true
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED
@@ -310,6 +375,12 @@ class MainActivity : ComponentActivity() {
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             )
                             setBackgroundColor(AndroidColor.parseColor("#0D1117"))
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+                            }
                             settings.apply {
                                 javaScriptEnabled = true
                                 domStorageEnabled = true
@@ -317,6 +388,7 @@ class MainActivity : ComponentActivity() {
                                 mediaPlaybackRequiresUserGesture = false
                                 allowFileAccess = false
                                 allowContentAccess = false
+                                saveFormData = false
                             }
 
                             VaultManager.webViewWipeHook = {
@@ -410,13 +482,77 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+
+        handleIncomingIntent(intent)
     }
 
-    fun launchFoodPhotoPicker(callbackName: String, maxDim: Int = 1024) {
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(incoming: Intent?) {
+        if (incoming == null) return
+        if (incoming.action == Intent.ACTION_SEND && incoming.type == "text/plain") {
+            val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+            if (sharedText.isNotEmpty()) {
+                val res = BlackoutManager.ingestRawText(applicationContext, sharedText, "share")
+                BlackoutManager.recordMacroTrigger(applicationContext, "📤 Поделились текстом (${res.optInt("parsedCount", 0)} интерв.)")
+                val badge = res.optString("badgeText", "")
+                val toastMsg = if (badge.isNotBlank()) {
+                    "⚡ Жилистый Танк: $badge"
+                } else {
+                    "⚡ Текст графика сохранён (${res.optInt("parsedCount", 0)} интерв.)"
+                }
+                mainHandler.post {
+                    android.widget.Toast.makeText(applicationContext, toastMsg, android.widget.Toast.LENGTH_LONG).show()
+                    webViewRef?.evaluateJavascript(
+                        "window.onNativeBlackoutUpdated && window.onNativeBlackoutUpdated();",
+                        null
+                    )
+                }
+            }
+            incoming.action = null
+        }
+    }
+
+    fun requestAutomationPermissionsInternal() {
+        mainHandler.post {
+            val permsToAsk = mutableListOf<String>()
+            if (BlackoutManager.isPackageInstalled(this, BlackoutManager.PKG_TERMUX) &&
+                ContextCompat.checkSelfPermission(this, BlackoutManager.PERM_TERMUX_RUN) != PackageManager.PERMISSION_GRANTED
+            ) {
+                permsToAsk.add(BlackoutManager.PERM_TERMUX_RUN)
+            }
+            if (BlackoutManager.isPackageInstalled(this, BlackoutManager.PKG_SHIZUKU) &&
+                ContextCompat.checkSelfPermission(this, BlackoutManager.PERM_SHIZUKU) != PackageManager.PERMISSION_GRANTED
+            ) {
+                permsToAsk.add(BlackoutManager.PERM_SHIZUKU)
+            }
+            if (permsToAsk.isNotEmpty()) {
+                try {
+                    launchExternalSystemFlow {
+                        automationPermLauncher.launch(permsToAsk.toTypedArray())
+                    }
+                } catch (_: Exception) {
+                    clearExternalFlowGrace()
+                }
+            } else {
+                webViewRef?.evaluateJavascript(
+                    "window.refreshAutomationStatusUI && window.refreshAutomationStatusUI();",
+                    null
+                )
+            }
+        }
+    }
+
+    fun launchFoodPhotoPicker(callbackName: String, maxDim: Int = 1024, galleryPhotoId: String? = null) {
         mainHandler.post {
             pendingPhotoCallbackName = callbackName
             pendingPhotoSessionGen = VaultManager.getSessionGeneration()
             pendingPhotoMaxDim = maxDim
+            pendingGallerySaveId = galleryPhotoId
             try {
                 launchExternalSystemFlow(ttlMs = 120_000L) {
                     foodPhotoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -425,12 +561,13 @@ class MainActivity : ComponentActivity() {
                 pendingPhotoCallbackName = null
                 pendingPhotoSessionGen = -1L
                 pendingPhotoMaxDim = 1024
+                pendingGallerySaveId = null
                 invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", e.message ?: "Галерея недоступна").toString())
             }
         }
     }
 
-    fun launchFoodCameraCapture(callbackName: String) {
+    fun launchFoodCameraCapture(callbackName: String, maxDim: Int = 1024, galleryPhotoId: String? = null) {
         mainHandler.post {
             var tempFile: File? = null
             try {
@@ -441,6 +578,8 @@ class MainActivity : ComponentActivity() {
                 pendingCameraFile = tempFile
                 pendingPhotoCallbackName = callbackName
                 pendingPhotoSessionGen = VaultManager.getSessionGeneration()
+                pendingPhotoMaxDim = maxDim
+                pendingGallerySaveId = galleryPhotoId
                 launchExternalSystemFlow(ttlMs = 120_000L) {
                     foodCameraLauncher.launch(uri)
                 }
@@ -449,6 +588,8 @@ class MainActivity : ComponentActivity() {
                 pendingCameraFile = null
                 pendingPhotoCallbackName = null
                 pendingPhotoSessionGen = -1L
+                pendingPhotoMaxDim = 1024
+                pendingGallerySaveId = null
                 Log.e("VeinyTankAI", "Camera launch failed: ${e.message}")
                 invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", "Камера недоступна: ${e.message}").toString())
             }
@@ -622,6 +763,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        if (blackoutReceiverRegistered) {
+            runCatching { unregisterReceiver(blackoutUpdateReceiver) }
+            blackoutReceiverRegistered = false
+        }
         WaterSyncBus.activeListener = null
         VaultManager.webViewWipeHook = null
         webViewRef?.apply {
@@ -680,18 +825,40 @@ class WebAppInterface(
             "__NATIVE_TRAINER__" -> {
                 VaultManager.getNativeSecret("trainerKey").ifEmpty { VaultManager.getNativeSecret("visionKey") }
             }
+            "__NATIVE_TRAINER_BACKUP__" -> {
+                VaultManager.getNativeSecret("trainerBackupKey")
+            }
+            "__NATIVE_TRAINER_CUSTOM__" -> {
+                VaultManager.getNativeSecret("trainerCustomKey")
+            }
             "__NATIVE_VISION__" -> {
                 VaultManager.getNativeSecret("visionKey").ifEmpty { VaultManager.getNativeSecret("trainerKey") }
             }
+            "__NATIVE_VISION_BACKUP__" -> {
+                VaultManager.getNativeSecret("visionBackupKey")
+            }
+            "__NATIVE_VISION_CUSTOM__" -> {
+                VaultManager.getNativeSecret("visionCustomKey")
+            }
             "__BACKUP_TRAINER__" -> {
                 val t = VaultManager.getNativeSecret("trainerKey")
+                val b = VaultManager.getNativeSecret("trainerBackupKey")
                 val v = VaultManager.getNativeSecret("visionKey")
-                if (v.isNotEmpty() && v != t) v else ""
+                when {
+                    b.isNotEmpty() && b != t -> b
+                    v.isNotEmpty() && v != t -> v
+                    else -> ""
+                }
             }
             "__BACKUP_VISION__" -> {
                 val t = VaultManager.getNativeSecret("trainerKey")
                 val v = VaultManager.getNativeSecret("visionKey")
-                if (t.isNotEmpty() && t != v) t else ""
+                val b = VaultManager.getNativeSecret("visionBackupKey")
+                when {
+                    b.isNotEmpty() && b != v -> b
+                    t.isNotEmpty() && t != v -> t
+                    else -> ""
+                }
             }
             else -> trimmed
         }
@@ -1079,6 +1246,10 @@ class WebAppInterface(
                 scheduleMode = mode,
                 lockscreenVisible = req.optBoolean("lockscreenVisible", true),
                 trainerKey = VaultManager.getNativeSecret("trainerKey"),
+                trainerBackupKey = VaultManager.getNativeSecret("trainerBackupKey"),
+                trainerCustomUrl = req.optString("trainerCustomUrl", "").trim().take(320),
+                trainerCustomKey = VaultManager.getNativeSecret("trainerCustomKey"),
+                trainerCustomModel = req.optString("trainerCustomModel", "").trim().take(120),
                 visionKey = VaultManager.getNativeSecret("visionKey"),
                 nextDnsHost = req.optString("nextDnsHost", ResilientNetwork.DEFAULT_NEXTDNS_HOST).trim(),
                 dossierSummary = req.optString("dossierSummary", "").take(1200),
@@ -1154,7 +1325,22 @@ class WebAppInterface(
             invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
             return
         }
-        activity.launchFoodPhotoPicker(callbackName, 256)
+        activity.launchFoodPhotoPicker(callbackName, 256, null)
+    }
+
+    @JavascriptInterface
+    fun takeAvatarPhotoAsync(callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        activity.launchFoodCameraCapture(callbackName, 256, null)
+    }
+
+    @JavascriptInterface
+    fun syncCoachNotificationAvatar(base64OrEmpty: String): Boolean {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
+        return VaultGalleryManager.saveCoachAvatar(context, base64OrEmpty)
     }
 
     @JavascriptInterface
@@ -1163,7 +1349,120 @@ class WebAppInterface(
             invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
             return
         }
-        activity.launchFoodCameraCapture(callbackName)
+        activity.launchFoodCameraCapture(callbackName, 1024, null)
+    }
+
+    // --- Encrypted Dossier Gallery (Slot 0 only, outside 2MB Vault slot) ---
+    @JavascriptInterface
+    fun pickGalleryPhotoAndStoreAsync(photoId: String, maxSide: Int, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        activity.launchFoodPhotoPicker(callbackName, maxSide.coerceIn(256, 1280), photoId)
+    }
+
+    @JavascriptInterface
+    fun takeGalleryPhotoAndStoreAsync(photoId: String, maxSide: Int, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        activity.launchFoodCameraCapture(callbackName, maxSide.coerceIn(256, 1280), photoId)
+    }
+
+    @JavascriptInterface
+    fun saveGalleryPhotoBase64Async(photoId: String, base64Data: String, maxSide: Int, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
+        cryptoExecutor.execute {
+            val out = if (!isSameSession(capturedGen) || VaultManager.getActiveSlot() != 0) {
+                JSONObject().put("ok", false).put("locked", true)
+            } else {
+                runCatching {
+                    val saved = VaultGalleryManager.saveEncryptedPhotoFromBase64(context, photoId, base64Data, maxSide.coerceIn(256, 1280))
+                    if (saved.optBoolean("ok", false)) {
+                        val thumb = VaultGalleryManager.loadDecryptedPhotoBase64(context, photoId, true)
+                        saved.put("thumbBase64", thumb.optString("base64", ""))
+                    }
+                    saved
+                }.getOrElse { e ->
+                    JSONObject().put("ok", false).put("error", e.message ?: "Ошибка шифрования фото")
+                }
+            }
+            invokeJsCallback(callbackName, out.toString())
+        }
+    }
+
+    @JavascriptInterface
+    fun loadGalleryPhotoAsync(photoId: String, thumbOnly: Boolean, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
+        cryptoExecutor.execute {
+            val out = if (!isSameSession(capturedGen) || VaultManager.getActiveSlot() != 0) {
+                JSONObject().put("ok", false).put("locked", true)
+            } else {
+                runCatching {
+                    VaultGalleryManager.loadDecryptedPhotoBase64(context, photoId, thumbOnly)
+                }.getOrElse { e ->
+                    JSONObject().put("ok", false).put("error", e.message ?: "Ошибка расшифровки")
+                }
+            }
+            invokeJsCallback(callbackName, out.toString())
+        }
+    }
+
+    @JavascriptInterface
+    fun deleteGalleryPhoto(photoId: String): Boolean {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
+        return runCatching { VaultGalleryManager.deletePhoto(context, photoId) }.getOrDefault(false)
+    }
+
+    @JavascriptInterface
+    fun pruneGalleryOrphans(keepIdsJson: String): Int {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return 0
+        return runCatching {
+            val arr = JSONArray(keepIdsJson)
+            val ids = mutableSetOf<String>()
+            for (i in 0 until arr.length()) {
+                val id = arr.optString(i, "").trim()
+                if (id.isNotEmpty()) ids.add(id)
+            }
+            VaultGalleryManager.pruneOrphans(context, ids)
+        }.getOrDefault(0)
+    }
+
+    @JavascriptInterface
+    fun verifyGalleryIntegrityAsync(idsJson: String, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
+        cryptoExecutor.execute {
+            val out = if (!isSameSession(capturedGen) || VaultManager.getActiveSlot() != 0) {
+                JSONObject().put("ok", false).put("locked", true)
+            } else {
+                runCatching {
+                    val arr = JSONArray(idsJson)
+                    val ids = mutableListOf<String>()
+                    for (i in 0 until arr.length()) {
+                        val id = arr.optString(i, "").trim()
+                        if (id.isNotEmpty()) ids.add(id)
+                    }
+                    VaultGalleryManager.verifyAllIntegrity(context, ids)
+                }.getOrElse { e ->
+                    JSONObject().put("ok", false).put("error", e.message ?: "Ошибка проверки")
+                }
+            }
+            invokeJsCallback(callbackName, out.toString())
+        }
     }
 
     @JavascriptInterface
@@ -1480,6 +1779,99 @@ class WebAppInterface(
         }
     }
 
+    @JavascriptInterface
+    fun checkCustomAiEndpointUrl(endpointUrl: String): String {
+        val err = ResilientNetwork.checkCustomAiEndpoint(endpointUrl)
+        return JSONObject()
+            .put("ok", err == null)
+            .put("error", err ?: "")
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun callOpenAiCompatAsync(
+        endpointUrl: String,
+        keyOrRole: String,
+        payloadJson: String,
+        deadlineMs: Long,
+        callbackName: String
+    ) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(
+                callbackName,
+                JSONObject().put("ok", false).put("status", 0).put("locked", true).put("error", "Сейф заблокирован").toString()
+            )
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
+        networkExecutor.execute {
+            val resultJson = try {
+                val cleanKey = resolveGeminiSecret(keyOrRole)
+                val cleanUrl = endpointUrl.trim()
+                val startedAt = SystemClock.elapsedRealtime()
+                val budget = deadlineMs.coerceIn(5_000L, 60_000L).toInt()
+                val resp = ResilientNetwork.postOpenAiCompatJson(
+                    endpointUrl = cleanUrl,
+                    bearerKey = cleanKey,
+                    jsonBody = payloadJson,
+                    connectTimeoutMs = minOf(10_000, budget - 500).coerceAtLeast(1_500),
+                    readTimeoutMs = budget,
+                    callTimeoutMs = budget
+                )
+                val elapsed = SystemClock.elapsedRealtime() - startedAt
+                if (resp.ok) {
+                    JSONObject()
+                        .put("ok", true)
+                        .put("status", resp.status)
+                        .put("body", resp.body)
+                        .put("endpoint", "custom-openai")
+                        .put("resolvedVia", resp.resolvedVia)
+                        .put("elapsedMs", elapsed)
+                } else {
+                    val errDetail = extractGeminiErrorMsg(resp.body).ifBlank { resp.error }.ifBlank { "HTTP ${resp.status}" }
+                    JSONObject()
+                        .put("ok", false)
+                        .put("status", resp.status)
+                        .put("body", resp.body)
+                        .put("endpoint", "custom-openai")
+                        .put("resolvedVia", resp.resolvedVia)
+                        .put("error", errDetail)
+                        .put("elapsedMs", elapsed)
+                }
+            } catch (t: Throwable) {
+                JSONObject().put("ok", false).put("status", 0).put("error", t.message ?: "Ошибка OpenAI-совместимого провайдера")
+            }
+
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("status", 0).put("locked", true).toString())
+                return@execute
+            }
+            resultJson.put("sessionGen", capturedGen)
+            invokeJsCallback(callbackName, resultJson.toString())
+        }
+    }
+
+    @JavascriptInterface
+    fun testOpenAiCompatAsync(
+        endpointUrl: String,
+        keyOrRole: String,
+        modelId: String,
+        callbackName: String
+    ) {
+        val cleanModel = modelId.trim()
+        if (cleanModel.isEmpty()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", "Укажи ID модели").toString())
+            return
+        }
+        val probeBody = JSONObject()
+            .put("model", cleanModel)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Ответь словом: ОК")))
+            .put("max_tokens", 16)
+            .put("temperature", 0)
+            .toString()
+        callOpenAiCompatAsync(endpointUrl, keyOrRole, probeBody, 15_000L, callbackName)
+    }
+
     private fun callGeminiWithFallback(
         cleanKey: String,
         cleanModel: String,
@@ -1793,6 +2185,34 @@ class WebAppInterface(
                     out.put("visionKeyTest", JSONObject().put("sameAsTrainer", true))
                 }
 
+                val cleanTrainerBackup = VaultManager.getNativeSecret("trainerBackupKey")
+                if (cleanTrainerBackup.isNotEmpty() && cleanTrainerBackup != cleanTrainer) {
+                    val tbStart = SystemClock.elapsedRealtime()
+                    val tbRes = probeGeminiKey(cleanTrainerBackup, "gemini-3.5-flash-lite")
+                    tbRes.put("configured", true)
+                    tbRes.put("model", "gemini-3.5-flash-lite")
+                    tbRes.put("keyTag", keyPrefixTag(cleanTrainerBackup))
+                    tbRes.put("ms", SystemClock.elapsedRealtime() - tbStart)
+                    tbRes.remove("body")
+                    out.put("trainerBackupKeyTest", tbRes)
+                } else {
+                    out.put("trainerBackupKeyTest", JSONObject().put("configured", false))
+                }
+
+                val cleanVisionBackup = VaultManager.getNativeSecret("visionBackupKey")
+                if (cleanVisionBackup.isNotEmpty() && cleanVisionBackup != cleanVision) {
+                    val vbStart = SystemClock.elapsedRealtime()
+                    val vbRes = probeGeminiKey(cleanVisionBackup, "gemini-3.5-flash-lite")
+                    vbRes.put("configured", true)
+                    vbRes.put("model", "gemini-3.5-flash-lite")
+                    vbRes.put("keyTag", keyPrefixTag(cleanVisionBackup))
+                    vbRes.put("ms", SystemClock.elapsedRealtime() - vbStart)
+                    vbRes.remove("body")
+                    out.put("visionBackupKeyTest", vbRes)
+                } else {
+                    out.put("visionBackupKeyTest", JSONObject().put("configured", false))
+                }
+
                 out.put("ok", true)
             } catch (t: Throwable) {
                 out.put("ok", false).put("error", "${t.javaClass.simpleName}: ${t.message ?: "Diagnostic error"}")
@@ -1886,6 +2306,171 @@ class WebAppInterface(
                 JSONObject().put("ok", false).put("status", resp.status).put("error", resp.error).put("sessionGen", capturedGen).toString()
             }
             invokeJsCallback(callbackName, result)
+        }
+    }
+
+    // --- Blackout Schedule & Local Automation Bridge (Shizuku / Termux / MacroDroid) ---
+    @JavascriptInterface
+    fun getBlackoutStateJson(): String {
+        if (!requireActiveSession()) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        return BlackoutManager.getStatusJson(context).toString()
+    }
+
+    @JavascriptInterface
+    fun ingestBlackoutText(rawText: String, source: String): String {
+        if (!requireActiveSession()) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        return BlackoutManager.ingestRawText(context, rawText, source.ifBlank { "manual" }).toString()
+    }
+
+    @JavascriptInterface
+    fun clearBlackoutSchedule(): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        BlackoutManager.clearSchedule(context)
+        return BlackoutManager.getStatusJson(context).toString()
+    }
+
+    @JavascriptInterface
+    fun markBlackoutAiWindowSynced(): Boolean {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
+        BlackoutManager.markAiWindowSynced(context)
+        return true
+    }
+
+    @JavascriptInterface
+    fun getAutomationStatusJson(): String {
+        if (!requireActiveSession()) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        val caps = BlackoutManager.inspectAutomationCapabilities(context)
+        if (VaultManager.getActiveSlot() != 0) {
+            caps.put("automationToken", "")
+        }
+        caps.put("ok", true)
+        caps.put("autoNotifCatchEnabled", BlackoutManager.isAutoNotifCatchEnabled(context))
+        return caps.toString()
+    }
+
+    @JavascriptInterface
+    fun rotateAutomationToken(): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        val fresh = BlackoutManager.rotateAutomationToken(context)
+        return JSONObject().put("ok", true).put("automationToken", fresh).toString()
+    }
+
+    @JavascriptInterface
+    fun setAutoBlackoutNotifCatch(enabled: Boolean): Boolean {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
+        BlackoutManager.setAutoNotifCatchEnabled(context, enabled)
+        return enabled
+    }
+
+    @JavascriptInterface
+    fun requestAutomationPermissions() {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return
+        activity.requestAutomationPermissionsInternal()
+    }
+
+    @JavascriptInterface
+    fun openNotificationListenerSettings() {
+        mainHandler.post {
+            try {
+                activity.launchExternalSystemFlow {
+                    activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                }
+            } catch (_: Exception) {
+                openAppDetailsSettings()
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun openAccessibilitySettings() {
+        mainHandler.post {
+            try {
+                activity.launchExternalSystemFlow {
+                    activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+            } catch (_: Exception) {
+                openAppDetailsSettings()
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun openExternalApp(packageName: String): Boolean {
+        if (!requireActiveSession()) return false
+        val allowed = setOf(
+            BlackoutManager.PKG_SHIZUKU,
+            BlackoutManager.PKG_TERMUX,
+            BlackoutManager.PKG_MACRODROID
+        )
+        val cleanPkg = packageName.trim()
+        if (cleanPkg !in allowed) return false
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(cleanPkg) ?: return false
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            activity.launchExternalSystemFlow {
+                activity.startActivity(launchIntent)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun runTermuxScript(scriptPath: String, argsText: String, background: Boolean): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("error", "Доступно только в основном контуре").toString()
+        }
+        if (!BlackoutManager.isPackageInstalled(context, BlackoutManager.PKG_TERMUX)) {
+            return JSONObject().put("ok", false).put("error", "Termux не установлен").toString()
+        }
+        if (ContextCompat.checkSelfPermission(context, BlackoutManager.PERM_TERMUX_RUN) != PackageManager.PERMISSION_GRANTED) {
+            return JSONObject().put("ok", false).put("error", "Нет разрешения Termux RUN_COMMAND").toString()
+        }
+        val cleanPath = scriptPath.trim()
+        val allowedPrefix = "/data/data/com.termux/files/"
+        if (!cleanPath.startsWith(allowedPrefix) ||
+            cleanPath.contains("..") ||
+            Regex("""[;&|`$\r\n]""").containsMatchIn(cleanPath)
+        ) {
+            return JSONObject().put("ok", false).put("error", "Путь должен быть внутри $allowedPrefix без спецсимволов").toString()
+        }
+        val cleanArgs = argsText.trim()
+        val argList = if (cleanArgs.isNotEmpty()) {
+            cleanArgs.split(Regex("""\s+""")).filter { it.isNotEmpty() }.toTypedArray()
+        } else {
+            emptyArray()
+        }
+
+        return try {
+            val cmdIntent = Intent("com.termux.RUN_COMMAND").apply {
+                component = ComponentName("com.termux", "com.termux.app.RunCommandService")
+                putExtra("com.termux.RUN_COMMAND_PATH", cleanPath)
+                if (argList.isNotEmpty()) {
+                    putExtra("com.termux.RUN_COMMAND_ARGUMENTS", argList)
+                }
+                putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
+                putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
+            }
+            try {
+                context.startService(cmdIntent)
+            } catch (_: IllegalStateException) {
+                ContextCompat.startForegroundService(context, cmdIntent)
+            }
+            BlackoutManager.recordMacroTrigger(context, "▶ Termux: ${cleanPath.substringAfterLast('/')}")
+            JSONObject().put("ok", true).put("path", cleanPath).toString()
+        } catch (t: Throwable) {
+            JSONObject().put("ok", false).put("error", t.message ?: "Ошибка запуска Termux").toString()
         }
     }
 }

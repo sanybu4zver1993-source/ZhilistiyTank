@@ -257,25 +257,25 @@ class ExampleRobolectricTest {
 
   @Test
   fun `CoachScheduler default 7-day split custom override and offline fallbacks work cleanly`() {
-    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.MONDAY).contains("подоконника"))
-    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.TUESDAY).contains("Корникс".lowercase(), ignoreCase = true))
-    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.WEDNESDAY).contains("Неумывакину"))
-    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.THURSDAY).contains("Ходьба", ignoreCase = true))
-    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.FRIDAY).contains("баклагами"))
-    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.SATURDAY).contains("гиробол"))
+    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.MONDAY).contains("отжимания"))
+    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.TUESDAY).contains("Осанка", ignoreCase = true))
+    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.WEDNESDAY).contains("3-3-1-3"))
+    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.THURSDAY).contains("ходьбы", ignoreCase = true))
+    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.FRIDAY).contains("предплечий"))
+    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.SATURDAY).contains("кошка-собака"))
     org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.SUNDAY).contains("талии"))
 
     val customPlan = """
       Неделя 2.
-      Пн: Присед Неумывакина 4x10 + планка
-      Вт: Спина + турник
+      Пн: Приседания 4x10 + планка
+      Вт: Спина + тяга
     """.trimIndent()
     assertEquals(
-      "Присед Неумывакина 4x10 + планка",
+      "Приседания 4x10 + планка",
       CoachScheduler.weekdayWorkoutTask(java.util.Calendar.MONDAY, customPlan)
     )
     assertEquals(
-      "Спина + турник",
+      "Спина + тяга",
       CoachScheduler.weekdayWorkoutTask(java.util.Calendar.TUESDAY, customPlan)
     )
 
@@ -293,7 +293,7 @@ class ExampleRobolectricTest {
       style = "strict_coach",
       workoutPlanSummary = customPlan
     )
-    org.junit.Assert.assertTrue(strictBody.contains("Присед Неумывакина 4x10 + планка"))
+    org.junit.Assert.assertTrue(strictBody.contains("Приседания 4x10 + планка"))
 
     val (_, calmBody) = CoachScheduler.pickOfflineFallback(
       checkpointIndex = 1,
@@ -301,7 +301,7 @@ class ExampleRobolectricTest {
       style = "calm_med",
       workoutPlanSummary = ""
     )
-    org.junit.Assert.assertTrue(calmBody.contains("коллаген"))
+    org.junit.Assert.assertTrue(calmBody.contains("разминки"))
   }
 
   @Test
@@ -387,5 +387,258 @@ class ExampleRobolectricTest {
         org.junit.Assert.assertTrue("Wednesday workout push must preserve 3-3-1-3", b.contains("3-3-1-3"))
       }
     }
+  }
+
+  @Test
+  fun `CoachScheduler rejects truncated JSON push body and persists backup and custom provider config`() {
+    val (truncTitle, truncBody) = CoachScheduler.parsePushTitleBody("{\n  \"title\": \"X", "🛌 Отбой (23:00)")
+    assertEquals("🛌 Отбой (23:00)", truncTitle)
+    assertEquals("", truncBody)
+
+    val (_, nestedRawJsonBody) = CoachScheduler.parsePushTitleBody("{\"title\":\"T\",\"body\":\"{\\\"title\\\":\\\"bad\\\"}\"}", "Заголовок")
+    assertEquals("", nestedRawJsonBody)
+
+    val recovered = """
+      Вот твой пуш:
+      {"title": "🔥 Пора на турник", "body": "Саня, вставай! Вода ждёт, давление в норме, пора закрывать жим."}
+    """.trimIndent()
+    val (recTitle, recBody) = CoachScheduler.parsePushTitleBody(recovered, "Заголовок")
+    assertEquals("🔥 Пора на турник", recTitle)
+    org.junit.Assert.assertTrue(recBody.contains("Саня, вставай"))
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val cfg = CoachScheduler.PushConfig(
+      enabled = true,
+      aiEnabled = true,
+      style = "cheeky_wife",
+      trainerKey = "key_primary",
+      trainerBackupKey = "key_backup_2",
+      trainerCustomUrl = "https://api.groq.com/openai/v1/chat/completions",
+      trainerCustomKey = "gsk_test_1234",
+      trainerCustomModel = "llama-3.3-70b-versatile",
+      liveStateSummary = "Дом: монолитная 2-комнатная квартира | Погода: -2°C, давл.756мм (норма 748–765)"
+    )
+    CoachScheduler.saveConfig(context, cfg)
+    val loaded = CoachScheduler.loadConfig(context)
+    assertEquals("key_backup_2", loaded.trainerBackupKey)
+    assertEquals("https://api.groq.com/openai/v1/chat/completions", loaded.trainerCustomUrl)
+    assertEquals("llama-3.3-70b-versatile", loaded.trainerCustomModel)
+
+    val prompt = CoachScheduler.buildAiPushPrompt(loaded, CoachScheduler.DAILY_CHECKPOINTS[0], "09:00", "Грудь")
+    org.junit.Assert.assertTrue(prompt.contains("монолит") || prompt.contains("квартир"))
+    org.junit.Assert.assertTrue(prompt.contains("748–765"))
+    CoachScheduler.clearAll(context)
+  }
+
+  @Test
+  fun `ResilientNetwork checkCustomAiEndpoint blocks insecure and private URLs while allowing HTTPS APIs`() {
+    org.junit.Assert.assertNull(ResilientNetwork.checkCustomAiEndpoint("https://api.groq.com/openai/v1/chat/completions"))
+    org.junit.Assert.assertNull(ResilientNetwork.checkCustomAiEndpoint("https://openrouter.ai/api/v1/chat/completions"))
+    org.junit.Assert.assertNull(ResilientNetwork.checkCustomAiEndpoint("https://api.z.ai/api/paas/v4/chat/completions"))
+
+    org.junit.Assert.assertNotNull(ResilientNetwork.checkCustomAiEndpoint(""))
+    org.junit.Assert.assertNotNull(ResilientNetwork.checkCustomAiEndpoint("http://api.groq.com/v1/chat/completions"))
+    org.junit.Assert.assertNotNull(ResilientNetwork.checkCustomAiEndpoint("https://localhost:8080/v1/chat/completions"))
+    org.junit.Assert.assertNotNull(ResilientNetwork.checkCustomAiEndpoint("https://127.0.0.1/v1/chat/completions"))
+    org.junit.Assert.assertNotNull(ResilientNetwork.checkCustomAiEndpoint("https://192.168.1.10/v1/chat/completions"))
+    org.junit.Assert.assertNotNull(ResilientNetwork.checkCustomAiEndpoint("https://10.0.0.5/v1/chat/completions"))
+    org.junit.Assert.assertNotNull(ResilientNetwork.checkCustomAiEndpoint("https://169.254.169.254/latest/meta-data"))
+    org.junit.Assert.assertNotNull(ResilientNetwork.checkCustomAiEndpoint("https://[::1]/v1/chat/completions"))
+    org.junit.Assert.assertNotNull(ResilientNetwork.checkCustomAiEndpoint("https://myserver.local/v1/chat/completions"))
+    org.junit.Assert.assertNotNull(ResilientNetwork.checkCustomAiEndpoint("https://user:pass@api.groq.com/v1"))
+  }
+
+  @Test
+  fun `VaultGalleryManager encrypts verifies detects tampering and wipes cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    VaultGalleryManager.wipeAll(context)
+
+    val bmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).apply {
+      eraseColor(android.graphics.Color.CYAN)
+    }
+    val baos = java.io.ByteArrayOutputStream()
+    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, baos)
+    bmp.recycle()
+    val pngBytes = baos.toByteArray()
+
+    val saveRes = VaultGalleryManager.saveEncryptedPhotoFromRawBytes(context, "gp_test_01", pngBytes, 512)
+    assertEquals(true, saveRes.getBoolean("ok"))
+    org.junit.Assert.assertTrue(saveRes.getString("sha256").length == 64)
+
+    val thumbRes = VaultGalleryManager.loadDecryptedPhotoBase64(context, "gp_test_01", thumbOnly = true)
+    assertEquals(true, thumbRes.getBoolean("ok"))
+    assertEquals(true, thumbRes.getBoolean("verified"))
+    org.junit.Assert.assertTrue(thumbRes.getString("base64").isNotEmpty())
+
+    val fullRes = VaultGalleryManager.loadDecryptedPhotoBase64(context, "gp_test_01", thumbOnly = false)
+    assertEquals(true, fullRes.getBoolean("ok"))
+    assertEquals(saveRes.getString("sha256"), fullRes.getString("sha256"))
+
+    val integrityOk = VaultGalleryManager.verifyAllIntegrity(context, listOf("gp_test_01"))
+    assertEquals(true, integrityOk.getBoolean("ok"))
+    assertEquals(1, integrityOk.getInt("verifiedCount"))
+    assertEquals(0, integrityOk.getInt("corruptCount"))
+
+    // Tamper encrypted payload on disk -> GCM/SHA verification must reject it
+    val encFile = java.io.File(java.io.File(context.noBackupFilesDir, "vault_gallery"), "gp_test_01.full.enc")
+    val tampered = encFile.readBytes()
+    tampered[tampered.size - 1] = (tampered[tampered.size - 1].toInt() xor 0xFF).toByte()
+    encFile.writeBytes(tampered)
+
+    val afterTamper = VaultGalleryManager.loadDecryptedPhotoBase64(context, "gp_test_01", thumbOnly = false)
+    assertEquals(false, afterTamper.getBoolean("ok"))
+    assertEquals(false, afterTamper.getBoolean("verified"))
+
+    // Coach avatar round-trip + full wipe
+    val b64Png = android.util.Base64.encodeToString(pngBytes, android.util.Base64.NO_WRAP)
+    assertEquals(true, VaultGalleryManager.saveCoachAvatar(context, b64Png))
+    org.junit.Assert.assertNotNull(VaultGalleryManager.loadCoachAvatarBitmap(context))
+
+    VaultGalleryManager.wipeAll(context)
+    org.junit.Assert.assertNull(VaultGalleryManager.loadCoachAvatarBitmap(context))
+    assertEquals(false, VaultGalleryManager.loadDecryptedPhotoBase64(context, "gp_test_01", false).getBoolean("ok"))
+  }
+
+  @Test
+  fun `VaultManager clearSessionInRam zeros all 7 native secrets`() {
+    VaultManager.clearSessionInRam()
+    listOf(
+      "trainerKey", "trainerBackupKey", "trainerCustomKey",
+      "visionKey", "visionBackupKey", "visionCustomKey", "alertsInUaToken"
+    ).forEach { field ->
+      assertEquals("", VaultManager.getNativeSecret(field))
+    }
+  }
+
+  @Test
+  fun `BlackoutManager parses Oblenergo GPV and generic outage ranges with zero AI tokens`() {
+    val calRef = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.DECEMBER, 7, 8, 30, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val refNowMs = calRef.timeInMillis
+
+    val botSample = """
+      Графік погодинних відключень (ГПВ)
+      Початок: 07-12-2026 09:30
+      Закінчення: 07-12-2026 13:00
+      ~~~~~~~~~~~~~~~~~~~~
+      Заходи обмеження
+      Початок: 07-12-2026 16:30
+      Закінчення: 07-12-2026 20:00
+    """.trimIndent()
+
+    val intervals = BlackoutManager.parseScheduleIntervals(botSample, refNowMs)
+    assertEquals(2, intervals.size)
+    assertEquals("GPV", intervals[0].kind)
+    assertEquals("LIMIT", intervals[1].kind)
+
+    val cal0Start = java.util.Calendar.getInstance().apply { timeInMillis = intervals[0].startMs }
+    val cal0End = java.util.Calendar.getInstance().apply { timeInMillis = intervals[0].endMs }
+    assertEquals(9, cal0Start.get(java.util.Calendar.HOUR_OF_DAY))
+    assertEquals(30, cal0Start.get(java.util.Calendar.MINUTE))
+    assertEquals(13, cal0End.get(java.util.Calendar.HOUR_OF_DAY))
+    assertEquals(0, cal0End.get(java.util.Calendar.MINUTE))
+
+    val genericSample = "Сегодня свет с 16:30 до 20:00 и 21:00-23:30"
+    val genericIntervals = BlackoutManager.parseScheduleIntervals(genericSample, refNowMs)
+    assertEquals(2, genericIntervals.size)
+    val calG1 = java.util.Calendar.getInstance().apply { timeInMillis = genericIntervals[0].startMs }
+    assertEquals(16, calG1.get(java.util.Calendar.HOUR_OF_DAY))
+    assertEquals(30, calG1.get(java.util.Calendar.MINUTE))
+  }
+
+  @Test
+  fun `BlackoutManager enforces half-day AM-PM AI quota windows and rotates automation token`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    BlackoutManager.clearSchedule(context)
+
+    val amCal = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.DECEMBER, 7, 10, 15, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val pmCal = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.DECEMBER, 7, 21, 0, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val lateCal = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.DECEMBER, 8, 0, 15, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }
+
+    assertEquals("2026-12-07_AM", BlackoutManager.currentHalfDayWindowKey(amCal.timeInMillis))
+    assertEquals("2026-12-07_PM", BlackoutManager.currentHalfDayWindowKey(pmCal.timeInMillis))
+    assertEquals("2026-12-07_PM", BlackoutManager.currentHalfDayWindowKey(lateCal.timeInMillis))
+
+    val t1 = BlackoutManager.getOrCreateAutomationToken(context)
+    org.junit.Assert.assertTrue(t1.length >= 16)
+    assertEquals(true, BlackoutManager.verifyAutomationToken(context, t1))
+    assertEquals(false, BlackoutManager.verifyAutomationToken(context, "wrong_token"))
+    assertEquals(false, BlackoutManager.verifyAutomationToken(context, null))
+
+    val t2 = BlackoutManager.rotateAutomationToken(context)
+    org.junit.Assert.assertNotEquals(t1, t2)
+    assertEquals(false, BlackoutManager.verifyAutomationToken(context, t1))
+    assertEquals(true, BlackoutManager.verifyAutomationToken(context, t2))
+  }
+
+  @Test
+  fun `TankAutomationReceiver rejects invalid tokens and processes valid water and blackout broadcasts`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    WaterSyncBus.clearAll(context)
+    BlackoutManager.clearSchedule(context)
+
+    val receiver = TankAutomationReceiver()
+    val validToken = BlackoutManager.getOrCreateAutomationToken(context)
+
+    // Invalid token must be ignored completely
+    val badIntent = android.content.Intent(BlackoutManager.ACTION_INGEST_EVENT).apply {
+      putExtra("token", "forged-token")
+      putExtra("type", "water")
+      putExtra("ml", 300)
+    }
+    receiver.onReceive(context, badIntent)
+    assertEquals(0, WaterSyncBus.getDisplayTotalMl(context))
+    assertEquals("[]", WaterSyncBus.peekPendingJson(context))
+
+    // Valid water event must enqueue to WaterSyncBus
+    val waterIntent = android.content.Intent(BlackoutManager.ACTION_INGEST_EVENT).apply {
+      putExtra("token", validToken)
+      putExtra("type", "water")
+      putExtra("ml", 350)
+      putExtra("source", "macrodroid")
+    }
+    receiver.onReceive(context, waterIntent)
+    assertEquals(350, WaterSyncBus.getDisplayTotalMl(context))
+    org.junit.Assert.assertTrue(WaterSyncBus.peekPendingJson(context).contains("350"))
+
+    // Valid blackout event must populate BlackoutManager without using AI
+    val futureCal = java.util.Calendar.getInstance().apply {
+      add(java.util.Calendar.HOUR_OF_DAY, 2)
+    }
+    val endCal = java.util.Calendar.getInstance().apply {
+      timeInMillis = futureCal.timeInMillis
+      add(java.util.Calendar.HOUR_OF_DAY, 3)
+    }
+    val payloadJson = org.json.JSONArray().put(
+      org.json.JSONObject()
+        .put("startMs", futureCal.timeInMillis)
+        .put("endMs", endCal.timeInMillis)
+        .put("kind", "GPV")
+    ).toString()
+
+    val blackoutIntent = android.content.Intent(BlackoutManager.ACTION_INGEST_EVENT).apply {
+      putExtra("token", validToken)
+      putExtra("type", "blackout")
+      putExtra("text", payloadJson)
+      putExtra("source", "termux")
+    }
+    receiver.onReceive(context, blackoutIntent)
+    val status = BlackoutManager.getStatusJson(context)
+    assertEquals("UPCOMING", status.getString("status"))
+    assertEquals(1, status.getJSONArray("intervals").length())
+
+    WaterSyncBus.clearAll(context)
+    BlackoutManager.clearSchedule(context)
   }
 }

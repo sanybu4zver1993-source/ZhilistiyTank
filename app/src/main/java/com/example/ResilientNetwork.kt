@@ -32,7 +32,7 @@ object ResilientNetwork {
     private const val SYSTEM_DNS_TIMEOUT_MS = 2_000L
     private const val DOH_RACE_TIMEOUT_MS = 4_200L
     private const val DOH_OUTAGE_COOLDOWN_MS = 12_000L
-    const val DEFAULT_NEXTDNS_HOST = "8a5865.dns.nextdns.io"
+    const val DEFAULT_NEXTDNS_HOST = ""
 
     @Volatile
     private var appContext: Context? = null
@@ -50,7 +50,7 @@ object ResilientNetwork {
     private var configuredNextDnsHost: String = DEFAULT_NEXTDNS_HOST
 
     @Volatile
-    private var configuredNextDnsProfileId: String = "8a5865"
+    private var configuredNextDnsProfileId: String = ""
 
     fun parseNextDnsProfileId(raw: String): String {
         val cleaned = raw.trim().lowercase()
@@ -799,5 +799,144 @@ object ResilientNetwork {
             out.put("dohMs", SystemClock.elapsedRealtime() - dohStart)
         }
         return out
+    }
+
+    fun isPrivateOrRestrictedAddress(addr: InetAddress): Boolean {
+        if (addr.isAnyLocalAddress ||
+            addr.isLoopbackAddress ||
+            addr.isLinkLocalAddress ||
+            addr.isSiteLocalAddress ||
+            addr.isMulticastAddress
+        ) {
+            return true
+        }
+        val bytes = addr.address
+        if (bytes.size == 4) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            return when {
+                b0 == 0 -> true // 0.0.0.0/8
+                b0 == 10 -> true // 10.0.0.0/8
+                b0 == 127 -> true // 127.0.0.0/8
+                b0 == 169 && b1 == 254 -> true // 169.254.0.0/16 link-local / cloud metadata
+                b0 == 172 && b1 in 16..31 -> true // 172.16.0.0/12
+                b0 == 192 && b1 == 168 -> true // 192.168.0.0/16
+                b0 == 100 && b1 in 64..127 -> true // 100.64.0.0/10 CGNAT
+                b0 >= 224 -> true // multicast / reserved
+                else -> false
+            }
+        }
+        if (bytes.size == 16) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            // fc00::/7 Unique Local Addresses, fe80::/10 Link-local, ff00::/8 Multicast
+            if ((b0 and 0xFE) == 0xFC) return true
+            if (b0 == 0xFE && (b1 and 0xC0) == 0x80) return true
+            if (b0 == 0xFF) return true
+        }
+        return false
+    }
+
+    /**
+     * Validates custom OpenAI-compatible AI endpoint URL against non-HTTPS schemes and SSRF hosts.
+     * Returns null when valid, or a localized error message when rejected.
+     */
+    fun checkCustomAiEndpoint(rawUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return "URL эндпоинта пуст"
+        val parsed = runCatching { java.net.URI(trimmed) }.getOrNull()
+            ?: return "Некорректный формат URL"
+        val scheme = parsed.scheme?.lowercase() ?: ""
+        if (scheme != "https") {
+            return "Разрешён только защищённый HTTPS (получено: ${scheme.ifEmpty { "none" }})"
+        }
+        if (!parsed.rawUserInfo.isNullOrEmpty()) {
+            return "Учётные данные в URL запрещены"
+        }
+        val rawHost = (parsed.host ?: "").trim().lowercase().trimEnd('.')
+        if (rawHost.isEmpty()) {
+            return "Отсутствует домен в URL"
+        }
+        val hostNoBrackets = rawHost.removePrefix("[").removeSuffix("]")
+        if (hostNoBrackets == "localhost" ||
+            hostNoBrackets.endsWith(".localhost") ||
+            hostNoBrackets.endsWith(".local") ||
+            hostNoBrackets.endsWith(".internal") ||
+            hostNoBrackets.endsWith(".lan") ||
+            hostNoBrackets.endsWith(".home") ||
+            hostNoBrackets.endsWith(".corp")
+        ) {
+            return "Локальные и внутренние домены запрещены ($hostNoBrackets)"
+        }
+        // Reject numeric/literal IPs pointing to loopback, private, link-local, metadata ranges
+        val looksLikeIp = hostNoBrackets.all { it.isDigit() || it == '.' } ||
+            hostNoBrackets.contains(':') ||
+            hostNoBrackets.startsWith("0x", ignoreCase = true)
+        if (looksLikeIp) {
+            val parsedIp = runCatching { InetAddress.getByName(hostNoBrackets) }.getOrNull()
+                ?: return "Недопустимый IP-адрес хоста"
+            if (isPrivateOrRestrictedAddress(parsedIp)) {
+                return "Приватные/локальные IP-адреса запрещены ($hostNoBrackets)"
+            }
+        }
+        return null
+    }
+
+    fun postOpenAiCompatJson(
+        endpointUrl: String,
+        bearerKey: String,
+        jsonBody: String,
+        connectTimeoutMs: Int = 10_000,
+        readTimeoutMs: Int = 28_000,
+        callTimeoutMs: Int = 30_000
+    ): HttpResponse {
+        val cleanUrl = endpointUrl.trim()
+        val cleanKey = bearerKey.trim()
+        val urlErr = checkCustomAiEndpoint(cleanUrl)
+        if (urlErr != null) {
+            return HttpResponse(ok = false, status = 400, body = "", error = urlErr)
+        }
+        if (cleanKey.isEmpty()) {
+            return HttpResponse(ok = false, status = 401, body = "", error = "Ключ резервного провайдера не задан")
+        }
+        val parsed = runCatching { java.net.URL(cleanUrl) }.getOrNull()
+            ?: return HttpResponse(ok = false, status = 400, body = "", error = "Некорректный URL")
+        val host = parsed.host.lowercase()
+
+        // DNS-level SSRF guard: ensure every resolved IP is public before sending Bearer key
+        val resolved = runCatching { resilientDns.lookup(host) }.getOrElse { err ->
+            return HttpResponse(
+                ok = false,
+                status = 0,
+                body = "",
+                error = err.message ?: "Ошибка DNS для $host",
+                resolvedVia = "dns-failed"
+            )
+        }
+        if (resolved.any { isPrivateOrRestrictedAddress(it) }) {
+            return HttpResponse(
+                ok = false,
+                status = 403,
+                body = "",
+                error = "Заблокирован доступ к приватному/локальному IP ($host)",
+                resolvedVia = "ssrf-blocked"
+            )
+        }
+
+        val headers = LinkedHashMap<String, String>()
+        headers["Authorization"] = "Bearer $cleanKey"
+        if (host == "openrouter.ai" || host.endsWith(".openrouter.ai")) {
+            headers["HTTP-Referer"] = "https://veinytank.local"
+            headers["X-Title"] = "VeinyTank"
+        }
+
+        return postJson(
+            urlString = cleanUrl,
+            jsonBody = jsonBody,
+            headers = headers,
+            connectTimeoutMs = connectTimeoutMs,
+            readTimeoutMs = readTimeoutMs,
+            callTimeoutMs = callTimeoutMs
+        )
     }
 }

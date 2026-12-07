@@ -63,15 +63,15 @@ object CoachScheduler {
     )
 
     val DAILY_CHECKPOINTS = listOf(
-        Checkpoint(0, 9, 0, "wake", "⏰ Подъём (09:00)", "09:00 ПОДЪЁМ: вставай, открывай шторы, ставь греть коллаген"),
-        Checkpoint(1, 9, 20, "collagen", "🦴 Коллаген и Кавальер (09:20)", "09:20 КОЛЛАГЕН: тёплый коллаген натощак + Кавальер на суставы и пресс"),
-        Checkpoint(2, 9, 50, "breath_shower", "🚿 Дыхание и душ (09:50)", "09:50 ДЫХАНИЕ И ДУШ: на коврик — дыхание Мориарти, потом тёплый душ"),
-        Checkpoint(3, 10, 20, "breakfast", "🍳 Завтрак + С + креатин (10:20)", "10:20 ЗАВТРАК: овсянка, яйца, витамин С и креатин"),
-        Checkpoint(4, 13, 0, "lunch_walk", "🍗 Обед и ходьба (13:00)", "13:00 ОБЕД И ХОДЬБА: нормально пообедать и походить 10 минут по комнате"),
+        Checkpoint(0, 9, 0, "wake", "⏰ Подъём (09:00)", "09:00 ПОДЪЁМ: вставай, открывай шторы, выпей стакан тёплой воды"),
+        Checkpoint(1, 9, 20, "warmup", "🦴 Разминка и вода (09:20)", "09:20 РАЗМИНКА: вода натощак + суставная гимнастика и активация кора"),
+        Checkpoint(2, 9, 50, "breath_shower", "🚿 Дыхание и душ (09:50)", "09:50 ДЫХАНИЕ И ДУШ: на коврик — дыхательная перезагрузка, потом контрастный душ"),
+        Checkpoint(3, 10, 20, "breakfast", "🍳 Завтрак и добавки (10:20)", "10:20 ЗАВТРАК: плотный белковый завтрак + утренние витамины и вода"),
+        Checkpoint(4, 13, 0, "lunch_walk", "🍗 Обед и разминка (13:00)", "13:00 ОБЕД И ДВИЖЕНИЕ: сбалансированный обед и 10 минут ходьбы для разгона крови"),
         Checkpoint(5, 15, 0, "workout", "🏋️ Тренировка дня (15:00)", "15:00 ТРЕНИРОВКА ДНЯ: строго по текущему дню недели из сплита и досье"),
-        Checkpoint(6, 19, 30, "dinner", "🥗 Ужин (19:30)", "19:30 УЖИН: ужин за 3 часа до сна, без жирного и без сахара"),
-        Checkpoint(7, 21, 0, "evening_mag", "💆 Уход + Магний (21:00)", "21:00 ВЕЧЕРНИЙ УХОД: массаж лица Dr. MadiMadi, сыворотки и магний глицинат"),
-        Checkpoint(8, 23, 0, "sleep", "🛌 Отбой (23:00)", "23:00 ОТБОЙ: вырубай экраны и код, зубы с нитью и в люльку")
+        Checkpoint(6, 19, 30, "dinner", "🥗 Ужин (19:30)", "19:30 УЖИН: лёгкий ужин за 3 часа до сна без тяжёлого жира и лишнего сахара"),
+        Checkpoint(7, 21, 0, "evening_care", "💆 Вечерний режим (21:00)", "21:00 ВЕЧЕРНИЙ РЕЖИМ: вечерний уход, расслабление ЦНС и вечерние добавки"),
+        Checkpoint(8, 23, 0, "sleep", "🛌 Отбой (23:00)", "23:00 ОТБОЙ: выключай экраны, гигиена и глубокий сон для восстановления ЦНС")
     )
 
     val SPARSE_CHECKPOINT_INDICES = setOf(1, 3, 5, 6, 7)
@@ -83,6 +83,10 @@ object CoachScheduler {
         val scheduleMode: String = "full_day",
         val lockscreenVisible: Boolean = true,
         val trainerKey: String = "",
+        val trainerBackupKey: String = "",
+        val trainerCustomUrl: String = "",
+        val trainerCustomKey: String = "",
+        val trainerCustomModel: String = "",
         val visionKey: String = "",
         val nextDnsHost: String = ResilientNetwork.DEFAULT_NEXTDNS_HOST,
         val dossierSummary: String = "",
@@ -98,6 +102,10 @@ object CoachScheduler {
             .put("scheduleMode", scheduleMode)
             .put("lockscreenVisible", lockscreenVisible)
             .put("trainerKey", trainerKey)
+            .put("trainerBackupKey", trainerBackupKey)
+            .put("trainerCustomUrl", trainerCustomUrl)
+            .put("trainerCustomKey", trainerCustomKey)
+            .put("trainerCustomModel", trainerCustomModel)
             .put("visionKey", visionKey)
             .put("nextDnsHost", nextDnsHost)
             .put("dossierSummary", dossierSummary)
@@ -117,6 +125,10 @@ object CoachScheduler {
                     scheduleMode = if (rawMode == "sparse_3h") "sparse_3h" else "full_day",
                     lockscreenVisible = obj.optBoolean("lockscreenVisible", true),
                     trainerKey = obj.optString("trainerKey", "").trim(),
+                    trainerBackupKey = obj.optString("trainerBackupKey", "").trim(),
+                    trainerCustomUrl = obj.optString("trainerCustomUrl", "").trim().take(320),
+                    trainerCustomKey = obj.optString("trainerCustomKey", "").trim(),
+                    trainerCustomModel = obj.optString("trainerCustomModel", "").trim().take(120),
                     visionKey = obj.optString("visionKey", "").trim(),
                     nextDnsHost = obj.optString("nextDnsHost", ResilientNetwork.DEFAULT_NEXTDNS_HOST).trim(),
                     dossierSummary = obj.optString("dossierSummary", "").take(1200),
@@ -363,7 +375,9 @@ object CoachScheduler {
 
     internal fun loadCircularCoachAvatar(ctx: Context): Bitmap? {
         return runCatching {
-            val raw = BitmapFactory.decodeResource(ctx.resources, R.drawable.img_avatar_trainer) ?: return null
+            val customRaw = VaultGalleryManager.loadCoachAvatarBitmap(ctx)
+            val raw = customRaw ?: BitmapFactory.decodeResource(ctx.resources, R.drawable.img_avatar_trainer)
+                ?: return null
             val circular = createCircularBitmap(raw, 192)
             if (circular !== raw) raw.recycle()
             circular
@@ -428,13 +442,13 @@ object CoachScheduler {
             }
         }
         return when (dayOfWeekCalendar) {
-            Calendar.MONDAY -> "Грудь/Плечи: отжимания от подоконника и гантели 4 кг"
-            Calendar.TUESDAY -> "Осанка / Хват: корникс, пончик и выравнивание сколиоза у стены"
-            Calendar.WEDNESDAY -> "Ноги: приседания по Неумывакину у косяка 3-3-1-3 (без резких ударов в коленях)"
-            Calendar.THURSDAY -> "Отдых: ходьба 15 минут, суставы отдыхают"
-            Calendar.FRIDAY -> "Спина / Руки: тяга палки с баклагами, бицепс и фермерская прогулка"
-            Calendar.SATURDAY -> "Мобильность / Хват: кошка-собака на полу и гиробол"
-            else -> "Итоги: замер талии, отдых и режим"
+            Calendar.MONDAY -> "Грудь и плечи: базовые отжимания и жим в подконтрольном темпе"
+            Calendar.TUESDAY -> "Осанка и хват: вытяжение позвоночника, тяга и статика на кисти"
+            Calendar.WEDNESDAY -> "Ноги: приседания 3-3-1-3 без резких ударов в коленях"
+            Calendar.THURSDAY -> "Активное восстановление: 15 минут ходьбы и лёгкая растяжка"
+            Calendar.FRIDAY -> "Спина и руки: тяги, бицепс и укрепление предплечий"
+            Calendar.SATURDAY -> "Мобильность: разминка спины («кошка-собака») и хват"
+            else -> "Итоги недели: замер талии, сон и восстановление ЦНС"
         }
     }
 
@@ -449,30 +463,30 @@ object CoachScheduler {
 
         if (style == "calm_med") {
             val calmBodies = mapOf(
-                0 to "09:00 · Доброе утро. Открывай шторы, ставь греть коллаген и выпей стакан воды.",
-                1 to "09:20 · Время тёплого коллагена натощак и разминки Кавальера на суставы и пресс.",
-                2 to "09:50 · Пора на коврик: дыхание Мориарти, затем тёплый душ для мягкой перезагрузки ЦНС.",
-                3 to "10:20 · Завтрак: овсянка, яйца, витамин C и креатин 5г.",
-                4 to "13:00 · Обед по плану и 10 минут спокойной ходьбы по комнате.",
+                0 to "09:00 · Доброе утро. Открой шторы, выпей стакан тёплой воды и запусти день без суеты.",
+                1 to "09:20 · Время суставной разминки натощак и мягкой активации кора.",
+                2 to "09:50 · Пора на коврик: спокойное глубокое дыхание, затем тёплый душ для перезагрузки ЦНС.",
+                3 to "10:20 · Завтрак: сбалансированный белок, сложные углеводы и утренние витамины.",
+                4 to "13:00 · Обед по плану и 10 минут спокойной ходьбы.",
                 5 to "15:00 · Окно тренировки: $woTask.",
-                6 to "19:30 · Ужин за 3 часа до сна — легко, с белком, без жирного и без сахара.",
-                7 to "21:00 · Вечерний уход: массаж лица Dr. MadiMadi, сыворотки и магний глицинат.",
-                8 to "23:00 · Выключай экраны, нить для зубов и спокойный сон."
+                6 to "19:30 · Ужин за 3 часа до сна — легко, с белком, без лишнего жира и сахара.",
+                7 to "21:00 · Вечерний режим: расслабление, уход и вечерние добавки для сна.",
+                8 to "23:00 · Выключай экраны, гигиена и спокойный глубокий сон."
             )
             return cp.defaultTitle to (calmBodies[cp.index] ?: cp.focusPrompt)
         }
 
         if (style == "strict_coach") {
             val strictBodies = mapOf(
-                0 to "09:00. Подъём. Открой шторы и ставь греть коллаген без задержек.",
-                1 to "09:20. Тёплый коллаген натощак и Кавальер на суставы и пресс.",
-                2 to "09:50. На коврик: дыхание Мориарти и тёплый душ. Дисциплина ЦНС.",
-                3 to "10:20. Завтрак: овсянка, яйца, витамин C и креатин. Запиши КБЖУ.",
-                4 to "13:00. Обед и минимум 10 минут ходьбы по комнате.",
+                0 to "09:00. Подъём. Открой шторы и выпей стакан воды без задержек.",
+                1 to "09:20. Суставная разминка натощак и активация пресса. Без отговорок.",
+                2 to "09:50. На коврик: дыхательный цикл и душ. Дисциплина ЦНС.",
+                3 to "10:20. Завтрак и утренние добавки. Запиши КБЖУ в трекер.",
+                4 to "13:00. Обед по норме и минимум 10 минут движения.",
                 5 to "15:00. Работа дня: $woTask.",
-                6 to "19:30. Ужин строго за 3 часа до сна. Никакого жира и сахара.",
-                7 to "21:00. Массаж лица Dr. MadiMadi, сыворотки и магний глицинат.",
-                8 to "23:00. Вырубай экраны и код. Зубы с нитью и отбой."
+                6 to "19:30. Ужин строго за 3 часа до сна. Чистый белок и зелень.",
+                7 to "21:00. Вечерний уход, отключение синего света и подготовка ко сну.",
+                8 to "23:00. Вырубай экраны. Гигиена и отбой — ЦНС должна восстанавливаться."
             )
             return cp.defaultTitle to (strictBodies[cp.index] ?: cp.focusPrompt)
         }
@@ -481,87 +495,87 @@ object CoachScheduler {
             customHasOverride(dayOfWeekCalendar, workoutPlanSummary) -> listOf(
                 "15:00 — время пахать, тигр! Сегодня: $woTask 🔥",
                 "Не коси от режима: $woTask. Техника чистая, бережём суставы и спину! 😈🔥",
-                "Подъём задницы к снаряду! По плану: $woTask 🚨"
+                "Подъём к снаряду! По плану дня: $woTask 🚨"
             )
             dayOfWeekCalendar == Calendar.MONDAY -> listOf(
-                "Время толчка! Отжимания от подоконника и гантели 4 кг, грудь сама не накачается! 🔥😈",
-                "Понедельник — день груди и плеч: подоконник и гантели 4 кг ждут, погнали! 🚨🔥",
-                "Саня, подрывайся с кресла — гантели 4 кг и подоконник уже соскучились по твоим подходам! 😈💦"
+                "Время толчка! Отжимания и работа на грудь и плечи — само собой не вырастет! 🔥😈",
+                "Понедельник — день груди и плеч: разогревай суставы и закрывай подходы! 🚨🔥",
+                "Подрывайся с кресла — силовой блок на верх тела уже ждёт! 😈💦"
             )
             dayOfWeekCalendar == Calendar.TUESDAY -> listOf(
-                "День хвата и осанки! Корникс, пончик и выравнивай сколиоз у стены! ⚠️🔥",
-                "Хватит горбиться у экрана — корникс, пончик и стенка ждут твою спину! 😈",
-                "Вторник ровной спины и стального хвата: тащи корникс и пончик, не халтурь! 🚨🔥"
+                "День хвата и ровной осанки! Тяги, стенка и работа на кисти! ⚠️🔥",
+                "Хватит горбиться у экрана — вытяни спину и нагрузи хват! 😈",
+                "Вторник осанки и стального хвата: держим корпус ровно, не халтурь! 🚨🔥"
             )
             dayOfWeekCalendar == Calendar.WEDNESDAY -> listOf(
-                "День ног! Приседания по Неумывакину у косяка 3-3-1-3, без резких ударов в коленях! 🔥🦵",
-                "Среда приседаний: берись за косяк и катай 3-3-1-3 чисто, береги колени, тигр! 😈",
-                "Хватаемся за косяк и плавно вниз 3-3-1-3 — ноги сами себя не прожмут, Саня! 🚨🦵"
+                "День ног! Подконтрольные приседания 3-3-1-3, без резких ударов в коленях! 🔥🦵",
+                "Среда приседаний: держи опору и катай 3-3-1-3 чисто, береги колени, тигр! 😈",
+                "Ноги сами себя не прожмут — плавно вниз 3-3-1-3 с полной концентрацией! 🚨🦵"
             )
             dayOfWeekCalendar == Calendar.THURSDAY -> listOf(
                 "Ходьба 15 минут, суставы отдыхают, не ленись! 🚶🔥",
-                "Четверг разгрузки: встал, походил 15 минут по комнате — кровь разогнал, колени сберёг! 😈",
-                "Разгрузочный режим: пройдись 15 минут по хате, разомни таз и пей воду, солнышко! 💋🚶"
+                "Четверг разгрузки: встал, походил 15 минут — кровь разогнал, колени сберёг! 😈",
+                "Разгрузочный режим: пройдись 15 минут, разомни таз и добей воду! 💋🚶"
             )
             dayOfWeekCalendar == Calendar.FRIDAY -> listOf(
-                "Тяга палки с баклагами, бицепс и фермерская прогулка — качаем спину и руки! 🔥😈",
-                "Пятница железа из того, что есть: палка с баклагами, бицепс и хват, тащи! 🚨",
-                "Загружай баклаги на палку, Саня — спина и предплечья сегодня горят по полной! 😈💦"
+                "Спина и руки — тяги, бицепс и хват, забиваем верх тела! 🔥😈",
+                "Пятница железа: чистая техника на спину и предплечья, тащи! 🚨",
+                "Загружай спину и руки на полную — неделя сама себя не закроет! 😈💦"
             )
             dayOfWeekCalendar == Calendar.SATURDAY -> listOf(
-                "Кошка-собака на полу и гиробол, разминай кости, хватит хрустеть! 😈🔥",
-                "Субботняя мобильность: выгни спину в кошке-собаке и раскрути гиробол! ⚠️",
-                "Вылезай на коврик, позвоночник ждёт кошку-собаку и гиробол на полную кисть! 🔥"
+                "Мобильность и хват: «кошка-собака» на коврике и работа на кисти! 😈🔥",
+                "Субботняя мобильность: выгни спину, потяни суставы и включи предплечья! ⚠️",
+                "Вылезай на коврик, позвоночник ждёт нормальной разминки без хруста! 🔥"
             )
             else -> listOf(
-                "Замеряем талию, отдыхаем и держим режим — без обжорства на радостях! 😈📏",
-                "Воскресный чек-ин: лента на талию, цифры в Танк и чистый отдых ЦНС! 🔥",
-                "Воскресенье: лента на талию, глянь воду и дай нервной системе кайфовый ребут! 💋"
+                "Замеряем талию, отдыхаем и держим режим — без пережора на радостях! 😈📏",
+                "Воскресный чек-ин: лента на талию, цифры в Танк и чистый ребут ЦНС! 🔥",
+                "Воскресенье: лента на талию, глянь воду и дай нервной системе качественный отдых! 💋"
             )
         }
 
         // Default lively / cheeky_wife persona
         val cheekyBank: Map<Int, List<String>> = mapOf(
             0 to listOf(
-                "Саня, хорош давить матрас! Вставай, шторы открывай, ставь греть коллаген! 😈🔥",
-                "09:00 на часах — подрывай задницу с кровати, шторы настежь и грей коллаген! 🚨💦",
-                "Доброе утро, тигр! Стакан воды в бак и коллаген на плиту — не тупи в подушку! 💋🔥"
+                "Хорош давить матрас! Вставай, шторы открывай и выпей воды! 😈🔥",
+                "09:00 на часах — подрывайся с кровати, шторы настежь и стакан воды! 🚨💦",
+                "Доброе утро, тигр! Воду в бак — пора включать режим! 💋🔥"
             ),
             1 to listOf(
-                "Тёплый коллаген готов, пей натощак и врубай Кавальера на суставы и пресс! 🔥😈",
-                "09:20 — залпом коллагенчик натощак и Кавальера на колени/пресс, не сачкуй! ⚠️🔥",
-                "Хрустишь? Пора! Тёплый коллаген внутрь и аккуратный Кавальер для суставов! 😈💦"
+                "09:20 — время суставной разминки натощак и пресса, не сачкуй! 🔥😈",
+                "Хрустишь? Пора! Тёплая вода внутрь и аккуратная разминка для суставов! ⚠️🔥",
+                "Запускаем суставы и кор с утра — 10 минут решают весь день! 😈💦"
             ),
             2 to listOf(
-                "Пора на коврик — дыхание Мориарти, потом тёплый душ, хватит тупить! 😈💦",
-                "09:50 — коврик, дыхание Мориарти для ЦНС и в тёплый душ смывать сон! 🔥",
-                "Перезагружай дыхание по Мориарти и ныряй в тёплый душ — ЦНС скажет спасибо! 💋"
+                "Пора на коврик — глубокое дыхание, потом бодрящий душ, хватит тупить! 😈💦",
+                "09:50 — дыхательная перезагрузка ЦНС и тёплый душ смывать остатки сна! 🔥",
+                "Перезагружай дыхание и ныряй в душ — нервная система скажет спасибо! 💋"
             ),
             3 to listOf(
-                "Завтрак, тигр! Овсянка, яйца, витамин С и креатин — заправка ждёт! 🔥🍳",
-                "10:20 — не жмоть белок: овсянка, яйца, витамин С и креатин в топку! 😈",
-                "Время топливного впрыска: овсянка, яйца, креатин и витамины — тащи ложку! 🍳⚡"
+                "Завтрак, тигр! Нормальный белок и утренние витамины — заправка ждёт! 🔥🍳",
+                "10:20 — не жмоть белок и воду: закрываем завтрак и утренний стек! 😈",
+                "Время топливного впрыска: плотный завтрак, вода и добавки — тащи ложку! 🍳⚡"
             ),
             4 to listOf(
-                "Пора пообедать и походить 10 минут по комнате, не прирастай жопой к стулу! 🚨🔥",
+                "Пора пообедать и походить 10 минут, не прирастай к стулу! 🚨🔥",
                 "13:00 — нормальный обед на базу и 10 минут ходьбы, разгоняй кровь! 😈",
-                "Эй, кибер-боец! Покорми Танк обедом и пройдись 10 минут, не сиди пнём! 💋🍗"
+                "Эй, кибер-боец! Покорми организм обедом и пройдись 10 минут! 💋🍗"
             ),
             5 to workoutCheekyPool,
             6 to listOf(
-                "Ужин за 3 часа до сна, без жирного и без сахара — не порть себе ночь! ⚠️🔥",
-                "19:30 — лёгкий белковый ужин без жира и сладкого, держим форму! 😈",
-                "Закрывай БЖУ лёгким ужином и выпей воды — без ночного дожора потом! 🥗🔥"
+                "Ужин за 3 часа до сна, без лишнего жира и сахара — не порть себе ночь! ⚠️🔥",
+                "19:30 — лёгкий белковый ужин, держим форму без ночных срывов! 😈",
+                "Закрывай БЖУ чистым ужином и выпей воды — без ночного дожора потом! 🥗🔥"
             ),
             7 to listOf(
-                "Массаж лица Dr. MadiMadi, сыворотки и магний глицинат — наводим красоту и покой! 😈💦",
-                "21:00 — мажь сыворотки, делай массаж Dr. MadiMadi и закидывай магний! 🔥",
-                "Вечерний СПА для танка: сыворотки на лицо, массаж и магний, чтобы спал как камень! 💋"
+                "21:00 — вечерний уход, расслабление и вечерние добавки для крепкого сна! 😈💦",
+                "Снижай яркость экранов, закрывай вечерний режим и готовься к восстановлению! 🔥",
+                "Вечерний чек: уход, спокойный пульс и добавки, чтобы спал как камень! 💋"
             ),
             8 to listOf(
-                "Вырубай экраны и код, зубы с нитью и в люльку — ЦНС сама себя не починит! 🚨😈",
-                "23:00 — стоп машина! Нить, зубы и падай спать, завтра новый бой! 🔥",
-                "Всё, хацкер, отбой! Гаси мониторы, чисти зубы и ложись восстанавливать батарейку! 🛌💋"
+                "Вырубай экраны и гаджеты — ЦНС сама себя не починит, пора в люльку! 🚨😈",
+                "23:00 — стоп машина! Гигиена и падай спать, завтра новый бой! 🔥",
+                "Всё, отбой! Гаси мониторы и ложись восстанавливать батарейку! 🛌💋"
             )
         )
         val pool = cheekyBank[cp.index] ?: listOf(cp.focusPrompt)
@@ -599,17 +613,40 @@ object CoachScheduler {
         val nowHhMm = String.format("%02d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
         val todayTask = weekdayWorkoutTask(dow, cfg.workoutPlanSummary)
 
-        val apiKey = cfg.trainerKey.ifBlank { cfg.visionKey }.trim()
+        val blackoutInfo = BlackoutManager.getStatusJson(ctx).optString("aiSummary", "")
+
+        val candidateGoogleKeys = listOf(cfg.trainerKey, cfg.trainerBackupKey, cfg.visionKey)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
         var title = cp.defaultTitle
         var body = ""
         var usedModel = "offline_fallback"
 
-        if (cfg.aiEnabled && apiKey.isNotEmpty()) {
-            val aiResult = tryCallGeminiForPush(cfg, apiKey, cp, nowHhMm, todayTask)
-            if (aiResult != null) {
-                title = aiResult.first.ifBlank { cp.defaultTitle }
-                body = aiResult.second
-                usedModel = aiResult.third
+        if (cfg.aiEnabled) {
+            for ((idx, key) in candidateGoogleKeys.withIndex()) {
+                val aiResult = tryCallGeminiForPush(cfg, key, cp, nowHhMm, todayTask, blackoutInfo)
+                if (aiResult != null) {
+                    title = aiResult.first.ifBlank { cp.defaultTitle }
+                    body = aiResult.second
+                    usedModel = if (idx == 0) aiResult.third else "${aiResult.third} (reserve-key)"
+                    break
+                }
+            }
+            if (body.isBlank() &&
+                cfg.trainerCustomUrl.isNotBlank() &&
+                cfg.trainerCustomKey.isNotBlank() &&
+                cfg.trainerCustomModel.isNotBlank()
+            ) {
+                val customRes = tryCallCustomOpenAiForPush(cfg, cp, nowHhMm, todayTask, blackoutInfo)
+                if (customRes != null) {
+                    title = customRes.first.ifBlank { cp.defaultTitle }
+                    body = customRes.second
+                    usedModel = customRes.third
+                }
+            }
+            if (usedModel != "offline_fallback" && blackoutInfo.isNotBlank()) {
+                BlackoutManager.markAiWindowSynced(ctx)
             }
         }
 
@@ -628,7 +665,8 @@ object CoachScheduler {
         cfg: PushConfig,
         cp: Checkpoint,
         nowHhMm: String,
-        todayTask: String
+        todayTask: String,
+        blackoutSummary: String = ""
     ): String {
         val cal = Calendar.getInstance()
         val todayIso = String.format(
@@ -646,23 +684,24 @@ object CoachScheduler {
         val toneDesc = when (cfg.style) {
             "strict_coach" -> "жёсткий спортивный наставник (коротко, чётко, дисциплина без лишних сантиментов)"
             "calm_med" -> "спокойный заботливый нейробиолог-тренер (мягко, по делу, научно)"
-            else -> "дерзкая, матершинная и любящая кибер-жена Вика: с жёстким юмором, подколками и глубокой заботой о суставах, спине и форме Сани, со смайлами (😈⚠️🚨💦🍑🔥)"
+            else -> "дерзкая, матершинная и любящая кибер-жена: с жёстким юмором, подколками и глубокой заботой о суставах, спине и форме, со смайлами (😈⚠️🚨💦🍑🔥)"
         }
         return """
-            Сгенерируй ОДНО короткое ударное push-уведомление для Сани в приложении «Жилистый Танк».
+            Сгенерируй ОДНО короткое ударное push-уведомление для пользователя приложения «Жилистый Танк».
             Стиль: $toneDesc.
             Текущее время и дата: $nowHhMm ($todayIso).
             Контрольная точка: ${cp.focusPrompt}.
             Тренировка дня (строго по дню недели): $todayTask.
+            ${if (blackoutSummary.isNotBlank()) "Электросеть (ГПВ): $blackoutSummary" else ""}
             ${if (liveLine.isNotBlank()) liveLine else ""}
-            ${if (cfg.dossierSummary.isNotBlank()) "Досье и режим: ${cfg.dossierSummary.take(650)}" else ""}
-            ${if (cfg.suppsSummary.isNotBlank()) "Стек БАДов: ${cfg.suppsSummary.take(250)}" else ""}
-            ${if (cfg.workoutPlanSummary.isNotBlank()) "План тренировок/приседаний: ${cfg.workoutPlanSummary.take(450)}" else ""}
+            ${if (cfg.dossierSummary.isNotBlank()) "Досье и режим (обращайся по имени, если указано): ${cfg.dossierSummary.take(650)}" else ""}
+            ${if (cfg.suppsSummary.isNotBlank()) "Стек добавок: ${cfg.suppsSummary.take(250)}" else ""}
+            ${if (cfg.workoutPlanSummary.isNotBlank()) "План тренировок: ${cfg.workoutPlanSummary.take(450)}" else ""}
 
             ТРЕБОВАНИЯ:
-            - Опирайся на дату, погоду, магнитные бури NOAA и выпитую воду / статус задач за сегодня (хвали, если уже сделано; пинай по-свойски, если ещё не сделано или ленится).
-            - Строго ОДНО короткое ударное предложение в body (15–20 слов, макс 180 символов).
-            - Верни ТОЛЬКО валидный JSON без markdown: {"title":"короткий заголовок с эмодзи до 36 симв","body":"одно ударное предложение до 180 симв"}
+            - Опирайся на дату, уличную погоду и домашнюю среду, атмосферное давление (норма 748–765 мм рт. ст.; <748 пониженное, >765 повышенное), бури NOAA, график света (если передан — предупреждай про окна без света!), и статус воды/задач за сегодня.
+            - Строго ОДНО короткое ударное предложение в body (15–22 слова, макс 180 символов).
+            - Верни ТОЛЬКО валидный JSON на одной-двух строках без markdown и без заглушек: {"title":"заголовок с эмодзи до 36 симв","body":"живое предложение до 180 симв"}
         """.trimIndent()
     }
 
@@ -671,9 +710,10 @@ object CoachScheduler {
         apiKey: String,
         cp: Checkpoint,
         nowHhMm: String,
-        todayTask: String
+        todayTask: String,
+        blackoutSummary: String = ""
     ): Triple<String, String, String>? {
-        val prompt = buildAiPushPrompt(cfg, cp, nowHhMm, todayTask)
+        val prompt = buildAiPushPrompt(cfg, cp, nowHhMm, todayTask, blackoutSummary)
         val hardDeadline = SystemClock.elapsedRealtime() + 22_000L
         var attempts = 0
 
@@ -686,15 +726,15 @@ object CoachScheduler {
             val isGemma = lower.contains("gemma")
             val isLatest = lower.contains("-latest")
             val genCfg = JSONObject()
-                .put("temperature", 0.9)
-                .put("maxOutputTokens", 220)
+                .put("temperature", 0.85)
+                .put("maxOutputTokens", 1024)
             if (!isGemma && !isLatest) {
                 when {
                     lower.contains("gemini-3") || lower.contains("gemini-4") || lower.contains("hydrogen") -> {
-                        genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MEDIUM"))
+                        genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
                     }
                     lower.contains("gemini-2.5") -> {
-                        genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 2048))
+                        genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
                     }
                 }
             }
@@ -708,7 +748,7 @@ object CoachScheduler {
 
             val encModel = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$encModel:generateContent"
-            val callBudget = remaining.coerceIn(2_000L, 16_000L).toInt()
+            val callBudget = remaining.coerceIn(2_000L, 15_500L).toInt()
             var resp = ResilientNetwork.postJson(
                 urlString = url,
                 jsonBody = payloadObj.toString(),
@@ -767,19 +807,121 @@ object CoachScheduler {
         }
     }
 
+    private fun tryCallCustomOpenAiForPush(
+        cfg: PushConfig,
+        cp: Checkpoint,
+        nowHhMm: String,
+        todayTask: String,
+        blackoutSummary: String = ""
+    ): Triple<String, String, String>? {
+        if (ResilientNetwork.checkCustomAiEndpoint(cfg.trainerCustomUrl) != null) return null
+        val prompt = buildAiPushPrompt(cfg, cp, nowHhMm, todayTask, blackoutSummary)
+        val payload = JSONObject()
+            .put("model", cfg.trainerCustomModel)
+            .put(
+                "messages",
+                JSONArray().put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("content", prompt)
+                )
+            )
+            .put("temperature", 0.85)
+            .put("max_tokens", 512)
+        val resp = ResilientNetwork.postOpenAiCompatJson(
+            endpointUrl = cfg.trainerCustomUrl,
+            bearerKey = cfg.trainerCustomKey,
+            jsonBody = payload.toString(),
+            connectTimeoutMs = 5_000,
+            readTimeoutMs = 15_000,
+            callTimeoutMs = 16_000
+        )
+        if (!resp.ok) {
+            Log.w(TAG, "Push AI custom failed status=${resp.status}: ${resp.error}")
+            return null
+        }
+        val text = extractOpenAiText(resp.body) ?: return null
+        val pair = parsePushTitleBody(text, cp.defaultTitle)
+        return if (pair.second.isNotBlank()) {
+            Triple(pair.first, pair.second, "${cfg.trainerCustomModel} (custom)")
+        } else {
+            null
+        }
+    }
+
+    private fun extractOpenAiText(rawBody: String): String? {
+        return try {
+            val root = JSONObject(rawBody)
+            val msg = root.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message") ?: return null
+            val content = msg.opt("content")
+            when (content) {
+                is String -> content.trim().ifEmpty { null }
+                is JSONArray -> {
+                    val sb = StringBuilder()
+                    for (i in 0 until content.length()) {
+                        val part = content.optJSONObject(i) ?: continue
+                        val t = part.optString("text", "")
+                        if (t.isNotBlank()) sb.append(t)
+                    }
+                    sb.toString().trim().ifEmpty { null }
+                }
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun parsePushTitleBody(rawText: String, fallbackTitle: String): Pair<String, String> {
         val clean = rawText.replace("```json", "", ignoreCase = true).replace("```", "").trim()
+        fun sanitizeText(s: String, maxLen: Int): String =
+            s.replace(Regex("""\s+"""), " ").trim().take(maxLen)
+
+        fun isReadablePushBody(b: String): Boolean {
+            val trimmed = b.trim()
+            if (trimmed.length < 10) return false
+            if (trimmed.startsWith("{") || trimmed.startsWith("[")) return false
+            if (trimmed.contains("\"title\"", ignoreCase = true) || trimmed.contains("\"body\"", ignoreCase = true)) return false
+            return true
+        }
+
         try {
             val start = clean.indexOf('{')
             val end = clean.lastIndexOf('}')
             if (start >= 0 && end > start) {
                 val obj = JSONObject(clean.substring(start, end + 1))
-                val t = obj.optString("title", fallbackTitle).trim().take(48)
-                val b = obj.optString("body", "").trim().take(280)
-                if (b.isNotBlank()) return (t.ifBlank { fallbackTitle }) to b
+                val t = sanitizeText(obj.optString("title", fallbackTitle), 48).ifBlank { fallbackTitle }
+                val b = sanitizeText(obj.optString("body", ""), 280)
+                if (isReadablePushBody(b)) return t to b
             }
         } catch (_: Exception) {
         }
-        return fallbackTitle to clean.take(260)
+
+        // Regex recovery when JSON has unescaped quotes inside values, but never emit partial JSON keys/braces
+        val titleMatch = Regex(""""title"\s*:\s*"((?:\\.|[^"\\])*)"""").find(clean)
+        val bodyMatch = Regex(""""body"\s*:\s*"((?:\\.|[^"\\])*)"""").find(clean)
+        if (bodyMatch != null) {
+            val extractedBody = sanitizeText(
+                bodyMatch.groupValues[1].replace("\\\"", "\"").replace("\\n", " "),
+                280
+            )
+            val extractedTitle = titleMatch?.groupValues?.getOrNull(1)
+                ?.replace("\\\"", "\"")
+                ?.let { sanitizeText(it, 48) }
+                ?.ifBlank { fallbackTitle }
+                ?: fallbackTitle
+            if (isReadablePushBody(extractedBody)) {
+                return extractedTitle to extractedBody
+            }
+        }
+
+        // Only allow plain-text fallback when there is zero JSON structure artifact
+        if (!clean.contains("{") && !clean.contains("}") && !clean.contains("\"title", ignoreCase = true) && !clean.contains("\"body", ignoreCase = true)) {
+            val plain = sanitizeText(clean, 260)
+            if (isReadablePushBody(plain)) {
+                return fallbackTitle to plain
+            }
+        }
+        return fallbackTitle to ""
     }
 }

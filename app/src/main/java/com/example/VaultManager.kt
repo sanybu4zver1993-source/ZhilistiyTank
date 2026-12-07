@@ -55,8 +55,22 @@ class VaultManager(private val context: Context) {
 
         // Secrets kept strictly in native Kotlin RAM while Vault is unlocked
         private var secretTrainerKey: String = ""
+        private var secretTrainerBackupKey: String = ""
+        private var secretTrainerCustomKey: String = ""
         private var secretVisionKey: String = ""
+        private var secretVisionBackupKey: String = ""
+        private var secretVisionCustomKey: String = ""
         private var secretAlertsInUaToken: String = ""
+
+        data class NativeSecretsBundle(
+            val trainerKey: String = "",
+            val trainerBackupKey: String = "",
+            val trainerCustomKey: String = "",
+            val visionKey: String = "",
+            val visionBackupKey: String = "",
+            val visionCustomKey: String = "",
+            val alertsInUaToken: String = ""
+        )
 
         @Volatile
         var webViewWipeHook: (() -> Unit)? = null
@@ -93,7 +107,11 @@ class VaultManager(private val context: Context) {
             if (activeSlot !in 0..1 || sessionKeyBytes == null) return ""
             when (field) {
                 "trainerKey" -> secretTrainerKey
+                "trainerBackupKey" -> secretTrainerBackupKey
+                "trainerCustomKey" -> secretTrainerCustomKey
                 "visionKey" -> secretVisionKey
+                "visionBackupKey" -> secretVisionBackupKey
+                "visionCustomKey" -> secretVisionCustomKey
                 "alertsInUaToken" -> secretAlertsInUaToken
                 else -> ""
             }
@@ -104,7 +122,11 @@ class VaultManager(private val context: Context) {
             val clean = value.trim()
             when (field) {
                 "trainerKey" -> secretTrainerKey = clean
+                "trainerBackupKey" -> secretTrainerBackupKey = clean
+                "trainerCustomKey" -> secretTrainerCustomKey = clean
                 "visionKey" -> secretVisionKey = clean
+                "visionBackupKey" -> secretVisionBackupKey = clean
+                "visionCustomKey" -> secretVisionCustomKey = clean
                 "alertsInUaToken" -> secretAlertsInUaToken = clean
                 else -> return false
             }
@@ -115,8 +137,16 @@ class VaultManager(private val context: Context) {
             JSONObject()
                 .put("hasTrainerKey", secretTrainerKey.isNotEmpty())
                 .put("trainerKeyMasked", maskSecret(secretTrainerKey))
+                .put("hasTrainerBackupKey", secretTrainerBackupKey.isNotEmpty())
+                .put("trainerBackupKeyMasked", maskSecret(secretTrainerBackupKey))
+                .put("hasTrainerCustomKey", secretTrainerCustomKey.isNotEmpty())
+                .put("trainerCustomKeyMasked", maskSecret(secretTrainerCustomKey))
                 .put("hasVisionKey", secretVisionKey.isNotEmpty())
                 .put("visionKeyMasked", maskSecret(secretVisionKey))
+                .put("hasVisionBackupKey", secretVisionBackupKey.isNotEmpty())
+                .put("visionBackupKeyMasked", maskSecret(secretVisionBackupKey))
+                .put("hasVisionCustomKey", secretVisionCustomKey.isNotEmpty())
+                .put("visionCustomKeyMasked", maskSecret(secretVisionCustomKey))
                 .put("hasAlertsInUaToken", secretAlertsInUaToken.isNotEmpty())
                 .put("alertsInUaTokenMasked", maskSecret(secretAlertsInUaToken))
         }
@@ -125,14 +155,22 @@ class VaultManager(private val context: Context) {
             if (activeSlot !in 0..1 || sessionKeyBytes == null) return@synchronized JSONObject()
             JSONObject()
                 .put("trainerKey", secretTrainerKey)
+                .put("trainerBackupKey", secretTrainerBackupKey)
+                .put("trainerCustomKey", secretTrainerCustomKey)
                 .put("visionKey", secretVisionKey)
+                .put("visionBackupKey", secretVisionBackupKey)
+                .put("visionCustomKey", secretVisionCustomKey)
                 .put("alertsInUaToken", secretAlertsInUaToken)
         }
 
         fun restoreNativeSecretsFromJson(obj: JSONObject?) = synchronized(sessionLock) {
             if (activeSlot !in 0..1 || sessionKeyBytes == null || obj == null) return@synchronized
             if (obj.has("trainerKey")) secretTrainerKey = obj.optString("trainerKey", "").trim()
+            if (obj.has("trainerBackupKey")) secretTrainerBackupKey = obj.optString("trainerBackupKey", "").trim()
+            if (obj.has("trainerCustomKey")) secretTrainerCustomKey = obj.optString("trainerCustomKey", "").trim()
             if (obj.has("visionKey")) secretVisionKey = obj.optString("visionKey", "").trim()
+            if (obj.has("visionBackupKey")) secretVisionBackupKey = obj.optString("visionBackupKey", "").trim()
+            if (obj.has("visionCustomKey")) secretVisionCustomKey = obj.optString("visionCustomKey", "").trim()
             if (obj.has("alertsInUaToken")) secretAlertsInUaToken = obj.optString("alertsInUaToken", "").trim()
         }
 
@@ -146,7 +184,11 @@ class VaultManager(private val context: Context) {
                 sessionUsedBytes = 0
                 sessionCapacityBytes = 0
                 secretTrainerKey = ""
+                secretTrainerBackupKey = ""
+                secretTrainerCustomKey = ""
                 secretVisionKey = ""
+                secretVisionBackupKey = ""
+                secretVisionCustomKey = ""
                 secretAlertsInUaToken = ""
                 sessionGeneration += 1L
             }
@@ -419,30 +461,49 @@ class VaultManager(private val context: Context) {
      * Extracts raw API secrets from decrypted slot JSON into Kotlin RAM and replaces them
      * with masked indicators before sending state JSON to the WebView.
      */
-    private fun sanitizeStateForJsAndExtractSecrets(jsonStr: String): Pair<String, Triple<String, String, String>> {
+    private fun sanitizeStateForJsAndExtractSecrets(jsonStr: String): Pair<String, NativeSecretsBundle> {
         return try {
             val root = JSONObject(jsonStr)
             val apiKeys = root.optJSONObject("apiKeys")
-            var tKey = ""
-            var vKey = ""
-            var aTok = ""
+            var bundle = NativeSecretsBundle()
             if (apiKeys != null) {
-                tKey = apiKeys.optString("trainerKey", "").trim()
-                vKey = apiKeys.optString("visionKey", "").trim()
-                aTok = apiKeys.optString("alertsInUaToken", "").trim()
+                val tKey = apiKeys.optString("trainerKey", "").trim()
+                val tBk = apiKeys.optString("trainerBackupKey", "").trim()
+                val tCust = apiKeys.optString("trainerCustomKey", "").trim()
+                val vKey = apiKeys.optString("visionKey", "").trim()
+                val vBk = apiKeys.optString("visionBackupKey", "").trim()
+                val vCust = apiKeys.optString("visionCustomKey", "").trim()
+                val aTok = apiKeys.optString("alertsInUaToken", "").trim()
+                bundle = NativeSecretsBundle(tKey, tBk, tCust, vKey, vBk, vCust, aTok)
+
                 apiKeys.put("trainerKey", "")
+                apiKeys.put("trainerBackupKey", "")
+                apiKeys.put("trainerCustomKey", "")
                 apiKeys.put("visionKey", "")
+                apiKeys.put("visionBackupKey", "")
+                apiKeys.put("visionCustomKey", "")
                 apiKeys.put("alertsInUaToken", "")
+
                 apiKeys.put("hasTrainerKey", tKey.isNotEmpty())
                 apiKeys.put("trainerKeyMasked", maskSecret(tKey))
+                apiKeys.put("hasTrainerBackupKey", tBk.isNotEmpty())
+                apiKeys.put("trainerBackupKeyMasked", maskSecret(tBk))
+                apiKeys.put("hasTrainerCustomKey", tCust.isNotEmpty())
+                apiKeys.put("trainerCustomKeyMasked", maskSecret(tCust))
+
                 apiKeys.put("hasVisionKey", vKey.isNotEmpty())
                 apiKeys.put("visionKeyMasked", maskSecret(vKey))
+                apiKeys.put("hasVisionBackupKey", vBk.isNotEmpty())
+                apiKeys.put("visionBackupKeyMasked", maskSecret(vBk))
+                apiKeys.put("hasVisionCustomKey", vCust.isNotEmpty())
+                apiKeys.put("visionCustomKeyMasked", maskSecret(vCust))
+
                 apiKeys.put("hasAlertsInUaToken", aTok.isNotEmpty())
                 apiKeys.put("alertsInUaTokenMasked", maskSecret(aTok))
             }
-            root.toString() to Triple(tKey, vKey, aTok)
+            root.toString() to bundle
         } catch (_: Exception) {
-            jsonStr to Triple("", "", "")
+            jsonStr to NativeSecretsBundle()
         }
     }
 
@@ -451,22 +512,29 @@ class VaultManager(private val context: Context) {
      */
     private fun injectNativeSecretsForStorage(
         jsPayloadBytes: ByteArray,
-        tKey: String,
-        vKey: String,
-        aTok: String
+        secrets: NativeSecretsBundle
     ): ByteArray {
         return try {
             val root = JSONObject(String(jsPayloadBytes, Charsets.UTF_8))
             val apiKeys = root.optJSONObject("apiKeys") ?: JSONObject().also { root.put("apiKeys", it) }
-            apiKeys.put("trainerKey", tKey)
-            apiKeys.put("visionKey", vKey)
-            apiKeys.put("alertsInUaToken", aTok)
-            apiKeys.remove("hasTrainerKey")
-            apiKeys.remove("trainerKeyMasked")
-            apiKeys.remove("hasVisionKey")
-            apiKeys.remove("visionKeyMasked")
-            apiKeys.remove("hasAlertsInUaToken")
-            apiKeys.remove("alertsInUaTokenMasked")
+            apiKeys.put("trainerKey", secrets.trainerKey)
+            apiKeys.put("trainerBackupKey", secrets.trainerBackupKey)
+            apiKeys.put("trainerCustomKey", secrets.trainerCustomKey)
+            apiKeys.put("visionKey", secrets.visionKey)
+            apiKeys.put("visionBackupKey", secrets.visionBackupKey)
+            apiKeys.put("visionCustomKey", secrets.visionCustomKey)
+            apiKeys.put("alertsInUaToken", secrets.alertsInUaToken)
+
+            listOf(
+                "hasTrainerKey", "trainerKeyMasked",
+                "hasTrainerBackupKey", "trainerBackupKeyMasked",
+                "hasTrainerCustomKey", "trainerCustomKeyMasked",
+                "hasVisionKey", "visionKeyMasked",
+                "hasVisionBackupKey", "visionBackupKeyMasked",
+                "hasVisionCustomKey", "visionCustomKeyMasked",
+                "hasAlertsInUaToken", "alertsInUaTokenMasked"
+            ).forEach { apiKeys.remove(it) }
+
             root.toString().toByteArray(Charsets.UTF_8)
         } catch (_: Exception) {
             jsPayloadBytes
@@ -512,7 +580,11 @@ class VaultManager(private val context: Context) {
             sessionUsedBytes = usedBytes
             sessionCapacityBytes = maxBytes
             secretTrainerKey = ""
+            secretTrainerBackupKey = ""
+            secretTrainerCustomKey = ""
             secretVisionKey = ""
+            secretVisionBackupKey = ""
+            secretVisionCustomKey = ""
             secretAlertsInUaToken = ""
             sessionGeneration += 1L
         }
@@ -576,9 +648,13 @@ class VaultManager(private val context: Context) {
                     sessionSalt = result.salt
                     sessionUsedBytes = result.compressedBytes
                     sessionCapacityBytes = result.maxBytes
-                    secretTrainerKey = secrets.first
-                    secretVisionKey = secrets.second
-                    secretAlertsInUaToken = secrets.third
+                    secretTrainerKey = secrets.trainerKey
+                    secretTrainerBackupKey = secrets.trainerBackupKey
+                    secretTrainerCustomKey = secrets.trainerCustomKey
+                    secretVisionKey = secrets.visionKey
+                    secretVisionBackupKey = secrets.visionBackupKey
+                    secretVisionCustomKey = secrets.visionCustomKey
+                    secretAlertsInUaToken = secrets.alertsInUaToken
                     sessionGeneration += 1L
                     sessionGeneration
                 }
@@ -617,16 +693,22 @@ class VaultManager(private val context: Context) {
             val k = sessionKeyBytes ?: return out.put("status", "LOCKED")
             val s = sessionSalt ?: return out.put("status", "LOCKED")
             if (activeSlot !in 0..1) return out.put("status", "LOCKED")
-            Triple(activeSlot, k.copyOf(), s.copyOf()) to Triple(secretTrainerKey, secretVisionKey, secretAlertsInUaToken)
+            Triple(activeSlot, k.copyOf(), s.copyOf()) to NativeSecretsBundle(
+                trainerKey = secretTrainerKey,
+                trainerBackupKey = secretTrainerBackupKey,
+                trainerCustomKey = secretTrainerCustomKey,
+                visionKey = secretVisionKey,
+                visionBackupKey = secretVisionBackupKey,
+                visionCustomKey = secretVisionCustomKey,
+                alertsInUaToken = secretAlertsInUaToken
+            )
         }
-        val (slotTriple, secretsTriple) = snapshot
+        val (slotTriple, secretsBundle) = snapshot
         val (slot, keyCopy, saltCopy) = slotTriple
         return try {
             val fullPayload = injectNativeSecretsForStorage(
                 jsonPayload,
-                secretsTriple.first,
-                secretsTriple.second,
-                secretsTriple.third
+                secretsBundle
             )
             val (usedBytes, maxBytes) = writeFullFixedSlot(slot, saltCopy, keyCopy, fullPayload)
             synchronized(sessionLock) {
@@ -700,7 +782,7 @@ class VaultManager(private val context: Context) {
             val sr = SecureRandom()
             val decoySalt = ByteArray(16).also { sr.nextBytes(it) }
             val decoyKey = deriveSlotKeyBytes(decoyPin, decoySalt)
-            val decoyJson = "{\"dossier\":{\"goal\":\"maintenance\",\"region\":\"Чернигов\"},\"events\":[],\"water\":0,\"food\":{\"totalB\":0,\"totalF\":0,\"totalU\":0,\"totalKcal\":0},\"bodyBattery\":88}"
+            val decoyJson = "{\"dossier\":{\"goal\":\"maintenance\",\"region\":\"\"},\"events\":[],\"water\":0,\"food\":{\"totalB\":0,\"totalF\":0,\"totalU\":0,\"totalKcal\":0},\"bodyBattery\":88}"
             writeFullFixedSlot(1, decoySalt, decoyKey, decoyJson.toByteArray(Charsets.UTF_8))
             decoyKey.fill(0)
         } else {
@@ -753,6 +835,7 @@ class VaultManager(private val context: Context) {
         metaPrefs.edit().clear().commit()
         WaterSyncBus.clearAll(context)
         CoachScheduler.clearAll(context)
+        VaultGalleryManager.wipeAll(context)
         Handler(Looper.getMainLooper()).post {
             try {
                 webViewWipeHook?.invoke()

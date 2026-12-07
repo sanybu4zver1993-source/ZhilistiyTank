@@ -171,6 +171,8 @@ window.initStealthGate = () => {
     }
 };
 
+let pendingInitialVaultJson = null;
+
 window.completeVaultSetup = async () => {
     const realPin = (document.getElementById("setupRealPin").value || "").replace(/\s+/g, "");
     if (realPin.length < 4) return showToast("Задай PIN от 4 символов (цифры или формула)!");
@@ -180,6 +182,7 @@ window.completeVaultSetup = async () => {
     btn.innerText = "⏳ Создание AES-256 сейфа...";
 
     const initialJson = JSON.stringify(AppState);
+    pendingInitialVaultJson = initialJson;
 
     if (window.AndroidBridge && window.AndroidBridge.setupVaultSinglePinAsync) {
         window.AndroidBridge.setupVaultSinglePinAsync(realPin, initialJson, "onVaultSetupDone");
@@ -190,6 +193,7 @@ window.completeVaultSetup = async () => {
             sessionStorage.setItem("vt_fallback_slot_0", initialJson);
             window.onVaultSetupDone(JSON.stringify({ ok: true }));
         } catch (e) {
+            pendingInitialVaultJson = null;
             showToast("❌ " + e.message);
             if (btn) { btn.disabled = false; btn.innerText = "Создать и войти"; }
         }
@@ -201,6 +205,8 @@ window.onVaultSetupDone = (resStr) => {
     if (btn) { btn.disabled = false; btn.innerText = "Создать и войти"; }
     const setupInput = document.getElementById("setupRealPin");
     if (setupInput) setupInput.value = "";
+    const syncedSnapshot = pendingInitialVaultJson || JSON.stringify(AppState);
+    pendingInitialVaultJson = null;
 
     try {
         const res = JSON.parse(resStr);
@@ -224,7 +230,7 @@ window.onVaultSetupDone = (resStr) => {
             appBox.style.display = "flex";
             void appBox.offsetHeight;
         }
-        if (window.markVaultSynced) window.markVaultSynced(initialJson);
+        if (window.markVaultSynced) window.markVaultSynced(syncedSnapshot);
         window.showModule("dashboard");
         try {
             window.hydrateAllUI();
@@ -683,23 +689,34 @@ function buildBackupSnapshot() {
     const snapshot = JSON.parse(JSON.stringify(AppState));
     const includeKeys = Boolean(document.getElementById("backupIncludeApiKeys")?.checked);
     if (!snapshot.apiKeys || typeof snapshot.apiKeys !== "object") snapshot.apiKeys = {};
+    const secretFields = [
+        "trainerKey", "trainerBackupKey", "trainerCustomKey",
+        "visionKey", "visionBackupKey", "visionCustomKey",
+        "alertsInUaToken"
+    ];
     if (includeKeys) {
         if (window.AndroidBridge && window.AndroidBridge.getNativeBackupSecrets) {
             try {
                 const sec = JSON.parse(window.AndroidBridge.getNativeBackupSecrets() || "{}");
-                snapshot.apiKeys.trainerKey = String(sec.trainerKey || "");
-                snapshot.apiKeys.visionKey = String(sec.visionKey || "");
-                snapshot.apiKeys.alertsInUaToken = String(sec.alertsInUaToken || "");
+                secretFields.forEach(f => {
+                    snapshot.apiKeys[f] = String(sec[f] || "");
+                });
             } catch (_) {}
         }
     } else {
-        snapshot.apiKeys.trainerKey = "";
-        snapshot.apiKeys.visionKey = "";
-        snapshot.apiKeys.alertsInUaToken = "";
+        secretFields.forEach(f => { snapshot.apiKeys[f] = ""; });
         snapshot.apiKeys.hasTrainerKey = false;
         snapshot.apiKeys.trainerKeyMasked = "";
+        snapshot.apiKeys.hasTrainerBackupKey = false;
+        snapshot.apiKeys.trainerBackupKeyMasked = "";
+        snapshot.apiKeys.hasTrainerCustomKey = false;
+        snapshot.apiKeys.trainerCustomKeyMasked = "";
         snapshot.apiKeys.hasVisionKey = false;
         snapshot.apiKeys.visionKeyMasked = "";
+        snapshot.apiKeys.hasVisionBackupKey = false;
+        snapshot.apiKeys.visionBackupKeyMasked = "";
+        snapshot.apiKeys.hasVisionCustomKey = false;
+        snapshot.apiKeys.visionCustomKeyMasked = "";
         snapshot.apiKeys.hasAlertsInUaToken = false;
         snapshot.apiKeys.alertsInUaTokenMasked = "";
     }
@@ -712,15 +729,23 @@ function applyImportedBackupState(importedState) {
     if (window.AndroidBridge && window.AndroidBridge.restoreNativeBackupSecrets) {
         const secretPayload = {
             trainerKey: String(impKeys.trainerKey || "").trim(),
+            trainerBackupKey: String(impKeys.trainerBackupKey || "").trim(),
+            trainerCustomKey: String(impKeys.trainerCustomKey || "").trim(),
             visionKey: String(impKeys.visionKey || "").trim(),
+            visionBackupKey: String(impKeys.visionBackupKey || "").trim(),
+            visionCustomKey: String(impKeys.visionCustomKey || "").trim(),
             alertsInUaToken: String(impKeys.alertsInUaToken || "").trim()
         };
-        if (secretPayload.trainerKey || secretPayload.visionKey || secretPayload.alertsInUaToken) {
+        if (Object.values(secretPayload).some(Boolean)) {
             window.AndroidBridge.restoreNativeBackupSecrets(JSON.stringify(secretPayload));
         }
         if (cloned.apiKeys && typeof cloned.apiKeys === "object") {
             delete cloned.apiKeys.trainerKey;
+            delete cloned.apiKeys.trainerBackupKey;
+            delete cloned.apiKeys.trainerCustomKey;
             delete cloned.apiKeys.visionKey;
+            delete cloned.apiKeys.visionBackupKey;
+            delete cloned.apiKeys.visionCustomKey;
             delete cloned.apiKeys.alertsInUaToken;
         }
     }
