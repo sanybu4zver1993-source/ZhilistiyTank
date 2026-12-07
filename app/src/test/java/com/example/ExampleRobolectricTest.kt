@@ -641,4 +641,164 @@ class ExampleRobolectricTest {
     WaterSyncBus.clearAll(context)
     BlackoutManager.clearSchedule(context)
   }
+
+  @Test
+  fun `VaultGalleryManager exports and imports tankgal encrypted archive with metadata and rejects wrong password or truncated stream`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    VaultGalleryManager.wipeAll(context)
+
+    fun makeJpegBytes(color: Int): ByteArray {
+      val bmp = android.graphics.Bitmap.createBitmap(48, 48, android.graphics.Bitmap.Config.ARGB_8888).apply {
+        eraseColor(color)
+      }
+      val baos = java.io.ByteArrayOutputStream()
+      bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, baos)
+      bmp.recycle()
+      return baos.toByteArray()
+    }
+
+    val p1 = VaultGalleryManager.saveEncryptedPhotoFromRawBytes(context, "gp_tankgal_1", makeJpegBytes(android.graphics.Color.RED), 512)
+    val p2 = VaultGalleryManager.saveEncryptedPhotoFromRawBytes(context, "gm_tankgal_2", makeJpegBytes(android.graphics.Color.GREEN), 512)
+    assertEquals(true, p1.getBoolean("ok"))
+    assertEquals(true, p2.getBoolean("ok"))
+
+    val metaJson = org.json.JSONArray()
+      .put(
+        org.json.JSONObject()
+          .put("id", "gp_tankgal_1")
+          .put("kind", "physique")
+          .put("note", "Утро натощак")
+          .put("weightKg", 74.5)
+      )
+      .put(
+        org.json.JSONObject()
+          .put("id", "gm_tankgal_2")
+          .put("kind", "meal")
+          .put("note", "Омлет с зеленью")
+      )
+      .toString()
+
+    // Short password must fail cleanly
+    val shortPassOut = java.io.ByteArrayOutputStream()
+    val shortRes = VaultGalleryManager.exportEncryptedGalleryArchive(context, metaJson, "123", shortPassOut)
+    assertEquals(false, shortRes.getBoolean("ok"))
+
+    // Valid export
+    val archiveOut = java.io.ByteArrayOutputStream()
+    val exportRes = VaultGalleryManager.exportEncryptedGalleryArchive(context, metaJson, "StrongPass_2026!", archiveOut)
+    assertEquals(true, exportRes.getBoolean("ok"))
+    assertEquals(2, exportRes.getInt("exportedCount"))
+    val archiveBytes = archiveOut.toByteArray()
+    org.junit.Assert.assertTrue(archiveBytes.size > 100)
+
+    // Wrong password rejected
+    val wrongPassRes = VaultGalleryManager.importEncryptedGalleryArchive(
+      context,
+      "WrongPassword!",
+      java.io.ByteArrayInputStream(archiveBytes)
+    )
+    assertEquals(false, wrongPassRes.getBoolean("ok"))
+
+    // Truncated stream rejected (mid-stream & tail GCM tag truncation)
+    val truncatedBytes = archiveBytes.copyOf(archiveBytes.size / 2)
+    val truncatedRes = VaultGalleryManager.importEncryptedGalleryArchive(
+      context,
+      "StrongPass_2026!",
+      java.io.ByteArrayInputStream(truncatedBytes)
+    )
+    assertEquals(false, truncatedRes.getBoolean("ok"))
+
+    val tailTruncatedRes = VaultGalleryManager.importEncryptedGalleryArchive(
+      context,
+      "StrongPass_2026!",
+      java.io.ByteArrayInputStream(archiveBytes.copyOf(archiveBytes.size - 8))
+    )
+    assertEquals(false, tailTruncatedRes.getBoolean("ok"))
+
+    val appendedGarbageRes = VaultGalleryManager.importEncryptedGalleryArchive(
+      context,
+      "StrongPass_2026!",
+      java.io.ByteArrayInputStream(archiveBytes + byteArrayOf(0x42))
+    )
+    assertEquals(false, appendedGarbageRes.getBoolean("ok"))
+
+    // Wipe local gallery, then restore from archive and verify metadata + image bytes
+    VaultGalleryManager.wipeAll(context)
+    assertEquals(false, VaultGalleryManager.loadDecryptedPhotoBase64(context, "gp_tankgal_1", false).getBoolean("ok"))
+
+    val importRes = VaultGalleryManager.importEncryptedGalleryArchive(
+      context,
+      "StrongPass_2026!",
+      java.io.ByteArrayInputStream(archiveBytes)
+    )
+    assertEquals(true, importRes.getBoolean("ok"))
+    assertEquals(2, importRes.getInt("importedCount"))
+    assertEquals(0, importRes.getInt("skippedCount"))
+
+    val items = importRes.getJSONArray("items")
+    assertEquals(2, items.length())
+    val byId = (0 until items.length()).associate { idx ->
+      val o = items.getJSONObject(idx)
+      o.getString("id") to o
+    }
+    assertEquals("physique", byId["gp_tankgal_1"]?.getString("kind"))
+    assertEquals("Утро натощак", byId["gp_tankgal_1"]?.getString("note"))
+    assertEquals(74.5, byId["gp_tankgal_1"]!!.getDouble("weightKg"), 0.01)
+    assertEquals("meal", byId["gm_tankgal_2"]?.getString("kind"))
+    assertEquals("Омлет с зеленью", byId["gm_tankgal_2"]?.getString("note"))
+
+    val reloaded1 = VaultGalleryManager.loadDecryptedPhotoBase64(context, "gp_tankgal_1", false)
+    assertEquals(true, reloaded1.getBoolean("ok"))
+    assertEquals(true, reloaded1.getBoolean("verified"))
+
+    VaultGalleryManager.wipeAll(context)
+  }
+
+  @Test
+  fun `CoachScheduler persists langCode and injects non-Russian language directive into AI push prompt`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    CoachScheduler.clearAll(context)
+
+    val defaultCfg = CoachScheduler.loadConfig(context)
+    assertEquals("ru", defaultCfg.langCode)
+
+    val galCfg = CoachScheduler.PushConfig(
+      enabled = true,
+      aiEnabled = true,
+      langCode = "uk-gal",
+      dossierSummary = "Саня"
+    )
+    CoachScheduler.saveConfig(context, galCfg)
+    val loadedGal = CoachScheduler.loadConfig(context)
+    assertEquals("uk-gal", loadedGal.langCode)
+
+    val galPrompt = CoachScheduler.buildAiPushPrompt(
+      loadedGal,
+      CoachScheduler.DAILY_CHECKPOINTS[0],
+      "09:00",
+      "Грудь"
+    )
+    org.junit.Assert.assertTrue(galPrompt.contains("ЯЗЫК УВЕДОМЛЕНИЯ"))
+    org.junit.Assert.assertTrue(galPrompt.contains("uk-gal"))
+
+    val jaCfg = galCfg.copy(langCode = "ja")
+    val jaPrompt = CoachScheduler.buildAiPushPrompt(
+      jaCfg,
+      CoachScheduler.DAILY_CHECKPOINTS[0],
+      "09:00",
+      "Грудь"
+    )
+    org.junit.Assert.assertTrue(jaPrompt.contains("日本語"))
+
+    val ruCfg = galCfg.copy(langCode = "ru")
+    val ruPrompt = CoachScheduler.buildAiPushPrompt(
+      ruCfg,
+      CoachScheduler.DAILY_CHECKPOINTS[0],
+      "09:00",
+      "Грудь"
+    )
+    org.junit.Assert.assertFalse(ruPrompt.contains("ЯЗЫК УВЕДОМЛЕНИЯ"))
+
+    CoachScheduler.clearAll(context)
+  }
 }

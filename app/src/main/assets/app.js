@@ -191,6 +191,8 @@ function createDefaultState() {
             lastWeeklyMealAt: 0
         },
         lastResetDate: window.todayKey(),
+        i18nLang: window.TankI18n ? window.TankI18n.getLanguage() : "ru",
+        onboardingDone: false,
         dossier: {
             year: "",
             blood: "",
@@ -201,6 +203,12 @@ function createDefaultState() {
             goal: "maintenance",
             waterNorm: 3000,
             region: "",
+            cityLat: null,
+            cityLon: null,
+            cityCountry: "",
+            cityCountryCode: "",
+            cityTimezone: "",
+            cityAdmin1: "",
             fullText: ""
         },
         apiKeys: {
@@ -359,6 +367,29 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.dossier = safePlainAssign(Object.assign({}, def.dossier), merged.dossier);
     merged.dossier.waterNorm = Math.max(500, Math.round(finiteOr(merged.dossier.waterNorm, 3000)));
     if (merged.dossier.region === "Чернігівська область") merged.dossier.region = "Чернигов";
+    const presetCity = window.TankCities ? window.TankCities.findPresetByKey(merged.dossier.region) : null;
+    const rawLat = merged.dossier.cityLat;
+    const rawLon = merged.dossier.cityLon;
+    merged.dossier.cityLat = (rawLat !== null && rawLat !== "" && Number.isFinite(Number(rawLat))) ? Number(rawLat) : (presetCity ? presetCity.lat : null);
+    merged.dossier.cityLon = (rawLon !== null && rawLon !== "" && Number.isFinite(Number(rawLon))) ? Number(rawLon) : (presetCity ? presetCity.lon : null);
+    merged.dossier.cityCountry = String(merged.dossier.cityCountry || (presetCity ? presetCity.country : "")).trim();
+    merged.dossier.cityCountryCode = String(merged.dossier.cityCountryCode || (presetCity ? presetCity.countryCode : "")).trim().toUpperCase();
+    merged.dossier.cityTimezone = String(merged.dossier.cityTimezone || (presetCity ? presetCity.timezone : "")).trim();
+    merged.dossier.cityAdmin1 = String(merged.dossier.cityAdmin1 || (presetCity ? presetCity.admin1 : "")).trim();
+
+    if (window.TankI18n) {
+        const storedLang = String(safeRaw.i18nLang || localStorage.getItem("vt_lang") || "ru").trim();
+        merged.i18nLang = window.TankI18n.LANGUAGES.some(l => l.code === storedLang) ? storedLang : "ru";
+    } else {
+        merged.i18nLang = String(safeRaw.i18nLang || "ru").trim() || "ru";
+    }
+    const looksConfiguredLegacy = Boolean(
+        (Array.isArray(safeRaw.events) && safeRaw.events.length > 0) ||
+        (safeRaw.dossier && (safeRaw.dossier.region || safeRaw.dossier.weight || safeRaw.dossier.height))
+    );
+    merged.onboardingDone = safeRaw.onboardingDone !== undefined
+        ? Boolean(safeRaw.onboardingDone)
+        : looksConfiguredLegacy;
 
     const cleanModelList = (list) => (Array.isArray(list) ? list : [])
         .map(m => String(m || "").replace(/^models\//, "").trim())
@@ -854,6 +885,10 @@ window.hydrateAllUI = () => {
     // 3. Drain queued QuickSettings water events (yesterday's go into dailyHistory, today's into AppState.water)
     if (window.syncWaterFromNative) window.syncWaterFromNative();
 
+    if (window.TankI18n) {
+        window.TankI18n.setLanguage(AppState.i18nLang || window.TankI18n.getLanguage(), false);
+    }
+    if (window.populatePresetCitySelect) window.populatePresetCitySelect();
     if (window.loadDossierUI) window.loadDossierUI();
     if (window.updateFoodUI) window.updateFoodUI();
     if (window.initVoiceFoodButton) window.initVoiceFoodButton();
@@ -884,6 +919,7 @@ window.hydrateAllUI = () => {
     window.refreshAirAlerts(false);
     window.refreshWeather(false);
     window.refreshGeomagnetic(false);
+    if (window.maybeOpenOnboardingWizard) window.maybeOpenOnboardingWizard(false);
 
     if (!alertPollInterval) {
         alertPollInterval = setInterval(() => {
@@ -959,7 +995,8 @@ window.wipeRuntimeSensitiveDom = () => {
         "geminiVisionKey", "geminiVisionBackupKey", "visionCustomUrl", "visionCustomKey", "visionCustomModel",
         "nextDnsHostInput", "alertsInUaToken",
         "customWaterInput", "qrInputText", "squatPlanTextarea", "weeklyWorkoutTextarea",
-        "blackoutInputText", "termuxScriptPathInput", "termuxScriptArgsInput", "macroTitleInput", "macroPayloadInput"
+        "blackoutInputText", "termuxScriptPathInput", "termuxScriptArgsInput", "macroTitleInput", "macroPayloadInput",
+        "citySearchInput", "wizCitySearchInput", "wizHeightInput", "wizWeightInput", "wizWaterNormInput", "tankgalPassInput"
     ];
     fields.forEach(id => {
         const el = document.getElementById(id);
@@ -980,12 +1017,15 @@ window.wipeRuntimeSensitiveDom = () => {
         "foodKcalTargetHint", "bTarget", "fTarget", "uTarget", "progress30dSummary",
         "cnsChartStatsLine", "vaultStorageText", "coachPushStatusText", "chatPhotoAttachBar",
         "suppsDailySummaryBar", "dossierGalleryGrid", "galleryIntegrityStatus",
-        "blackoutDetailBox", "blackoutAiWindowHint", "automationCapabilitiesBox", "automationTokenDisplay", "macrosListContainer"
+        "blackoutDetailBox", "blackoutAiWindowHint", "automationCapabilitiesBox", "automationTokenDisplay", "macrosListContainer",
+        "citySearchResults", "wizCitySearchResults", "activeCityTimezoneHint", "wizActiveCityBadge", "tankgalStatusBox"
     ];
     clearHtmlIds.forEach(id => {
         const el = document.getElementById(id);
         if (el) el.innerHTML = "";
     });
+    const wizModal = document.getElementById("onboardingWizardModal");
+    if (wizModal) wizModal.classList.remove("open");
     const chatAttachEl = document.getElementById("chatPhotoAttachBar");
     if (chatAttachEl) chatAttachEl.style.display = "none";
     const squatPacerEl = document.getElementById("squatPacerDisplay");
@@ -1034,7 +1074,7 @@ window.wipeRuntimeSensitiveDom = () => {
     const hideIds = [
         "qrOutput", "hrvResult", "photoPreviewWrap", "photoLocalMlBox",
         "photoResultCard", "photoUncertainBox", "potCalculator", "sosSubContainer", "nsdrDisplay",
-        "smartFoodPreview"
+        "smartFoodPreview", "citySearchResults", "wizCitySearchResults"
     ];
     hideIds.forEach(id => {
         const el = document.getElementById(id);
@@ -1082,6 +1122,11 @@ window.handleHardwareBack = () => {
     }
     if (!VaultSession.unlocked) {
         return "MINIMIZE";
+    }
+    const wizModal = document.getElementById("onboardingWizardModal");
+    if (wizModal && wizModal.classList.contains("open")) {
+        wizModal.classList.remove("open");
+        return "HANDLED";
     }
     const modal = document.getElementById("appModal");
     if (modal && modal.classList.contains("open")) {
@@ -1160,8 +1205,13 @@ window.logEvent = (type, payload, customWhen = null) => {
 // --- Dossier ---
 window.saveDossier = () => {
     if (!window.assertVaultUnlocked()) return;
-    const prevWeight = String(AppState.dossier?.weight || "").trim();
+    const prevDossier = AppState.dossier || {};
+    const prevWeight = String(prevDossier.weight || "").trim();
     const nextWeight = String(document.getElementById("dossierWeight").value || "").trim();
+    const regionVal = String(document.getElementById("dossierRegion").value || "").trim();
+    const presetCity = window.TankCities ? window.TankCities.findPresetByKey(regionVal) : null;
+    const sameCityAsBefore = regionVal && regionVal === String(prevDossier.region || "").trim();
+
     AppState.dossier = {
         year: document.getElementById("dossierYear").value,
         blood: document.getElementById("dossierBlood").value,
@@ -1171,13 +1221,20 @@ window.saveDossier = () => {
         conditions: document.getElementById("dossierConditions").value,
         goal: document.getElementById("dossierGoal").value,
         waterNorm: Math.max(500, safeParseInt(document.getElementById("dossierWaterNorm").value, 3000)),
-        region: document.getElementById("dossierRegion").value || "",
+        region: regionVal,
+        cityLat: presetCity ? presetCity.lat : (sameCityAsBefore ? prevDossier.cityLat : null),
+        cityLon: presetCity ? presetCity.lon : (sameCityAsBefore ? prevDossier.cityLon : null),
+        cityCountry: presetCity ? presetCity.country : (sameCityAsBefore ? (prevDossier.cityCountry || "") : ""),
+        cityCountryCode: presetCity ? presetCity.countryCode : (sameCityAsBefore ? (prevDossier.cityCountryCode || "") : ""),
+        cityTimezone: presetCity ? presetCity.timezone : (sameCityAsBefore ? (prevDossier.cityTimezone || "") : ""),
+        cityAdmin1: presetCity ? presetCity.admin1 : (sameCityAsBefore ? (prevDossier.cityAdmin1 || "") : ""),
         fullText: (document.getElementById("dossierFullText")?.value || "").trim()
     };
     const parsedW = parseFloat(nextWeight.replace(",", "."));
     if (nextWeight && nextWeight !== prevWeight && Number.isFinite(parsedW) && parsedW >= 30 && parsedW <= 250) {
         window.logEvent("weight", { weightKg: Math.round(parsedW * 10) / 10, source: "dossier" });
     }
+    if (window.updateActiveCityHints) window.updateActiveCityHints();
     if (window.flushVaultNow) window.flushVaultNow(); else saveUIState();
     window.syncWaterFromNative(true);
     if (window.updateFoodUI) window.updateFoodUI();
@@ -1196,9 +1253,11 @@ window.loadDossierUI = () => {
     document.getElementById("dossierConditions").value = d.conditions || "";
     document.getElementById("dossierGoal").value = d.goal || "maintenance";
     document.getElementById("dossierWaterNorm").value = d.waterNorm || 3000;
+    if (window.populatePresetCitySelect) window.populatePresetCitySelect();
     document.getElementById("dossierRegion").value = d.region || "";
     const fullEl = document.getElementById("dossierFullText");
     if (fullEl) fullEl.value = d.fullText || "";
+    if (window.updateActiveCityHints) window.updateActiveCityHints();
 };
 
 // --- Water & Native Tile Sync ---
@@ -1947,12 +2006,239 @@ function formatAlertTimestamp(raw) {
 }
 
 function getCityInfo() {
-    const key = String((AppState.dossier && AppState.dossier.region) || "").trim();
-    if (!key || !CITY_MAP[key]) {
-        return { hasCity: false, cityName: "", coords: null };
+    const d = AppState.dossier || {};
+    const key = String(d.region || "").trim();
+    if (!key) {
+        return { hasCity: false, cityName: "", coords: null, isUkraine: false, timezone: "auto" };
     }
-    return { hasCity: true, cityName: key, ...CITY_MAP[key] };
+    const legacy = CITY_MAP[key];
+    const preset = window.TankCities ? window.TankCities.findPresetByKey(key) : null;
+
+    let coords = null;
+    if (Number.isFinite(Number(d.cityLat)) && Number.isFinite(Number(d.cityLon)) && d.cityLat !== null && d.cityLon !== null) {
+        coords = [Number(d.cityLat), Number(d.cityLon)];
+    } else if (legacy && Array.isArray(legacy.coords)) {
+        coords = legacy.coords;
+    } else if (preset) {
+        coords = [preset.lat, preset.lon];
+    }
+
+    if (!coords) {
+        return { hasCity: false, cityName: "", coords: null, isUkraine: false, timezone: "auto" };
+    }
+
+    const countryCode = String(d.cityCountryCode || (preset ? preset.countryCode : (legacy ? "UA" : ""))).toUpperCase();
+    const country = String(d.cityCountry || (preset ? preset.country : (legacy ? "Украина" : ""))).trim();
+    const timezone = String(d.cityTimezone || (preset ? preset.timezone : (legacy ? "Europe/Kyiv" : "auto"))).trim() || "auto";
+    const admin1 = String(d.cityAdmin1 || (preset ? preset.admin1 : "")).trim();
+    const isUkraine = countryCode === "UA" || Boolean(legacy);
+
+    if (legacy) {
+        return { hasCity: true, cityName: key, country, countryCode: "UA", timezone, isUkraine: true, ...legacy, coords };
+    }
+    if (isUkraine) {
+        const ob = window.TankCities ? window.TankCities.guessUaOblast(key, admin1) : null;
+        const kw = key.toLowerCase().slice(0, 5);
+        return {
+            hasCity: true,
+            cityName: key,
+            country: country || "Украина",
+            countryCode: "UA",
+            timezone,
+            isUkraine: true,
+            coords,
+            oblast: ob ? ob.oblast : admin1,
+            raionUid: "",
+            matchKw: kw,
+            sirenCommunityNames: [key.toLowerCase(), `м. ${key.toLowerCase()}`],
+            sirenDistrictNames: [],
+            sirenStateNames: ob ? [ob.stateLower, ob.stateAlt].filter(Boolean) : []
+        };
+    }
+    return {
+        hasCity: true,
+        cityName: key,
+        country,
+        countryCode,
+        timezone,
+        admin1,
+        isUkraine: false,
+        coords
+    };
 }
+
+let citySearchTargetScope = "dossier";
+let lastOfflineCityMatches = [];
+
+window.populatePresetCitySelect = () => {
+    const sel = document.getElementById("dossierRegion");
+    if (!sel) return;
+    const list = window.TankCities ? window.TankCities.PRESET_CITIES : [];
+    const curRegion = String(AppState.dossier?.region || "").trim();
+    const opts = [`<option value="">🌍 Не выбран (укажи город)</option>`];
+    list.forEach(c => {
+        opts.push(`<option value="${escapeHtml(c.key)}">${escapeHtml(c.label)} (${escapeHtml(c.countryCode)})</option>`);
+    });
+    if (curRegion && !list.some(c => c.key === curRegion)) {
+        const extraCountry = AppState.dossier?.cityCountry ? ` (${AppState.dossier.cityCountry})` : "";
+        opts.push(`<option value="${escapeHtml(curRegion)}">📍 ${escapeHtml(curRegion)}${escapeHtml(extraCountry)}</option>`);
+    }
+    sel.innerHTML = opts.join("");
+    sel.value = curRegion;
+};
+
+window.updateActiveCityHints = () => {
+    const city = getCityInfo();
+    const hintText = city.hasCity
+        ? `📍 ${city.cityName}${city.country ? ` · ${city.country}` : ""} · 🕒 ${city.timezone || "auto"}${city.isUkraine ? " · 🚨 UA Radar ON" : " · 🌍 Global Meteo"}`
+        : "🕒 Город не выбран";
+    const dHint = document.getElementById("activeCityTimezoneHint");
+    if (dHint) dHint.innerText = hintText;
+    const wBadge = document.getElementById("wizActiveCityBadge");
+    if (wBadge) wBadge.innerText = hintText;
+};
+
+window.selectGlobalCityUI = (cityObj, saveNow = true) => {
+    if (!cityObj || !cityObj.key) return;
+    if (!AppState.dossier) AppState.dossier = {};
+    AppState.dossier.region = String(cityObj.key).trim();
+    AppState.dossier.cityLat = Number(cityObj.lat);
+    AppState.dossier.cityLon = Number(cityObj.lon);
+    AppState.dossier.cityCountry = String(cityObj.country || "");
+    AppState.dossier.cityCountryCode = String(cityObj.countryCode || "").toUpperCase();
+    AppState.dossier.cityTimezone = String(cityObj.timezone || "auto");
+    AppState.dossier.cityAdmin1 = String(cityObj.admin1 || "");
+
+    window.populatePresetCitySelect();
+    const regSel = document.getElementById("dossierRegion");
+    if (regSel) regSel.value = AppState.dossier.region;
+    ["citySearchResults", "wizCitySearchResults"].forEach(id => {
+        const box = document.getElementById(id);
+        if (box) {
+            box.innerHTML = "";
+            box.style.display = "none";
+        }
+    });
+    window.updateActiveCityHints();
+    if (saveNow) {
+        if (window.flushVaultNow) window.flushVaultNow(); else if (window.saveUIState) window.saveUIState();
+        if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    }
+    lastWeatherCity = "";
+    lastWeatherFetchMs = 0;
+    window.refreshAirAlerts(true);
+    window.refreshWeather(true);
+    showToast(`📍 ${AppState.dossier.region} (${AppState.dossier.cityTimezone})`);
+};
+
+window.onPresetCitySelectChanged = (key) => {
+    const clean = String(key || "").trim();
+    if (!clean) {
+        if (AppState.dossier) {
+            AppState.dossier.region = "";
+            AppState.dossier.cityLat = null;
+            AppState.dossier.cityLon = null;
+            AppState.dossier.cityCountry = "";
+            AppState.dossier.cityCountryCode = "";
+            AppState.dossier.cityTimezone = "";
+            AppState.dossier.cityAdmin1 = "";
+        }
+        window.saveDossier();
+        window.refreshAirAlerts(true);
+        window.refreshWeather(true);
+        return;
+    }
+    const preset = window.TankCities ? window.TankCities.findPresetByKey(clean) : null;
+    if (preset) {
+        window.selectGlobalCityUI(preset, true);
+    } else {
+        window.saveDossier();
+        window.refreshAirAlerts(true);
+        window.refreshWeather(true);
+    }
+};
+
+function renderCitySearchResults(targetId, items, noteHtml = "") {
+    const box = document.getElementById(targetId);
+    if (!box) return;
+    if ((!items || items.length === 0) && !noteHtml) {
+        box.style.display = "none";
+        box.innerHTML = "";
+        return;
+    }
+    box.style.display = "flex";
+    const header = noteHtml ? `<div class="text-xs text-muted" style="padding:2px 4px;">${noteHtml}</div>` : "";
+    const rows = (items || []).map((c, idx) => {
+        const badge = c.countryCode === "UA" ? "🇺🇦 UA" : (c.countryCode || "🌍");
+        return `<button type="button" class="city-result-item" data-city-idx="${idx}">
+            <div>
+                <div class="text-sm font-bold">${escapeHtml(c.label || c.key)}</div>
+                <div class="text-xs text-muted">${escapeHtml(c.timezone || "auto")} · ${Number(c.lat).toFixed(2)}, ${Number(c.lon).toFixed(2)}</div>
+            </div>
+            <span class="badge-pill">${escapeHtml(badge)}</span>
+        </button>`;
+    }).join("");
+    box.innerHTML = header + rows;
+    box.querySelectorAll("[data-city-idx]").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const idx = Number(btn.getAttribute("data-city-idx"));
+            const chosen = items[idx];
+            if (chosen) window.selectGlobalCityUI(chosen, true);
+        });
+    });
+}
+
+window.searchCitiesUI = (scope = "dossier") => {
+    if (!window.assertVaultUnlocked()) return;
+    citySearchTargetScope = scope === "wiz" ? "wiz" : "dossier";
+    const inputId = citySearchTargetScope === "wiz" ? "wizCitySearchInput" : "citySearchInput";
+    const resultId = citySearchTargetScope === "wiz" ? "wizCitySearchResults" : "citySearchResults";
+    const q = (document.getElementById(inputId)?.value || "").trim();
+
+    const offlineMatches = window.TankCities ? window.TankCities.searchOffline(q) : [];
+    lastOfflineCityMatches = offlineMatches;
+    if (q.length < 2) {
+        renderCitySearchResults(resultId, offlineMatches, "Оффлайн-база городов (введи от 2 букв для глобального поиска)");
+        return;
+    }
+    renderCitySearchResults(resultId, offlineMatches, "⏳ Поиск по всей планете (Open-Meteo Geocoding)...");
+    const lang = window.TankI18n ? window.TankI18n.getLanguage() : "en";
+    if (window.AndroidBridge && window.AndroidBridge.searchGlobalCitiesAsync) {
+        window.AndroidBridge.searchGlobalCitiesAsync(q, lang, "onGlobalCitiesSearchLoaded");
+    } else {
+        fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=12&language=${encodeURIComponent(lang.split("-")[0] || "en")}&format=json`)
+            .then(r => r.text())
+            .then(body => window.onGlobalCitiesSearchLoaded(JSON.stringify({ ok: true, body })))
+            .catch(() => window.onGlobalCitiesSearchLoaded(JSON.stringify({ ok: false })));
+    }
+};
+
+window.onGlobalCitiesSearchLoaded = (wrapperStr) => {
+    if (!VaultSession.unlocked) return;
+    const resultId = citySearchTargetScope === "wiz" ? "wizCitySearchResults" : "citySearchResults";
+    try {
+        const wrapper = JSON.parse(wrapperStr);
+        if (wrapper.locked || (wrapper.sessionGen !== undefined && wrapper.sessionGen !== VaultSession.gen)) return;
+        const onlineList = (wrapper.ok && wrapper.body && window.TankCities)
+            ? window.TankCities.normalizeGeocodingResults(wrapper.body)
+            : [];
+        const combined = [...lastOfflineCityMatches];
+        onlineList.forEach(item => {
+            const dup = combined.some(x =>
+                x.key.toLowerCase() === item.key.toLowerCase() &&
+                Math.abs(Number(x.lat) - Number(item.lat)) < 0.25 &&
+                Math.abs(Number(x.lon) - Number(item.lon)) < 0.25
+            );
+            if (!dup) combined.push(item);
+        });
+        const note = combined.length > 0
+            ? (onlineList.length > 0 ? "🌍 Найдены города (онлайн + оффлайн):" : "📦 Оффлайн-совпадения:")
+            : "❌ Город не найден. Попробуй латиницей или крупный город рядом.";
+        renderCitySearchResults(resultId, combined.slice(0, 14), note);
+    } catch (_) {
+        renderCitySearchResults(resultId, lastOfflineCityMatches, "📦 Оффлайн-совпадения:");
+    }
+};
 
 window.refreshAirAlerts = (manual = false) => {
     if (!VaultSession.unlocked) return;
@@ -1962,10 +2248,23 @@ window.refreshAirAlerts = (manual = false) => {
     if (!city.hasCity) {
         if (pill) {
             pill.className = "alert-pill";
-            pill.innerText = "📡 Город?";
+            pill.innerText = window.t ? window.t("radar_pick_city", "📡 Город?") : "📡 Город?";
         }
         if (detail) {
             detail.innerHTML = `<span class="text-muted">Выбери город в <b>🗃 Досье → Город / Регион</b>, чтобы включить радар тревог.</span>`;
+        }
+        return;
+    }
+    if (!city.isUkraine) {
+        lastAirAlertActive = false;
+        if (pill) {
+            pill.className = "alert-pill alert-safe";
+            pill.innerText = window.t ? window.t("radar_intl_pill", "🌍 Мир (без UA)") : "🌍 Мир (без UA)";
+        }
+        if (detail) {
+            const loc = [city.cityName, city.country].filter(Boolean).join(", ");
+            const intlText = window.t ? window.t("radar_intl_detail") : "Международный режим: радар воздушных тревог работает для городов Украины.";
+            detail.innerHTML = `<span class="text-success font-bold">🌍 ${escapeHtml(loc)} (${escapeHtml(city.timezone || "auto")})</span><br><span class="text-xs text-muted">${escapeHtml(intlText)}</span>`;
         }
         return;
     }
@@ -2295,10 +2594,13 @@ window.refreshWeather = (manual = false) => {
         const det = document.getElementById("meteoDetailBox");
         if (det) det.innerHTML = `<span class="text-muted">⏳ Обновление погоды, ветра и давления (${escapeHtml(city.cityName)})...</span>`;
     }
-    if (window.AndroidBridge && window.AndroidBridge.fetchWeatherAsync) {
+    if (window.AndroidBridge && window.AndroidBridge.fetchWeatherAsyncWithTz) {
+        window.AndroidBridge.fetchWeatherAsyncWithTz(city.coords[0], city.coords[1], city.timezone || "auto", "onWeatherLoaded");
+    } else if (window.AndroidBridge && window.AndroidBridge.fetchWeatherAsync) {
         window.AndroidBridge.fetchWeatherAsync(city.coords[0], city.coords[1], "onWeatherLoaded");
     } else {
-        fetch(`https://api.open-meteo.com/v1/forecast?latitude=${city.coords[0]}&longitude=${city.coords[1]}&current=temperature_2m,relative_humidity_2m,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code&hourly=pressure_msl&forecast_days=1&wind_speed_unit=ms&timezone=Europe%2FKyiv`)
+        const tzParam = encodeURIComponent(city.timezone || "auto");
+        fetch(`https://api.open-meteo.com/v1/forecast?latitude=${city.coords[0]}&longitude=${city.coords[1]}&current=temperature_2m,relative_humidity_2m,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code&hourly=pressure_msl&forecast_days=1&wind_speed_unit=ms&timezone=${tzParam}`)
             .then(r => r.text())
             .then(body => window.onWeatherLoaded(JSON.stringify({ ok: true, body })))
             .catch(() => window.onWeatherLoaded(JSON.stringify({ ok: false, error: "Сетевой сбой" })));
@@ -2705,9 +3007,131 @@ window.exportMedicalReportTxt = () => {
     window.saveFileToDownloads(filename, "text/plain;charset=utf-8", report, false);
 };
 
+let onboardingCurrentStep = 1;
+
+window.wizGoToStep = (step) => {
+    const s = Math.max(1, Math.min(4, Number(step) || 1));
+    onboardingCurrentStep = s;
+    for (let i = 1; i <= 4; i++) {
+        const pane = document.getElementById(`wizStepPane${i}`);
+        if (pane) pane.style.display = i === s ? "flex" : "none";
+        const pill = document.querySelector(`[data-wiz-pill="${i}"]`);
+        if (pill) {
+            pill.classList.toggle("active", i === s);
+            pill.classList.toggle("done", i < s);
+        }
+    }
+    const prevBtn = document.getElementById("wizPrevBtn");
+    const nextBtn = document.getElementById("wizNextBtn");
+    const finBtn = document.getElementById("wizFinishBtn");
+    if (prevBtn) prevBtn.style.display = s > 1 ? "block" : "none";
+    if (nextBtn) nextBtn.style.display = s < 4 ? "block" : "none";
+    if (finBtn) finBtn.style.display = s === 4 ? "block" : "none";
+};
+
+window.wizNextStep = () => {
+    if (onboardingCurrentStep === 3 && AppState.dossier) {
+        const hEl = document.getElementById("wizHeightInput");
+        const wEl = document.getElementById("wizWeightInput");
+        const gEl = document.getElementById("wizGoalSelect");
+        const wnEl = document.getElementById("wizWaterNormInput");
+        if (hEl) AppState.dossier.height = hEl.value.trim();
+        if (wEl) AppState.dossier.weight = wEl.value.trim();
+        if (gEl) AppState.dossier.goal = gEl.value || "maintenance";
+        if (wnEl && safeParseInt(wnEl.value, 0) >= 500) AppState.dossier.waterNorm = safeParseInt(wnEl.value, 3000);
+    }
+    window.wizGoToStep(onboardingCurrentStep + 1);
+};
+
+window.wizPrevStep = () => {
+    window.wizGoToStep(onboardingCurrentStep - 1);
+};
+
+window.openOnboardingWizard = (force = false) => {
+    if (!VaultSession.unlocked) return;
+    if (!force && (AppState.onboardingDone || VaultSession.slot !== 0)) return;
+    if (window.TankI18n) {
+        window.TankI18n.applyToDom();
+    }
+    const d = AppState.dossier || {};
+    const hEl = document.getElementById("wizHeightInput");
+    const wEl = document.getElementById("wizWeightInput");
+    const gEl = document.getElementById("wizGoalSelect");
+    const wnEl = document.getElementById("wizWaterNormInput");
+    const privEl = document.getElementById("wizHidePrivateCheck");
+    const pushEl = document.getElementById("wizCoachPushCheck");
+    if (hEl) hEl.value = d.height || "";
+    if (wEl) wEl.value = d.weight || "";
+    if (gEl) gEl.value = d.goal || "maintenance";
+    if (wnEl) wnEl.value = d.waterNorm || 3000;
+    if (privEl) privEl.checked = Boolean(AppState.privacy?.hideDossierPrivateFromAi);
+    if (pushEl) pushEl.checked = Boolean(AppState.coachPush?.enabled);
+
+    const offlineStarter = window.TankCities ? window.TankCities.searchOffline("") : [];
+    lastOfflineCityMatches = offlineStarter;
+    renderCitySearchResults("wizCitySearchResults", offlineStarter, "🌍 Популярные города (или введи свой сверху)");
+    window.updateActiveCityHints();
+    window.wizGoToStep(1);
+    const modal = document.getElementById("onboardingWizardModal");
+    if (modal) modal.classList.add("open");
+};
+
+window.maybeOpenOnboardingWizard = (force = false) => {
+    if (!VaultSession.unlocked) return;
+    if (VaultSession.slot !== 0) return;
+    if (force || !AppState.onboardingDone) {
+        window.openOnboardingWizard(true);
+    }
+};
+
+window.completeOnboardingWizard = (skipped = false) => {
+    if (!VaultSession.unlocked) return;
+    if (!skipped) {
+        if (!AppState.dossier) AppState.dossier = {};
+        const hEl = document.getElementById("wizHeightInput");
+        const wEl = document.getElementById("wizWeightInput");
+        const gEl = document.getElementById("wizGoalSelect");
+        const wnEl = document.getElementById("wizWaterNormInput");
+        const privEl = document.getElementById("wizHidePrivateCheck");
+        const pushEl = document.getElementById("wizCoachPushCheck");
+
+        const prevWeight = String(AppState.dossier.weight || "").trim();
+        const nextWeight = wEl ? wEl.value.trim() : prevWeight;
+        if (hEl) AppState.dossier.height = hEl.value.trim();
+        AppState.dossier.weight = nextWeight;
+        if (gEl) AppState.dossier.goal = gEl.value || "maintenance";
+        if (wnEl) AppState.dossier.waterNorm = Math.max(500, safeParseInt(wnEl.value, 3000));
+
+        const parsedW = parseFloat(nextWeight.replace(",", "."));
+        if (nextWeight && nextWeight !== prevWeight && Number.isFinite(parsedW) && parsedW >= 30 && parsedW <= 250) {
+            window.logEvent("weight", { weightKg: Math.round(parsedW * 10) / 10, source: "wizard" });
+        }
+        if (!AppState.privacy) AppState.privacy = {};
+        if (privEl) AppState.privacy.hideDossierPrivateFromAi = Boolean(privEl.checked);
+        if (!AppState.coachPush) AppState.coachPush = {};
+        if (pushEl) AppState.coachPush.enabled = Boolean(pushEl.checked);
+    }
+
+    AppState.onboardingDone = true;
+    const modal = document.getElementById("onboardingWizardModal");
+    if (modal) modal.classList.remove("open");
+
+    if (window.loadDossierUI) window.loadDossierUI();
+    if (window.updateFoodUI) window.updateFoodUI();
+    if (window.syncWaterFromNative) window.syncWaterFromNative(true);
+    if (window.loadSecurityPrivacyUI) window.loadSecurityPrivacyUI();
+    if (window.loadCoachPushSettingsUI) window.loadCoachPushSettingsUI();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    if (window.flushVaultNow) window.flushVaultNow(); else saveUIState();
+
+    window.refreshAirAlerts(true);
+    window.refreshWeather(true);
+    showToast(skipped ? "🧭 Мастер пропущен (можно открыть в ⚙️ Настройках)" : "✅ Стартовая настройка завершена!");
+};
+
 window.verifyDomContract = () => {
     const requiredIds = [
-        "loginOverlay", "vaultSetupContainer", "calcModeContainer", "calcDisplay",
+        "loginOverlay", "vaultSetupContainer", "calcModeContainer", "calcDisplay", "stealthLangSelect",
         "batteryStatus", "airAlertStatus", "weatherStatus",
         "module-dashboard", "module-dossier", "module-nutrition", "module-photographer",
         "module-water", "module-sleep", "module-workout", "module-biometrics",
@@ -2719,18 +3143,24 @@ window.verifyDomContract = () => {
         "photoPreviewImg", "photoResultCard", "photoManualNoteInput", "dossierFullText",
         "trainerModelSelect", "visionModelSelect", "appVersionBadge",
         "settingFlagSecure", "settingBgAutoLock", "meteoDetailBox", "geomagDetailBox", "kpStatusBadge",
-        "visionStyleSelect", "trainerStyleSelect", "settingsAiStyleSelect",
+        "visionStyleSelect", "trainerStyleSelect", "settingsAiStyleSelect", "settingsLangSelect",
         "squatPlanTextarea", "weeklyWorkoutTextarea", "coachPushEnabledToggle",
         "coachScheduleModeSelect", "chatPhotoAttachBar", "btnPhotoChat",
         "squatPacerDisplay", "btnToggleSquatPacer",
         "blackoutStatusBadge", "blackoutCard", "blackoutDetailBox",
-        "proIntegrationsDetails", "automationCapabilitiesBox", "macrosListContainer"
+        "proIntegrationsDetails", "automationCapabilitiesBox", "macrosListContainer",
+        "citySearchInput", "citySearchResults", "onboardingWizardModal", "tankgalPassInput", "presetPasteBtn"
     ];
     const missing = requiredIds.filter(id => !document.getElementById(id));
     if (missing.length > 0) {
         console.error("DOM contract missing IDs:", missing);
     }
-    const requiredFns = ["lockToStealth", "saveDossier", "analyzePhotographerTextNote", "runGlobalNetworkDiagnosticsUI", "updateSecurityPrivacySettings", "refreshEnvironmentTelemetry", "saveWorkoutPlan", "updateCoachPushSettingsUI", "refreshBlackoutUI", "ingestBlackoutTextUI", "refreshAutomationStatusUI"];
+    const requiredFns = [
+        "lockToStealth", "saveDossier", "analyzePhotographerTextNote", "runGlobalNetworkDiagnosticsUI",
+        "updateSecurityPrivacySettings", "refreshEnvironmentTelemetry", "saveWorkoutPlan",
+        "updateCoachPushSettingsUI", "refreshBlackoutUI", "ingestBlackoutTextUI", "refreshAutomationStatusUI",
+        "searchCitiesUI", "openOnboardingWizard", "exportKeylessPresetUI", "exportGalleryTankgalUI"
+    ];
     const missingFns = requiredFns.filter(fn => typeof window[fn] !== "function");
     if (missingFns.length > 0) {
         console.error("JS contract missing functions:", missingFns);

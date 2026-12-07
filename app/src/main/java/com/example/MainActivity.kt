@@ -86,6 +86,10 @@ class MainActivity : ComponentActivity() {
     private var pendingCameraFile: File? = null
     private var pendingVoiceCallbackName: String? = null
     private var pendingVoiceSessionGen: Long = -1L
+    private var pendingTankgalCallbackName: String? = null
+    private var pendingTankgalSessionGen: Long = -1L
+    private var pendingTankgalPass: String? = null
+    private var pendingTankgalMetaJson: String? = null
 
     private var awaitingSystemResult = false
     private var systemResultDeadlineMs = 0L
@@ -100,6 +104,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var foodPhotoPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>
     private lateinit var foodCameraLauncher: ActivityResultLauncher<Uri>
     private lateinit var voiceFoodLauncher: ActivityResultLauncher<Intent>
+    private lateinit var tankgalExportLauncher: ActivityResultLauncher<String>
+    private lateinit var tankgalImportLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var notifPermissionLauncher: ActivityResultLauncher<String>
     private lateinit var automationPermLauncher: ActivityResultLauncher<Array<String>>
     private var blackoutReceiverRegistered = false
@@ -305,6 +311,73 @@ class MainActivity : ComponentActivity() {
                     .toString()
             }
             invokeJsCallback(cbName, payload)
+        }
+
+        tankgalExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            clearExternalFlowGrace()
+            val cbName = pendingTankgalCallbackName
+            val capturedGen = pendingTankgalSessionGen
+            val pass = pendingTankgalPass ?: ""
+            val metaJson = pendingTankgalMetaJson ?: "[]"
+            clearPendingTankgalState()
+            if (cbName == null) return@registerForActivityResult
+
+            if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@registerForActivityResult
+            }
+            if (uri == null) {
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("cancelled", true).toString())
+                return@registerForActivityResult
+            }
+
+            imageExecutor.execute {
+                val res = try {
+                    if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                        JSONObject().put("ok", false).put("locked", true).toString()
+                    } else {
+                        contentResolver.openOutputStream(uri, "w")?.use { outStream ->
+                            VaultGalleryManager.exportEncryptedGalleryArchive(applicationContext, metaJson, pass, outStream).toString()
+                        } ?: JSONObject().put("ok", false).put("error", "Не удалось открыть файл для записи").toString()
+                    }
+                } catch (t: Throwable) {
+                    JSONObject().put("ok", false).put("error", t.message ?: "Ошибка экспорта .tankgal").toString()
+                }
+                invokeJsCallback(cbName, res)
+            }
+        }
+
+        tankgalImportLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            clearExternalFlowGrace()
+            val cbName = pendingTankgalCallbackName
+            val capturedGen = pendingTankgalSessionGen
+            val pass = pendingTankgalPass ?: ""
+            clearPendingTankgalState()
+            if (cbName == null) return@registerForActivityResult
+
+            if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@registerForActivityResult
+            }
+            if (uri == null) {
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("cancelled", true).toString())
+                return@registerForActivityResult
+            }
+
+            imageExecutor.execute {
+                val res = try {
+                    if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                        JSONObject().put("ok", false).put("locked", true).toString()
+                    } else {
+                        contentResolver.openInputStream(uri)?.use { inStream ->
+                            VaultGalleryManager.importEncryptedGalleryArchive(applicationContext, pass, inStream).toString()
+                        } ?: JSONObject().put("ok", false).put("error", "Не удалось открыть файл .tankgal").toString()
+                    }
+                } catch (t: Throwable) {
+                    JSONObject().put("ok", false).put("error", t.message ?: "Ошибка импорта .tankgal").toString()
+                }
+                invokeJsCallback(cbName, res)
+            }
         }
 
         notifPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
@@ -619,6 +692,58 @@ class MainActivity : ComponentActivity() {
                         .put("error", "Голосовой ввод недоступен на устройстве (${e.message ?: "нет сервиса речи"})")
                         .toString()
                 )
+            }
+        }
+    }
+
+    fun clearPendingTankgalState() {
+        pendingTankgalCallbackName = null
+        pendingTankgalSessionGen = -1L
+        pendingTankgalPass = null
+        pendingTankgalMetaJson = null
+    }
+
+    fun launchTankgalExportPicker(password: String, galleryMetaJson: String, callbackName: String) {
+        mainHandler.post {
+            if (!VaultManager.hasActiveSession() || VaultManager.getActiveSlot() != 0) {
+                clearPendingTankgalState()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@post
+            }
+            pendingTankgalCallbackName = callbackName
+            pendingTankgalSessionGen = VaultManager.getSessionGeneration()
+            pendingTankgalPass = password
+            pendingTankgalMetaJson = galleryMetaJson
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+            try {
+                launchExternalSystemFlow(ttlMs = 120_000L) {
+                    tankgalExportLauncher.launch("veiny_tank_gallery_$stamp.tankgal")
+                }
+            } catch (e: Exception) {
+                clearPendingTankgalState()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", e.message ?: "SAF недоступен").toString())
+            }
+        }
+    }
+
+    fun launchTankgalImportPicker(password: String, callbackName: String) {
+        mainHandler.post {
+            if (!VaultManager.hasActiveSession() || VaultManager.getActiveSlot() != 0) {
+                clearPendingTankgalState()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@post
+            }
+            pendingTankgalCallbackName = callbackName
+            pendingTankgalSessionGen = VaultManager.getSessionGeneration()
+            pendingTankgalPass = password
+            pendingTankgalMetaJson = null
+            try {
+                launchExternalSystemFlow(ttlMs = 120_000L) {
+                    tankgalImportLauncher.launch(arrayOf("*/*"))
+                }
+            } catch (e: Exception) {
+                clearPendingTankgalState()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", e.message ?: "SAF недоступен").toString())
             }
         }
     }
@@ -954,6 +1079,7 @@ class WebAppInterface(
     fun lockVaultSessionNow() {
         activity.setKeepScreenOnInternal(false)
         activity.setFlagSecureInternal(false)
+        activity.clearPendingTankgalState()
         aqEndpointCache.clear()
         try {
             cryptoExecutor.execute {
@@ -1256,7 +1382,8 @@ class WebAppInterface(
                 workoutPlanSummary = req.optString("workoutPlanSummary", "").take(800),
                 suppsSummary = req.optString("suppsSummary", "").take(400),
                 liveStateDay = req.optString("liveStateDay", "").take(20),
-                liveStateSummary = req.optString("liveStateSummary", "").take(900)
+                liveStateSummary = req.optString("liveStateSummary", "").take(900),
+                langCode = req.optString("langCode", "ru").trim().take(16).ifBlank { "ru" }
             )
             CoachScheduler.saveConfig(context, cfg)
             val exactOk = CoachScheduler.scheduleAllCheckpoints(context, mode)
@@ -2253,14 +2380,67 @@ class WebAppInterface(
     }
 
     @JavascriptInterface
-    fun fetchWeatherAsync(lat: Double, lon: Double, callbackName: String) {
+    fun exportEncryptedGalleryBackupAsync(password: String, galleryMetaJson: String, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val cleanPass = password.trim()
+        if (cleanPass.length < 4) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", "Пароль .tankgal минимум 4 символа").toString())
+            return
+        }
+        activity.launchTankgalExportPicker(cleanPass, galleryMetaJson, callbackName)
+    }
+
+    @JavascriptInterface
+    fun importEncryptedGalleryBackupAsync(password: String, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val cleanPass = password.trim()
+        if (cleanPass.length < 4) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", "Введи пароль .tankgal (мин. 4 символа)").toString())
+            return
+        }
+        activity.launchTankgalImportPicker(cleanPass, callbackName)
+    }
+
+    @JavascriptInterface
+    fun searchGlobalCitiesAsync(query: String, lang: String, callbackName: String) {
         if (!requireActiveSession()) {
             invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
             return
         }
+        val q = query.trim().take(80)
+        if (q.length < 2) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", "Минимум 2 символа").toString())
+            return
+        }
+        val cleanLang = lang.trim().substringBefore('-').ifBlank { "en" }.take(6)
+        val encQ = URLEncoder.encode(q, "UTF-8")
+        val encL = URLEncoder.encode(cleanLang, "UTF-8")
+        val url = "https://geocoding-api.open-meteo.com/v1/search?name=$encQ&count=12&language=$encL&format=json"
+        fetchHttpGetAsync(url, null, callbackName)
+    }
+
+    @JavascriptInterface
+    fun fetchWeatherAsync(lat: Double, lon: Double, callbackName: String) {
+        fetchWeatherAsyncWithTz(lat, lon, "Europe/Kyiv", callbackName)
+    }
+
+    @JavascriptInterface
+    fun fetchWeatherAsyncWithTz(lat: Double, lon: Double, timezone: String, callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val cleanTz = timezone.trim().take(64).ifBlank { "auto" }
+        val encTz = URLEncoder.encode(cleanTz, "UTF-8")
         val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
             "&current=temperature_2m,relative_humidity_2m,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code" +
-            "&hourly=pressure_msl&forecast_days=1&wind_speed_unit=ms&timezone=Europe%2FKyiv"
+            "&hourly=pressure_msl&forecast_days=1&wind_speed_unit=ms&timezone=$encTz"
         fetchHttpGetAsync(url, null, callbackName)
     }
 

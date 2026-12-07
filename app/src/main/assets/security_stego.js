@@ -136,6 +136,9 @@ window.exitLockscreenSOS = () => {
 };
 
 window.initStealthGate = () => {
+    if (window.TankI18n) {
+        window.TankI18n.applyToDom();
+    }
     const setupBox = document.getElementById("vaultSetupContainer");
     const calcBox = document.getElementById("calcModeContainer");
 
@@ -181,6 +184,10 @@ window.completeVaultSetup = async () => {
     btn.disabled = true;
     btn.innerText = "⏳ Создание AES-256 сейфа...";
 
+    if (window.TankI18n) {
+        AppState.i18nLang = window.TankI18n.getLanguage();
+    }
+    AppState.onboardingDone = false;
     const initialJson = JSON.stringify(AppState);
     pendingInitialVaultJson = initialJson;
 
@@ -202,7 +209,7 @@ window.completeVaultSetup = async () => {
 
 window.onVaultSetupDone = (resStr) => {
     const btn = document.getElementById("btnInitVault");
-    if (btn) { btn.disabled = false; btn.innerText = "Создать и войти"; }
+    if (btn) { btn.disabled = false; btn.innerText = window.t ? window.t("vault_create_btn", "Создать и войти") : "Создать и войти"; }
     const setupInput = document.getElementById("setupRealPin");
     if (setupInput) setupInput.value = "";
     const syncedSnapshot = pendingInitialVaultJson || JSON.stringify(AppState);
@@ -236,6 +243,9 @@ window.onVaultSetupDone = (resStr) => {
             window.hydrateAllUI();
         } catch (hydrateErr) {
             showToast("⚠️ Ошибка отрисовки: " + (hydrateErr?.message || hydrateErr));
+        }
+        if (window.maybeOpenOnboardingWizard) {
+            window.maybeOpenOnboardingWizard(true);
         }
         showToast("🔐 Крипто-сейф создан!");
     } catch (_) {
@@ -838,6 +848,319 @@ window.importEncryptedJSON = async (event) => {
         showToast("❌ " + e.message);
     } finally {
         isBackupOpInFlight = false;
+    }
+};
+
+// --- Key-Free Sharable Config Presets (.tankpreset.json) ---
+function sanitizePlainMap(src) {
+    const out = {};
+    if (!src || typeof src !== "object" || Array.isArray(src)) return out;
+    for (const k of Object.keys(src)) {
+        if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+        out[k] = src[k];
+    }
+    return out;
+}
+
+function buildKeylessPresetObject() {
+    const cleanSuppMeta = {};
+    const rawMeta = AppState.suppMeta || {};
+    Object.keys(rawMeta).forEach(k => {
+        if (k === "__proto__" || k === "constructor" || k === "prototype") return;
+        const m = rawMeta[k];
+        if (!m || typeof m !== "object") return;
+        cleanSuppMeta[k] = {
+            id: String(m.id || k),
+            label: String(m.label || k),
+            doseMg: Number(m.doseMg) || 0,
+            doseUnit: String(m.doseUnit || "мг"),
+            dailyDose: Math.max(1, Math.min(20, Math.round(Number(m.dailyDose) || 1))),
+            unit: String(m.unit || "шт"),
+            archived: Boolean(m.archived)
+        };
+    });
+
+    const safeMacros = (Array.isArray(AppState.macros) ? AppState.macros : [])
+        .filter(m => m && typeof m === "object" && m.action && m.action !== "termux")
+        .map(m => ({
+            id: String(m.id || `mac_${Date.now()}`),
+            title: String(m.title || "").slice(0, 60),
+            action: ["water", "blackout_text", "coach_prompt"].includes(m.action) ? m.action : "coach_prompt",
+            payload: String(m.payload || "").slice(0, 400)
+        }));
+
+    return {
+        format: "vtpreset-1",
+        appVersion: "4.2",
+        exportedAt: new Date().toISOString(),
+        workoutPlan: {
+            currentWeek: Number(AppState.workoutPlan?.currentWeek) || 1,
+            squatPlanText: String(AppState.workoutPlan?.squatPlanText || ""),
+            weeklyScheduleText: String(AppState.workoutPlan?.weeklyScheduleText || "")
+        },
+        suppMeta: cleanSuppMeta,
+        potRecipes: JSON.parse(JSON.stringify(AppState.potRecipes || { green: null, white: null })),
+        customPotIngredients: sanitizePlainMap(AppState.customPotIngredients),
+        potTare: {
+            green: Math.max(0, Number(AppState.potTare?.green) || 0),
+            white: Math.max(0, Number(AppState.potTare?.white) || 0)
+        },
+        aiStyle: {
+            trainerStyle: String(AppState.apiKeys?.trainerStyle || "cheeky_wife"),
+            visionStyle: String(AppState.apiKeys?.visionStyle || "cheeky_wife"),
+            syncAiStyles: AppState.apiKeys?.syncAiStyles !== false,
+            scheduleMode: AppState.coachPush?.scheduleMode === "sparse_3h" ? "sparse_3h" : "full_day"
+        },
+        cnsTriggers: (Array.isArray(AppState.cnsTriggers) ? AppState.cnsTriggers : [])
+            .map(s => String(s || "").trim())
+            .filter(Boolean)
+            .slice(0, 20),
+        macros: safeMacros
+    };
+}
+
+window.exportKeylessPresetUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const presetJson = JSON.stringify(buildKeylessPresetObject(), null, 2);
+    window.saveFileToDownloads(`veiny_tank_preset_${window.todayKey()}.tankpreset.json`, "application/json", presetJson, false);
+};
+
+window.copyKeylessPresetUI = async () => {
+    if (!window.assertVaultUnlocked()) return;
+    const presetJson = JSON.stringify(buildKeylessPresetObject(), null, 2);
+    try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(presetJson);
+            return showToast("📋 Пресет без ключей скопирован в буфер!");
+        }
+    } catch (_) {}
+    window.openAppModal("📋 Пресет (.tankpreset.json)", `
+        <div class="flex-col gap-2">
+            <textarea rows="10" style="font-family:monospace;font-size:11px;" readonly>${escapeHtml(presetJson)}</textarea>
+            <button type="button" class="btn btn-primary btn-sm" onclick="closeAppModal()">Готово</button>
+        </div>
+    `);
+};
+
+window.applyImportedKeylessPreset = (rawInput) => {
+    if (!window.assertVaultUnlocked()) return false;
+    let obj = rawInput;
+    if (typeof rawInput === "string") {
+        obj = JSON.parse(rawInput.trim());
+    }
+    if (!obj || typeof obj !== "object" || obj.format !== "vtpreset-1") {
+        throw new Error("Неверный формат пресета (ожидался vtpreset-1)");
+    }
+
+    const appliedParts = [];
+    if (obj.workoutPlan && typeof obj.workoutPlan === "object") {
+        AppState.workoutPlan = {
+            currentWeek: Math.max(1, Math.min(52, Math.round(Number(obj.workoutPlan.currentWeek) || AppState.workoutPlan?.currentWeek || 1))),
+            squatPlanText: String(obj.workoutPlan.squatPlanText || AppState.workoutPlan?.squatPlanText || ""),
+            weeklyScheduleText: String(obj.workoutPlan.weeklyScheduleText || AppState.workoutPlan?.weeklyScheduleText || "")
+        };
+        appliedParts.push("тренировки");
+    }
+
+    if (obj.suppMeta && typeof obj.suppMeta === "object" && !Array.isArray(obj.suppMeta)) {
+        if (!AppState.suppMeta) AppState.suppMeta = {};
+        if (!AppState.supps) AppState.supps = {};
+        if (!AppState.suppsInventory) AppState.suppsInventory = {};
+        const cleanMeta = sanitizePlainMap(obj.suppMeta);
+        Object.keys(cleanMeta).forEach(k => {
+            const m = cleanMeta[k];
+            if (!m || typeof m !== "object") return;
+            const existing = AppState.suppMeta[k] || {};
+            AppState.suppMeta[k] = {
+                id: String(m.id || k),
+                label: String(m.label || existing.label || k),
+                doseMg: Math.max(0, Number(m.doseMg) || 0),
+                doseUnit: String(m.doseUnit || existing.doseUnit || "мг"),
+                dailyDose: Math.max(1, Math.min(20, Math.round(Number(m.dailyDose) || 1))),
+                unit: String(m.unit || existing.unit || "шт"),
+                expiresAt: String(existing.expiresAt || ""),
+                lot: String(existing.lot || ""),
+                archived: Boolean(m.archived)
+            };
+            if (AppState.supps[k] === undefined) AppState.supps[k] = false;
+            if (AppState.suppsInventory[k] === undefined) AppState.suppsInventory[k] = 30;
+        });
+        appliedParts.push("БАДы");
+    }
+
+    if (obj.potRecipes && typeof obj.potRecipes === "object") {
+        if (!AppState.potRecipes) AppState.potRecipes = { green: null, white: null };
+        if (obj.potRecipes.green) AppState.potRecipes.green = obj.potRecipes.green;
+        if (obj.potRecipes.white) AppState.potRecipes.white = obj.potRecipes.white;
+        appliedParts.push("кастрюли");
+    }
+    if (obj.customPotIngredients && typeof obj.customPotIngredients === "object") {
+        AppState.customPotIngredients = Object.assign({}, AppState.customPotIngredients || {}, sanitizePlainMap(obj.customPotIngredients));
+    }
+    if (obj.potTare && typeof obj.potTare === "object") {
+        AppState.potTare = {
+            green: Math.max(0, Number(obj.potTare.green) || 0),
+            white: Math.max(0, Number(obj.potTare.white) || 0)
+        };
+    }
+
+    if (obj.aiStyle && typeof obj.aiStyle === "object") {
+        const validStyle = (s) => ["cheeky_wife", "strict_coach", "calm_med"].includes(s) ? s : "cheeky_wife";
+        if (!AppState.apiKeys) AppState.apiKeys = {};
+        AppState.apiKeys.trainerStyle = validStyle(obj.aiStyle.trainerStyle);
+        AppState.apiKeys.visionStyle = validStyle(obj.aiStyle.visionStyle);
+        AppState.apiKeys.syncAiStyles = obj.aiStyle.syncAiStyles !== false;
+        if (!AppState.coachPush) AppState.coachPush = {};
+        AppState.coachPush.scheduleMode = obj.aiStyle.scheduleMode === "sparse_3h" ? "sparse_3h" : "full_day";
+        appliedParts.push("стиль ИИ");
+    }
+
+    if (Array.isArray(obj.cnsTriggers) && obj.cnsTriggers.length > 0) {
+        AppState.cnsTriggers = obj.cnsTriggers.map(s => String(s || "").trim()).filter(Boolean).slice(0, 20);
+        appliedParts.push("триггеры");
+    }
+
+    if (Array.isArray(obj.macros) && obj.macros.length > 0) {
+        const existing = Array.isArray(AppState.macros) ? AppState.macros : [];
+        const safeNew = obj.macros
+            .filter(m => m && typeof m === "object" && m.title && ["water", "blackout_text", "coach_prompt"].includes(m.action))
+            .map(m => ({
+                id: String(m.id || `mac_${Date.now()}_${Math.floor(Math.random() * 1000)}`),
+                title: String(m.title).slice(0, 60),
+                action: m.action,
+                payload: String(m.payload || "").slice(0, 400)
+            }));
+        safeNew.forEach(nm => {
+            if (!existing.some(e => e.title === nm.title && e.action === nm.action)) {
+                existing.push(nm);
+            }
+        });
+        AppState.macros = existing.slice(0, 30);
+        appliedParts.push("макросы");
+    }
+
+    if (window.flushVaultNow) window.flushVaultNow(); else if (window.saveUIState) window.saveUIState();
+    window.hydrateAllUI();
+    showToast(`✅ Пресет применён (${appliedParts.join(", ") || "OK"}) · ключи не затронуты!`);
+    return true;
+};
+
+window.importKeylessPresetFileUI = async (event) => {
+    if (!window.assertVaultUnlocked()) return;
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+        const text = await file.text();
+        window.applyImportedKeylessPreset(text);
+    } catch (e) {
+        showToast("❌ " + (e?.message || "Ошибка импорта пресета"));
+    }
+};
+
+window.openPastePresetModalUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    window.openAppModal("📝 Импорт пресета (.tankpreset.json)", `
+        <div class="flex-col gap-2">
+            <p class="text-xs text-muted" style="margin:0;">Вставь JSON пресета (только конфиг без API-ключей и досье):</p>
+            <textarea id="presetPasteTextarea" rows="8" placeholder='{"format":"vtpreset-1",...}' style="font-family:monospace;font-size:11px;"></textarea>
+            <button type="button" class="btn btn-success btn-sm" onclick="try{applyImportedKeylessPreset(document.getElementById('presetPasteTextarea').value);closeAppModal();}catch(e){showToast('❌ '+e.message);}">✅ Применить пресет</button>
+        </div>
+    `);
+};
+
+// --- Portable Encrypted Gallery Archive (.tankgal, Slot 0 Native SAF) ---
+function setTankgalStatus(html) {
+    const box = document.getElementById("tankgalStatusBox");
+    if (box) box.innerHTML = html;
+}
+
+window.exportGalleryTankgalUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (VaultSession.slot !== 0) {
+        return showToast("🔒 Экспорт галереи доступен только в основном контуре (Слот 0)");
+    }
+    const pass = (document.getElementById("tankgalPassInput")?.value || "").trim();
+    if (pass.length < 4) return showToast("Введи пароль .tankgal (мин. 4 символа)");
+    if (!window.AndroidBridge || !window.AndroidBridge.exportEncryptedGalleryBackupAsync) {
+        return showToast("Доступно в Android APK");
+    }
+    setTankgalStatus("<span class='text-primary'>⏳ Выбери куда сохранить файл .tankgal (AES-256-GCM)...</span>");
+    window.AndroidBridge.exportEncryptedGalleryBackupAsync(
+        pass,
+        JSON.stringify(AppState.dossierGallery || []),
+        "onTankgalExportResult"
+    );
+};
+
+window.onTankgalExportResult = (resStr) => {
+    const passEl = document.getElementById("tankgalPassInput");
+    if (passEl) passEl.value = "";
+    try {
+        const res = JSON.parse(resStr || "{}");
+        if (res.locked) return window.lockToStealth();
+        if (res.cancelled) {
+            setTankgalStatus("<span class='text-muted'>Экспорт отменён</span>");
+            return;
+        }
+        if (!res.ok) {
+            setTankgalStatus(`<span class='text-danger'>❌ ${escapeHtml(res.error || "Ошибка экспорта")}</span>`);
+            return showToast("❌ " + (res.error || "Ошибка экспорта .tankgal"));
+        }
+        setTankgalStatus(`<span class='text-success'>✅ Экспортировано фото: ${res.exportedCount || 0} (${res.totalKb || 0} КБ)</span>`);
+        showToast(`✅ .tankgal сохранён (${res.exportedCount || 0} фото)`);
+    } catch (_) {
+        setTankgalStatus("<span class='text-danger'>❌ Ошибка ответа SAF</span>");
+    }
+};
+
+window.importGalleryTankgalUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (VaultSession.slot !== 0) {
+        return showToast("🔒 Импорт галереи доступен только в основном контуре (Слот 0)");
+    }
+    const pass = (document.getElementById("tankgalPassInput")?.value || "").trim();
+    if (pass.length < 4) return showToast("Сначала введи пароль от архива .tankgal!");
+    if (!window.AndroidBridge || !window.AndroidBridge.importEncryptedGalleryBackupAsync) {
+        return showToast("Доступно в Android APK");
+    }
+    setTankgalStatus("<span class='text-primary'>⏳ Выбери .tankgal файл для расшифровки...</span>");
+    window.AndroidBridge.importEncryptedGalleryBackupAsync(pass, "onTankgalImportResult");
+};
+
+window.onTankgalImportResult = (resStr) => {
+    const passEl = document.getElementById("tankgalPassInput");
+    if (passEl) passEl.value = "";
+    if (!VaultSession.unlocked || VaultSession.slot !== 0) return;
+    try {
+        const res = JSON.parse(resStr || "{}");
+        if (res.locked) return window.lockToStealth();
+        if (res.cancelled) {
+            setTankgalStatus("<span class='text-muted'>Импорт отменён</span>");
+            return;
+        }
+        if (!res.ok) {
+            setTankgalStatus(`<span class='text-danger'>❌ ${escapeHtml(res.error || "Ошибка расшифровки")}</span>`);
+            return showToast("❌ " + (res.error || "Ошибка импорта .tankgal"));
+        }
+        const items = Array.isArray(res.items) ? res.items : [];
+        if (!Array.isArray(AppState.dossierGallery)) AppState.dossierGallery = [];
+        const existingById = new Map(AppState.dossierGallery.map(it => [it.id, it]));
+        let added = 0;
+        items.forEach(it => {
+            if (!it || !it.id) return;
+            if (!existingById.has(it.id)) added++;
+            existingById.set(it.id, Object.assign({}, existingById.get(it.id) || {}, it));
+        });
+        AppState.dossierGallery = Array.from(existingById.values())
+            .sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0))
+            .slice(-250);
+        if (window.flushVaultNow) window.flushVaultNow(); else if (window.saveUIState) window.saveUIState();
+        if (window.renderDossierGalleryUI) window.renderDossierGalleryUI();
+        setTankgalStatus(`<span class='text-success'>✅ Импортировано фото: ${res.importedCount || 0} (новых записей: ${added})</span>`);
+        showToast(`✅ Восстановлено ${res.importedCount || 0} фото из .tankgal!`);
+    } catch (_) {
+        setTankgalStatus("<span class='text-danger'>❌ Ошибка разбора ответа .tankgal</span>");
     }
 };
 

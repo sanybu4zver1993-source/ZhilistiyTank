@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://appassets.androidplatform.net; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https://appassets.androidplatform.net data:; connect-src 'self' https://generativelanguage.googleapis.com https://aiplatform.googleapis.com https://api.alerts.in.ua https://siren.pp.ua https://ubilling.net.ua https://api.open-meteo.com https://services.swpc.noaa.gov; object-src 'none'; base-uri 'self'; form-action 'none';">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://appassets.androidplatform.net; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https://appassets.androidplatform.net data:; connect-src 'self' https://generativelanguage.googleapis.com https://aiplatform.googleapis.com https://api.alerts.in.ua https://siren.pp.ua https://ubilling.net.ua https://api.open-meteo.com https://geocoding-api.open-meteo.com https://services.swpc.noaa.gov; object-src 'none'; base-uri 'self'; form-action 'none';">
     <title>Жилистый Танк</title>
     <link rel="stylesheet" href="style.css">
     <script>
@@ -65,17 +65,20 @@
 
     <!-- STEALTH CALCULATOR & VAULT SETUP OVERLAY -->
     <div id="loginOverlay" class="overlay-screen">
+        <div class="stealth-lang-bar">
+            <select id="stealthLangSelect" class="stealth-lang-select" onchange="onLanguageChanged(this.value, true)" aria-label="Language"></select>
+        </div>
         <!-- Simplified Single-PIN First-Run Setup -->
         <div id="vaultSetupContainer" style="display:none; flex-direction:column; width:100%; max-width:340px;" class="card gap-2">
-            <h2 class="text-primary text-center mb-1">🔐 Создание Крипто-Сейфа</h2>
-            <p class="text-xs text-muted text-center mb-1">
+            <h2 class="text-primary text-center mb-1" data-i18n="vault_setup_title">🔐 Создание Крипто-Сейфа</h2>
+            <p class="text-xs text-muted text-center mb-1" data-i18n="vault_setup_desc">
                 AES-256-GCM + TrustZone TEE. Задай PIN или формулу для калькулятора (от 4 символов, например: 4815 или 35+17).
             </p>
             <div class="input-group">
-                <label>PIN-код доступа</label>
-                <input type="text" id="setupRealPin" placeholder="Напр: 4815 или 35+17" autocomplete="off">
+                <label data-i18n="vault_pin_label">PIN-код доступа</label>
+                <input type="text" id="setupRealPin" data-i18n-placeholder="vault_pin_ph" placeholder="Напр: 4815 или 35+17" autocomplete="off">
             </div>
-            <button id="btnInitVault" class="btn btn-success mt-1" onclick="completeVaultSetup()">Создать и войти</button>
+            <button id="btnInitVault" class="btn btn-success mt-1" data-i18n="vault_create_btn" onclick="completeVaultSetup()">Создать и войти</button>
         </div>
 
         <!-- Cyberpunk Stealth Calculator -->
@@ -104,7 +107,7 @@
                 <button class="btn btn-outline" style="font-size:20px; grid-column:span 2;" onclick="calcInput('0')">0</button>
                 <button class="btn btn-outline" style="font-size:20px;" onclick="calcInput('.')">.</button>
             </div>
-            <p id="calcHintText" class="text-muted text-xs mt-2 text-center">Удерживай '=' для оффлайн SOS-протокола</p>
+            <p id="calcHintText" class="text-muted text-xs mt-2 text-center" data-i18n="calc_hold_sos">Удерживай '=' для оффлайн SOS-протокола</p>
         </div>
     </div>
 
@@ -119,11 +122,97 @@
         </div>
     </div>
 
+    <!-- FIRST-RUN ONBOARDING WIZARD MODAL -->
+    <div id="onboardingWizardModal" class="modal-backdrop">
+        <div class="modal-box" style="max-width:440px;">
+            <div class="flex justify-between align-center mb-2 gap-2">
+                <h3 style="margin:0;" data-i18n="wiz_title">🧭 Мастер первого входа</h3>
+                <button type="button" class="btn btn-outline btn-sm" style="width:auto;" data-i18n="wiz_skip" onclick="completeOnboardingWizard(true)">Пропустить</button>
+            </div>
+            <div id="wizStepPills" class="wizard-step-pills mb-2">
+                <span class="wizard-pill active" data-wiz-pill="1">1</span>
+                <span class="wizard-pill" data-wiz-pill="2">2</span>
+                <span class="wizard-pill" data-wiz-pill="3">3</span>
+                <span class="wizard-pill" data-wiz-pill="4">4</span>
+            </div>
+
+            <!-- Step 1: Language -->
+            <div id="wizStepPane1" class="wiz-step-pane flex-col gap-2">
+                <div class="font-bold text-primary" data-i18n="wiz_step_1_title">1/4 · Выбери язык и диалект</div>
+                <p class="text-xs text-muted" style="margin:0;" data-i18n="wiz_step_1_desc">Интерфейс, даты и ответы ИИ-Тренера/Фотографа сразу подстроятся под выбранный язык.</p>
+                <select id="wizLangSelect" onchange="onLanguageChanged(this.value, false)"></select>
+            </div>
+
+            <!-- Step 2: City & Timezone -->
+            <div id="wizStepPane2" class="wiz-step-pane flex-col gap-2" style="display:none;">
+                <div class="font-bold text-primary" data-i18n="wiz_step_2_title">2/4 · Город и часовой пояс</div>
+                <p class="text-xs text-muted" style="margin:0;" data-i18n="wiz_step_2_desc">Для точной погоды, местного времени и украинского радара тревог (для мира — чистая телеметрия погоды).</p>
+                <div class="flex gap-1">
+                    <input type="text" id="wizCitySearchInput" style="flex:1;" data-i18n-placeholder="city_search_ph" placeholder="Поиск города (Чернигов, Warsaw, Tokyo...)" onkeydown="if(event.key==='Enter'){event.preventDefault();searchCitiesUI('wiz');}">
+                    <button type="button" class="btn btn-primary btn-sm" style="width:auto;" data-i18n="btn_search_city" onclick="searchCitiesUI('wiz')">🔍 Найти</button>
+                </div>
+                <div id="wizCitySearchResults" class="city-results-list" style="display:none;"></div>
+                <div id="wizActiveCityBadge" class="text-xs text-success"></div>
+            </div>
+
+            <!-- Step 3: Dossier & Goals -->
+            <div id="wizStepPane3" class="wiz-step-pane flex-col gap-2" style="display:none;">
+                <div class="font-bold text-primary" data-i18n="wiz_step_3_title">3/4 · Базовые параметры и цель</div>
+                <p class="text-xs text-muted" style="margin:0;" data-i18n="wiz_step_3_desc">Используются локально для расчёта нормы воды, КБЖУ и рекомендаций ЦНС.</p>
+                <div class="grid-2 gap-2">
+                    <div class="input-group">
+                        <label>Рост (см)</label>
+                        <input type="number" id="wizHeightInput" placeholder="180">
+                    </div>
+                    <div class="input-group">
+                        <label>Вес (кг)</label>
+                        <input type="number" step="0.1" id="wizWeightInput" placeholder="78.0">
+                    </div>
+                </div>
+                <div class="grid-2 gap-2">
+                    <div class="input-group">
+                        <label>Главная цель</label>
+                        <select id="wizGoalSelect">
+                            <option value="maintenance">Поддержание</option>
+                            <option value="fat_loss">Сушка</option>
+                            <option value="muscle_gain">Масса</option>
+                            <option value="rehab">Восстановление ЦНС</option>
+                        </select>
+                    </div>
+                    <div class="input-group">
+                        <label>Норма воды (мл)</label>
+                        <input type="number" id="wizWaterNormInput" placeholder="3000">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Step 4: Privacy & Autonomous Coach -->
+            <div id="wizStepPane4" class="wiz-step-pane flex-col gap-2" style="display:none;">
+                <div class="font-bold text-primary" data-i18n="wiz_step_4_title">4/4 · Приватность и автономка</div>
+                <p class="text-xs text-muted" style="margin:0;" data-i18n="wiz_step_4_desc">Ключи хранятся только в твоём крипто-сейфе. Настрой фильтры приватности перед стартом.</p>
+                <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:44px;">
+                    <input type="checkbox" id="wizHidePrivateCheck" class="checkbox" style="width:18px;height:18px;flex-shrink:0;">
+                    <span>🕵️ Скрывать личные данные досье от ИИ (кровь, аллергии, диагнозы, SOS)</span>
+                </label>
+                <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:44px;">
+                    <input type="checkbox" id="wizCoachPushCheck" class="checkbox" style="width:18px;height:18px;flex-shrink:0;">
+                    <span>📣 Включить автономные AI-пуши (09:00 → 23:00)</span>
+                </label>
+            </div>
+
+            <div class="flex gap-2 mt-3">
+                <button type="button" id="wizPrevBtn" class="btn btn-outline btn-sm" style="flex:1; min-height:48px; display:none;" data-i18n="wiz_back" onclick="wizPrevStep()">← Назад</button>
+                <button type="button" id="wizNextBtn" class="btn btn-primary btn-sm" style="flex:1; min-height:48px;" data-i18n="wiz_next" onclick="wizNextStep()">Далее →</button>
+                <button type="button" id="wizFinishBtn" class="btn btn-success btn-sm" style="flex:1; min-height:48px; display:none;" data-i18n="wiz_finish" onclick="completeOnboardingWizard(false)">✅ Завершить настройку</button>
+            </div>
+        </div>
+    </div>
+
     <div id="appContainer" class="app-container" style="display:none;">
         <header>
             <div class="header-top">
-                <h1>Жилистый Танк v4.2 🦾</h1>
-                <button class="btn btn-outline btn-sm" style="width:auto;" onclick="lockToStealth()" title="Скрыть">🔒 Скрыть</button>
+                <h1 data-i18n="app_title">Жилистый Танк v4.2 🦾</h1>
+                <button class="btn btn-outline btn-sm" style="width:auto;" onclick="lockToStealth()" data-i18n="lock_hide_btn" data-i18n-title="lock_hide_btn" title="Скрыть">🔒 Скрыть</button>
             </div>
             <div class="status-bar" id="statusBar">
                 <span id="batteryStatus">🔋 ЦНС: --</span>
@@ -136,38 +225,38 @@
 
         <main id="mainContent">
             <nav class="nav-grid" id="navGrid">
-                <button class="nav-btn active-nav" data-mod="dashboard" onclick="showModule('dashboard')">🎛 Главная</button>
-                <button class="nav-btn" data-mod="dossier" onclick="showModule('dossier')">🗃 Досье</button>
-                <button class="nav-btn" data-mod="nutrition" onclick="showModule('nutrition')">🍗 БЖУ</button>
-                <button class="nav-btn" data-mod="photographer" onclick="showModule('photographer')">📷 Фотограф</button>
-                <button class="nav-btn" data-mod="water" onclick="showModule('water')">💧 Вода</button>
-                <button class="nav-btn" data-mod="sleep" onclick="showModule('sleep')">🛌 Сон & ЦНС</button>
-                <button class="nav-btn" data-mod="workout" onclick="showModule('workout')">🏋️ Тренировки</button>
-                <button class="nav-btn" data-mod="biometrics" onclick="showModule('biometrics')">🧬 Биометрия</button>
-                <button class="nav-btn" data-mod="pharma" onclick="showModule('pharma')">☕ Фарма</button>
-                <button class="nav-btn" data-mod="chat" onclick="showModule('chat')">💬 Тренер</button>
-                <button class="nav-btn" data-mod="stegano" onclick="showModule('stegano')">🖼 Стего & QR</button>
-                <button class="nav-btn" data-mod="settings" onclick="showModule('settings')">⚙️ Настройки</button>
-                <button class="nav-btn bg-danger nav-span-full" data-mod="sos" onclick="showModule('sos')">🆘 SOS Протоколы (Паника / Срыв / Отхода)</button>
+                <button class="nav-btn active-nav" data-mod="dashboard" data-i18n="nav_dashboard" onclick="showModule('dashboard')">🎛 Главная</button>
+                <button class="nav-btn" data-mod="dossier" data-i18n="nav_dossier" onclick="showModule('dossier')">🗃 Досье</button>
+                <button class="nav-btn" data-mod="nutrition" data-i18n="nav_nutrition" onclick="showModule('nutrition')">🍗 БЖУ</button>
+                <button class="nav-btn" data-mod="photographer" data-i18n="nav_photographer" onclick="showModule('photographer')">📷 Фотограф</button>
+                <button class="nav-btn" data-mod="water" data-i18n="nav_water" onclick="showModule('water')">💧 Вода</button>
+                <button class="nav-btn" data-mod="sleep" data-i18n="nav_sleep" onclick="showModule('sleep')">🛌 Сон & ЦНС</button>
+                <button class="nav-btn" data-mod="workout" data-i18n="nav_workout" onclick="showModule('workout')">🏋️ Тренировки</button>
+                <button class="nav-btn" data-mod="biometrics" data-i18n="nav_biometrics" onclick="showModule('biometrics')">🧬 Биометрия</button>
+                <button class="nav-btn" data-mod="pharma" data-i18n="nav_pharma" onclick="showModule('pharma')">☕ Фарма</button>
+                <button class="nav-btn" data-mod="chat" data-i18n="nav_chat" onclick="showModule('chat')">💬 Тренер</button>
+                <button class="nav-btn" data-mod="stegano" data-i18n="nav_stegano" onclick="showModule('stegano')">🖼 Стего & QR</button>
+                <button class="nav-btn" data-mod="settings" data-i18n="nav_settings" onclick="showModule('settings')">⚙️ Настройки</button>
+                <button class="nav-btn bg-danger nav-span-full" data-mod="sos" data-i18n="nav_sos" onclick="showModule('sos')">🆘 SOS Протоколы (Паника / Срыв / Отхода)</button>
             </nav>
 
             <div id="modulesContainer">
 
                 <!-- 1. ГЛАВНАЯ -->
                 <div id="module-dashboard" class="module active">
-                    <h2>🎛 Оперативная сводка</h2>
+                    <h2 data-i18n="dash_title">🎛 Оперативная сводка</h2>
 
                     <div id="airAlertCard" class="card mb-2">
                         <div class="flex justify-between align-center mb-1">
-                            <h3 style="margin:0;">🚨 Воздушная тревога</h3>
-                            <button class="btn btn-outline btn-sm" style="width:auto;" onclick="refreshAirAlerts(true)">🔄 Обновить</button>
+                            <h3 style="margin:0;" data-i18n="air_alert_title">🚨 Воздушная тревога</h3>
+                            <button class="btn btn-outline btn-sm" style="width:auto;" data-i18n="btn_refresh" onclick="refreshAirAlerts(true)">🔄 Обновить</button>
                         </div>
                         <p id="airAlertDetail" class="text-sm text-muted">Выбери город в Досье для проверки тревог...</p>
                     </div>
 
                     <div id="blackoutCard" class="card mb-2" style="border-color:rgba(241,196,15,0.35);">
                         <div class="flex justify-between align-center mb-1">
-                            <h3 style="margin:0;">⚡ График света (ЧОЕ / ДТЭК / текст)</h3>
+                            <h3 style="margin:0;" data-i18n="blackout_title">⚡ График света (ЧОЕ / ДТЭК / текст)</h3>
                             <button class="btn btn-outline btn-sm" style="width:auto;" onclick="refreshBlackoutUI(true)">🔄</button>
                         </div>
                         <div id="blackoutDetailBox" class="text-sm text-muted mb-1">График не загружен. Вставь текст от бота/Облэнерго или «Поделиться» из Telegram в «Жилистый Танк» (разбор 0 токенов!).</div>
@@ -183,8 +272,8 @@
 
                     <div id="meteoSpaceCard" class="card mb-2">
                         <div class="flex justify-between align-center mb-1">
-                            <h3 style="margin:0;">🌦 Погода и Магнитные бури</h3>
-                            <button class="btn btn-outline btn-sm" style="width:auto;" onclick="refreshEnvironmentTelemetry(true)">🔄 Обновить</button>
+                            <h3 style="margin:0;" data-i18n="meteo_title">🌦 Погода и Магнитные бури</h3>
+                            <button class="btn btn-outline btn-sm" style="width:auto;" data-i18n="btn_refresh" onclick="refreshEnvironmentTelemetry(true)">🔄 Обновить</button>
                         </div>
                         <div id="meteoDetailBox" class="text-sm text-muted">Загрузка ветра и давления (Open-Meteo)...</div>
                         <hr class="border-gray" style="margin:8px 0;">
@@ -192,7 +281,7 @@
                     </div>
 
                     <div class="card mb-2">
-                        <h3>🔋 Ресурс ЦНС: <span id="dashBatteryText" class="text-success">--/100</span></h3>
+                        <h3><span data-i18n="cns_title_prefix">🔋 Ресурс ЦНС:</span> <span id="dashBatteryText" class="text-success">--/100</span></h3>
                         <div class="battery-bar mt-1 mb-2"><div class="battery-fill" id="dashBatteryFill" style="width: 0%"></div></div>
                         <div id="sosSuggestion" class="text-danger text-sm font-bold mb-2" style="display:none;"></div>
                         <p class="text-xs text-muted mb-1">Быстрая фиксация триггера стресса:</p>
@@ -202,20 +291,20 @@
                     </div>
 
                     <div class="card mb-2">
-                        <h3>Активность (14 дней)</h3>
+                        <h3 data-i18n="activity_14d_title">Активность (14 дней)</h3>
                         <div class="heatmap-grid" id="heatmapGrid"></div>
                     </div>
 
                     <div class="card">
-                        <h3>💊 Стек БАДов на сегодня</h3>
+                        <h3 data-i18n="supps_today_title">💊 Стек БАДов на сегодня</h3>
                         <div id="quickSuppsList" class="flex-col gap-2 mt-1"></div>
                     </div>
                 </div>
 
                 <!-- 2. ДОСЬЕ -->
                 <div id="module-dossier" class="module">
-                    <h2>🗃 Личное Досье</h2>
-                    <button class="btn btn-outline mb-2" style="border-color:#9b59b6; color:#c39bd3;" onclick="exportMedicalReportTxt()">📄 Выгрузить мед. отчёт (.txt)</button>
+                    <h2 data-i18n="dossier_title">🗃 Личное Досье</h2>
+                    <button class="btn btn-outline mb-2" style="border-color:#9b59b6; color:#c39bd3;" data-i18n="export_med_btn" onclick="exportMedicalReportTxt()">📄 Выгрузить мед. отчёт (.txt)</button>
                     <div class="card flex-col gap-2">
                         <p class="text-muted text-xs">Данные шифруются в Vault. Используются для БЖУ, мед-отчёта и ИИ-тренера.</p>
 
@@ -268,8 +357,13 @@
                         </div>
 
                         <div class="input-group">
-                            <label>Город / Регион радара и погоды</label>
-                            <select id="dossierRegion" onchange="saveDossier(); refreshAirAlerts(true); refreshWeather(true);">
+                            <label data-i18n="dossier_city_label">Город / Часовой пояс (Весь мир + Радар UA)</label>
+                            <div class="flex gap-1 mb-1">
+                                <input type="text" id="citySearchInput" style="flex:1;" data-i18n-placeholder="city_search_ph" placeholder="Поиск города (Чернигов, Warsaw, Tokyo...)" onkeydown="if(event.key==='Enter'){event.preventDefault();searchCitiesUI('dossier');}">
+                                <button type="button" class="btn btn-primary btn-sm" style="width:auto;" data-i18n="btn_search_city" onclick="searchCitiesUI('dossier')">🔍 Найти</button>
+                            </div>
+                            <div id="citySearchResults" class="city-results-list mb-1" style="display:none;"></div>
+                            <select id="dossierRegion" onchange="onPresetCitySelectChanged(this.value)">
                                 <option value="">🌍 Не выбран (укажи город)</option>
                                 <option value="Чернигов">Чернигов</option>
                                 <option value="Киев">Киев</option>
@@ -279,6 +373,7 @@
                                 <option value="Одесса">Одесса</option>
                                 <option value="Львов">Львов</option>
                             </select>
+                            <div id="activeCityTimezoneHint" class="text-xs text-muted mt-1"></div>
                         </div>
 
                         <hr class="border-gray" style="margin:6px 0;">
@@ -289,7 +384,7 @@
                             <textarea id="dossierFullText" rows="6" placeholder="Вставь сюда готовое текстовое досье: анамнез, особенности, препараты, цели, режим..." onchange="saveDossier()"></textarea>
                             <div class="grid-2 gap-2 mt-1">
                                 <button type="button" class="btn btn-outline btn-sm" id="btnVoiceDossier" onclick="startVoiceDossierText()">🎤 Надиктовать</button>
-                                <button type="button" class="btn btn-success btn-sm" onclick="saveDossier()">💾 Сохранить досье</button>
+                                <button type="button" class="btn btn-success btn-sm" data-i18n="btn_save_dossier" onclick="saveDossier()">💾 Сохранить досье</button>
                             </div>
                         </div>
                     </div>
@@ -316,7 +411,7 @@
 
                     <div class="card flex-col gap-2 mt-2" style="border-color:rgba(3,218,198,0.4);">
                         <div class="flex justify-between align-center gap-2">
-                            <h3 style="margin:0;">📸 Крипто-галерея прогресса и блюд</h3>
+                            <h3 style="margin:0;" data-i18n="gallery_title">📸 Крипто-галерея прогресса и блюд</h3>
                             <span class="badge-pill">AES-256 + SHA-256</span>
                         </div>
                         <p class="text-xs text-muted">Хранится строго в закрытом приватном контейнере (Слот 0, без EXIF, скрыто через .nomedia). При «Скрыть» DOM мгновенно очищается.</p>
@@ -768,7 +863,7 @@
                     <div class="flex justify-between align-center mb-2 gap-2">
                         <div class="flex align-center gap-2">
                             <img id="trainerHeaderAvatarImg" class="avatar-header-thumb" src="avatars/avatar_trainer.jpg" alt="Аватар Вики" onclick="openAvatarPickerModal('trainer')" title="Сменить аватар Вики">
-                            <h2 style="margin:0;">💬 Вика · Тренер</h2>
+                            <h2 style="margin:0;" data-i18n="chat_title">💬 ИИ-Тренер</h2>
                         </div>
                         <span id="chatModelBadge" class="badge-pill">Модель не выбрана</span>
                     </div>
@@ -801,7 +896,7 @@
 
                 <!-- 10. СТЕГАНОГРАФИЯ, БЭКАП И QR -->
                 <div id="module-stegano" class="module">
-                    <h2>🖼 Стеганография, Бэкап и QR</h2>
+                    <h2 data-i18n="stegano_title">🖼 Стеганография, Бэкап и QR</h2>
                     <label class="flex align-center gap-2 text-xs text-muted mb-2" style="cursor:pointer;">
                         <input type="checkbox" id="backupIncludeApiKeys" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked>
                         <span>🔑 Включать API-ключи в зашифрованный бэкап (PNG / .tank)</span>
@@ -827,6 +922,29 @@
                         <input type="file" id="tankImportInput" accept=".tank,.json,application/json,application/octet-stream" style="display:none" onchange="importEncryptedJSON(event)">
                     </div>
 
+                    <div class="card flex-col gap-2 mb-2" style="border-color:rgba(3,218,198,0.4);">
+                        <h3 style="margin:0;" data-i18n="tankgal_title">🖼 Портативный бэкап галереи (.tankgal)</h3>
+                        <p class="text-xs text-muted" style="margin:0;" data-i18n="tankgal_desc">Перенос зашифрованных фото формы и блюд на другое устройство (Слот 0 · потоковый AES-256-GCM с паролем).</p>
+                        <input type="password" id="tankgalPassInput" data-i18n-placeholder="tankgal_pass_ph" placeholder="Пароль для архива .tankgal (мин. 4 симв.)">
+                        <div class="grid-2 gap-2">
+                            <button type="button" class="btn btn-primary btn-sm" data-i18n="btn_export_tankgal" onclick="exportGalleryTankgalUI()">📦 Экспорт .tankgal</button>
+                            <button type="button" class="btn btn-success btn-sm" data-i18n="btn_import_tankgal" onclick="importGalleryTankgalUI()">📂 Импорт .tankgal</button>
+                        </div>
+                        <div id="tankgalStatusBox" class="text-xs text-muted"></div>
+                    </div>
+
+                    <div class="card flex-col gap-2 mb-2" style="border-color:rgba(187,134,252,0.4);">
+                        <h3 style="margin:0;" data-i18n="presets_title">📦 Пресеты без ключей (.tankpreset.json)</h3>
+                        <p class="text-xs text-muted" style="margin:0;" data-i18n="presets_desc">Экспорт и импорт тренировок, рецептов кастрюль, схем БАДов и стиля ИИ — строго БЕЗ API-ключей, токенов, фото и личного досье.</p>
+                        <div class="grid-2 gap-2">
+                            <button type="button" class="btn btn-outline btn-sm" data-i18n="btn_export_preset" onclick="exportKeylessPresetUI()">📤 Скачать пресет</button>
+                            <button type="button" class="btn btn-outline btn-sm" data-i18n="btn_copy_preset" onclick="copyKeylessPresetUI()">📋 Копировать JSON</button>
+                            <button type="button" class="btn btn-outline btn-sm" data-i18n="btn_import_preset" onclick="document.getElementById('presetImportInput').click()">📥 Файл пресета</button>
+                            <button type="button" id="presetPasteBtn" class="btn btn-outline btn-sm" data-i18n="btn_paste_preset" onclick="openPastePresetModalUI()">📝 Вставить JSON</button>
+                        </div>
+                        <input type="file" id="presetImportInput" accept=".json,.tankpreset.json,application/json,text/plain" style="display:none" onchange="importKeylessPresetFileUI(event)">
+                    </div>
+
                     <div class="card flex-col gap-2 text-center">
                         <h3>📲 Быстрый QR-Обмен</h3>
                         <input type="text" id="qrInputText" placeholder="Текст для QR (или пусто для экстренной мед-карты)">
@@ -841,7 +959,16 @@
 
                 <!-- 11. НАСТРОЙКИ -->
                 <div id="module-settings" class="module">
-                    <h2>⚙️ Настройки и Безопасность</h2>
+                    <h2 data-i18n="settings_title">⚙️ Настройки и Безопасность</h2>
+
+                    <div class="card flex-col gap-2 mb-2" style="border-color:rgba(187,134,252,0.4);">
+                        <h3 style="margin:0;" data-i18n="lang_card_title">🌍 Язык, Локаль и Мастер входа</h3>
+                        <div class="input-group">
+                            <label data-i18n="lang_select_label">Язык интерфейса и ответов ИИ</label>
+                            <select id="settingsLangSelect" onchange="onLanguageChanged(this.value, false)"></select>
+                        </div>
+                        <button type="button" class="btn btn-outline btn-sm" data-i18n="wizard_launch_btn" onclick="openOnboardingWizard(true)">🧭 Запустить мастер настройки</button>
+                    </div>
 
                     <div class="card flex-col gap-2 mb-2">
                         <h3>🤖 Google Gemini (Ключи и Модели)</h3>
@@ -1036,7 +1163,7 @@
                     </div>
 
                     <div class="card flex-col gap-2 mb-2" style="border-color:rgba(241,196,15,0.4);">
-                        <h3 class="text-warning" style="margin:0;">📣 Автономная AI-пиналка и HyperOS 2.0</h3>
+                        <h3 class="text-warning" style="margin:0;" data-i18n="coach_push_title">📣 Автономная AI-пиналка и HyperOS 2.0</h3>
                         <label class="flex align-center gap-2 text-sm font-bold" style="cursor:pointer; min-height:48px;">
                             <input type="checkbox" id="coachPushEnabledToggle" class="checkbox" style="width:20px;height:20px;flex-shrink:0;" onchange="updateCoachPushSettingsUI()">
                             <span>🚀 Включить автономные AI-пуши</span>
@@ -1078,7 +1205,7 @@
                     </div>
 
                     <div class="card flex-col gap-2 mb-2">
-                        <h3 style="margin:0;">🛡 Приватность и блокировка</h3>
+                        <h3 style="margin:0;" data-i18n="privacy_title">🛡 Приватность и блокировка</h3>
                         <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:48px;">
                             <input type="checkbox" id="settingFlagSecure" class="checkbox" style="width:20px;height:20px; flex-shrink:0;" onchange="updateSecurityPrivacySettings()">
                             <span>Запрет скриншотов и превью в недавних (FLAG_SECURE)</span>
@@ -1100,7 +1227,7 @@
                         </summary>
                         <div class="flex-col gap-2 mt-2">
                             <p class="text-xs text-muted" style="line-height:1.35; margin:0;">
-                                🔒 <b>Приватность:</b> все логи, фото и токены шифруются локально AES-256-GCM и <u>никуда не отправляются</u> без твоего прямого запроса к выбранному AI. При блокировке экрана или обходе блокировок рекомендуем свой профиль NextDNS (DoT/DoH). <i>Шифрованный архив галереи (.tankgal) и мультиязычный i18n выйдут в Части 2.</i>
+                                🔒 <b>Приватность:</b> все логи, фото и токены шифруются локально AES-256-GCM и <u>никуда не отправляются</u> без твоего прямого запроса к выбранному AI. При блокировке экрана или обходе блокировок рекомендуем свой профиль NextDNS (DoT/DoH).
                             </p>
 
                             <div class="flex justify-between align-center gap-2">
@@ -1179,7 +1306,7 @@
                     </div>
 
                     <div class="card flex-col gap-2 mb-2">
-                        <h3>🔐 Изменить PIN-код доступа</h3>
+                        <h3 data-i18n="pin_change_title">🔐 Изменить PIN-код доступа</h3>
                         <input type="password" id="oldCurrentPin" placeholder="Текущий PIN">
                         <input type="text" id="newCurrentPin" placeholder="Новый PIN (мин. 4 символа)">
                         <button class="btn btn-outline btn-sm" onclick="changeCurrentSlotPinUI()">Обновить PIN-код</button>
@@ -1193,7 +1320,7 @@
                 <!-- 12. SOS ПРОТОКОЛЫ -->
                 <div id="module-sos" class="module">
                     <div class="flex justify-between align-center mb-2">
-                        <h2 class="text-danger" style="margin:0;">🆘 SOS Протоколы (Оффлайн)</h2>
+                        <h2 class="text-danger" style="margin:0;" data-i18n="sos_title">🆘 SOS Протоколы (Оффлайн)</h2>
                         <button id="btnReturnToCalc" class="btn btn-outline btn-sm" style="width:auto;" onclick="exitLockscreenSOS()">🔒 К калькулятору</button>
                     </div>
                     <div id="sosEmergencyBanner" class="card mb-2" style="border:1px solid var(--danger); background:rgba(207,102,121,0.12); padding:10px;">
@@ -1234,6 +1361,8 @@
 
     <!-- Local Scripts (Zero CDN) -->
     <script src="qrcode.min.js"></script>
+    <script src="i18n.js"></script>
+    <script src="global_cities.js"></script>
     <script src="app.js"></script>
     <script src="food_pots.js"></script>
     <script src="cns_biometrics.js"></script>

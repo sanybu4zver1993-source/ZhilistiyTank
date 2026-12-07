@@ -10,18 +10,33 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.EOFException
 import java.io.File
+import java.io.FilterInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.zip.Deflater
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 object VaultGalleryManager {
@@ -31,6 +46,9 @@ object VaultGalleryManager {
     private const val COACH_AVATAR_FILE = "coach_avatar.enc"
     private const val TEST_PREFS = "TankGalleryTestKeyPrefs"
     private const val TEST_KEY_PREF = "robolectric_aes_key"
+    private val TANKGAL_MAGIC = "VTGAL1".toByteArray(Charsets.US_ASCII)
+    private const val TANKGAL_KDF_ITER = 150_000
+    private const val TANKGAL_CHUNK_BYTES = 65_536
 
     private val SAFE_ID_REGEX = Regex("^[a-zA-Z0-9_-]{3,64}$")
 
@@ -367,6 +385,396 @@ object VaultGalleryManager {
             res.first.fill(0)
             bmp
         }.getOrNull()
+    }
+
+    private fun deriveTankgalKey(password: String, salt: ByteArray, iterations: Int): SecretKey {
+        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val spec = PBEKeySpec(password.toCharArray(), salt, iterations, 256)
+        val raw = factory.generateSecret(spec).encoded
+        spec.clearPassword()
+        val key = SecretKeySpec(raw, "AES")
+        raw.fill(0)
+        return key
+    }
+
+    private class ChunkedGcmOutputStream(
+        private val sink: OutputStream,
+        private val key: SecretKey
+    ) : OutputStream() {
+        private val dos = DataOutputStream(sink)
+        private val buf = ByteArray(TANKGAL_CHUNK_BYTES)
+        private var pos = 0
+        private var chunkIdx = 0L
+        private var closed = false
+        private val sr = SecureRandom()
+
+        override fun write(b: Int) {
+            if (closed) throw IOException("Stream closed")
+            buf[pos++] = b.toByte()
+            if (pos >= buf.size) flushChunk(isFinal = false)
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            if (closed) throw IOException("Stream closed")
+            var offset = off
+            var remaining = len
+            while (remaining > 0) {
+                val space = buf.size - pos
+                val take = minOf(space, remaining)
+                System.arraycopy(b, offset, buf, pos, take)
+                pos += take
+                offset += take
+                remaining -= take
+                if (pos >= buf.size) flushChunk(isFinal = false)
+            }
+        }
+
+        private fun flushChunk(isFinal: Boolean) {
+            val iv = ByteArray(12)
+            sr.nextBytes(iv)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+            val aad = "VTGAL1|$chunkIdx|${if (isFinal) 1 else 0}".toByteArray(Charsets.US_ASCII)
+            cipher.updateAAD(aad)
+            val ct = cipher.doFinal(buf, 0, pos)
+            dos.write(iv)
+            dos.writeByte(if (isFinal) 1 else 0)
+            dos.writeInt(ct.size)
+            dos.write(ct)
+            chunkIdx++
+            pos = 0
+        }
+
+        override fun flush() {
+            dos.flush()
+        }
+
+        override fun close() {
+            if (closed) return
+            closed = true
+            try {
+                flushChunk(isFinal = true)
+                dos.flush()
+            } finally {
+                buf.fill(0)
+            }
+        }
+    }
+
+    private class ChunkedGcmInputStream(
+        source: InputStream,
+        private val key: SecretKey
+    ) : InputStream() {
+        private val dis = DataInputStream(source)
+        private var currentPlain = ByteArray(0)
+        private var pos = 0
+        private var chunkIdx = 0L
+        private var seenFinal = false
+
+        private fun loadNextChunk(): Boolean {
+            if (seenFinal) return false
+            val iv = ByteArray(12)
+            try {
+                dis.readFully(iv)
+            } catch (eof: EOFException) {
+                throw SecurityException("Архив .tankgal обрезан (нет финального блока)")
+            }
+            val finalByte = dis.readUnsignedByte()
+            val isFinal = finalByte == 1
+            if (finalByte != 0 && finalByte != 1) {
+                throw SecurityException("Некорректный маркер блока .tankgal")
+            }
+            val ctLen = dis.readInt()
+            if (ctLen < 16 || ctLen > TANKGAL_CHUNK_BYTES + 1024) {
+                throw SecurityException("Некорректный размер блока .tankgal")
+            }
+            val ct = ByteArray(ctLen)
+            dis.readFully(ct)
+
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            val aad = "VTGAL1|$chunkIdx|${if (isFinal) 1 else 0}".toByteArray(Charsets.US_ASCII)
+            cipher.updateAAD(aad)
+            val plain = try {
+                cipher.doFinal(ct)
+            } catch (t: Throwable) {
+                throw SecurityException("Неверный пароль или файл .tankgal повреждён", t)
+            }
+            currentPlain.fill(0)
+            currentPlain = plain
+            pos = 0
+            chunkIdx++
+            if (isFinal) seenFinal = true
+            return true
+        }
+
+        override fun read(): Int {
+            while (pos >= currentPlain.size) {
+                if (!loadNextChunk()) return -1
+            }
+            return currentPlain[pos++].toInt() and 0xFF
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            while (pos >= currentPlain.size) {
+                if (!loadNextChunk()) return -1
+            }
+            val avail = currentPlain.size - pos
+            val take = minOf(len, avail)
+            System.arraycopy(currentPlain, pos, b, off, take)
+            pos += take
+            return take
+        }
+
+        fun verifyRemainingAndFinal() {
+            pos = currentPlain.size
+            while (!seenFinal) {
+                loadNextChunk()
+                pos = currentPlain.size
+            }
+            if (dis.read() != -1) {
+                throw SecurityException("Обнаружены лишние данные после финала .tankgal")
+            }
+        }
+
+        override fun close() {
+            currentPlain.fill(0)
+            dis.close()
+        }
+    }
+
+    @Synchronized
+    fun exportEncryptedGalleryArchive(
+        ctx: Context,
+        galleryMetaJson: String,
+        password: String,
+        outStream: OutputStream
+    ): JSONObject {
+        val cleanPass = password.trim()
+        if (cleanPass.length < 4) {
+            return JSONObject().put("ok", false).put("error", "Пароль .tankgal минимум 4 символа")
+        }
+        val dir = galleryDir(ctx)
+        val rawArr = runCatching { JSONArray(galleryMetaJson.ifBlank { "[]" }) }.getOrDefault(JSONArray())
+        val metaById = LinkedHashMap<String, JSONObject>()
+        for (i in 0 until rawArr.length()) {
+            val item = rawArr.optJSONObject(i) ?: continue
+            val safeId = runCatching { validateId(item.optString("id", "")) }.getOrNull() ?: continue
+            metaById[safeId] = item
+        }
+        // Include any encrypted full photos on disk that may not be listed yet
+        dir.listFiles()?.forEach { f ->
+            if (f.name.endsWith(".full.enc")) {
+                val id = f.name.removeSuffix(".full.enc")
+                val safeId = runCatching { validateId(id) }.getOrNull()
+                if (safeId != null && !metaById.containsKey(safeId)) {
+                    metaById[safeId] = JSONObject()
+                        .put("id", safeId)
+                        .put("kind", if (safeId.startsWith("gm_")) "meal" else "physique")
+                }
+            }
+        }
+
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val exportKey = deriveTankgalKey(cleanPass, salt, TANKGAL_KDF_ITER)
+
+        var exportedCount = 0
+        var skippedCount = 0
+        var totalPhotoBytes = 0L
+
+        val dos = DataOutputStream(outStream)
+        dos.write(TANKGAL_MAGIC)
+        dos.write(salt)
+        dos.writeInt(TANKGAL_KDF_ITER)
+        dos.flush()
+
+        val manifestItems = JSONArray()
+        val readyPhotos = mutableListOf<Pair<String, ByteArray>>()
+        for ((safeId, itemObj) in metaById) {
+            val fullFile = File(dir, "$safeId.full.enc")
+            if (!fullFile.exists()) {
+                skippedCount++
+                continue
+            }
+            val dec = runCatching { readAndVerifyEncryptedRecord(ctx, fullFile, "$safeId|full") }.getOrNull()
+            if (dec == null) {
+                skippedCount++
+                continue
+            }
+            manifestItems.put(JSONObject(itemObj.toString()).put("id", safeId).put("sha256", dec.second))
+            totalPhotoBytes += dec.first.size
+            readyPhotos.add(safeId to dec.first)
+            exportedCount++
+        }
+
+        val manifestBytes = JSONObject()
+            .put("format", "vtgal-1")
+            .put("createdAt", System.currentTimeMillis())
+            .put("count", exportedCount)
+            .put("items", manifestItems)
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+
+        ChunkedGcmOutputStream(outStream, exportKey).use { gcmOut ->
+            ZipOutputStream(BufferedOutputStream(gcmOut)).use { zos ->
+                zos.setLevel(Deflater.NO_COMPRESSION)
+                zos.putNextEntry(ZipEntry("manifest.json"))
+                zos.write(manifestBytes)
+                zos.closeEntry()
+
+                for ((safeId, jpegBytes) in readyPhotos) {
+                    try {
+                        zos.putNextEntry(ZipEntry("photos/$safeId.jpg"))
+                        zos.write(jpegBytes)
+                        zos.closeEntry()
+                    } finally {
+                        jpegBytes.fill(0)
+                    }
+                }
+            }
+        }
+
+        return JSONObject()
+            .put("ok", true)
+            .put("exportedCount", exportedCount)
+            .put("skippedCount", skippedCount)
+            .put("totalKb", (totalPhotoBytes / 1024L).toInt())
+    }
+
+    @Synchronized
+    fun importEncryptedGalleryArchive(
+        ctx: Context,
+        password: String,
+        inStream: InputStream
+    ): JSONObject {
+        val cleanPass = password.trim()
+        if (cleanPass.length < 4) {
+            return JSONObject().put("ok", false).put("error", "Введи пароль .tankgal (мин. 4 символа)")
+        }
+        val dis = DataInputStream(inStream)
+        val magic = ByteArray(TANKGAL_MAGIC.size)
+        runCatching { dis.readFully(magic) }.onFailure {
+            return JSONObject().put("ok", false).put("error", "Файл не является архивом .tankgal")
+        }
+        if (!magic.contentEquals(TANKGAL_MAGIC)) {
+            return JSONObject().put("ok", false).put("error", "Неверный формат .tankgal (ожидался VTGAL1)")
+        }
+        val salt = ByteArray(16)
+        dis.readFully(salt)
+        val iterations = dis.readInt()
+        if (iterations !in 10_000..1_000_000) {
+            return JSONObject().put("ok", false).put("error", "Некорректные параметры KDF в .tankgal")
+        }
+
+        val importKey = deriveTankgalKey(cleanPass, salt, iterations)
+        val manifestMetaById = LinkedHashMap<String, JSONObject>()
+        val importedItems = JSONArray()
+        var importedCount = 0
+        var skippedCount = 0
+
+        try {
+            ChunkedGcmInputStream(dis, importKey).use { gcmIn ->
+                ZipInputStream(gcmIn).use { zis ->
+                    var entriesProcessed = 0
+                    val copyBuf = ByteArray(8192)
+                    while (true) {
+                        val entry = zis.nextEntry ?: break
+                        entriesProcessed++
+                        if (entriesProcessed > 1000) {
+                            throw SecurityException("Слишком много файлов в архиве .tankgal")
+                        }
+                        val name = entry.name.replace('\\', '/')
+                        if (!entry.isDirectory && !name.contains("..")) {
+                            if (name == "manifest.json") {
+                                val baos = ByteArrayOutputStream()
+                                var readTotal = 0
+                                while (true) {
+                                    val n = zis.read(copyBuf)
+                                    if (n <= 0) break
+                                    readTotal += n
+                                    if (readTotal > 2 * 1024 * 1024) throw SecurityException("manifest.json слишком велик")
+                                    baos.write(copyBuf, 0, n)
+                                }
+                                val mObj = runCatching { JSONObject(baos.toString("UTF-8")) }.getOrNull()
+                                val arr = mObj?.optJSONArray("items")
+                                if (arr != null) {
+                                    for (i in 0 until arr.length()) {
+                                        val item = arr.optJSONObject(i) ?: continue
+                                        val sid = runCatching { validateId(item.optString("id", "")) }.getOrNull() ?: continue
+                                        manifestMetaById[sid] = item
+                                    }
+                                }
+                            } else if (name.startsWith("photos/") && name.endsWith(".jpg")) {
+                                val rawId = name.removePrefix("photos/").removeSuffix(".jpg")
+                                val safeId = runCatching { validateId(rawId) }.getOrNull()
+                                if (safeId == null) {
+                                    skippedCount++
+                                } else {
+                                    val baos = ByteArrayOutputStream()
+                                    var readTotal = 0
+                                    while (true) {
+                                        val n = zis.read(copyBuf)
+                                        if (n <= 0) break
+                                        readTotal += n
+                                        if (readTotal > 10 * 1024 * 1024) throw SecurityException("Фото $safeId превышает 10 МБ")
+                                        baos.write(copyBuf, 0, n)
+                                    }
+                                    val jpgBytes = baos.toByteArray()
+                                    try {
+                                        val saved = saveEncryptedPhotoFromRawBytes(ctx, safeId, jpgBytes, 1280)
+                                        if (saved.optBoolean("ok", false)) {
+                                            importedCount++
+                                            val merged = manifestMetaById[safeId]?.let { JSONObject(it.toString()) } ?: JSONObject()
+                                            merged.put("id", safeId)
+                                            merged.put("sha256", saved.optString("sha256", ""))
+                                            merged.put("bytes", saved.optInt("bytes", 0))
+                                            if (!merged.has("kind")) {
+                                                merged.put("kind", if (safeId.startsWith("gm_")) "meal" else "physique")
+                                            }
+                                            importedItems.put(merged)
+                                        } else {
+                                            skippedCount++
+                                        }
+                                    } finally {
+                                        jpgBytes.fill(0)
+                                    }
+                                }
+                            }
+                        }
+                        zis.closeEntry()
+                    }
+                    gcmIn.verifyRemainingAndFinal()
+                }
+            }
+        } catch (t: Throwable) {
+            return JSONObject()
+                .put("ok", false)
+                .put("error", t.message ?: "Ошибка расшифровки .tankgal")
+        }
+
+        // Backfill manifest fields if manifest came after photos
+        val enriched = JSONArray()
+        for (i in 0 until importedItems.length()) {
+            val it = importedItems.getJSONObject(i)
+            val id = it.optString("id", "")
+            val fromManifest = manifestMetaById[id]
+            if (fromManifest != null) {
+                val combined = JSONObject(fromManifest.toString())
+                combined.put("id", id)
+                combined.put("sha256", it.optString("sha256", combined.optString("sha256", "")))
+                combined.put("bytes", it.optInt("bytes", combined.optInt("bytes", 0)))
+                enriched.put(combined)
+            } else {
+                enriched.put(it)
+            }
+        }
+
+        return JSONObject()
+            .put("ok", true)
+            .put("importedCount", importedCount)
+            .put("skippedCount", skippedCount)
+            .put("items", enriched)
     }
 
     @Synchronized

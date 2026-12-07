@@ -82,6 +82,7 @@ object CoachScheduler {
         val style: String = "cheeky_wife",
         val scheduleMode: String = "full_day",
         val lockscreenVisible: Boolean = true,
+        val langCode: String = "ru",
         val trainerKey: String = "",
         val trainerBackupKey: String = "",
         val trainerCustomUrl: String = "",
@@ -101,6 +102,7 @@ object CoachScheduler {
             .put("style", style)
             .put("scheduleMode", scheduleMode)
             .put("lockscreenVisible", lockscreenVisible)
+            .put("langCode", langCode)
             .put("trainerKey", trainerKey)
             .put("trainerBackupKey", trainerBackupKey)
             .put("trainerCustomUrl", trainerCustomUrl)
@@ -124,6 +126,7 @@ object CoachScheduler {
                     style = obj.optString("style", "cheeky_wife").ifBlank { "cheeky_wife" },
                     scheduleMode = if (rawMode == "sparse_3h") "sparse_3h" else "full_day",
                     lockscreenVisible = obj.optBoolean("lockscreenVisible", true),
+                    langCode = obj.optString("langCode", "ru").ifBlank { "ru" }.take(16),
                     trainerKey = obj.optString("trainerKey", "").trim(),
                     trainerBackupKey = obj.optString("trainerBackupKey", "").trim(),
                     trainerCustomUrl = obj.optString("trainerCustomUrl", "").trim().take(320),
@@ -661,6 +664,44 @@ object CoachScheduler {
         return usedModel
     }
 
+    private fun pushLanguageDirective(langCode: String): String {
+        val code = langCode.trim()
+        if (code.isEmpty() || code == "ru") return ""
+        val langName = when (code) {
+            "uk" -> "Ukrainian (Українська мова)"
+            "uk-gal" -> "Western Ukrainian / Galician dialect (Галицький діалект)"
+            "uk-slob" -> "Slobozhanshchyna Ukrainian (Слобожанська українська)"
+            "be" -> "Belarusian (Беларуская мова)"
+            "en-US" -> "American English"
+            "en-GB" -> "British English"
+            "en-AU" -> "Australian English"
+            "de" -> "German (Deutsch)"
+            "de-AT" -> "Austrian German"
+            "de-CH" -> "Swiss German"
+            "fr" -> "French (Français)"
+            "fr-CA" -> "Québécois French"
+            "es" -> "Spanish (Español)"
+            "es-MX" -> "Mexican Spanish"
+            "es-AR" -> "Argentine Spanish (Rioplatense)"
+            "pt-BR" -> "Brazilian Portuguese"
+            "pt-PT" -> "European Portuguese"
+            "it" -> "Italian (Italiano)"
+            "pl" -> "Polish (Polski)"
+            "cs" -> "Czech (Čeština)"
+            "ro" -> "Romanian (Română)"
+            "tr" -> "Turkish (Türkçe)"
+            "ar" -> "Arabic (العربية)"
+            "he" -> "Hebrew (עברית)"
+            "hi" -> "Hindi (हिन्दी)"
+            "ja" -> "Japanese (日本語)"
+            "ko" -> "Korean (한국어)"
+            "zh-Hans" -> "Simplified Chinese (简体中文)"
+            "zh-Hant" -> "Traditional Chinese (繁體中文)"
+            else -> code
+        }
+        return "\n            - ЯЗЫК УВЕДОМЛЕНИЯ (ОБЯЗАТЕЛЬНО): пиши и title, и body строго на языке/диалекте $langName (код $code)."
+    }
+
     internal fun buildAiPushPrompt(
         cfg: PushConfig,
         cp: Checkpoint,
@@ -686,6 +727,7 @@ object CoachScheduler {
             "calm_med" -> "спокойный заботливый нейробиолог-тренер (мягко, по делу, научно)"
             else -> "дерзкая, матершинная и любящая кибер-жена: с жёстким юмором, подколками и глубокой заботой о суставах, спине и форме, со смайлами (😈⚠️🚨💦🍑🔥)"
         }
+        val langLine = pushLanguageDirective(cfg.langCode)
         return """
             Сгенерируй ОДНО короткое ударное push-уведомление для пользователя приложения «Жилистый Танк».
             Стиль: $toneDesc.
@@ -700,7 +742,7 @@ object CoachScheduler {
 
             ТРЕБОВАНИЯ:
             - Опирайся на дату, уличную погоду и домашнюю среду, атмосферное давление (норма 748–765 мм рт. ст.; <748 пониженное, >765 повышенное), бури NOAA, график света (если передан — предупреждай про окна без света!), и статус воды/задач за сегодня.
-            - Строго ОДНО короткое ударное предложение в body (15–22 слова, макс 180 символов).
+            - Строго ОДНО короткое ударное предложение в body (15–22 слова, макс 180 символов).$langLine
             - Верни ТОЛЬКО валидный JSON на одной-двух строках без markdown и без заглушек: {"title":"заголовок с эмодзи до 36 симв","body":"живое предложение до 180 симв"}
         """.trimIndent()
     }

@@ -2424,7 +2424,8 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
         });
     }
 
-    const systemInstruction = `${styleBlock}${avatarCtx.textBlock}
+    const langDirective = window.getAiResponseLanguageDirective ? window.getAiResponseLanguageDirective() : "";
+    const systemInstruction = `${styleBlock}${avatarCtx.textBlock}${langDirective}
 - Ты видишь ВСЮ его картину — и сегодняшний день, и долгосрочную динамику за месяцы/полгода/год: полное досье (\`dossier.fullText\`, рост/вес/аллергии/хроника), что и когда он ел (\`recent_food_14d\` и разборы от ИИ-Фотографа в \`recent_photo_meals_14d\` с граммовкой, позициями, временем и вердиктом Фотографа!), а также видишь приложенное фото прямо в сообщении пользователя (если он его прикрепил) и фото прогресса формы из крипто-галереи (\`gallery_summary\`), воду, БАДы/жидкий Гавискон (с миллиграммами, суточной нормой \`daily_dose\`, счётчиком \`taken_count_today\` и сроком годности \`expires_at\`), кофеин, сон, вес, актуальный план приседаний и тренировок (\`workout_plan\`), выполненные тренировки, PVT, настроения и триггеры стресса.
 - Для анализа прогресса или отката за месяц, 3 месяца, полгода и весь срок используй блок \`long_term_progress\`: \`period_comparisons\` (завершённые дни: \`last_7d\`, \`last_30d\`, \`prev_30d\`, \`last_90d\`, \`last_180d\`, \`last_365d\`, \`all_time\`, а текущий незавершённый день отдельно в \`today_partial\`), \`progress_deltas_30d_vs_prev_30d\`, \`monthly_breakdown\` (помесячная сводка), \`daily_30d\` (по дням за последний месяц), \`weight_timeline\` и \`notable_older_events\`.
 - Учитывай домашнюю среду из \`environment.home_environment\` и \`blackout_schedule\` (закрытый домашний контур, давление 748–765 мм рт. ст., бури Kp, а если загружен график света ГПВ — заранее предупреждай об окнах отключения).
@@ -2786,7 +2787,8 @@ window.analyzeFoodImageBase64 = async (base64data, mimeType = "image/jpeg", extr
     try {
         const visionStyleBlock = getAiStylePromptBlock(getEffectiveStyle("vision"), "vision");
         const visionAvatarCtx = buildAvatarPromptContext("vision", userHint);
-        const prompt = `${visionStyleBlock}${visionAvatarCtx.textBlock}
+        const langDirective = window.getAiResponseLanguageDirective ? window.getAiResponseLanguageDirective() : "";
+        const prompt = `${visionStyleBlock}${visionAvatarCtx.textBlock}${langDirective}
 Определи по фото, что на тарелке/столе, примерную массу в граммах и суммарные КБЖУ.
 
 СИМБИОЗ С ЛОКАЛЬНЫМИ НЕЙРОСЕТЯМИ ТЕЛЕФОНА (<local_ml_telemetry>):
@@ -3019,7 +3021,8 @@ window.analyzePhotographerTextNote = async () => {
     const weeklyData = window.buildWeeklyFeaturePack();
     const visionStyleBlock = getAiStylePromptBlock(getEffectiveStyle("vision"), "vision");
     const visionAvatarCtx = buildAvatarPromptContext("vision", queryText);
-    const prompt = `${visionStyleBlock}${visionAvatarCtx.textBlock}
+    const langDirective = window.getAiResponseLanguageDirective ? window.getAiResponseLanguageDirective() : "";
+    const prompt = `${visionStyleBlock}${visionAvatarCtx.textBlock}${langDirective}
 Пользователь описал еду текстом/голосом без фото (либо дописал комментарий к текущему блюду). Оцени примерную массу и КБЖУ по описанию.
 
 ОПИСАНИЕ ПОЛЬЗОВАТЕЛЯ:
@@ -3873,7 +3876,8 @@ function buildCoachPushPayload() {
             return `${m.label}(${c}/${d})`;
         }).join(", ").slice(0, 380),
         liveStateDay: today,
-        liveStateSummary: liveParts.join(" | ").slice(0, 1100)
+        liveStateSummary: liveParts.join(" | ").slice(0, 1100),
+        langCode: window.TankI18n ? window.TankI18n.getLanguage() : (AppState.i18nLang || "ru")
     };
 }
 
@@ -4557,7 +4561,8 @@ window.runWeeklyMealDigestUI = async (opts = {}) => {
 
     const weeklyPack = window.buildWeeklyFeaturePack ? window.buildWeeklyFeaturePack() : "{}";
     const styleBlock = getAiStylePromptBlock(getEffectiveStyle("vision"), "vision");
-    const promptText = `${styleBlock}
+    const langDirective = window.getAiResponseLanguageDirective ? window.getAiResponseLanguageDirective() : "";
+    const promptText = `${styleBlock}${langDirective}
 Сделай жёсткий, честный и полезный недельный фото-отчёт по питанию пользователя на основе приложенных фото блюд и статистики питания (goals, recent_food_14d, recent_photo_meals_14d).
 Разбери:
 1) Добор/недобор белка, калорий и воды.
