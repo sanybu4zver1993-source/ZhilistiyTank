@@ -3054,6 +3054,43 @@ ${weeklyData}
     }
 };
 
+window.analyzePhotographerTextOffline = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const noteText = (document.getElementById("photoManualNoteInput")?.value || "").trim();
+    const nameFallback = (document.getElementById("photoFoodNameInput")?.value || "").trim();
+    const queryText = noteText || nameFallback;
+    if (!queryText) {
+        return showToast("Напиши или надиктуй подробный состав блюда!");
+    }
+    if (!window.OfflineFoodParser) {
+        return showToast("Оффлайн-парсер недоступен.");
+    }
+    const parsed = window.OfflineFoodParser.parseMealText(queryText);
+    if (parsed.count <= 0) {
+        setPhotoStatus(`<span class="text-warning">❓ Оффлайн не распознал продукты — пиши продукты с весом/шт (напр. «батон 40г масло 10г сырок 45г»).</span>`);
+        return;
+    }
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    if (!nameFallback) setVal("photoFoodNameInput", queryText.slice(0, 60));
+    setVal("photoFoodKcal", Math.round(parsed.totalK));
+    setVal("photoFoodB", Math.round(parsed.totalB));
+    setVal("photoFoodF", Math.round(parsed.totalF));
+    setVal("photoFoodU", Math.round(parsed.totalU));
+    const potDeductions = parsed.items
+        .filter(it => it.potType && it.grams > 0)
+        .map(it => ({ potType: it.potType, grams: it.grams }));
+    lastPhotoAnalysisMeta = {
+        source: "offline_parser",
+        gramsEst: Math.round(parsed.totalGrams),
+        potDeductions
+    };
+    const breakdown = parsed.items
+        .map(it => `${escapeHtml(it.name)} (${it.grams}г · ${it.k}ккал)`)
+        .join(" + ");
+    setPhotoStatus(`<span class="text-success">⚡ Оффлайн (0 токенов): ${breakdown} = <b>${Math.round(parsed.totalK)} ккал</b> (Б:${Math.round(parsed.totalB)}г Ж:${Math.round(parsed.totalF)}г У:${Math.round(parsed.totalU)}г)</span>`);
+    showToast(`⚡ Посчитано оффлайн: ${Math.round(parsed.totalK)} ккал`);
+};
+
 window.analyzePhotographerTextNote = async () => {
     if (!window.assertVaultUnlocked()) return;
     const reqGen = VaultSession.gen;
@@ -3266,7 +3303,7 @@ ${weeklyData}
     } finally {
         if (btn) {
             btn.disabled = false;
-            btn.innerText = "🧠 Рассчитать КБЖУ из текста";
+            btn.innerText = "🧠 ИИ-Фотограф по тексту";
         }
     }
 };

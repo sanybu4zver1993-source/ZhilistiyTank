@@ -819,7 +819,8 @@ class ExampleRobolectricTest {
     listOf(
       "quickFoodSearchInput", "quickFoodResults", "quickFoodGramsInput", "quickFoodUnitSelect",
       "quickFoodUnitChips", "quickFoodCalcPreview", "activePotsQuickBar",
-      "visionModuleKeyWarning", "visionKeyStatusHint",
+      "btnSaveSmartFoodDirect", "btnClearSmartFood",
+      "visionModuleKeyWarning", "visionKeyStatusHint", "btnAnalyzePhotoTextOffline",
       "customTimerName", "customTimerWorkSec", "customTimerRestSec", "customTimerRounds", "customTimerStatus",
       "customExName", "customExSets", "customExReps", "customExNote", "customExercisesList",
       "pvtSeriesBadge", "customCaffeineInput", "hidePrivateDossierFromAi", "settingFlagSecure"
@@ -849,6 +850,12 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(foodJs.contains("яйцо вареное"))
     org.junit.Assert.assertTrue(foodJs.contains("плавленый сырок"))
     org.junit.Assert.assertTrue(foodJs.contains("бутерброд с плавленым сырком"))
+    org.junit.Assert.assertTrue(foodJs.contains("груша"))
+    org.junit.Assert.assertTrue(foodJs.contains("говядина"))
+    org.junit.Assert.assertTrue(foodJs.contains("splitClauseByQuantities"))
+    org.junit.Assert.assertTrue(foodJs.contains("potDishTypeSelect"))
+    org.junit.Assert.assertTrue(foodJs.contains("potGrainSelect"))
+    org.junit.Assert.assertTrue(foodJs.contains("potGrainGramsInput"))
     org.junit.Assert.assertTrue(foodJs.contains("detectSmartPotDishName"))
     org.junit.Assert.assertTrue(foodJs.contains("eatActivePotAmount"))
     org.junit.Assert.assertTrue(foodJs.contains("deductActivePotMatchingFood"))
@@ -860,5 +867,6 @@ class ExampleRobolectricTest {
     val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
     org.junit.Assert.assertTrue(aiJs.contains("""{ key: "k2", words:"""))
     org.junit.Assert.assertTrue(aiJs.contains("active_pots:"))
+    org.junit.Assert.assertTrue(aiJs.contains("analyzePhotographerTextOffline"))
   }
 }

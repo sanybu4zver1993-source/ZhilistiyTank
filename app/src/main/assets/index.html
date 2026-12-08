@@ -469,13 +469,18 @@
                 <div id="module-nutrition" class="module">
                     <h2>🍗 Гибридный ввод БЖУ</h2>
                     <div class="card flex-col gap-2">
+                        <label for="smartFoodInput" class="text-xs font-bold text-primary">✍️ Подробное описание блюда (100% оффлайн, 0 токенов — бутерброд по слоям, мясо, молочка, фрукты)</label>
                         <div class="flex gap-2">
-                            <textarea id="smartFoodInput" rows="2" placeholder="Напр: 200г каши, 3 яйца, 30г медовой смеси" style="flex:1" oninput="autoParseFood()"></textarea>
+                            <textarea id="smartFoodInput" rows="2" placeholder="Напр: батон 40г масло 10г сырок 45г колбаса 35г — или 2 яйца банан 1 шт кефир 250мл" style="flex:1" oninput="autoParseFood()"></textarea>
                             <button class="btn btn-primary" style="width:auto; padding:0 14px;" id="btnVoiceFood" onclick="startVoiceFood()">🎤</button>
                             <button class="btn btn-success" style="width:auto; padding:0 14px;" title="Открыть ИИ-Фотографа" onclick="showModule('photographer')">📷</button>
                             <input type="file" id="foodVisionInput" accept="image/*" style="display:none" onchange="analyzeFoodImageFallback(event)">
                         </div>
                         <div id="smartFoodPreview" class="text-xs text-primary" style="display:none; padding:4px 6px; background:#0d1117; border-radius:6px; border:1px solid var(--border);"></div>
+                        <div class="flex gap-2">
+                            <button type="button" class="btn btn-success btn-sm" id="btnSaveSmartFoodDirect" onclick="saveSmartFoodDirect()" style="flex:1;">⚡ Посчитать и сразу в дневник (0 токенов)</button>
+                            <button type="button" class="btn btn-outline btn-sm" id="btnClearSmartFood" onclick="clearSmartFoodInput()" style="width:auto; padding:0 12px;" title="Очистить описание">✖</button>
+                        </div>
 
                         <div class="grid-2 gap-2">
                             <button class="btn btn-outline btn-sm" onclick="applyFoodPreset('Овсянка с бананом', 12, 5, 72, 390)">Каша с бананом</button>
@@ -655,14 +660,17 @@
                         </div>
 
                         <div class="input-group">
-                            <label>Дополнительный текст / описание (можно голосом)</label>
+                            <label>Дополнительный текст / подробное описание (можно голосом)</label>
                             <div class="flex gap-2">
-                                <textarea id="photoManualNoteInput" rows="2" placeholder="Напр: съел 2 конфеты, запил чаем, или допиши комментарий к блюду..." style="flex:1;"></textarea>
+                                <textarea id="photoManualNoteInput" rows="2" placeholder="Напр: бутер: батон 40г масло 10г сырок 45г, или творог 200г сметана 30г банан 1 шт..." style="flex:1;"></textarea>
                                 <button type="button" class="btn btn-primary" style="width:auto; padding:0 14px;" id="btnVoicePhotoNote" onclick="startVoicePhotoManualNote()" title="Голосовой ввод текста">🎤</button>
                             </div>
                         </div>
 
-                        <button type="button" class="btn btn-outline btn-sm" id="btnAnalyzePhotoText" onclick="analyzePhotographerTextNote()">🧠 Рассчитать КБЖУ из текста</button>
+                        <div class="grid-2 gap-2">
+                            <button type="button" class="btn btn-outline btn-sm" id="btnAnalyzePhotoText" onclick="analyzePhotographerTextNote()">🧠 ИИ-Фотограф по тексту</button>
+                            <button type="button" class="btn btn-outline btn-sm" id="btnAnalyzePhotoTextOffline" onclick="analyzePhotographerTextOffline()" style="border-color:var(--success); color:var(--success);">⚡ Оффлайн (0 токенов)</button>
+                        </div>
                         <button class="btn btn-success mt-1" id="btnSavePhotoFood" onclick="savePhotographerFood()">✅ Записать в итог БЖУ</button>
                     </div>
                 </div>
