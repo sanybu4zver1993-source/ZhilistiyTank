@@ -868,5 +868,12 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(aiJs.contains("""{ key: "k2", words:"""))
     org.junit.Assert.assertTrue(aiJs.contains("active_pots:"))
     org.junit.Assert.assertTrue(aiJs.contains("analyzePhotographerTextOffline"))
+
+    val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertFalse(
+      "Inventory expiry placeholder should stay short (12.2027) so it never clips as ГГГГ-... on 360px",
+      cnsJs.contains("""placeholder="ГГГГ-ММ-ДД"""")
+    )
+    org.junit.Assert.assertTrue(foodJs.contains("MODIFIER_ONLY_STEMS"))
   }
 }

@@ -2198,8 +2198,8 @@ window.openSuppsInventoryModal = () => {
                         <input type="number" step="0.1" style="min-height:34px;padding:4px 8px;font-size:12px;" data-inv-mg="${escapeHtml(key)}" value="${item.doseMg ?? 0}">
                     </div>
                     <div class="input-group">
-                        <label style="font-size:10px;">Годен до (ГГГГ-ММ-ДД)</label>
-                        <input type="text" style="min-height:34px;padding:4px 8px;font-size:12px;" data-inv-exp="${escapeHtml(key)}" value="${escapeHtml(item.expiresAt || "")}" placeholder="ГГГГ-ММ-ДД">
+                        <label style="font-size:10px;">Срок (ММ.ГГГГ)</label>
+                        <input type="text" style="min-height:34px;padding:4px 8px;font-size:12px;" data-inv-exp="${escapeHtml(key)}" value="${escapeHtml(item.expiresAt || "")}" placeholder="12.2027">
                     </div>
                 </div>
                 <input type="text" class="mt-1" style="min-height:32px;padding:4px 8px;font-size:11px;" data-inv-lot="${escapeHtml(key)}" value="${escapeHtml(item.lot || "")}" placeholder="Заметка / курс / серия">

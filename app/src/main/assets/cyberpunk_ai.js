@@ -576,7 +576,7 @@ window.AIRouter = {
         const pair = `${key}|${model}`;
         const low = String(errText || "").toLowerCase();
         if (status === 429) {
-            const isDaily = low.includes("per day") || low.includes("limit: 0") || low.includes("daily");
+            const isDaily = /per[\s_]*day|limit:\s*0|daily/i.test(low);
             this.sessionCooldowns[pair] = Date.now() + (isDaily ? 15 * 60 * 1000 : 60 * 1000);
         } else if (status === 503 || status === 0 || (status >= 500 && status < 600)) {
             this.sessionCooldowns[pair] = Date.now() + (2 * 60 * 1000);

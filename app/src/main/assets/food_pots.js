@@ -300,9 +300,10 @@ const OfflineFoodParser = (() => {
 
     function normalizeUnitAliases(text) {
         return text
-            .replace(/ст\.?\s*лож\w*|ст\.?\s*л\.?/g, " стл ")
-            .replace(/ч\.?\s*лож\w*|ч\.?\s*л\.?/g, " чл ")
-            .replace(/(?:^|\s)пол-?([а-яё]{3,})/gi, " пол $1");
+            .replace(/ст\.?\s*лож[а-яё]*|ст\.?\s*л\.?/g, " стл ")
+            .replace(/ч\.?\s*лож[а-яё]*|ч\.?\s*л\.?/g, " чл ")
+            .replace(/(?:^|\s)пол-([а-яё]{2,})/gi, " пол $1")
+            .replace(/(?:^|\s)пол(?=(?:литра|литр|банан|яблок|груш|порци|тарелк|стакан|кружк|кастрюл|сырк|батон|куск|яйц|ложки|ложк|кило|гр))/gi, " пол ");
     }
 
     function getDefaultActivePotItem(indexedCatalog) {
@@ -319,8 +320,9 @@ const OfflineFoodParser = (() => {
         const norm = normalizeUnitAliases(rawClause.toLowerCase().replace(/ё/g, "е")).trim();
         if (!norm) return [];
 
+        const numWordsReStr = Object.keys(NUM_WORDS).join("|");
         const prepSplits = norm
-            .split(/\s+(?:с|со)\s+(?=(?:\d+|один|одна|одно|одним|одной|одну|два|две|двумя|двух|пару|парой|три|тремя|четыре|четырьмя|пять|шесть|семь|восемь|пол|полтора)\b)/i)
+            .split(new RegExp(`\\s+(?:с|со)\\s+(?=(?:\\d+|${numWordsReStr})(?=\\s|$))`, "i"))
             .map(s => s.trim())
             .filter(Boolean);
 
@@ -329,7 +331,7 @@ const OfflineFoodParser = (() => {
             const noPct = part.replace(/\d+(?:[.,]\d+)?\s*%/g, (m) => " ".repeat(m.length));
             const numWordAlt = Object.keys(NUM_WORDS).join("|");
             const qtyTokenRe = new RegExp(
-                `(?:^|\\s)(?:(\\d+(?:[.,]\\d+)?)\\s*(кг|кило|гр|грамм\\w*|г|мл|литр\\w*|л|стл|чл|скуп\\w*|черпак\\w*|половник\\w*|порц\\w*|шт\\w*|кусоч\\w*|куск\\w*|ломтик\\w*|пачк\\w*|банк\\w*|стакан\\w*|кружк\\w*)?|(${numWordAlt}))(?=\\s|$)`,
+                `(?:^|\\s)(?:(\\d+(?:[.,]\\d+)?)\\s*(кг|кило|гр|грамм[а-яё]*|г|мл|литр[а-яё]*|л|стл|чл|скуп[а-яё]*|черпак[а-яё]*|половник[а-яё]*|порц[а-яё]*|шт[а-яё]*|кусоч[а-яё]*|куск[а-яё]*|ломтик[а-яё]*|пачк[а-яё]*|банк[а-яё]*|стакан[а-яё]*|кружк[а-яё]*)?|(${numWordAlt}))(?=\\s|$)`,
                 "gi"
             );
             const matches = [];
@@ -378,7 +380,7 @@ const OfflineFoodParser = (() => {
         let unit = null;
 
         const cleanForQty = s.replace(/\d+(?:[.,]\d+)?\s*%/g, (m) => " ".repeat(m.length));
-        const unitPattern = "(кг|кило|гр|грамм\\w*|г|мл|литр\\w*|л|стл|чл|скуп\\w*|черпак\\w*|половник\\w*|порц\\w*|шт\\w*|кусоч\\w*|куск\\w*|ломтик\\w*|пачк\\w*|банк\\w*|стакан\\w*|кружк\\w*)";
+        const unitPattern = "(кг|кило|гр|грамм[а-яё]*|г|мл|литр[а-яё]*|л|стл|чл|скуп[а-яё]*|черпак[а-яё]*|половник[а-яё]*|порц[а-яё]*|шт[а-яё]*|кусоч[а-яё]*|куск[а-яё]*|ломтик[а-яё]*|пачк[а-яё]*|банк[а-яё]*|стакан[а-яё]*|кружк[а-яё]*)";
         const numUnitRe = new RegExp(`(?:^|\\s)(\\d+(?:[.,]\\d+)?)\\s*${unitPattern}?(?=\\s|$)`, "i");
         const match = cleanForQty.match(numUnitRe);
 
@@ -413,7 +415,14 @@ const OfflineFoodParser = (() => {
         }
 
         // Если после вырезания количества осталась ещё единица (напр. "4 кусочка ветчины" не зацепило сразу) — подчистим вспомогательные слова-меры
-        s = s.replace(/(?:^|\s)(?:кусоч\w*|куск\w*|ломтик\w*|шт\w*|порц\w*)(?=\s|$)/gi, " ");
+        s = s.replace(/(?:^|\s)(?:кусоч[а-яё]*|куск[а-яё]*|ломтик[а-яё]*|шт[а-яё]*|порц[а-яё]*)(?=\s|$)/gi, " ");
+
+        const MODIFIER_ONLY_STEMS = new Set([
+            "зелен", "бел", "черн", "красн", "сух", "варен", "жарен",
+            "молочн", "мясн", "сливочн", "растительн", "подсолнечн", "оливков",
+            "плавлен", "тверд", "питьев", "домашн", "курин", "свин", "говяж",
+            "грецк", "армянск", "сладк", "сывороточн", "консервирован"
+        ]);
 
         const queryStems = tokenizeStems(s);
         let bestMatch = null;
@@ -430,11 +439,17 @@ const OfflineFoodParser = (() => {
             for (const entry of indexedCatalog) {
                 for (const targetStems of entry.stemSets) {
                     if (targetStems.length === 0) continue;
-                    let matchedCount = 0;
+                    const matchedTarget = [];
                     for (const ts of targetStems) {
-                        if (querySet.has(ts)) matchedCount++;
+                        if (querySet.has(ts)) matchedTarget.push(ts);
                     }
+                    const matchedCount = matchedTarget.length;
                     if (matchedCount === 0) continue;
+
+                    // Запрещаем ложные совпадения только по прилагательному ("зеленая кастрюля" != "зеленый лук")
+                    if (targetStems.length >= 2 && matchedTarget.every(st => MODIFIER_ONLY_STEMS.has(st))) {
+                        continue;
+                    }
 
                     const targetCoverage = matchedCount / targetStems.length;
                     const queryCoverage = matchedCount / querySet.size;
@@ -446,6 +461,10 @@ const OfflineFoodParser = (() => {
                         bestMatch = entry.item;
                     }
                 }
+            }
+            if (!bestMatch && (querySet.has("кастрюл") || querySet.has("мультиварк") || unit === "черпак" || unit === "половник")) {
+                bestMatch = getDefaultActivePotItem(indexedCatalog) ||
+                    indexedCatalog.find(e => e.item.name === "каша овсяная (вареная)")?.item || null;
             }
         }
 
@@ -1125,20 +1144,28 @@ function detectSmartPotDishName(usedEntries, potType, customTitle = "", dishType
     }
 
     const joined = usedEntries.map(e => e.key.toLowerCase()).join(" ");
-    const hasMeat = /(куриц|бедро|свинин|говядин|язык|печен|индейк|мяс|фарш|рыб|скумбр|тунец|сосис|сало|колбас)/i.test(joined);
+    const hasMeat = /(куриц|бедро|свинин|говядин|язык|печен|индейк|мяс|фарш|рыб|скумбр|тунец|сосис|сало|колбас|ветчин)/i.test(joined);
     const hasDairy = /(молок|кефир|ряженк|йогурт|сметан|творог|сливк)/i.test(joined);
+    const hasSweet = /(банан|яблок|груш|изюм|мед|мёд|ягод|клубник|шоколад|сахар)/i.test(joined);
     const hasGrain = usedEntries.some(e => e.isGrain) || /(овсян|греч|рис|пшен|перлов|манк|горох|чечевиц|макарон|картоф)/i.test(joined);
 
     let category = "Блюдо";
-    if (dishType === "meat") category = hasGrain ? "Мясная каша" : "Мясное блюдо";
-    else if (dishType === "milk") category = hasGrain ? "Молочная каша" : "Молочное блюдо";
-    else if (dishType === "water") category = hasGrain ? "Каша на воде" : "Блюдо на воде";
-    else if (hasMeat) category = hasGrain ? "Мясная каша" : "Мясное блюдо";
-    else if (hasDairy) category = hasGrain ? "Молочная каша" : "Молочное блюдо";
-    else if (hasGrain) category = "Каша";
+    if (hasMeat && !hasDairy) {
+        category = hasGrain ? "Мясная каша" : "Мясное блюдо";
+    } else if (hasDairy && !hasMeat) {
+        category = hasGrain ? "Молочная каша" : "Молочное блюдо";
+    } else if (hasMeat && hasDairy) {
+        category = hasGrain ? "Мясная каша" : "Мясное блюдо";
+    } else if (hasSweet) {
+        category = hasGrain ? "Сладкая каша" : "Сладкое блюдо";
+    } else if (dishType === "water") {
+        category = hasGrain ? "Каша на воде" : "Блюдо на воде";
+    } else if (hasGrain) {
+        category = "Каша";
+    }
 
     const shortIng = (k) => {
-        const cleaned = k.replace(/\s*\([^)]*\)/g, "").replace(/\s+сух\w*/gi, "").trim();
+        const cleaned = k.replace(/\s*\([^)]*\)/g, "").replace(/\s+сух[а-яё]*/gi, "").trim();
         return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
     };
     const topNames = usedEntries
@@ -1885,7 +1912,7 @@ window.deductActivePotMatchingFood = (foodName, explicitGrams = 0, explicitKcal 
     const pot = AppState.activePots[matchedType];
     let grams = Math.round(Number(explicitGrams) || 0);
     if (grams <= 0) {
-        const gMatch = q.match(/(\d+)\s*(?:г|гр)\b/);
+        const gMatch = q.match(/(\d+)\s*(?:г|гр)(?=[^а-яё]|$)/i);
         if (gMatch) grams = parseInt(gMatch[1], 10);
         else if (explicitKcal > 0 && pot.k100 > 0) grams = Math.round((explicitKcal / pot.k100) * 100);
     }
