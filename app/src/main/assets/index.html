@@ -390,7 +390,7 @@
                     </div>
 
                     <div class="card flex-col gap-2 mt-2" style="border-color:rgba(187,134,252,0.4);">
-                        <h3 style="margin:0;">👤 Моя аватарка и внешность (для Тренера и Фотографа)</h3>
+                        <h3 style="margin:0;">👤 Моя аватарка и Внешность (для Тренера и Фотографа)</h3>
                         <div class="flex align-center gap-2">
                             <img id="dossierUserAvatarImg" class="avatar-dossier-preview" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Crect width='80' height='80' rx='40' fill='%23161b22'/%3E%3Ccircle cx='40' cy='30' r='13' fill='%23bb86fc'/%3E%3Cpath d='M16 70c4-14 14-20 24-20s20 6 24 20' fill='%2303dac6'/%3E%3C/svg%3E" alt="Мой аватар">
                             <div class="flex-col gap-1" style="flex:1;">
@@ -399,12 +399,12 @@
                                     <button type="button" class="btn btn-outline btn-sm" onclick="pickUserAvatarUI()">🖼 Фото</button>
                                     <button type="button" class="btn btn-outline btn-sm" onclick="resetUserAvatarUI()">🔄 Сброс</button>
                                 </div>
-                                <span class="text-xs text-muted">Отображается в твоих пузырях чата. Можно описать внешность до 2500 симв.</span>
+                                <span class="text-xs text-muted">Отображается в твоих пузырях чата. Можно описать внешность до 2500 символов.</span>
                             </div>
                         </div>
                         <div class="input-group">
-                            <label>Как я выгляжу / мой образ и цели по телу (до 2500 симв.)</label>
-                            <textarea id="dossierUserDesc" rows="4" maxlength="2500" placeholder="Опиши телосложение, травмы визуально, что качаешь или хочешь сушить..."></textarea>
+                            <label>Как я выгляжу / мой образ и цели по телу (до 2500 символов)</label>
+                            <textarea id="dossierUserDesc" rows="5" maxlength="2500" placeholder="Опиши телосложение, травмы визуально, что качаешь или хочешь сушить..."></textarea>
                         </div>
                         <button type="button" class="btn btn-success btn-sm" onclick="saveUserAppearanceDescUI()">💾 Сохранить аватар и описание</button>
                     </div>
@@ -484,6 +484,17 @@
                             <button class="btn btn-outline btn-sm" onclick="applyFoodPreset('Яйца 3 шт', 21, 18, 2, 255)">Яйца 3шт</button>
                         </div>
 
+                        <div class="card bg-dark flex-col gap-2" style="padding:10px; border-color:rgba(187,134,252,0.3);">
+                            <div class="text-xs font-bold text-primary">🔍 Быстрый поиск продукта и граммовка</div>
+                            <input type="text" id="quickFoodSearchInput" placeholder="Поиск: гречка, творог, курица, пшено, банан..." oninput="renderQuickFoodCatalog()">
+                            <div id="quickFoodResults" class="city-results-list" style="max-height:175px;"></div>
+                            <div class="flex gap-2 align-center">
+                                <input type="number" id="quickFoodGramsInput" min="1" max="5000" placeholder="Граммы (г)" style="flex:1;" oninput="recalcQuickFoodPreview(true)">
+                                <button type="button" class="btn btn-success btn-sm" style="width:auto; flex-shrink:0;" onclick="addQuickFoodToLog()">➕ В дневник</button>
+                            </div>
+                            <div id="quickFoodCalcPreview" class="text-xs text-muted">Выбери продукт из списка выше и укажи граммы.</div>
+                        </div>
+
                         <hr class="border-gray">
                         <p class="text-sm font-bold text-center">🫕 МЕГА-ВАРКА (Режим Кастрюли)</p>
                         <div class="grid-2 gap-2">
@@ -549,7 +560,7 @@
                         <span id="visionModelBadge" class="badge-pill">Модель не выбрана</span>
                     </div>
 
-                    <div id="visionKeyStatusHint" class="text-xs text-warning mb-2" style="display:none;"></div>
+                    <div id="visionModuleKeyWarning" class="text-xs text-warning mb-2" style="display:none;"></div>
 
                     <div class="card flex-col gap-2 mb-2" style="padding:10px;">
                         <div class="grid-2 gap-2 align-center">
@@ -760,6 +771,27 @@
                             <button class="btn btn-primary btn-sm" id="isoDbbtn" onclick="startIsoTimer(30, 'dumbbells')">Гантели 30с</button>
                         </div>
                         <button class="btn btn-danger btn-sm" onclick="stopIsoTimer()">Стоп таймер</button>
+
+                        <hr class="border-gray" style="margin:6px 0;">
+                        <div class="flex-col gap-2 text-left">
+                            <div class="text-xs font-bold text-primary">⏱ Свой интервальный таймер (Работа / Отдых / Подходы)</div>
+                            <div class="preset-chip-row">
+                                <button type="button" class="preset-chip" onclick="applyCustomTimerPreset(45, 60, 3, 'Эспандер')">Эспандер 45/60×3</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomTimerPreset(30, 30, 5, 'Интервал')">Интервал 30/30×5</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomTimerPreset(60, 90, 4, 'Планка / Статика')">Статика 60/90×4</button>
+                            </div>
+                            <div class="input-group">
+                                <label>Название таймера</label>
+                                <input type="text" id="customTimerName" placeholder="Свой подход">
+                            </div>
+                            <div class="grid-3 gap-2">
+                                <div class="input-group"><label>Работа (с)</label><input type="number" id="customTimerWorkSec" min="5" max="3600" placeholder="45"></div>
+                                <div class="input-group"><label>Отдых (с)</label><input type="number" id="customTimerRestSec" min="0" max="600" placeholder="60"></div>
+                                <div class="input-group"><label>Подходы</label><input type="number" id="customTimerRounds" min="1" max="30" placeholder="3"></div>
+                            </div>
+                            <button type="button" class="btn btn-success btn-sm" onclick="startCustomIntervalTimer()">▶ Старт свой таймер</button>
+                            <div id="customTimerStatus" class="text-xs text-primary font-bold text-center"></div>
+                        </div>
                     </div>
 
                     <div id="workoutBlock2" class="card flex-col gap-2 mb-2">
@@ -768,6 +800,23 @@
                             <button class="btn btn-outline btn-sm" onclick="addRep('light')">+ Подход (лёгкий)</button>
                             <button class="btn btn-success btn-sm" onclick="completeWorkout()">✅ Закрыть тренировку</button>
                         </div>
+                    </div>
+
+                    <div id="customExercisesCard" class="card flex-col gap-2 mb-2" style="border-color:rgba(187,134,252,0.35);">
+                        <h3 style="margin:0;">💪 Свои упражнения и подходы</h3>
+                        <div class="input-group">
+                            <label>Упражнение</label>
+                            <input type="text" id="customExName" placeholder="Напр: Отжимания / Подтягивания / Планка">
+                        </div>
+                        <div class="grid-2 gap-2">
+                            <div class="input-group"><label>Подходы</label><input type="number" id="customExSets" min="1" max="30" value="3"></div>
+                            <div class="input-group"><label>Повторы / время</label><input type="text" id="customExReps" value="12" placeholder="12 или 60с"></div>
+                        </div>
+                        <div class="flex gap-2">
+                            <input type="text" id="customExNote" placeholder="Заметка (опц., вес / хват)" style="flex:1;">
+                            <button type="button" class="btn btn-primary btn-sm" style="width:auto; flex-shrink:0;" onclick="addCustomExerciseUI()">➕ Добавить</button>
+                        </div>
+                        <div id="customExercisesList" class="flex-col gap-2"></div>
                     </div>
 
                     <div id="squatPlanCard" class="card flex-col gap-2 mb-2" style="border-color:rgba(3,218,198,0.4);">
@@ -803,13 +852,16 @@
                     </div>
 
                     <div id="workoutBlock3" class="card text-xs text-muted">
-                        Бездрейфовый таймер + мягкий звуковой гонг в конце. При Body Battery ≤ 20 автоматически включается режим DELOAD.
+                        Бездрейфовый таймер + мягкий звуковой гонг в конце. При ЦНС ≤ 20 автоматически включается режим DELOAD.
                     </div>
                 </div>
 
                 <!-- 7. БИОМЕТРИЯ (PVT) -->
                 <div id="module-biometrics" class="module">
-                    <h2>🧬 Биометрия ЦНС (PVT)</h2>
+                    <div class="flex justify-between align-center mb-2 gap-2">
+                        <h2 style="margin:0;">🧬 Биометрия ЦНС (PVT)</h2>
+                        <span id="pvtSeriesBadge" class="badge-pill">Серий: 0/3</span>
+                    </div>
                     <div class="card flex-col gap-2 text-center">
                         <p class="text-sm text-muted">
                             5 замеров с калибровкой по кадру (<code>rAF</code> + <code>pointerdown</code>). Жми мгновенно, когда кнопка станет красной.
@@ -833,11 +885,20 @@
                         <div id="caffeineWarning" class="text-danger text-center font-bold text-xs" style="display:none;">
                             ⚠️ Высокий кофеин (>200 мг). Рекомендуется NSDR перед сном!
                         </div>
-                        <div class="grid-4 gap-2">
-                            <button class="btn btn-outline btn-sm" onclick="addCaffeine(50)">+50мг</button>
-                            <button class="btn btn-outline btn-sm" onclick="addCaffeine(100)">+100мг</button>
-                            <button class="btn btn-outline btn-sm" onclick="addCaffeine(150)">+150мг</button>
-                            <button class="btn btn-outline btn-sm" onclick="addCaffeine(200)">+200мг</button>
+                        <div class="grid-2 gap-2">
+                            <button class="btn btn-outline btn-sm" onclick="addCaffeine(50)">+50 мг</button>
+                            <button class="btn btn-outline btn-sm" onclick="addCaffeine(100)">+100 мг</button>
+                            <button class="btn btn-outline btn-sm" onclick="addCaffeine(150)">+150 мг</button>
+                            <button class="btn btn-outline btn-sm" onclick="addCaffeine(200)">+200 мг</button>
+                        </div>
+                        <div class="grid-3 gap-2">
+                            <button type="button" class="btn btn-outline btn-sm" onclick="addCaffeine(60, '1 ч.л. растворимого')">~60мг (1ч.л)</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="addCaffeine(95, '1 кружка кофе')">~95мг (кружка)</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="addCaffeine(150, 'крепкий кофе')">~150мг (крепк.)</button>
+                        </div>
+                        <div class="flex gap-2">
+                            <input type="number" id="customCaffeineInput" min="1" max="1500" placeholder="Своя доза кофеина (мг)" style="flex:1;">
+                            <button type="button" class="btn btn-primary btn-sm" style="width:auto; flex-shrink:0;" onclick="addCustomCaffeine()">➕ Добавить</button>
                         </div>
                     </div>
 
@@ -904,7 +965,7 @@
                     <div class="card flex-col gap-2 mb-2">
                         <h3>PNG-Стего (AES-256-GCM + Deflate)</h3>
                         <p class="text-xs text-muted">Сохраняет базу внутрь PNG (Alpha=255). Пересылать в мессенджерах ТОЛЬКО как файл/документ!</p>
-                        <input type="password" id="steganoPassInput" placeholder="Пароль шифрования PNG (мин. 4 симв.)">
+                        <input type="password" id="steganoPassInput" placeholder="Пароль шифрования PNG (мин. 4 символа)">
                         <div class="grid-2 gap-2">
                             <button class="btn btn-primary btn-sm" onclick="exportStegoBackup()">📥 Скачать PNG</button>
                             <button class="btn btn-success btn-sm" onclick="document.getElementById('steganoDecodeInput').click()">📤 Восстановить PNG</button>
@@ -925,7 +986,7 @@
                     <div class="card flex-col gap-2 mb-2" style="border-color:rgba(3,218,198,0.4);">
                         <h3 style="margin:0;" data-i18n="tankgal_title">🖼 Портативный бэкап галереи (.tankgal)</h3>
                         <p class="text-xs text-muted" style="margin:0;" data-i18n="tankgal_desc">Перенос зашифрованных фото формы и блюд на другое устройство (Слот 0 · потоковый AES-256-GCM с паролем).</p>
-                        <input type="password" id="tankgalPassInput" data-i18n-placeholder="tankgal_pass_ph" placeholder="Пароль для архива .tankgal (мин. 4 симв.)">
+                        <input type="password" id="tankgalPassInput" data-i18n-placeholder="tankgal_pass_ph" placeholder="Пароль для архива .tankgal (мин. 4 символа)">
                         <div class="grid-2 gap-2">
                             <button type="button" class="btn btn-primary btn-sm" data-i18n="btn_export_tankgal" onclick="exportGalleryTankgalUI()">📦 Экспорт .tankgal</button>
                             <button type="button" class="btn btn-success btn-sm" data-i18n="btn_import_tankgal" onclick="importGalleryTankgalUI()">📂 Импорт .tankgal</button>
@@ -1129,8 +1190,8 @@
                             </label>
                         </div>
 
-                        <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; margin:4px 0;">
-                            <input type="checkbox" id="hidePrivateDossierFromAi" class="checkbox" style="width:18px;height:18px; flex-shrink:0;" onchange="toggleAiPrivacyFilter(this.checked)">
+                        <label class="toggle-card flex align-center gap-2 text-xs text-main" style="cursor:pointer; margin:4px 0;">
+                            <input type="checkbox" id="hidePrivateDossierFromAi" class="checkbox" style="width:20px;height:20px; flex-shrink:0;" onchange="toggleAiPrivacyFilter(this.checked)">
                             <span>🕵️ Скрывать личные данные досье от ИИ (год, кровь, аллергии, диагнозы, SOS и заметки ко сну)</span>
                         </label>
                         <div class="text-xs text-muted" style="opacity:0.78; margin:-2px 0 4px 26px;">
@@ -1206,10 +1267,13 @@
 
                     <div class="card flex-col gap-2 mb-2">
                         <h3 style="margin:0;" data-i18n="privacy_title">🛡 Приватность и блокировка</h3>
-                        <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:48px;">
+                        <label class="toggle-card flex align-center gap-2 text-xs text-main" style="cursor:pointer;">
                             <input type="checkbox" id="settingFlagSecure" class="checkbox" style="width:20px;height:20px; flex-shrink:0;" onchange="updateSecurityPrivacySettings()">
                             <span>Запрет скриншотов и превью в недавних (FLAG_SECURE)</span>
                         </label>
+                        <div class="text-xs text-muted" style="opacity:0.82;">
+                            ℹ️ Когда включено — на скриншотах, в списке недавних и при системной записи экрана отображается чёрный экран (защита от подглядывания). Выключи здесь на время, если нужно снять видео/скрин.
+                        </div>
                         <div class="input-group">
                             <label>Авто-блокировка сейфа в фоне</label>
                             <select id="settingBgAutoLock" onchange="updateSecurityPrivacySettings()">

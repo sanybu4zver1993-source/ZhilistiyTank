@@ -130,6 +130,12 @@ function getEffectiveApiKeysSnapshot(allowEmptyFromDom = false) {
         if (typeof st.alertsInUaTokenMasked === "string") alertsInUaTokenMasked = st.alertsInUaTokenMasked;
     };
 
+    const maskSecFallback = (s) => {
+        const clean = String(s || "").trim();
+        if (!clean) return "";
+        return clean.length > 8 ? `${clean.slice(0, 4)}…${clean.slice(-4)}` : "••••";
+    };
+
     if (hasNativeSecretStore()) {
         const pushSec = (field, val) => {
             if (!val) return;
@@ -149,6 +155,13 @@ function getEffectiveApiKeysSnapshot(allowEmptyFromDom = false) {
                 applyStatusObj(JSON.parse(window.AndroidBridge.getSecretsStatus() || "{}"));
             } catch (_) {}
         }
+        if (hasTrainerKey && !trainerKeyMasked) trainerKeyMasked = maskSecFallback(domTrainerKey) || "••••";
+        if (hasTrainerBackupKey && !trainerBackupKeyMasked) trainerBackupKeyMasked = maskSecFallback(domTrainerBackupKey) || "••••";
+        if (hasTrainerCustomKey && !trainerCustomKeyMasked) trainerCustomKeyMasked = maskSecFallback(domTrainerCustomKey) || "••••";
+        if (hasVisionKey && !visionKeyMasked) visionKeyMasked = maskSecFallback(domVisionKey) || "••••";
+        if (hasVisionBackupKey && !visionBackupKeyMasked) visionBackupKeyMasked = maskSecFallback(domVisionBackupKey) || "••••";
+        if (hasVisionCustomKey && !visionCustomKeyMasked) visionCustomKeyMasked = maskSecFallback(domVisionCustomKey) || "••••";
+        if (hasAlertsInUaToken && !alertsInUaTokenMasked) alertsInUaTokenMasked = maskSecFallback(domAlertsToken) || "••••";
     } else {
         trainerKey = allowEmptyFromDom ? domTrainerKey : (domTrainerKey || (saved.trainerKey || "").trim());
         trainerBackupKey = allowEmptyFromDom ? domTrainerBackupKey : (domTrainerBackupKey || (saved.trainerBackupKey || "").trim());
@@ -164,6 +177,13 @@ function getEffectiveApiKeysSnapshot(allowEmptyFromDom = false) {
         hasVisionBackupKey = Boolean(visionBackupKey);
         hasVisionCustomKey = Boolean(visionCustomKey);
         hasAlertsInUaToken = Boolean(alertsInUaToken);
+        trainerKeyMasked = maskSecFallback(trainerKey);
+        trainerBackupKeyMasked = maskSecFallback(trainerBackupKey);
+        trainerCustomKeyMasked = maskSecFallback(trainerCustomKey);
+        visionKeyMasked = maskSecFallback(visionKey);
+        visionBackupKeyMasked = maskSecFallback(visionBackupKey);
+        visionCustomKeyMasked = maskSecFallback(visionCustomKey);
+        alertsInUaTokenMasked = maskSecFallback(alertsInUaToken);
     }
 
     const defCascade = getCascadeDefaults();
@@ -237,6 +257,8 @@ window.syncApiKeysFromInputs = (persist = true) => {
 
 function updateSecretStatusHints() {
     const k = AppState.apiKeys || {};
+    const hasTKey = Boolean(k.hasTrainerKey || (k.trainerKey || "").trim());
+    const hasVKey = Boolean(k.hasVisionKey || (k.visionKey || "").trim());
     const setHint = (id, hasVal, masked, okMsg, emptyMsg) => {
         const el = document.getElementById(id);
         if (!el) return;
@@ -244,12 +266,40 @@ function updateSecretStatusHints() {
             ? `<span class="text-success">✅ ${okMsg} (${escapeHtml(masked || "активен")}).</span>`
             : `<span class="text-muted">${emptyMsg}</span>`;
     };
-    setHint("trainerKeyStatusHint", Boolean(k.hasTrainerKey || (k.trainerKey || "").trim()), k.trainerKeyMasked, "Сохранён в сейфе", "Ключ Тренера не задан.");
+    const setCustomHint = (id, url, model, hasKey, masked) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const cleanUrl = String(url || "").trim();
+        const cleanModel = String(model || "").trim();
+        if (hasKey && cleanUrl && cleanModel) {
+            el.innerHTML = `<span class="text-success">✅ Резерв активен: ${escapeHtml(cleanModel)} (${escapeHtml(masked || "сохранён")}).</span>`;
+        } else if (hasKey) {
+            el.innerHTML = `<span class="text-warning">⚠️ Ключ сохранён (${escapeHtml(masked || "••••")}), осталось указать Endpoint URL и Model ID.</span>`;
+        } else if (cleanUrl || cleanModel) {
+            const label = cleanModel || cleanUrl;
+            el.innerHTML = `<span class="text-warning">⚠️ Выбран резерв (${escapeHtml(label)}), осталось вставить API Key — пока неактивен.</span>`;
+        } else {
+            el.innerHTML = `<span class="text-muted">Резерв не настроен (опционально).</span>`;
+        }
+    };
+
+    setHint("trainerKeyStatusHint", hasTKey, k.trainerKeyMasked, "Ключ сохранён в сейфе", "Ключ Тренера не задан.");
     setHint("trainerBackupKeyStatusHint", Boolean(k.hasTrainerBackupKey || (k.trainerBackupKey || "").trim()), k.trainerBackupKeyMasked, "Резерв #2 активен", "Не задан.");
-    setHint("trainerCustomKeyHint", Boolean(k.hasTrainerCustomKey || (k.trainerCustomKey || "").trim()), k.trainerCustomKeyMasked, "Ключ резерва сохранён", "Ключ резерва не задан.");
-    setHint("visionKeyStatusHint", Boolean(k.hasVisionKey || (k.visionKey || "").trim()), k.visionKeyMasked, "Отдельный Vision ключ сохранён", "Пусто — используется ключ Тренера.");
+    setCustomHint("trainerCustomKeyHint", k.trainerCustomUrl, k.trainerCustomModel, Boolean(k.hasTrainerCustomKey || (k.trainerCustomKey || "").trim()), k.trainerCustomKeyMasked);
+
+    const visionEl = document.getElementById("visionKeyStatusHint");
+    if (visionEl) {
+        if (hasVKey) {
+            visionEl.innerHTML = `<span class="text-success">✅ Отдельный Vision ключ сохранён (${escapeHtml(k.visionKeyMasked || "активен")}).</span>`;
+        } else if (hasTKey) {
+            visionEl.innerHTML = `<span class="text-success">ℹ️ Используется ключ Тренера (${escapeHtml(k.trainerKeyMasked || "активен")}).</span>`;
+        } else {
+            visionEl.innerHTML = `<span class="text-muted">Отдельный ключ не задан — нужен ключ Тренера или Фотографа.</span>`;
+        }
+    }
+
     setHint("visionBackupKeyStatusHint", Boolean(k.hasVisionBackupKey || (k.visionBackupKey || "").trim()), k.visionBackupKeyMasked, "Резерв #2 Vision активен", "Не задан.");
-    setHint("visionCustomKeyHint", Boolean(k.hasVisionCustomKey || (k.visionCustomKey || "").trim()), k.visionCustomKeyMasked, "Vision-ключ резерва сохранён", "Не задан.");
+    setCustomHint("visionCustomKeyHint", k.visionCustomUrl, k.visionCustomModel, Boolean(k.hasVisionCustomKey || (k.visionCustomKey || "").trim()), k.visionCustomKeyMasked);
     setHint("alertsTokenStatusHint", Boolean(k.hasAlertsInUaToken || (k.alertsInUaToken || "").trim()), k.alertsInUaTokenMasked, "Токен alerts.in.ua сохранён", "Токен не задан (работает бесплатный радар siren.pp.ua).");
 }
 
@@ -345,14 +395,14 @@ window.refreshAiBadgesOnly = () => {
     if (visionBadge) {
         visionBadge.innerText = hasVisionActive ? `${visionModel} · ${visionThinking}` : "Ключ не задан";
     }
-    const visionHint = document.getElementById("visionKeyStatusHint");
-    if (visionHint) {
+    const visionWarn = document.getElementById("visionModuleKeyWarning");
+    if (visionWarn) {
         if (!hasVisionActive) {
-            visionHint.style.display = "block";
-            visionHint.innerHTML = `⚠️ Нужен Gemini API ключ (или OpenAI-резерв) в <b>⚙️ Настройки</b>.`;
+            visionWarn.style.display = "block";
+            visionWarn.innerHTML = `⚠️ Нужен Gemini API ключ (или OpenAI-резерв) в <b>⚙️ Настройки</b>.`;
         } else {
-            visionHint.style.display = "none";
-            visionHint.innerHTML = "";
+            visionWarn.style.display = "none";
+            visionWarn.innerHTML = "";
         }
     }
     window.syncAiStyleControlsUI();
@@ -2152,7 +2202,7 @@ window.openAvatarPickerModal = (role = "trainer") => {
                 <button type="button" class="btn btn-outline btn-sm" onclick="resetAvatarToDefault('${escapeHtml(role)}')">🔄 Стандарт</button>
             </div>
             <div class="input-group w-100 text-left mt-1">
-                <label>Описание образа (до 2500 симв., нейронка видит его)</label>
+                <label>Описание образа (до 2500 символов, нейронка видит его)</label>
                 <textarea id="avatarModalDescInput" rows="6" maxlength="2500" placeholder="Опиши стиль или персонажа на аватарке...">${escapeHtml(desc)}</textarea>
             </div>
             <button type="button" class="btn btn-success w-100" onclick="saveAvatarDescFromModal('${escapeHtml(role)}')">💾 Сохранить образ</button>
@@ -3551,12 +3601,22 @@ function renderKeyDiagLine(label, testObj) {
     if (!testObj.configured) {
         return `<div>• <b>${escapeHtml(label)}:</b> <span class="text-warning">ключ не указан</span></div>`;
     }
+    const selSuffix = testObj.selectedModel && testObj.selectedModel !== testObj.model
+        ? ` · выбрана: ${escapeHtml(testObj.selectedModel)}`
+        : "";
     if (testObj.ok) {
         const ep = testObj.endpoint ? ` · ${escapeHtml(testObj.endpoint)}` : "";
         const via = testObj.resolvedVia ? ` · DNS: ${escapeHtml(testObj.resolvedVia)}` : "";
-        return `<div>• <b>${escapeHtml(label)} (${escapeHtml(testObj.keyTag || "")}):</b> <span class="text-success">✅ ОК</span> <span class="text-muted">(${escapeHtml(testObj.model || "")}${ep}${via} · ${testObj.ms || 0}мс)</span></div>`;
+        return `<div>• <b>${escapeHtml(label)} (${escapeHtml(testObj.keyTag || "")}):</b> <span class="text-success">✅ ОК</span> <span class="text-muted">(тест: ${escapeHtml(testObj.model || "")}${selSuffix}${ep}${via} · ${testObj.ms || 0}мс)</span></div>`;
     }
-    return `<div>• <b>${escapeHtml(label)} (${escapeHtml(testObj.keyTag || "")}):</b> <span class="text-danger">❌ HTTP ${testObj.status || 0}</span><div class="text-danger" style="white-space:pre-wrap;padding-left:10px;">${escapeHtml(testObj.error || "Ошибка")}</div></div>`;
+    const status = Number(testObj.status) || 0;
+    if (status === 429) {
+        return `<div>• <b>${escapeHtml(label)} (${escapeHtml(testObj.keyTag || "")}):</b> <span class="text-warning">⚠️ Ключ принят, лимит/квота (HTTP 429)</span><div class="text-xs text-muted" style="padding-left:10px;">На бесплатном тире лимит запросов в минуту/день на эту модель исчерпан — в чате/фотографе сработает авто-каскад на резервные модели и Ключ #2.</div></div>`;
+    }
+    if (status === 503) {
+        return `<div>• <b>${escapeHtml(label)} (${escapeHtml(testObj.keyTag || "")}):</b> <span class="text-warning">⚠️ Ключ принят, перегруз Google (HTTP 503)</span><div class="text-xs text-muted" style="padding-left:10px;">Временный всплеск нагрузки на модель (${escapeHtml(testObj.model || "")}) — авто-каскад подхватит соседнюю модель.</div></div>`;
+    }
+    return `<div>• <b>${escapeHtml(label)} (${escapeHtml(testObj.keyTag || "")}):</b> <span class="text-danger">❌ HTTP ${status}</span><div class="text-danger" style="white-space:pre-wrap;padding-left:10px;">${escapeHtml(testObj.error || "Ошибка")}</div></div>`;
 }
 
 window.openAppTrafficSettingsUI = () => {
@@ -4703,7 +4763,11 @@ function renderBlackoutStatusObj(st) {
     if (winHint) {
         if (st.windowKey) {
             const syncLabel = st.aiWindowSynced ? "ИИ синхронизирован для этого окна (экономия токенов)" : "обновление ждёт следующего чата/пуша ИИ";
-            winHint.innerHTML = `🕒 Полудневное окно: <b>${escapeHtml(st.windowKey)}</b> · ${escapeHtml(syncLabel)}`;
+            const mWin = /^(\d{4})-(\d{2})-(\d{2})_(AM|PM)$/i.exec(String(st.windowKey).trim());
+            const prettyWin = mWin
+                ? `${mWin[3]}.${mWin[2]}.${mWin[1]} · ${mWin[4].toUpperCase() === "PM" ? "Вечер (PM)" : "Утро/День (AM)"}`
+                : String(st.windowKey);
+            winHint.innerHTML = `🕒 Полудневное окно: <b>${escapeHtml(prettyWin)}</b> · ${escapeHtml(syncLabel)}`;
         } else {
             winHint.innerHTML = "";
         }

@@ -449,11 +449,11 @@ window.handleVersionTap = () => {
             </div>
             <div class="input-group">
                 <label>Дополнительный PIN (Слот 1, опц.)</label>
-                <input type="text" id="hiddenDecoyPin" placeholder="Пусто = отключён (от 4 симв.)">
+                <input type="text" id="hiddenDecoyPin" placeholder="Пусто = отключён (от 4 символов)">
             </div>
             <div class="input-group">
                 <label>Экстренный Wipe PIN (шреддинг, опц.)</label>
-                <input type="text" id="hiddenPanicPin" placeholder="Пусто = отключён (от 4 симв.)">
+                <input type="text" id="hiddenPanicPin" placeholder="Пусто = отключён (от 4 символов)">
             </div>
             <button class="btn btn-primary mt-1" onclick="saveHiddenCodesFromModal()">🔐 Применить конфигурацию</button>
         </div>
@@ -468,10 +468,10 @@ window.saveHiddenCodesFromModal = async () => {
 
     if (!realPin) return showToast("Введи основной PIN для подтверждения!");
     if (decoyPin && (decoyPin.length < 4 || decoyPin === realPin)) {
-        return showToast("Дополнительный PIN должен быть от 4 симв. и отличаться от основного!");
+        return showToast("Дополнительный PIN должен быть от 4 символов и отличаться от основного!");
     }
     if (panicPin && (panicPin.length < 4 || panicPin === realPin || panicPin === decoyPin)) {
-        return showToast("Wipe PIN должен быть от 4 симв. и не совпадать с рабочими!");
+        return showToast("Wipe PIN должен быть от 4 символов и не совпадать с рабочими!");
     }
 
     if (window.AndroidBridge && window.AndroidBridge.configureHiddenCodesAsync) {

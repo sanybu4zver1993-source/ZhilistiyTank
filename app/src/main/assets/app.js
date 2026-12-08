@@ -76,7 +76,8 @@ window.DEFAULT_SUPP_META = {
     taurine: { id: "taurine", label: "⚡ Таурин", doseMg: 1000, doseUnit: "мг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
     creatine: { id: "creatine", label: "🏋️ Креатин моногидрат", doseMg: 5000, doseUnit: "мг", dailyDose: 1, unit: "порц", expiresAt: "", lot: "", archived: false },
     omega: { id: "omega", label: "🐟 Omega-3", doseMg: 1000, doseUnit: "мг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
-    d3: { id: "d3", label: "☀️ D3 + K2-MK7", doseMg: 5000, doseUnit: "МЕ", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
+    d3: { id: "d3", label: "☀️ Витамин D3", doseMg: 5000, doseUnit: "МЕ", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
+    k2: { id: "k2", label: "🦴 Витамин K2 (MK-7)", doseMg: 100, doseUnit: "мкг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
     multi: { id: "multi", label: "💊 Мультивитамины", doseMg: 1, doseUnit: "табл", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
     b2: { id: "b2", label: "💊 Витамин B2", doseMg: 100, doseUnit: "мг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
     c300: { id: "c300", label: "🍊 Витамин C", doseMg: 300, doseUnit: "мг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
@@ -115,7 +116,7 @@ window.DEFAULT_SQUAT_PLAN_TEXT = `ПРИСЕДАНИЯ: ПЛАН
 - Довести до 5×12, затем добавлять отягощение (рюкзак +5 кг) или полную глубину без потери техники и темпа 3-3-1-3.
 
 ПРАВИЛА
-- При ЦНС (Body Battery) ≤ 20 или боли в коленях — режим DELOAD (вдвое меньше или отдых).
+- При ЦНС ≤ 20 или боли в коленях — режим DELOAD (вдвое меньше или отдых).
 - Дыхание: плавный вдох вниз, спокойный выдох вверх, без рывков.`;
 
 window.DEFAULT_WEEKLY_WORKOUT_TEXT = `Пн: Грудь и плечи — базовые отжимания и жим в подконтрольном темпе
@@ -145,18 +146,25 @@ function createDefaultState() {
         photoMealsLog: [],
         water: 0,
         supps: {
-            mag: false, taurine: false, creatine: false, omega: false, d3: false,
+            mag: false, taurine: false, creatine: false, omega: false, d3: false, k2: false,
             multi: false, b2: false, c300: false, gaviscon: false, succinic: false
         },
         suppTakenTimes: {},
         suppTakenCounts: {},
         suppsInventory: {
-            mag: 30, taurine: 60, creatine: 60, omega: 30, d3: 30,
+            mag: 30, taurine: 60, creatine: 60, omega: 30, d3: 30, k2: 30,
             multi: 30, b2: 30, c300: 30, gaviscon: 20, succinic: 30
         },
         suppMeta: JSON.parse(JSON.stringify(window.DEFAULT_SUPP_META)),
         caffeineDoses: [],
         workoutDays: [],
+        customExercises: [],
+        customTimerConfig: {
+            name: "Свой подход",
+            workSec: 45,
+            restSec: 60,
+            rounds: 3
+        },
         workoutPlan: {
             currentWeek: 1,
             squatPlanText: window.DEFAULT_SQUAT_PLAN_TEXT,
@@ -353,6 +361,21 @@ window.mergeStateWithDefaults = (rawObj) => {
             mergedMeta[k] = item;
         }
     }
+    if (mergedMeta.d3) {
+        const oldD3Lbl = String(mergedMeta.d3.label || "");
+        if (oldD3Lbl.includes("K2") || oldD3Lbl === "D3 + K2-MK7") {
+            mergedMeta.d3.label = def.suppMeta.d3.label;
+        }
+    }
+    if (!mergedMeta.k2) {
+        mergedMeta.k2 = JSON.parse(JSON.stringify(def.suppMeta.k2));
+    }
+    if (!Object.prototype.hasOwnProperty.call(merged.supps, "k2")) {
+        merged.supps.k2 = false;
+    }
+    if (!Object.prototype.hasOwnProperty.call(merged.suppsInventory, "k2")) {
+        merged.suppsInventory.k2 = 30;
+    }
     if (mergedMeta.gaviscon) {
         const oldLbl = String(mergedMeta.gaviscon.label || "");
         if (oldLbl.includes("💊 Гавискон") || oldLbl === "Гавискон 10ml") {
@@ -500,11 +523,37 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.workoutPlan.currentWeek = Math.max(1, Math.min(52, Math.round(finiteOr(merged.workoutPlan.currentWeek, 1))));
     if (!String(merged.workoutPlan.squatPlanText || "").trim()) {
         merged.workoutPlan.squatPlanText = def.workoutPlan.squatPlanText;
+    } else {
+        merged.workoutPlan.squatPlanText = String(merged.workoutPlan.squatPlanText)
+            .replace(/3-1-3-1/g, "3-3-1-3")
+            .replace(/ЦНС \(Body Battery\) ≤ 20/g, "ЦНС ≤ 20")
+            .replace(/Body Battery ≤ 20/g, "ЦНС ≤ 20");
     }
     const prevWeekly = String(merged.workoutPlan.weeklyScheduleText || "").trim();
     if (!prevWeekly || prevWeekly.startsWith("Пн: Приседания Неумывакина (темп 3-3-1-3) + кор")) {
         merged.workoutPlan.weeklyScheduleText = def.workoutPlan.weeklyScheduleText;
     }
+    if (!Array.isArray(merged.customExercises)) {
+        merged.customExercises = [];
+    } else {
+        merged.customExercises = merged.customExercises
+            .filter(ex => ex && typeof ex === "object" && String(ex.name || "").trim())
+            .slice(0, 40)
+            .map(ex => ({
+                id: String(ex.id || ("ex_" + Math.random().toString(36).slice(2, 8))),
+                name: String(ex.name).trim().slice(0, 80),
+                sets: Math.max(1, Math.min(30, Math.round(finiteOr(ex.sets, 3)))),
+                reps: String(ex.reps || "10").trim().slice(0, 30),
+                note: String(ex.note || "").trim().slice(0, 120)
+            }));
+    }
+    const rawTimerCfg = safePlainAssign(Object.assign({}, def.customTimerConfig), merged.customTimerConfig);
+    merged.customTimerConfig = {
+        name: String(rawTimerCfg.name || "Свой подход").trim().slice(0, 50) || "Свой подход",
+        workSec: Math.max(5, Math.min(3600, Math.round(finiteOr(rawTimerCfg.workSec, 45)))),
+        restSec: Math.max(0, Math.min(600, Math.round(finiteOr(rawTimerCfg.restSec, 60)))),
+        rounds: Math.max(1, Math.min(30, Math.round(finiteOr(rawTimerCfg.rounds, 3))))
+    };
 
     merged.privacy = safePlainAssign(Object.assign({}, def.privacy), merged.privacy);
     merged.privacy.hideDossierPrivateFromAi = Boolean(merged.privacy.hideDossierPrivateFromAi);
@@ -994,7 +1043,10 @@ window.wipeRuntimeSensitiveDom = () => {
         "geminiTrainerKey", "geminiTrainerBackupKey", "trainerCustomUrl", "trainerCustomKey", "trainerCustomModel",
         "geminiVisionKey", "geminiVisionBackupKey", "visionCustomUrl", "visionCustomKey", "visionCustomModel",
         "nextDnsHostInput", "alertsInUaToken",
-        "customWaterInput", "qrInputText", "squatPlanTextarea", "weeklyWorkoutTextarea",
+        "customWaterInput", "customCaffeineInput", "quickFoodSearchInput", "quickFoodGramsInput",
+        "customExName", "customExSets", "customExReps", "customExNote",
+        "customTimerName", "customTimerWorkSec", "customTimerRestSec", "customTimerRounds",
+        "qrInputText", "squatPlanTextarea", "weeklyWorkoutTextarea",
         "blackoutInputText", "termuxScriptPathInput", "termuxScriptArgsInput", "macroTitleInput", "macroPayloadInput",
         "citySearchInput", "wizCitySearchInput", "wizHeightInput", "wizWeightInput", "wizWaterNormInput", "tankgalPassInput"
     ];
@@ -1011,9 +1063,11 @@ window.wipeRuntimeSensitiveDom = () => {
         "photoItemsBreakdown", "photoFoodTitle", "photoWeightRange", "geminiTestStatus",
         "trainerModelsHint", "visionModelsHint",
         "trainerKeyStatusHint", "trainerBackupKeyStatusHint", "trainerCustomKeyHint",
-        "visionKeyStatusHint", "visionBackupKeyStatusHint", "visionCustomKeyHint",
+        "visionModuleKeyWarning", "visionKeyStatusHint", "visionBackupKeyStatusHint", "visionCustomKeyHint",
         "alertsTokenStatusHint",
-        "smartFoodPreview", "pvtBaselineInfo", "airAlertDetail", "meteoDetailBox", "geomagDetailBox", "heatmapGrid",
+        "smartFoodPreview", "quickFoodResults", "quickFoodCalcPreview",
+        "customExercisesList", "customTimerStatus", "pvtSeriesBadge",
+        "pvtBaselineInfo", "airAlertDetail", "meteoDetailBox", "geomagDetailBox", "heatmapGrid",
         "foodKcalTargetHint", "bTarget", "fTarget", "uTarget", "progress30dSummary",
         "cnsChartStatsLine", "vaultStorageText", "coachPushStatusText", "chatPhotoAttachBar",
         "suppsDailySummaryBar", "dossierGalleryGrid", "galleryIntegrityStatus",
@@ -1103,6 +1157,15 @@ window.showModule = (id) => {
             if (window.renderDailyStatsLog) window.renderDailyStatsLog();
         }, 50);
     }
+    if (id === "nutrition" && window.renderQuickFoodCatalog) {
+        window.renderQuickFoodCatalog();
+    }
+    if (id === "workout" && window.updateWorkoutUI) {
+        window.updateWorkoutUI();
+    }
+    if (id === "biometrics" && window.updatePvtBaselineUI) {
+        window.updatePvtBaselineUI();
+    }
     if (id === "dossier" && window.renderDossierGalleryUI) {
         window.renderDossierGalleryUI();
     }
@@ -1112,6 +1175,7 @@ window.showModule = (id) => {
     if (id === "settings") {
         if (window.refreshExactAlarmStatus) window.refreshExactAlarmStatus();
         if (window.updateVaultUsageUI) window.updateVaultUsageUI();
+        if (window.loadApiKeysUI) window.loadApiKeysUI();
     }
 };
 
@@ -1651,6 +1715,10 @@ window.renderDailyStatsLog = () => {
             desc = `🧘 Восстановление ЦНС (NSDR/отдых)`;
         } else if (e.type === "pvt_series") {
             desc = `🧬 PVT тест: медиана ${Math.round(e.payload?.medianMs || 0)} мс`;
+        } else if (e.type === "custom_exercise") {
+            desc = `💪 Упражнение: ${escapeHtml(e.payload?.name || "Своё")}${e.payload?.detail ? " (" + escapeHtml(e.payload.detail) + ")" : ""}`;
+        } else if (e.type === "isometric_done") {
+            desc = `⏱ Таймер: ${escapeHtml(e.payload?.label || e.payload?.type || "интервал")} (${Math.round(e.payload?.expected || 0)}с)`;
         } else if (e.type === "sos_trigger") {
             desc = `🆘 SOS протокол: ${escapeHtml(e.payload?.type || "")}`;
         } else {

@@ -869,6 +869,8 @@ window.renderHeatmap = () => {
 window.updateWorkoutUI = () => {
     window.renderHeatmap();
     if (window.renderWorkoutPlanUI) window.renderWorkoutPlanUI();
+    if (window.renderCustomExercisesUI) window.renderCustomExercisesUI();
+    if (window.loadCustomTimerConfigUI) window.loadCustomTimerConfigUI();
     const bb = AppState.bodyBattery ?? 85;
     const wTitle = document.getElementById("workoutModeTitle");
     const block2 = document.getElementById("workoutBlock2");
@@ -910,19 +912,143 @@ function setNativeKeepScreenOn(enabled) {
 
 let isoTimerInterval = null;
 let isoEndAt = 0;
+let customIntervalTimer = null;
+let customTimerState = null;
+
+function formatTimerMMSS(totalSec) {
+    const s = Math.max(0, Math.ceil(totalSec));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
+window.loadCustomTimerConfigUI = () => {
+    const cfg = AppState.customTimerConfig || { name: "Свой подход", workSec: 45, restSec: 60, rounds: 3 };
+    const nEl = document.getElementById("customTimerName");
+    const wEl = document.getElementById("customTimerWorkSec");
+    const rEl = document.getElementById("customTimerRestSec");
+    const cEl = document.getElementById("customTimerRounds");
+    if (nEl && !customTimerState) nEl.value = cfg.name || "Свой подход";
+    if (wEl && !customTimerState) wEl.value = String(cfg.workSec ?? 45);
+    if (rEl && !customTimerState) rEl.value = String(cfg.restSec ?? 60);
+    if (cEl && !customTimerState) cEl.value = String(cfg.rounds ?? 3);
+};
+
+window.applyCustomTimerPreset = (workSec, restSec, rounds, name) => {
+    if (!window.assertVaultUnlocked()) return;
+    window.haptic(25);
+    AppState.customTimerConfig = {
+        name: String(name || "Свой подход"),
+        workSec: Math.max(5, Math.min(3600, Math.round(Number(workSec) || 45))),
+        restSec: Math.max(0, Math.min(600, Math.round(Number(restSec) || 0))),
+        rounds: Math.max(1, Math.min(30, Math.round(Number(rounds) || 1)))
+    };
+    window.loadCustomTimerConfigUI();
+    saveUIState();
+    showToast(`⏱ Пресет: ${AppState.customTimerConfig.name} (${AppState.customTimerConfig.workSec}с/${AppState.customTimerConfig.restSec}с × ${AppState.customTimerConfig.rounds})`);
+};
+
+window.startCustomIntervalTimer = () => {
+    if (!window.assertVaultUnlocked()) return;
+    window.haptic(35);
+    unlockAudioCtx();
+    window.stopIsoTimer(true);
+
+    const name = (document.getElementById("customTimerName")?.value || "").trim() || "Свой таймер";
+    const workSec = Math.max(5, Math.min(3600, safeParseInt(document.getElementById("customTimerWorkSec")?.value, 45)));
+    const restSec = Math.max(0, Math.min(600, safeParseInt(document.getElementById("customTimerRestSec")?.value, 60)));
+    const rounds = Math.max(1, Math.min(30, safeParseInt(document.getElementById("customTimerRounds")?.value, 3)));
+
+    AppState.customTimerConfig = { name, workSec, restSec, rounds };
+    saveUIState();
+
+    setNativeKeepScreenOn(true);
+    customTimerState = {
+        name,
+        workSec,
+        restSec,
+        rounds,
+        round: 1,
+        phase: "work",
+        phaseEndsAt: Date.now() + workSec * 1000
+    };
+    playSquatCueTone(520, 0.14);
+
+    const renderTick = () => {
+        if (!customTimerState) return;
+        const now = Date.now();
+        if (now >= customTimerState.phaseEndsAt) {
+            if (customTimerState.phase === "work") {
+                if (customTimerState.round < customTimerState.rounds && customTimerState.restSec > 0) {
+                    customTimerState.phase = "rest";
+                    customTimerState.phaseEndsAt = now + customTimerState.restSec * 1000;
+                    window.haptic([50, 40, 50]);
+                    playSquatCueTone(700, 0.16, 0.15);
+                } else if (customTimerState.round < customTimerState.rounds) {
+                    customTimerState.round += 1;
+                    customTimerState.phase = "work";
+                    customTimerState.phaseEndsAt = now + customTimerState.workSec * 1000;
+                    window.haptic(40);
+                    playSquatCueTone(520, 0.12);
+                } else {
+                    clearInterval(customIntervalTimer);
+                    customIntervalTimer = null;
+                    const doneCfg = customTimerState;
+                    customTimerState = null;
+                    setNativeKeepScreenOn(false);
+                    window.haptic([90, 60, 120]);
+                    playGentleChime432();
+                    const totalWork = doneCfg.workSec * doneCfg.rounds;
+                    if (VaultSession.unlocked) {
+                        window.logEvent("isometric_done", {
+                            type: "custom_interval",
+                            label: `${doneCfg.name} (${doneCfg.rounds}×${doneCfg.workSec}с)`,
+                            expected: totalWork
+                        });
+                    }
+                    const disp = document.getElementById("isoTimerDisplay");
+                    if (disp) disp.innerText = "00:00";
+                    const st = document.getElementById("customTimerStatus");
+                    if (st) st.innerText = `✅ Завершено: ${doneCfg.name} (${doneCfg.rounds}×${doneCfg.workSec}с)`;
+                    showToast(`🔥 Таймер «${doneCfg.name}» завершён!`);
+                    return;
+                }
+            } else {
+                customTimerState.round += 1;
+                customTimerState.phase = "work";
+                customTimerState.phaseEndsAt = now + customTimerState.workSec * 1000;
+                window.haptic([50, 40, 50]);
+                playSquatCueTone(520, 0.14);
+            }
+        }
+        const remSec = Math.max(0, Math.ceil((customTimerState.phaseEndsAt - now) / 1000));
+        const disp = document.getElementById("isoTimerDisplay");
+        if (disp) disp.innerText = formatTimerMMSS(remSec);
+        const st = document.getElementById("customTimerStatus");
+        if (st) {
+            const pLabel = customTimerState.phase === "rest" ? "☕ ОТДЫХ" : "🔥 РАБОТА";
+            st.innerText = `${customTimerState.name} · Подход ${customTimerState.round}/${customTimerState.rounds} · ${pLabel} (${remSec}с)`;
+        }
+    };
+
+    renderTick();
+    customIntervalTimer = setInterval(renderTick, 200);
+};
 
 window.startIsoTimer = (seconds, type) => {
     window.haptic(30);
     unlockAudioCtx();
+    window.stopIsoTimer(true);
     setNativeKeepScreenOn(true);
-    clearInterval(isoTimerInterval);
     isoEndAt = Date.now() + seconds * 1000;
     const display = document.getElementById("isoTimerDisplay");
-    if (display) display.innerText = `00:${String(seconds).padStart(2, "0")}`;
+    if (display) display.innerText = formatTimerMMSS(seconds);
+    const st = document.getElementById("customTimerStatus");
+    if (st) st.innerText = `⏱ Изометрия: ${seconds}с`;
 
     isoTimerInterval = setInterval(() => {
         const remSec = Math.max(0, Math.ceil((isoEndAt - Date.now()) / 1000));
-        if (display) display.innerText = `00:${String(remSec).padStart(2, "0")}`;
+        if (display) display.innerText = formatTimerMMSS(remSec);
         if (remSec <= 0) {
             clearInterval(isoTimerInterval);
             isoTimerInterval = null;
@@ -930,18 +1056,105 @@ window.startIsoTimer = (seconds, type) => {
             window.haptic([80, 60, 120]);
             playGentleChime432();
             if (VaultSession.unlocked) window.logEvent("isometric_done", { type, expected: seconds });
+            if (st) st.innerText = "";
             showToast("🔥 Изометрия завершена!");
         }
     }, 250);
 };
 
-window.stopIsoTimer = () => {
-    window.haptic(25);
+window.stopIsoTimer = (silent = false) => {
+    if (!silent) window.haptic(25);
     clearInterval(isoTimerInterval);
     isoTimerInterval = null;
+    clearInterval(customIntervalTimer);
+    customIntervalTimer = null;
+    customTimerState = null;
     setNativeKeepScreenOn(false);
     const display = document.getElementById("isoTimerDisplay");
     if (display) display.innerText = "00:00";
+    const st = document.getElementById("customTimerStatus");
+    if (st) st.innerText = "";
+};
+
+window.renderCustomExercisesUI = () => {
+    const box = document.getElementById("customExercisesList");
+    if (!box) return;
+    const list = Array.isArray(AppState.customExercises) ? AppState.customExercises : [];
+    if (list.length === 0) {
+        box.innerHTML = `<div class="text-xs text-muted">Пока нет своих упражнений — добавь выше (подтягивания, отжимания, планка, эспандер...).</div>`;
+        return;
+    }
+    box.innerHTML = list.map(ex => {
+        const meta = `${ex.sets}×${escapeHtml(ex.reps || "10")}${ex.note ? " · " + escapeHtml(ex.note) : ""}`;
+        return `
+            <div class="card bg-dark flex justify-between align-center gap-2" style="padding:8px 10px;">
+                <div style="flex:1; min-width:0;">
+                    <div class="text-sm font-bold" style="word-break:break-word;">${escapeHtml(ex.name)}</div>
+                    <div class="text-xs text-muted">${meta}</div>
+                </div>
+                <div class="flex gap-1 align-center" style="flex-shrink:0;">
+                    <button type="button" class="btn btn-success btn-sm" style="width:auto; min-height:34px; padding:4px 8px;" onclick="logCustomExerciseUI('${escapeHtml(ex.id)}')" title="Зачесть выполнение">✅</button>
+                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:34px; padding:4px 8px; color:var(--danger);" onclick="deleteCustomExerciseUI('${escapeHtml(ex.id)}')" title="Удалить упражнение">✖</button>
+                </div>
+            </div>
+        `;
+    }).join("");
+};
+
+window.addCustomExerciseUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const nameEl = document.getElementById("customExName");
+    const setsEl = document.getElementById("customExSets");
+    const repsEl = document.getElementById("customExReps");
+    const noteEl = document.getElementById("customExNote");
+    const name = (nameEl?.value || "").trim().slice(0, 80);
+    if (!name) return showToast("Введи название упражнения!");
+    const sets = Math.max(1, Math.min(30, safeParseInt(setsEl?.value, 3)));
+    const reps = (repsEl?.value || "").trim().slice(0, 30) || "10";
+    const note = (noteEl?.value || "").trim().slice(0, 120);
+
+    if (!Array.isArray(AppState.customExercises)) AppState.customExercises = [];
+    AppState.customExercises.push({
+        id: "ex_" + Date.now().toString(36),
+        name,
+        sets,
+        reps,
+        note
+    });
+    if (nameEl) nameEl.value = "";
+    if (noteEl) noteEl.value = "";
+    window.renderCustomExercisesUI();
+    saveUIState();
+    showToast(`💪 Добавлено: ${name}`);
+};
+
+window.deleteCustomExerciseUI = (id) => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!Array.isArray(AppState.customExercises)) return;
+    AppState.customExercises = AppState.customExercises.filter(x => x.id !== id);
+    window.renderCustomExercisesUI();
+    saveUIState();
+    showToast("🗑 Упражнение удалено");
+};
+
+window.logCustomExerciseUI = (id) => {
+    if (!window.assertVaultUnlocked()) return;
+    if (window.checkDailyReset) window.checkDailyReset();
+    const ex = (AppState.customExercises || []).find(x => x.id === id);
+    if (!ex) return;
+    window.haptic(40);
+    const today = window.todayKey();
+    if (!AppState.workoutDays.includes(today)) {
+        AppState.workoutDays.push(today);
+    }
+    const detail = `${ex.sets}×${ex.reps || "10"}`;
+    window.logEvent("custom_exercise", { id: ex.id, name: ex.name, detail });
+    window.logEvent("workout", { date: today, kind: "custom_exercise", note: `${ex.name} (${detail})` });
+    window.calculateRecoveryScore();
+    window.renderHeatmap();
+    if (window.renderDailyStatsLog) window.renderDailyStatsLog();
+    saveUIState();
+    showToast(`✅ Зачтено: ${ex.name} (${detail})`);
 };
 
 window.addRep = (intensity = "normal") => {
@@ -1313,7 +1526,8 @@ window.handlePvtPress = (event) => {
 
             btn.innerText = "⚡ Повторить серию (5 замеров)";
             btn.className = "btn btn-primary";
-            prog.innerText = "Серия завершена (5 / 5)";
+            const totalSeriesNow = (AppState.pvtHistory || []).length;
+            prog.innerText = `Серия 5 / 5 завершена · Всего серий: ${totalSeriesNow < 3 ? `${totalSeriesNow}/3` : totalSeriesNow}`;
 
             resEl.style.display = "block";
             resEl.innerHTML = `
@@ -1350,34 +1564,52 @@ function startNextPvtTrial(btn, prog) {
 
 window.updatePvtBaselineUI = () => {
     const el = document.getElementById("pvtBaselineInfo");
-    if (!el) return;
+    const hdrBadge = document.getElementById("pvtSeriesBadge");
     const hist = AppState.pvtHistory || [];
     const today = window.todayKey();
     const hasTodayPvt = hist.some(h => h.date === today);
 
     if (hist.length < 3) {
-        el.innerText = `Серий собрано: ${hist.length}/3 для расчёта личного baseline.`;
+        const msg = `Серий собрано: ${hist.length}/3 для расчёта личного baseline.`;
+        if (el) el.innerText = msg;
+        if (hdrBadge) hdrBadge.innerText = `Серий: ${hist.length}/3`;
     } else {
         const med = Math.round(CNSAnalytics.median(hist.map(h => h.medianMs)));
-        el.innerText = hasTodayPvt
-            ? `Личный baseline (медиана по ${hist.length} сериям): ${med} мс`
-            : `Baseline: ${med} мс (${hist.length} сер.) · Сегодня PVT не пройден (точность ЦНС снижена, Z=0)`;
+        if (hdrBadge) hdrBadge.innerText = `Baseline: ${med} мс (${hist.length})`;
+        if (el) {
+            el.innerText = hasTodayPvt
+                ? `Личный baseline (медиана по ${hist.length} сериям): ${med} мс`
+                : `Baseline: ${med} мс (${hist.length} сер.) · Сегодня PVT не пройден (точность ЦНС снижена, Z=0)`;
+        }
     }
 };
 
 // --- Caffeine & Supplements (suppMeta + Archive + Event Delegation) ---
-window.addCaffeine = (mg) => {
+window.addCaffeine = (mg, sourceNote = "") => {
     if (!window.assertVaultUnlocked()) return;
     if (window.checkDailyReset) window.checkDailyReset();
+    const amount = Math.round(Number(mg) || 0);
+    if (amount <= 0) return showToast("Укажи количество кофеина в мг");
     window.haptic(30);
-    AppState.caffeineDoses.push({ amount: mg, time: Date.now() });
+    AppState.caffeineDoses.push({ amount, time: Date.now(), note: String(sourceNote || "").trim() });
     const cutoff = Date.now() - 48 * 60 * 60 * 1000;
     AppState.caffeineDoses = AppState.caffeineDoses.filter(d => d.time >= cutoff);
-    window.logEvent("caffeine", { mg });
+    window.logEvent("caffeine", sourceNote ? { mg: amount, note: String(sourceNote).trim() } : { mg: amount });
     window.updateCaffeineUI();
     window.calculateRecoveryScore();
     saveUIState();
-    showToast(`☕ +${mg} мг кофеина`);
+    showToast(sourceNote ? `☕ +${amount} мг (${sourceNote})` : `☕ +${amount} мг кофеина`);
+};
+
+window.addCustomCaffeine = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const inp = document.getElementById("customCaffeineInput");
+    const mg = Math.round(Number(inp?.value) || 0);
+    if (mg < 1 || mg > 1500) {
+        return showToast("Введи дозу от 1 до 1500 мг");
+    }
+    window.addCaffeine(mg, "ручной ввод");
+    if (inp) inp.value = "";
 };
 
 window.updateCaffeineUI = () => {
@@ -1406,6 +1638,17 @@ function parseSuppExpiryDaysLeft(expiresAt) {
     }
     if (!Number.isFinite(ms)) return null;
     return Math.ceil((ms - Date.now()) / 86400000);
+}
+
+function suppContainerWords(unit) {
+    const u = String(unit || "").toLowerCase().trim();
+    if (u === "доз" || u === "мл") {
+        return { nom: "Флакон", loc: "во флаконе", empty: "флакон пуст", into: "во флакон" };
+    }
+    if (u === "порц") {
+        return { nom: "Упаковка", loc: "в упаковке", empty: "упаковка пуста", into: "в упаковку" };
+    }
+    return { nom: "Банка", loc: "в банке", empty: "банка пуста", into: "в банку" };
 }
 
 function formatDosePerUnit(item) {
@@ -1554,7 +1797,8 @@ window.renderSupps = () => {
                 : "";
             const daysLeft = Math.floor(stock / dailyDose);
             const stockClass = (stock < 10 || daysLeft < 5) ? "text-danger font-bold" : "text-muted";
-            const stockHtml = `<span class="${stockClass} text-xs">Банка: ${stock} ${escapeHtml(unit)} (~${daysLeft} дн)</span>`;
+            const cWords = suppContainerWords(unit);
+            const stockHtml = `<span class="${stockClass} text-xs">${cWords.nom}: ${stock} ${escapeHtml(unit)} (~${daysLeft} дн)</span>`;
 
             let expiryHtml = "";
             if (item.expiresAt) {
@@ -1654,11 +1898,12 @@ window.takeSuppDose = (key, delta = 1) => {
 
     const step = Math.round(Number(delta) || 0);
     if (step === 0) return;
+    const cWords = suppContainerWords(unit);
 
     if (step > 0) {
         const avail = Math.max(0, Math.round(Number(AppState.suppsInventory?.[key]) || 0));
         if (avail <= 0) {
-            showToast(`❌ ${label}: банка пуста! Пополни в ✏️ или ⚙️ Банки.`);
+            showToast(`❌ ${label}: ${cWords.empty}! Пополни в ✏️ или ⚙️ Запасы.`);
             window.renderSupps();
             return;
         }
@@ -1682,7 +1927,7 @@ window.takeSuppDose = (key, delta = 1) => {
         const afterTotal = AppState.suppTakenCounts[key];
         const leftDays = Math.floor(AppState.suppsInventory[key] / dailyDose);
         if (AppState.suppsInventory[key] < 10 || leftDays < 5) {
-            showToast(`⚠️ ${label}: +${actualAdd} ${unit} (${afterTotal}/${dailyDose}). В банке мало: ${AppState.suppsInventory[key]} ${unit}`);
+            showToast(`⚠️ ${label}: +${actualAdd} ${unit} (${afterTotal}/${dailyDose}). ${cWords.loc} мало: ${AppState.suppsInventory[key]} ${unit}`);
         } else {
             showToast(`💊 ${label}: +${actualAdd} ${unit} · Сегодня ${afterTotal}/${dailyDose}`);
         }
@@ -1723,7 +1968,7 @@ window.takeSuppDose = (key, delta = 1) => {
                 e => e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === today
             ).reduce((s, e) => s + Math.max(1, Math.round(Number(e.payload?.count) || 1)), 0);
         }
-        showToast(`↩️ ${label}: -${actualSub} ${unit} (возвращено в банку)`);
+        showToast(`↩️ ${label}: -${actualSub} ${unit} (возвращено ${cWords.into})`);
     }
 
     saveUIState();
@@ -1804,7 +2049,7 @@ function buildSuppFormHtml(existing) {
             </div>
             <div class="grid-2 gap-2">
                 <div class="input-group">
-                    <label>Остаток в банке</label>
+                    <label>Остаток (${escapeHtml(suppContainerWords(sUnit).loc)})</label>
                     <input type="number" min="0" id="suppFormStock" value="${escapeHtml(item.stock ?? 30)}">
                 </div>
                 <div class="input-group">
@@ -1937,25 +2182,27 @@ window.openSuppsInventoryModal = () => {
                     <span class="text-xs font-bold">${escapeHtml(item.label)}</span>
                     <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:30px; padding:2px 8px;" data-action="toggle-archive-supp" data-supp-id="${escapeHtml(key)}">${archText}</button>
                 </div>
-                <div class="grid-4 gap-1">
+                <div class="grid-2 gap-1 mb-1">
                     <div class="input-group">
-                        <label style="font-size:10px;">Остаток</label>
-                        <input type="number" style="min-height:34px;padding:4px 6px;font-size:12px;" data-inv-qty="${escapeHtml(key)}" value="${AppState.suppsInventory[key] ?? 0}">
+                        <label style="font-size:10px;">Остаток (${escapeHtml(item.unit || "шт")})</label>
+                        <input type="number" style="min-height:34px;padding:4px 8px;font-size:12px;" data-inv-qty="${escapeHtml(key)}" value="${AppState.suppsInventory[key] ?? 0}">
                     </div>
                     <div class="input-group">
-                        <label style="font-size:10px;">Норма/д</label>
-                        <input type="number" min="1" max="20" style="min-height:34px;padding:4px 6px;font-size:12px;" data-inv-daily="${escapeHtml(key)}" value="${item.dailyDose ?? 1}">
-                    </div>
-                    <div class="input-group">
-                        <label style="font-size:10px;">${escapeHtml(item.doseUnit || "мг")}</label>
-                        <input type="number" step="0.1" style="min-height:34px;padding:4px 6px;font-size:12px;" data-inv-mg="${escapeHtml(key)}" value="${item.doseMg ?? 0}">
-                    </div>
-                    <div class="input-group">
-                        <label style="font-size:10px;">Годен до</label>
-                        <input type="text" style="min-height:34px;padding:4px 6px;font-size:12px;" data-inv-exp="${escapeHtml(key)}" value="${escapeHtml(item.expiresAt || "")}" placeholder="ГГГГ-ММ-ДД">
+                        <label style="font-size:10px;">Норма / день</label>
+                        <input type="number" min="1" max="20" style="min-height:34px;padding:4px 8px;font-size:12px;" data-inv-daily="${escapeHtml(key)}" value="${item.dailyDose ?? 1}">
                     </div>
                 </div>
-                <input type="text" class="mt-1" style="min-height:32px;padding:4px 6px;font-size:11px;" data-inv-lot="${escapeHtml(key)}" value="${escapeHtml(item.lot || "")}" placeholder="Заметка / курс / серия">
+                <div class="grid-2 gap-1">
+                    <div class="input-group">
+                        <label style="font-size:10px;">Доза (${escapeHtml(item.doseUnit || "мг")})</label>
+                        <input type="number" step="0.1" style="min-height:34px;padding:4px 8px;font-size:12px;" data-inv-mg="${escapeHtml(key)}" value="${item.doseMg ?? 0}">
+                    </div>
+                    <div class="input-group">
+                        <label style="font-size:10px;">Годен до (ГГГГ-ММ-ДД)</label>
+                        <input type="text" style="min-height:34px;padding:4px 8px;font-size:12px;" data-inv-exp="${escapeHtml(key)}" value="${escapeHtml(item.expiresAt || "")}" placeholder="ГГГГ-ММ-ДД">
+                    </div>
+                </div>
+                <input type="text" class="mt-1" style="min-height:32px;padding:4px 8px;font-size:11px;" data-inv-lot="${escapeHtml(key)}" value="${escapeHtml(item.lot || "")}" placeholder="Заметка / курс / серия">
             </div>
         `;
     }).join("");
@@ -2028,11 +2275,16 @@ window.stopAllSosTimers = () => {
     nsdrInterval = null;
     clearInterval(isoTimerInterval);
     isoTimerInterval = null;
+    clearInterval(customIntervalTimer);
+    customIntervalTimer = null;
+    customTimerState = null;
     if (window.stopSquatPacer) window.stopSquatPacer(true);
     clearTimeout(pvtTimeout);
     pvtTimeout = null;
     pvtState = "idle";
     setNativeKeepScreenOn(false);
+    const customSt = document.getElementById("customTimerStatus");
+    if (customSt) customSt.innerText = "";
 
     const circle = document.getElementById("breathSighCircle");
     if (circle) {
@@ -2197,6 +2449,7 @@ document.addEventListener("visibilitychange", () => {
                 btn.className = "btn btn-primary";
             }
             if (prog) prog.innerText = "Тест прерван (окно скрыто)";
+            if (window.updatePvtBaselineUI) window.updatePvtBaselineUI();
         }
         setNativeKeepScreenOn(false);
     }

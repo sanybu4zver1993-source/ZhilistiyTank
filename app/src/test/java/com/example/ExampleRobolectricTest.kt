@@ -801,4 +801,49 @@ class ExampleRobolectricTest {
 
     CoachScheduler.clearAll(context)
   }
+
+  @Test
+  fun `assets index html has unique DOM ids and contains all updated UI and catalog contracts`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+
+    val idRegex = Regex("""\bid\s*=\s*"([^"]+)"""")
+    val counts = mutableMapOf<String, Int>()
+    idRegex.findAll(html).forEach { m ->
+      val id = m.groupValues[1]
+      counts[id] = (counts[id] ?: 0) + 1
+    }
+    val duplicates = counts.filterValues { it > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate DOM IDs found in index.html: $duplicates", duplicates.isEmpty())
+
+    listOf(
+      "quickFoodSearchInput", "quickFoodResults", "quickFoodGramsInput", "quickFoodCalcPreview",
+      "visionModuleKeyWarning", "visionKeyStatusHint",
+      "customTimerName", "customTimerWorkSec", "customTimerRestSec", "customTimerRounds", "customTimerStatus",
+      "customExName", "customExSets", "customExReps", "customExNote", "customExercisesList",
+      "pvtSeriesBadge", "customCaffeineInput", "hidePrivateDossierFromAi", "settingFlagSecure"
+    ).forEach { requiredId ->
+      org.junit.Assert.assertTrue("Missing required DOM id=$requiredId", counts.containsKey(requiredId))
+    }
+
+    val css = context.assets.open("style.css").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertFalse("CSS still references undefined --card-bg", css.contains("--card-bg"))
+    org.junit.Assert.assertTrue(css.contains(".toggle-card"))
+    org.junit.Assert.assertTrue(css.contains("""input[type="url"]"""))
+    org.junit.Assert.assertTrue(css.contains("""input[type="date"]"""))
+    org.junit.Assert.assertTrue(css.contains("scroll-padding-top"))
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("☀️ Витамин D3"))
+    org.junit.Assert.assertTrue(appJs.contains("🦴 Витамин K2 (MK-7)"))
+    org.junit.Assert.assertTrue(appJs.contains("customExercises"))
+    org.junit.Assert.assertTrue(appJs.contains("customTimerConfig"))
+
+    val foodJs = context.assets.open("food_pots.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(foodJs.contains("крупа пшеничная (сухая)"))
+    org.junit.Assert.assertTrue(foodJs.contains("пшено (сухая крупа)"))
+    org.junit.Assert.assertTrue(foodJs.contains("пшеничная каша (вареная)"))
+    org.junit.Assert.assertTrue(foodJs.contains("пшенная каша (вареная)"))
+    org.junit.Assert.assertTrue(foodJs.contains("LEGACY_POT_DRY_MAP"))
+  }
 }

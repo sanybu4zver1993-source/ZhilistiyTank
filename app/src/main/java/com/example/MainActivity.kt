@@ -2191,6 +2191,21 @@ class WebAppInterface(
             .toString()
     }
 
+    private fun probeGeminiKeyWithLiteFallback(apiKey: String): JSONObject {
+        val primary = "gemini-3.5-flash-lite"
+        val res = probeGeminiKey(apiKey, primary)
+        res.put("model", primary)
+        if (res.optBoolean("ok", false)) return res
+        val st = res.optInt("status", 0)
+        if (st == 429 || st == 503) {
+            val secondary = "gemini-3.1-flash-lite"
+            val res2 = probeGeminiKey(apiKey, secondary)
+            res2.put("model", secondary)
+            if (res2.optBoolean("ok", false)) return res2
+        }
+        return res
+    }
+
     private fun probeGeminiKey(apiKey: String, modelId: String): JSONObject {
         var res = callGeminiWithFallback(
             cleanKey = apiKey,
@@ -2276,7 +2291,7 @@ class WebAppInterface(
                 services.put("noaa", SpaceWeatherHelper.probeNoaaDiagnostic())
                 out.put("services", services)
 
-                // 4. Live Gemini Key probes (resolve native secrets safely without JS DOM roundtrip)
+                // 4. Live Gemini Key probes (lightweight Flash Lite model avoids burning primary 20/day free quota)
                 val cleanTrainerModel = trainerModelId.trim().ifEmpty { "gemini-3.5-flash-lite" }.removePrefix("models/")
                 val cleanVisionModel = visionModelId.trim().ifEmpty { cleanTrainerModel }.removePrefix("models/")
                 val cleanTrainer = trainerKey.trim().let {
@@ -2288,9 +2303,9 @@ class WebAppInterface(
 
                 if (cleanTrainer.isNotEmpty()) {
                     val tStart = SystemClock.elapsedRealtime()
-                    val tRes = probeGeminiKey(cleanTrainer, cleanTrainerModel)
+                    val tRes = probeGeminiKeyWithLiteFallback(cleanTrainer)
                     tRes.put("configured", true)
-                    tRes.put("model", cleanTrainerModel)
+                    tRes.put("selectedModel", cleanTrainerModel)
                     tRes.put("keyTag", keyPrefixTag(cleanTrainer))
                     tRes.put("ms", SystemClock.elapsedRealtime() - tStart)
                     tRes.remove("body")
@@ -2301,9 +2316,9 @@ class WebAppInterface(
 
                 if (cleanVision.isNotEmpty() && cleanVision != cleanTrainer) {
                     val vStart = SystemClock.elapsedRealtime()
-                    val vRes = probeGeminiKey(cleanVision, cleanVisionModel)
+                    val vRes = probeGeminiKeyWithLiteFallback(cleanVision)
                     vRes.put("configured", true)
-                    vRes.put("model", cleanVisionModel)
+                    vRes.put("selectedModel", cleanVisionModel)
                     vRes.put("keyTag", keyPrefixTag(cleanVision))
                     vRes.put("ms", SystemClock.elapsedRealtime() - vStart)
                     vRes.remove("body")
@@ -2315,9 +2330,8 @@ class WebAppInterface(
                 val cleanTrainerBackup = VaultManager.getNativeSecret("trainerBackupKey")
                 if (cleanTrainerBackup.isNotEmpty() && cleanTrainerBackup != cleanTrainer) {
                     val tbStart = SystemClock.elapsedRealtime()
-                    val tbRes = probeGeminiKey(cleanTrainerBackup, "gemini-3.5-flash-lite")
+                    val tbRes = probeGeminiKeyWithLiteFallback(cleanTrainerBackup)
                     tbRes.put("configured", true)
-                    tbRes.put("model", "gemini-3.5-flash-lite")
                     tbRes.put("keyTag", keyPrefixTag(cleanTrainerBackup))
                     tbRes.put("ms", SystemClock.elapsedRealtime() - tbStart)
                     tbRes.remove("body")
@@ -2329,9 +2343,8 @@ class WebAppInterface(
                 val cleanVisionBackup = VaultManager.getNativeSecret("visionBackupKey")
                 if (cleanVisionBackup.isNotEmpty() && cleanVisionBackup != cleanVision) {
                     val vbStart = SystemClock.elapsedRealtime()
-                    val vbRes = probeGeminiKey(cleanVisionBackup, "gemini-3.5-flash-lite")
+                    val vbRes = probeGeminiKeyWithLiteFallback(cleanVisionBackup)
                     vbRes.put("configured", true)
-                    vbRes.put("model", "gemini-3.5-flash-lite")
                     vbRes.put("keyTag", keyPrefixTag(cleanVisionBackup))
                     vbRes.put("ms", SystemClock.elapsedRealtime() - vbStart)
                     vbRes.remove("body")

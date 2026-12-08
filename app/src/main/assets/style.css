@@ -131,7 +131,7 @@ main {
 
 .nav-grid {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
     margin-bottom: 14px;
 }
@@ -141,12 +141,16 @@ main {
     color: var(--text-main);
     border: 1px solid var(--border);
     border-radius: 10px;
-    padding: 10px 6px;
+    padding: 8px 6px;
     min-height: 48px;
-    font-size: 13px;
+    min-width: 0;
+    font-size: 12.5px;
+    line-height: 1.25;
     font-weight: 600;
     cursor: pointer;
     text-align: center;
+    overflow-wrap: anywhere;
+    word-break: break-word;
     transition: transform 0.1s, border-color 0.2s, background-color 0.2s;
 }
 
@@ -225,6 +229,8 @@ body:not(.lockscreen-sos-mode) #btnReturnToCalc {
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 14px;
+    min-width: 0;
+    max-width: 100%;
 }
 
 .flex { display: flex; }
@@ -258,9 +264,10 @@ body:not(.lockscreen-sos-mode) #btnReturnToCalc {
 .text-sm { font-size: 13px; }
 .text-xl { font-size: 20px; }
 
-.grid-2 { display: grid; grid-template-columns: 1fr 1fr; }
-.grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; }
-.grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.grid-2 > *, .grid-3 > *, .grid-4 > *, .flex > * { min-width: 0; }
 
 .btn {
     padding: 10px 14px;
@@ -286,7 +293,7 @@ body:not(.lockscreen-sos-mode) #btnReturnToCalc {
     color: var(--text-main);
 }
 
-textarea, input[type="text"], input[type="number"], input[type="password"], select, .input {
+textarea, input[type="text"], input[type="number"], input[type="password"], input[type="url"], input[type="date"], select, .input {
     background-color: var(--bg-input);
     border: 1px solid var(--border);
     color: var(--text-main);
@@ -294,8 +301,17 @@ textarea, input[type="text"], input[type="number"], input[type="password"], sele
     min-height: 46px;
     border-radius: 8px;
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
     font-size: 15px;
     font-family: inherit;
+}
+
+textarea {
+    padding: 12px;
+    line-height: 1.45;
+    scroll-padding-top: 12px;
+    scroll-padding-bottom: 12px;
 }
 
 .input-group {
@@ -463,6 +479,10 @@ textarea, input[type="text"], input[type="number"], input[type="password"], sele
     font-weight: 700;
     background: rgba(187, 134, 252, 0.16);
     color: var(--primary);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .macro-mini-bar {
@@ -882,7 +902,7 @@ textarea, input[type="text"], input[type="number"], input[type="password"], sele
     padding: 8px 10px;
     border-radius: 8px;
     border: 1px solid var(--border);
-    background: var(--card-bg);
+    background: var(--bg-card);
     color: var(--text-main);
     text-align: left;
     cursor: pointer;
@@ -891,6 +911,21 @@ textarea, input[type="text"], input[type="number"], input[type="password"], sele
 .city-result-item:active {
     border-color: var(--primary);
     transform: scale(0.99);
+}
+
+.toggle-card {
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    min-height: 48px;
+    width: 100%;
+    transition: border-color 0.2s, background-color 0.2s;
+}
+
+.toggle-card:has(input:checked) {
+    border-color: var(--success);
+    background: rgba(3, 218, 198, 0.1);
 }
 
 [dir="rtl"] .city-result-item,
