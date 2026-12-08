@@ -939,6 +939,7 @@ window.hydrateAllUI = () => {
     }
     if (window.populatePresetCitySelect) window.populatePresetCitySelect();
     if (window.loadDossierUI) window.loadDossierUI();
+    if (window.renderQuickFoodCatalog) window.renderQuickFoodCatalog();
     if (window.updateFoodUI) window.updateFoodUI();
     if (window.initVoiceFoodButton) window.initVoiceFoodButton();
     if (window.renderTriggerChips) window.renderTriggerChips();
@@ -1065,7 +1066,7 @@ window.wipeRuntimeSensitiveDom = () => {
         "trainerKeyStatusHint", "trainerBackupKeyStatusHint", "trainerCustomKeyHint",
         "visionModuleKeyWarning", "visionKeyStatusHint", "visionBackupKeyStatusHint", "visionCustomKeyHint",
         "alertsTokenStatusHint",
-        "smartFoodPreview", "quickFoodResults", "quickFoodCalcPreview",
+        "smartFoodPreview", "quickFoodResults", "quickFoodUnitChips", "quickFoodCalcPreview", "activePotsQuickBar",
         "customExercisesList", "customTimerStatus", "pvtSeriesBadge",
         "pvtBaselineInfo", "airAlertDetail", "meteoDetailBox", "geomagDetailBox", "heatmapGrid",
         "foodKcalTargetHint", "bTarget", "fTarget", "uTarget", "progress30dSummary",
@@ -1078,6 +1079,7 @@ window.wipeRuntimeSensitiveDom = () => {
         const el = document.getElementById(id);
         if (el) el.innerHTML = "";
     });
+    window.lastOfflineParsedFoodMeta = null;
     const wizModal = document.getElementById("onboardingWizardModal");
     if (wizModal) wizModal.classList.remove("open");
     const chatAttachEl = document.getElementById("chatPhotoAttachBar");
@@ -1782,6 +1784,17 @@ window.commitFoodEntry = ({ name, b, f, u, kcal, note = "", extraMeta = null }) 
     });
 
     window.recomputeDay(today);
+    if (extraMeta && Array.isArray(extraMeta.potDeductions) && extraMeta.potDeductions.length > 0 && window.deductActivePotByType) {
+        extraMeta.potDeductions.forEach(d => {
+            if (d && d.potType && d.grams > 0) {
+                window.deductActivePotByType(d.potType, d.grams, false);
+            }
+        });
+    } else if (extraMeta && extraMeta.potType && extraMeta.gramsEst > 0 && window.deductActivePotByType) {
+        window.deductActivePotByType(extraMeta.potType, extraMeta.gramsEst, false);
+    } else if (window.deductActivePotMatchingFood) {
+        window.deductActivePotMatchingFood(cleanName, extraMeta?.gramsEst || 0, pk);
+    }
     window.updateFoodUI();
     saveUIState();
     showToast(`✅ Добавлено: ${cleanName} (+${pk} ккал)`);
@@ -1789,14 +1802,17 @@ window.commitFoodEntry = ({ name, b, f, u, kcal, note = "", extraMeta = null }) 
 };
 
 window.saveHybridFood = () => {
+    const meta = window.lastOfflineParsedFoodMeta || null;
     const ok = window.commitFoodEntry({
         name: document.getElementById("foodName").value,
         b: document.getElementById("foodB").value,
         f: document.getElementById("foodF").value,
         u: document.getElementById("foodU").value,
-        kcal: document.getElementById("foodKcal").value
+        kcal: document.getElementById("foodKcal").value,
+        extraMeta: meta
     });
     if (!ok) return;
+    window.lastOfflineParsedFoodMeta = null;
 
     ["smartFoodInput", "foodName", "foodB", "foodF", "foodU", "foodKcal"].forEach(id => {
         const el = document.getElementById(id);
@@ -1888,6 +1904,7 @@ window.computeMacroTargets = () => {
 
 window.applyFoodPreset = (name, b, f, u, k) => {
     window.haptic(25);
+    window.lastOfflineParsedFoodMeta = null;
     document.getElementById("foodName").value = name;
     document.getElementById("foodB").value = b;
     document.getElementById("foodF").value = f;
@@ -1968,6 +1985,7 @@ window.updateFoodUI = () => {
             }).join("");
         }
     }
+    if (window.renderActivePotsQuickBar) window.renderActivePotsQuickBar();
 };
 
 // --- Chernihiv Air Raid Alerts & Weather ---
@@ -2589,7 +2607,9 @@ function wmoWeatherInfo(code, tempC = null) {
         if (t <= -10) {
             info.icon = "🥶";
         } else if (t <= 0) {
-            if (info.icon === "☀️" || info.icon === "🌤" || info.icon === "☁️" || info.icon === "🌫") {
+            if (info.icon === "🌧" || info.icon === "🌦") {
+                info.icon = "🌨";
+            } else if (info.icon === "☀️" || info.icon === "🌤" || info.icon === "☁️" || info.icon === "🌫") {
                 info.icon = "❄️";
             }
         } else if (t >= 30 && (c === 0 || c === 1 || c === 2)) {
@@ -2953,10 +2973,13 @@ window.onGeomagneticLoaded = (wrapperStr) => {
         const badgeInfo = classifyKpLevel(badgeKp.kp, badgeKp.noaaScale);
         const badgeText = `🧲 ${nowTimeStr} · ${formatKpBalls(badgeKp.kp)}`;
 
-        const renderDayPill = (label, peakObj) => {
-            if (!peakObj) return `${label}: <span class="text-muted">—</span>`;
+        const shortDayDdMm = (dk) => (dk && dk.length >= 10) ? `${dk.slice(8, 10)}.${dk.slice(5, 7)}` : "";
+        const renderDayPill = (label, dayKey, peakObj) => {
+            const dTag = shortDayDdMm(dayKey);
+            const fullLabel = dTag ? `${label} (${dTag})` : label;
+            if (!peakObj) return `${fullLabel}: <span class="text-muted">—</span>`;
             const inf = classifyKpLevel(peakObj.kp, peakObj.noaaScale);
-            return `${label}: <b class="${inf.cls}">${escapeHtml(formatKpBalls(peakObj.kp))}</b>`;
+            return `${fullLabel}: <b class="${inf.cls}">${escapeHtml(formatKpBalls(peakObj.kp))}</b>`;
         };
 
         const viaNote = wrapper.via ? ` · ${escapeHtml(wrapper.via)}` : "";
@@ -2966,7 +2989,7 @@ window.onGeomagneticLoaded = (wrapperStr) => {
 
         const detailHtml = `
             <div>🧲 <b>Магнитная буря:</b> <span class="text-primary font-bold">${escapeHtml(nowTimeStr)}</span> · <span class="${curInfo.cls} font-bold">${escapeHtml(formatKpBalls(current.kp))} — ${escapeHtml(curInfo.label)}</span> <span class="text-xs text-muted">(NOAA · ${escapeHtml(statusTag)} ${escapeHtml(curTimeStr)}${viaNote} · обн. раз в 2ч)</span></div>
-            <div class="text-xs text-muted mt-1">📅 По дням: ${renderDayPill("Сегодня", d0Peak)} · ${renderDayPill("Завтра", d1Peak)} · ${renderDayPill("Послезавтра", d2Peak)}</div>
+            <div class="text-xs text-muted mt-1">📅 По дням: ${renderDayPill("Сегодня", today, d0Peak)} · ${renderDayPill("Завтра", tomorrow, d1Peak)} · ${renderDayPill("Послезавтра", dayAfter, d2Peak)}</div>
             ${adviceLine}
         `;
 

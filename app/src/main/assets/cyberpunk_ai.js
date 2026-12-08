@@ -1576,6 +1576,28 @@ window.buildWeeklyFeaturePack = () => {
         today_food: AppState.food || {},
         macro_targets: window.computeMacroTargets ? window.computeMacroTargets() : null,
         today_food_items: (AppState.todayFoodItems || []).slice(-15),
+        active_pots: {
+            green: AppState.activePots?.green ? {
+                name: AppState.activePots.green.name,
+                remaining_g: AppState.activePots.green.remainingWeight,
+                total_g: AppState.activePots.green.totalWeight,
+                k100: Math.round(AppState.activePots.green.k100 || 0),
+                b100: Math.round((AppState.activePots.green.b100 || 0) * 10) / 10,
+                f100: Math.round((AppState.activePots.green.f100 || 0) * 10) / 10,
+                u100: Math.round((AppState.activePots.green.u100 || 0) * 10) / 10,
+                ingredients: AppState.activePots.green.ingredientsSummary || ""
+            } : null,
+            white: AppState.activePots?.white ? {
+                name: AppState.activePots.white.name,
+                remaining_g: AppState.activePots.white.remainingWeight,
+                total_g: AppState.activePots.white.totalWeight,
+                k100: Math.round(AppState.activePots.white.k100 || 0),
+                b100: Math.round((AppState.activePots.white.b100 || 0) * 10) / 10,
+                f100: Math.round((AppState.activePots.white.f100 || 0) * 10) / 10,
+                u100: Math.round((AppState.activePots.white.u100 || 0) * 10) / 10,
+                ingredients: AppState.activePots.white.ingredientsSummary || ""
+            } : null
+        },
         supp_catalog: suppCatalog,
         today_supp_events: todaySuppEvents,
         recent_timeline_7d: recentTimeline7d,
@@ -1618,7 +1640,8 @@ function resolveSupplementMatch(rawKey, rawQuery) {
         { key: "taurine", words: ["таурин", "taurine"] },
         { key: "creatine", words: ["креатин", "creatine"] },
         { key: "omega", words: ["омега", "omega", "рыбий"] },
-        { key: "d3", words: ["д3", "d3", "витамин d", "витамин д", "k2"] },
+        { key: "d3", words: ["д3", "d3", "витамин d", "витамин д", "холекальциферол"] },
+        { key: "k2", words: ["к2", "k2", "mk-7", "mk7", "менахинон", "витамин k", "витамин к"] },
         { key: "multi", words: ["мультивитамин", "мульти", "multi", "комплекс"] },
         { key: "b2", words: ["в2", "b2", "рибофлавин"] },
         { key: "c300", words: ["витамин с", "витамин c", "вит с", "вит c", "аскорб", "c300"] },
@@ -1692,6 +1715,9 @@ window.executeTrainerActions = (actions) => {
                 AppState.food.totalU += u;
                 AppState.food.totalKcal += kcal;
                 AppState.todayFoodItems.push({ eventId: ev?.id || "", name, b, f, u, k: kcal, time: when.time });
+                if (window.deductActivePotMatchingFood) {
+                    window.deductActivePotMatchingFood(name, Number(act.grams) || 0, kcal);
+                }
             }
             if (window.recomputeDay) window.recomputeDay(when.day);
             touchedFood = true;
@@ -2497,7 +2523,7 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
   1. {"type":"log_water","ml":500,"date":"YYYY-MM-DD","time":"HH:MM"}
   2. {"type":"log_food","name":"Блюдо с граммовкой","kcal":450,"b":35,"f":12,"u":48,"date":"YYYY-MM-DD","time":"HH:MM"}
   3. {"type":"log_supp","key":"id_из_supp_catalog_если_есть","query":"название","count":1,"date":"YYYY-MM-DD","time":"HH:MM"}
-     (Сверяйся с supp_catalog: mag, taurine, creatine, omega, d3, multi, b2, c300, gaviscon [жидкость!], succinic. Если выпил 2 таблетки — укажи "count":2. Если добавка новая — оставь key пустым и укажи название в query.)
+     (Сверяйся с supp_catalog: mag, taurine, creatine, omega, d3, k2, multi, b2, c300, gaviscon [жидкость!], succinic. Если выпил 2 таблетки — укажи "count":2. Если добавка новая — оставь key пустым и укажи название в query.)
   4. {"type":"log_caffeine","mg":100,"date":"YYYY-MM-DD","time":"HH:MM"}
   5. {"type":"log_sleep","hrs":7.5,"quality":4,"note":"заметка","date":"YYYY-MM-DD","time":"HH:MM"}
   6. {"type":"log_workout","note":"описание","date":"YYYY-MM-DD","time":"HH:MM"}

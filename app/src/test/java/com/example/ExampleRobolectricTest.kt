@@ -817,7 +817,8 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue("Duplicate DOM IDs found in index.html: $duplicates", duplicates.isEmpty())
 
     listOf(
-      "quickFoodSearchInput", "quickFoodResults", "quickFoodGramsInput", "quickFoodCalcPreview",
+      "quickFoodSearchInput", "quickFoodResults", "quickFoodGramsInput", "quickFoodUnitSelect",
+      "quickFoodUnitChips", "quickFoodCalcPreview", "activePotsQuickBar",
       "visionModuleKeyWarning", "visionKeyStatusHint",
       "customTimerName", "customTimerWorkSec", "customTimerRestSec", "customTimerRounds", "customTimerStatus",
       "customExName", "customExSets", "customExReps", "customExNote", "customExercisesList",
@@ -829,6 +830,8 @@ class ExampleRobolectricTest {
     val css = context.assets.open("style.css").bufferedReader().use { it.readText() }
     org.junit.Assert.assertFalse("CSS still references undefined --card-bg", css.contains("--card-bg"))
     org.junit.Assert.assertTrue(css.contains(".toggle-card"))
+    org.junit.Assert.assertTrue(css.contains(".pot-quick-card"))
+    org.junit.Assert.assertTrue(css.contains(".pot-unit-select"))
     org.junit.Assert.assertTrue(css.contains("""input[type="url"]"""))
     org.junit.Assert.assertTrue(css.contains("""input[type="date"]"""))
     org.junit.Assert.assertTrue(css.contains("scroll-padding-top"))
@@ -838,12 +841,24 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(appJs.contains("🦴 Витамин K2 (MK-7)"))
     org.junit.Assert.assertTrue(appJs.contains("customExercises"))
     org.junit.Assert.assertTrue(appJs.contains("customTimerConfig"))
+    org.junit.Assert.assertTrue(appJs.contains("renderActivePotsQuickBar"))
 
     val foodJs = context.assets.open("food_pots.js").bufferedReader().use { it.readText() }
     org.junit.Assert.assertTrue(foodJs.contains("крупа пшеничная (сухая)"))
     org.junit.Assert.assertTrue(foodJs.contains("пшено (сухая крупа)"))
-    org.junit.Assert.assertTrue(foodJs.contains("пшеничная каша (вареная)"))
-    org.junit.Assert.assertTrue(foodJs.contains("пшенная каша (вареная)"))
-    org.junit.Assert.assertTrue(foodJs.contains("LEGACY_POT_DRY_MAP"))
+    org.junit.Assert.assertTrue(foodJs.contains("яйцо вареное"))
+    org.junit.Assert.assertTrue(foodJs.contains("плавленый сырок"))
+    org.junit.Assert.assertTrue(foodJs.contains("бутерброд с плавленым сырком"))
+    org.junit.Assert.assertTrue(foodJs.contains("detectSmartPotDishName"))
+    org.junit.Assert.assertTrue(foodJs.contains("eatActivePotAmount"))
+    org.junit.Assert.assertTrue(foodJs.contains("deductActivePotMatchingFood"))
+    org.junit.Assert.assertFalse(
+      "Pot auto-naming must inspect ingredients rather than blindly labeling green pot Мясная",
+      foodJs.contains("""currentPotType === "green" ? "Мясная" : "Молочная"""")
+    )
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(aiJs.contains("""{ key: "k2", words:"""))
+    org.junit.Assert.assertTrue(aiJs.contains("active_pots:"))
   }
 }

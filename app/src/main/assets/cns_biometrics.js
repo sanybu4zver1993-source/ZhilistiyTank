@@ -1570,7 +1570,7 @@ window.updatePvtBaselineUI = () => {
     const hasTodayPvt = hist.some(h => h.date === today);
 
     if (hist.length < 3) {
-        const msg = `Серий собрано: ${hist.length}/3 для расчёта личного baseline.`;
+        const msg = `Серий: ${hist.length}/3 — нужно 3 для расчёта личного baseline.`;
         if (el) el.innerText = msg;
         if (hdrBadge) hdrBadge.innerText = `Серий: ${hist.length}/3`;
     } else {
@@ -2208,7 +2208,7 @@ window.openSuppsInventoryModal = () => {
     }).join("");
 
     window.openAppModal("⚙️ Банки, дозы, сроки и архив БАДов", `
-        <input type="text" id="suppInvFilterInput" class="mb-2" placeholder="🔍 Быстрый поиск по названию..." oninput="filterSuppInventoryModal(this.value)">
+        <input type="text" id="suppInvFilterInput" class="mb-2" placeholder="🔍 Поиск по названию..." oninput="filterSuppInventoryModal(this.value)">
         <div id="suppInventoryModalList" class="flex-col gap-1">${rows}</div>
         <button class="btn btn-success mt-2" onclick="saveSuppsInventoryModal()">💾 Сохранить все банки</button>
     `);

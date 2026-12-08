@@ -148,7 +148,7 @@
                 <div class="font-bold text-primary" data-i18n="wiz_step_2_title">2/4 · Город и часовой пояс</div>
                 <p class="text-xs text-muted" style="margin:0;" data-i18n="wiz_step_2_desc">Для точной погоды, местного времени и украинского радара тревог (для мира — чистая телеметрия погоды).</p>
                 <div class="flex gap-1">
-                    <input type="text" id="wizCitySearchInput" style="flex:1;" data-i18n-placeholder="city_search_ph" placeholder="Поиск города (Чернигов, Warsaw, Tokyo...)" onkeydown="if(event.key==='Enter'){event.preventDefault();searchCitiesUI('wiz');}">
+                    <input type="text" id="wizCitySearchInput" style="flex:1;" data-i18n-placeholder="city_search_ph" placeholder="Поиск города..." onkeydown="if(event.key==='Enter'){event.preventDefault();searchCitiesUI('wiz');}">
                     <button type="button" class="btn btn-primary btn-sm" style="width:auto;" data-i18n="btn_search_city" onclick="searchCitiesUI('wiz')">🔍 Найти</button>
                 </div>
                 <div id="wizCitySearchResults" class="city-results-list" style="display:none;"></div>
@@ -359,7 +359,7 @@
                         <div class="input-group">
                             <label data-i18n="dossier_city_label">Город / Часовой пояс (Весь мир + Радар UA)</label>
                             <div class="flex gap-1 mb-1">
-                                <input type="text" id="citySearchInput" style="flex:1;" data-i18n-placeholder="city_search_ph" placeholder="Поиск города (Чернигов, Warsaw, Tokyo...)" onkeydown="if(event.key==='Enter'){event.preventDefault();searchCitiesUI('dossier');}">
+                                <input type="text" id="citySearchInput" style="flex:1;" data-i18n-placeholder="city_search_ph" placeholder="Поиск города..." onkeydown="if(event.key==='Enter'){event.preventDefault();searchCitiesUI('dossier');}">
                                 <button type="button" class="btn btn-primary btn-sm" style="width:auto;" data-i18n="btn_search_city" onclick="searchCitiesUI('dossier')">🔍 Найти</button>
                             </div>
                             <div id="citySearchResults" class="city-results-list mb-1" style="display:none;"></div>
@@ -485,14 +485,19 @@
                         </div>
 
                         <div class="card bg-dark flex-col gap-2" style="padding:10px; border-color:rgba(187,134,252,0.3);">
-                            <div class="text-xs font-bold text-primary">🔍 Быстрый поиск продукта и граммовка</div>
-                            <input type="text" id="quickFoodSearchInput" placeholder="Поиск: гречка, творог, курица, пшено, банан..." oninput="renderQuickFoodCatalog()">
+                            <div class="text-xs font-bold text-primary">🔍 Быстрый оффлайн-поиск еды (г или шт)</div>
+                            <input type="text" id="quickFoodSearchInput" placeholder="Поиск: яйцо, сырок, бутерброд, гречка..." oninput="renderQuickFoodCatalog()">
                             <div id="quickFoodResults" class="city-results-list" style="max-height:175px;"></div>
                             <div class="flex gap-2 align-center">
-                                <input type="number" id="quickFoodGramsInput" min="1" max="5000" placeholder="Граммы (г)" style="flex:1;" oninput="recalcQuickFoodPreview(true)">
+                                <input type="number" id="quickFoodGramsInput" step="0.5" min="0.5" max="5000" placeholder="Кол-во" style="flex:1; min-width:0;" oninput="recalcQuickFoodPreview(true)">
+                                <select id="quickFoodUnitSelect" class="pot-unit-select" onchange="onQuickFoodUnitChanged(this.value)">
+                                    <option value="g">г</option>
+                                    <option value="pcs">шт</option>
+                                </select>
                                 <button type="button" class="btn btn-success btn-sm" style="width:auto; flex-shrink:0;" onclick="addQuickFoodToLog()">➕ В дневник</button>
                             </div>
-                            <div id="quickFoodCalcPreview" class="text-xs text-muted">Выбери продукт из списка выше и укажи граммы.</div>
+                            <div id="quickFoodUnitChips" class="preset-chip-row"></div>
+                            <div id="quickFoodCalcPreview" class="text-xs text-muted">Выбери продукт выше и укажи граммы или штуки.</div>
                         </div>
 
                         <hr class="border-gray">
@@ -501,6 +506,7 @@
                             <button class="btn btn-outline btn-sm" style="border-color:#2ecc71; color:#2ecc71;" onclick="openPotModal('green')">🟢 Зеленая (3л)</button>
                             <button class="btn btn-outline btn-sm" style="border-color:#f1c40f; color:#f1c40f;" onclick="openPotModal('white')">🌼 Белая (2л)</button>
                         </div>
+                        <div id="activePotsQuickBar" class="flex-col gap-2"></div>
                         <div id="potCalculator" class="card" style="display:none; background:#11161d; padding:10px;"></div>
                         <hr class="border-gray">
 
@@ -699,11 +705,11 @@
                             <div class="input-group">
                                 <label>Качество (1–5)</label>
                                 <select id="sleepQuality">
-                                    <option value="5">5 — Отличный глубокий</option>
+                                    <option value="5">5 — Отличный</option>
                                     <option value="4" selected>4 — Хороший</option>
-                                    <option value="3">3 — Поверхностный</option>
-                                    <option value="2">2 — Рваный / тревожный</option>
-                                    <option value="1">1 — Бессонница / ночной ад</option>
+                                    <option value="3">3 — Средний</option>
+                                    <option value="2">2 — Тревожный</option>
+                                    <option value="1">1 — Бессонница</option>
                                 </select>
                             </div>
                         </div>
@@ -1060,11 +1066,11 @@
                             <div class="input-group">
                                 <label>Thinking (Тренер)</label>
                                 <select id="geminiThinkingSelect" onchange="syncApiKeysFromInputs(true)">
-                                    <option value="MINIMAL">MINIMAL (Мин. thinking · макс. скорость)</option>
-                                    <option value="LOW">LOW (Быстро / мин. расход)</option>
-                                    <option value="MEDIUM" selected>MEDIUM (По умолчанию · баланс)</option>
-                                    <option value="HIGH">HIGH (Глубокий анализ)</option>
-                                    <option value="XHIGH">XHIGH (Макс · где доступно)</option>
+                                    <option value="MINIMAL">MINIMAL (быстро)</option>
+                                    <option value="LOW">LOW (эконом)</option>
+                                    <option value="MEDIUM" selected>MEDIUM (баланс)</option>
+                                    <option value="HIGH">HIGH (глубокий)</option>
+                                    <option value="XHIGH">XHIGH (макс.)</option>
                                 </select>
                             </div>
                         </div>
@@ -1097,11 +1103,11 @@
                             <div class="input-group">
                                 <label>Thinking (Фотограф)</label>
                                 <select id="visionThinkingSelect" onchange="syncApiKeysFromInputs(true)">
-                                    <option value="MINIMAL">MINIMAL (Мин. thinking · макс. скорость)</option>
-                                    <option value="LOW">LOW (Быстро для фото)</option>
-                                    <option value="MEDIUM" selected>MEDIUM (По умолчанию · баланс)</option>
-                                    <option value="HIGH">HIGH (Высокий / сложные блюда)</option>
-                                    <option value="XHIGH">XHIGH (Сверхвысокий · макс.)</option>
+                                    <option value="MINIMAL">MINIMAL (быстро)</option>
+                                    <option value="LOW">LOW (эконом)</option>
+                                    <option value="MEDIUM" selected>MEDIUM (баланс)</option>
+                                    <option value="HIGH">HIGH (глубокий)</option>
+                                    <option value="XHIGH">XHIGH (макс.)</option>
                                 </select>
                             </div>
                         </div>
@@ -1232,8 +1238,8 @@
                         <div class="input-group">
                             <label>⏱ Частота расписания</label>
                             <select id="coachScheduleModeSelect" onchange="updateCoachPushSettingsUI()">
-                                <option value="full_day">Полный день (9 точек: 09:00 → 23:00)</option>
-                                <option value="sparse_3h">Каждые 2–3.5 часа (5 точек: 09:20, 10:20, 15:00, 19:30, 21:00)</option>
+                                <option value="full_day">Полный день (9 пушей: 09–23)</option>
+                                <option value="sparse_3h">Экономный (5 пушей: 09–21)</option>
                             </select>
                         </div>
                         <div class="grid-2 gap-2">
@@ -1277,9 +1283,9 @@
                         <div class="input-group">
                             <label>Авто-блокировка сейфа в фоне</label>
                             <select id="settingBgAutoLock" onchange="updateSecurityPrivacySettings()">
-                                <option value="0">Выкл (только кнопка «Скрыть» / закрытие)</option>
+                                <option value="0">Выкл (кнопка «Скрыть»)</option>
                                 <option value="60">1 минута</option>
-                                <option value="180">3 минуты (рекомендуется)</option>
+                                <option value="180">3 мин (реком.)</option>
                                 <option value="300">5 минут</option>
                             </select>
                         </div>
@@ -1372,7 +1378,7 @@
                     <div class="card flex-col gap-2 mb-2">
                         <h3 data-i18n="pin_change_title">🔐 Изменить PIN-код доступа</h3>
                         <input type="password" id="oldCurrentPin" placeholder="Текущий PIN">
-                        <input type="text" id="newCurrentPin" placeholder="Новый PIN (мин. 4 символа)">
+                        <input type="text" id="newCurrentPin" placeholder="Новый PIN (от 4 симв.)">
                         <button class="btn btn-outline btn-sm" onclick="changeCurrentSlotPinUI()">Обновить PIN-код</button>
                     </div>
 
