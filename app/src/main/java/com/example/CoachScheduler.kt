@@ -44,6 +44,11 @@ object CoachScheduler {
 
     const val CHANNEL_ID = "tank_coach_v2"
     const val BASE_ALARM_ID = 2101
+    const val CUSTOM_ALARM_BASE_ID = 2131
+    const val MAX_CUSTOM_ALARMS = 3
+    const val LIMIT_NOTIF_ID = 2198
+    private const val PREF_LAST_LIMIT_ALERT_MS = "last_limit_alert_ms"
+    private const val LIMIT_ALERT_COOLDOWN_MS = 10 * 60 * 1000L
 
     // Verified free-tier fast cascade (heavy/slow Hydrogen excluded to avoid 429 & timeouts)
     val AUTONOMOUS_MODEL_CASCADE = listOf(
@@ -94,7 +99,9 @@ object CoachScheduler {
         val workoutPlanSummary: String = "",
         val suppsSummary: String = "",
         val liveStateDay: String = "",
-        val liveStateSummary: String = ""
+        val liveStateSummary: String = "",
+        val customExercisesSummary: String = "",
+        val localFullDossier: String = ""
     ) {
         fun toJson(): JSONObject = JSONObject()
             .put("enabled", enabled)
@@ -115,6 +122,8 @@ object CoachScheduler {
             .put("suppsSummary", suppsSummary)
             .put("liveStateDay", liveStateDay)
             .put("liveStateSummary", liveStateSummary)
+            .put("customExercisesSummary", customExercisesSummary)
+            .put("localFullDossier", localFullDossier)
 
         companion object {
             fun fromJson(obj: JSONObject?): PushConfig {
@@ -135,10 +144,12 @@ object CoachScheduler {
                     visionKey = obj.optString("visionKey", "").trim(),
                     nextDnsHost = obj.optString("nextDnsHost", ResilientNetwork.DEFAULT_NEXTDNS_HOST).trim(),
                     dossierSummary = obj.optString("dossierSummary", "").take(1200),
-                    workoutPlanSummary = obj.optString("workoutPlanSummary", "").take(800),
+                    workoutPlanSummary = obj.optString("workoutPlanSummary", "").take(1800),
                     suppsSummary = obj.optString("suppsSummary", "").take(400),
                     liveStateDay = obj.optString("liveStateDay", "").take(20),
-                    liveStateSummary = obj.optString("liveStateSummary", "").take(900)
+                    liveStateSummary = obj.optString("liveStateSummary", "").take(1300),
+                    customExercisesSummary = obj.optString("customExercisesSummary", "").take(900),
+                    localFullDossier = obj.optString("localFullDossier", "").take(2600)
                 )
             }
         }
@@ -311,13 +322,82 @@ object CoachScheduler {
                 exactOk = false
             }
         }
+        val cfg = loadConfig(ctx)
+        if (cfg.enabled) {
+            for ((slotIdx, slot) in extractCustomAlarmSlots(cfg).withIndex()) {
+                if (!scheduleCustomSlot(ctx, slotIdx, slot.first, slot.second, slot.third, nowMillis)) {
+                    exactOk = false
+                }
+            }
+        }
         return exactOk
+    }
+
+    private fun buildCustomAlarmPendingIntent(
+        ctx: Context,
+        slotIdx: Int,
+        label: String,
+        hhmm: String
+    ): PendingIntent {
+        val alarmId = CUSTOM_ALARM_BASE_ID + slotIdx
+        val intent = Intent(ctx, TankAlarmReceiver::class.java).apply {
+            putExtra("is_coach_push", true)
+            putExtra("is_custom_schedule_push", true)
+            putExtra("custom_slot_idx", slotIdx)
+            putExtra("custom_label", label)
+            putExtra("custom_hhmm", hhmm)
+            putExtra("notif_id", alarmId)
+        }
+        return PendingIntent.getBroadcast(
+            ctx,
+            alarmId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    fun scheduleCustomSlot(
+        ctx: Context,
+        slotIdx: Int,
+        hour: Int,
+        minute: Int,
+        label: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (slotIdx !in 0 until MAX_CUSTOM_ALARMS) return false
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val hhmm = String.format("%02d:%02d", hour, minute)
+        val pi = buildCustomAlarmPendingIntent(ctx, slotIdx, label, hhmm)
+        val triggerAt = computeNextTriggerMillis(hour, minute, nowMillis)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (am.canScheduleExactAlarms()) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                    true
+                } else {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                    false
+                }
+            } else {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                true
+            }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Custom exact alarm denied, using inexact allowWhileIdle: ${e.message}")
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            false
+        }
     }
 
     fun cancelAllAlarms(ctx: Context) {
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         for (cp in DAILY_CHECKPOINTS) {
             val pi = buildAlarmPendingIntent(ctx, cp)
+            am.cancel(pi)
+            pi.cancel()
+        }
+        for (slotIdx in 0 until MAX_CUSTOM_ALARMS) {
+            val pi = buildCustomAlarmPendingIntent(ctx, slotIdx, "", "")
             am.cancel(pi)
             pi.cancel()
         }
@@ -427,18 +507,43 @@ object CoachScheduler {
         nm.notify(notifId, builder.build())
     }
 
+    fun dayAbbrev(dayOfWeekCalendar: Int): String = when (dayOfWeekCalendar) {
+        Calendar.MONDAY -> "Пн"
+        Calendar.TUESDAY -> "Вт"
+        Calendar.WEDNESDAY -> "Ср"
+        Calendar.THURSDAY -> "Чт"
+        Calendar.FRIDAY -> "Пт"
+        Calendar.SATURDAY -> "Сб"
+        else -> "Вс"
+    }
+
+    fun tomorrowDayOfWeek(dayOfWeekCalendar: Int): Int = when (dayOfWeekCalendar) {
+        Calendar.MONDAY -> Calendar.TUESDAY
+        Calendar.TUESDAY -> Calendar.WEDNESDAY
+        Calendar.WEDNESDAY -> Calendar.THURSDAY
+        Calendar.THURSDAY -> Calendar.FRIDAY
+        Calendar.FRIDAY -> Calendar.SATURDAY
+        Calendar.SATURDAY -> Calendar.SUNDAY
+        else -> Calendar.MONDAY
+    }
+
+    fun checkpointIndexForHour(hour: Int, minute: Int = 0): Int = when {
+        hour < 9 -> 0
+        hour >= 23 -> 8
+        hour == 9 && minute < 15 -> 0
+        hour == 9 && minute < 35 -> 1
+        hour == 9 -> 2
+        hour < 12 -> 3
+        hour < 14 -> 4
+        hour < 18 -> 5
+        hour < 20 -> 6
+        else -> 7
+    }
+
     fun weekdayWorkoutTask(dayOfWeekCalendar: Int, customPlanSummary: String = ""): String {
-        val dayName = when (dayOfWeekCalendar) {
-            Calendar.MONDAY -> "Пн"
-            Calendar.TUESDAY -> "Вт"
-            Calendar.WEDNESDAY -> "Ср"
-            Calendar.THURSDAY -> "Чт"
-            Calendar.FRIDAY -> "Пт"
-            Calendar.SATURDAY -> "Сб"
-            else -> "Вс"
-        }
+        val dayName = dayAbbrev(dayOfWeekCalendar)
         if (customPlanSummary.isNotBlank()) {
-            val regex = Regex("""(?m)^$dayName\s*[:\-]\s*(.+)$""")
+            val regex = Regex("""(?mi)^$dayName\s*[:\-]\s*(.+)$""")
             val match = regex.find(customPlanSummary)
             if (match != null && match.groupValues[1].isNotBlank()) {
                 return match.groupValues[1].trim()
@@ -601,6 +706,137 @@ object CoachScheduler {
         return Regex("""(?m)^$dayName\s*[:\-]\s*(.+)$""").containsMatchIn(customPlanSummary)
     }
 
+    fun extractScheduleTimeHints(cfg: PushConfig, targetDayOfWeek: Int): List<String> {
+        val sources = listOf(
+            cfg.workoutPlanSummary,
+            cfg.customExercisesSummary,
+            cfg.localFullDossier.ifBlank { cfg.dossierSummary }
+        ).filter { it.isNotBlank() }.joinToString("\n")
+        if (sources.isBlank()) return emptyList()
+
+        val timeRegex = Regex("""\b([01]?\d|2[0-3]):([0-5]\d)\b""")
+        val scheduleKeywordRegex = Regex("""(?i)(тренир|присед|отжим|размин|планк|тяг|подъ[её]м|отбой|сон|завтрак|обед|ужин|бад|вода|таймер|подход|замер|ходьб)""")
+        val targetDowAbbrev = dayAbbrev(targetDayOfWeek)
+        val otherDays = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс").filter { it != targetDowAbbrev }
+
+        val hits = linkedSetOf<String>()
+        val lines = sources.split('\n', '\r', '|', ';')
+        for (rawLine in lines) {
+            val line = rawLine.replace(Regex("""\s+"""), " ").trim()
+            if (line.length < 4) continue
+            val mentionsOtherDayOnly = otherDays.any { d -> Regex("""\b$d\b""").containsMatchIn(line) } &&
+                !Regex("""\b$targetDowAbbrev\b""").containsMatchIn(line)
+            if (mentionsOtherDayOnly) continue
+
+            val hasTime = timeRegex.containsMatchIn(line)
+            val hasDay = Regex("""\b$targetDowAbbrev\b""").containsMatchIn(line)
+            val hasSchedKw = scheduleKeywordRegex.containsMatchIn(line)
+            if ((hasTime && (hasSchedKw || hasDay || !line.startsWith("График"))) || (hasDay && hasTime)) {
+                hits.add(line.take(120))
+                if (hits.size >= 4) break
+            }
+        }
+        return hits.toList()
+    }
+
+    fun extractCustomAlarmSlots(cfg: PushConfig): List<Triple<Int, Int, String>> {
+        val sources = listOf(
+            cfg.workoutPlanSummary,
+            cfg.customExercisesSummary,
+            cfg.localFullDossier.ifBlank { cfg.dossierSummary }
+        ).filter { it.isNotBlank() }.joinToString("\n")
+        if (sources.isBlank()) return emptyList()
+
+        val timeRegex = Regex("""\b([01]?\d|2[0-3]):([0-5]\d)\b""")
+        val actionKeywordRegex = Regex("""(?i)(тренир|присед|отжим|размин|планк|тяг|подъ[её]м|отбой|сон|завтрак|обед|ужин|бад|витам|вода|таймер|подход|заряд|ходьб|растяж|режим|приём|прием|пн|вт|ср|чт|пт|сб|вс)""")
+        val builtInTimes = DAILY_CHECKPOINTS.map { it.hour to it.minute }.toSet()
+        val seenTimes = mutableSetOf<Pair<Int, Int>>()
+        val result = mutableListOf<Triple<Int, Int, String>>()
+
+        for (rawLine in sources.split('\n', '\r', '|', ';')) {
+            val line = rawLine.replace(Regex("""\s+"""), " ").trim()
+            if (line.length < 4 || !actionKeywordRegex.containsMatchIn(line)) continue
+            for (m in timeRegex.findAll(line)) {
+                val h = m.groupValues[1].toIntOrNull() ?: continue
+                val min = m.groupValues[2].toIntOrNull() ?: continue
+                if (h !in 6..23) continue
+                val key = h to min
+                if (key in builtInTimes || !seenTimes.add(key)) continue
+                result.add(Triple(h, min, line.take(80)))
+                if (result.size >= MAX_CUSTOM_ALARMS) return result
+            }
+        }
+        return result
+    }
+
+    private fun extractDossierFocusLine(cfg: PushConfig): String {
+        val raw = cfg.localFullDossier.ifBlank { cfg.dossierSummary }.trim()
+        if (raw.isBlank()) return ""
+        return raw.replace(Regex("""\s+"""), " ").take(240)
+    }
+
+    fun pickSmartOfflineNotification(
+        cfg: PushConfig,
+        checkpointIndex: Int,
+        dayOfWeekCalendar: Int,
+        nowHhMm: String,
+        limitHit: Boolean,
+        blackoutInfo: String = "",
+        reasonNote: String = ""
+    ): Pair<String, String> {
+        val cp = DAILY_CHECKPOINTS.getOrElse(checkpointIndex) { DAILY_CHECKPOINTS[0] }
+        val (baseTitle, baseBody) = pickOfflineFallback(
+            checkpointIndex = checkpointIndex,
+            dayOfWeekCalendar = dayOfWeekCalendar,
+            style = cfg.style,
+            workoutPlanSummary = cfg.workoutPlanSummary
+        )
+        val todayLabel = dayAbbrev(dayOfWeekCalendar)
+        val tomorrowDow = tomorrowDayOfWeek(dayOfWeekCalendar)
+        val tomorrowLabel = dayAbbrev(tomorrowDow)
+        val todayTask = weekdayWorkoutTask(dayOfWeekCalendar, cfg.workoutPlanSummary)
+        val tomorrowTask = weekdayWorkoutTask(tomorrowDow, cfg.workoutPlanSummary)
+        val todayTimes = extractScheduleTimeHints(cfg, dayOfWeekCalendar)
+        val tomorrowTimes = extractScheduleTimeHints(cfg, tomorrowDow)
+
+        val parts = mutableListOf<String>()
+        if (limitHit) {
+            val reasonPrefix = if (reasonNote.isNotBlank()) " (${reasonNote.take(80)})" else ""
+            parts.add("⚡ Лимит ИИ на основном и запасных ключах$reasonPrefix — включён локальный автопилот Танка ($nowHhMm).")
+        }
+        parts.add(baseBody)
+        val todayTimeStr = if (todayTimes.isNotEmpty()) " | 🕒 ${todayTimes.joinToString("; ")}" else ""
+        parts.add("📅 Сегодня ($todayLabel): $todayTask$todayTimeStr")
+        val tomorrowTimeStr = tomorrowTimes.firstOrNull()?.let { " | 🕒 $it" } ?: ""
+        parts.add("⏭ Завтра ($tomorrowLabel): $tomorrowTask$tomorrowTimeStr")
+
+        if (cfg.customExercisesSummary.isNotBlank()) {
+            parts.add("🏋️ Свои упражнения: ${cfg.customExercisesSummary.trim().take(220)}")
+        }
+        val dossierFocus = extractDossierFocusLine(cfg)
+        if (dossierFocus.isNotBlank()) {
+            parts.add("🪪 Досье: $dossierFocus")
+        }
+        if (cfg.liveStateSummary.isNotBlank()) {
+            parts.add("📊 Сейчас: ${cfg.liveStateSummary.trim().take(240)}")
+        }
+        if (blackoutInfo.isNotBlank()) {
+            parts.add("💡 Свет: ${blackoutInfo.trim().take(120)}")
+        }
+
+        val finalTitle = if (limitHit) {
+            "⚡ Лимит ИИ · ${cp.defaultTitle}".take(48)
+        } else {
+            baseTitle
+        }
+        return finalTitle to parts.joinToString("\n")
+    }
+
+    private data class AiPushAttemptResult(
+        val success: Triple<String, String, String>? = null,
+        val sawQuota429: Boolean = false
+    )
+
     fun generateAndDispatchCoachPush(ctx: Context, checkpointIdx: Int, isTestNow: Boolean = false): String {
         ResilientNetwork.init(ctx)
         val cfg = loadConfig(ctx)
@@ -625,10 +861,13 @@ object CoachScheduler {
         var title = cp.defaultTitle
         var body = ""
         var usedModel = "offline_fallback"
+        var saw429 = false
 
         if (cfg.aiEnabled) {
             for ((idx, key) in candidateGoogleKeys.withIndex()) {
-                val aiResult = tryCallGeminiForPush(cfg, key, cp, nowHhMm, todayTask, blackoutInfo)
+                val attempt = tryCallGeminiForPushWithStatus(cfg, key, cp, nowHhMm, todayTask, blackoutInfo)
+                if (attempt.sawQuota429) saw429 = true
+                val aiResult = attempt.success
                 if (aiResult != null) {
                     title = aiResult.first.ifBlank { cp.defaultTitle }
                     body = aiResult.second
@@ -641,7 +880,9 @@ object CoachScheduler {
                 cfg.trainerCustomKey.isNotBlank() &&
                 cfg.trainerCustomModel.isNotBlank()
             ) {
-                val customRes = tryCallCustomOpenAiForPush(cfg, cp, nowHhMm, todayTask, blackoutInfo)
+                val customAttempt = tryCallCustomOpenAiForPushWithStatus(cfg, cp, nowHhMm, todayTask, blackoutInfo)
+                if (customAttempt.sawQuota429) saw429 = true
+                val customRes = customAttempt.success
                 if (customRes != null) {
                     title = customRes.first.ifBlank { cp.defaultTitle }
                     body = customRes.second
@@ -654,14 +895,104 @@ object CoachScheduler {
         }
 
         if (body.isBlank()) {
-            val fb = pickOfflineFallback(cp.index, dow, cfg.style, cfg.workoutPlanSummary)
-            title = fb.first
-            body = fb.second
+            val smartFb = pickSmartOfflineNotification(
+                cfg = cfg,
+                checkpointIndex = cp.index,
+                dayOfWeekCalendar = dow,
+                nowHhMm = nowHhMm,
+                limitHit = saw429,
+                blackoutInfo = blackoutInfo
+            )
+            title = smartFb.first
+            body = smartFb.second
+            if (saw429) {
+                usedModel = "offline_limit_429"
+            }
         }
 
         val notifId = if (isTestNow) 2199 else (BASE_ALARM_ID + cp.index)
         postCoachNotification(ctx, notifId, title, body, cfg.lockscreenVisible)
         return usedModel
+    }
+
+    fun dispatchCustomScheduleAlarm(ctx: Context, slotIdx: Int, label: String, hhmm: String): String {
+        ResilientNetwork.init(ctx)
+        val cfg = loadConfig(ctx)
+        if (!cfg.enabled) return "DISABLED"
+
+        val slots = extractCustomAlarmSlots(cfg)
+        val matched = slots.getOrNull(slotIdx)
+        if (matched != null) {
+            scheduleCustomSlot(ctx, slotIdx, matched.first, matched.second, matched.third, System.currentTimeMillis() + 60_000L)
+        }
+
+        val cal = Calendar.getInstance()
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val cpIdx = checkpointIndexForHour(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+        val blackoutInfo = BlackoutManager.getStatusJson(ctx).optString("aiSummary", "")
+        val (smartTitle, smartBody) = pickSmartOfflineNotification(
+            cfg = cfg,
+            checkpointIndex = cpIdx,
+            dayOfWeekCalendar = dow,
+            nowHhMm = hhmm.ifBlank { String.format("%02d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE)) },
+            limitHit = false,
+            blackoutInfo = blackoutInfo
+        )
+        val title = if (hhmm.isNotBlank()) "⏰ $hhmm · Свой график" else smartTitle
+        val body = if (label.isNotBlank()) "📌 По твоему расписанию: $label\n$smartBody" else smartBody
+        postCoachNotification(ctx, CUSTOM_ALARM_BASE_ID + slotIdx.coerceIn(0, MAX_CUSTOM_ALARMS - 1), title, body, cfg.lockscreenVisible)
+        return "custom_schedule"
+    }
+
+    fun dispatchLimitFallbackNotification(
+        ctx: Context,
+        reason: String = "Лимиты ИИ",
+        customHint: String = "",
+        force: Boolean = false,
+        nowMillis: Long = System.currentTimeMillis()
+    ): JSONObject {
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val lastAt = sp.getLong(PREF_LAST_LIMIT_ALERT_MS, 0L)
+        if (!force && lastAt > 0L && (nowMillis - lastAt) in 0 until LIMIT_ALERT_COOLDOWN_MS) {
+            return JSONObject()
+                .put("ok", true)
+                .put("cooldownSkipped", true)
+        }
+
+        val cfg = loadConfig(ctx)
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val hhmm = String.format("%02d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+        val cpIdx = checkpointIndexForHour(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+        val blackoutInfo = BlackoutManager.getStatusJson(ctx).optString("aiSummary", "")
+        val (title, smartBody) = pickSmartOfflineNotification(
+            cfg = cfg,
+            checkpointIndex = cpIdx,
+            dayOfWeekCalendar = dow,
+            nowHhMm = hhmm,
+            limitHit = true,
+            blackoutInfo = blackoutInfo,
+            reasonNote = reason
+        )
+        val bodyParts = mutableListOf(smartBody)
+        if (customHint.isNotBlank()) {
+            bodyParts.add(0, "📌 ${customHint.trim().take(120)}")
+        }
+        if (!cfg.enabled) {
+            bodyParts.add("💡 Включи «AI-пиналка» в Настройках, чтобы пуши по досье и часам шли сами 24/7 даже без ИИ.")
+        }
+        val finalBody = bodyParts.joinToString("\n")
+        postCoachNotification(ctx, LIMIT_NOTIF_ID, title, finalBody, cfg.lockscreenVisible)
+        sp.edit().putLong(PREF_LAST_LIMIT_ALERT_MS, nowMillis).commit()
+
+        val tomorrowDow = tomorrowDayOfWeek(dow)
+        return JSONObject()
+            .put("ok", true)
+            .put("cooldownSkipped", false)
+            .put("title", title)
+            .put("body", finalBody)
+            .put("today", "${dayAbbrev(dow)}: ${weekdayWorkoutTask(dow, cfg.workoutPlanSummary)}")
+            .put("tomorrow", "${dayAbbrev(tomorrowDow)}: ${weekdayWorkoutTask(tomorrowDow, cfg.workoutPlanSummary)}")
     }
 
     private fun pushLanguageDirective(langCode: String): String {
@@ -710,6 +1041,9 @@ object CoachScheduler {
         blackoutSummary: String = ""
     ): String {
         val cal = Calendar.getInstance()
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val tomorrowDow = tomorrowDayOfWeek(dow)
+        val tomorrowTask = weekdayWorkoutTask(tomorrowDow, cfg.workoutPlanSummary)
         val todayIso = String.format(
             "%04d-%02d-%02d",
             cal.get(Calendar.YEAR),
@@ -728,36 +1062,40 @@ object CoachScheduler {
             else -> "дерзкая, матершинная и любящая кибер-жена: с жёстким юмором, подколками и глубокой заботой о суставах, спине и форме, со смайлами (😈⚠️🚨💦🍑🔥)"
         }
         val langLine = pushLanguageDirective(cfg.langCode)
+        val dossierForPrompt = cfg.dossierSummary.ifBlank { cfg.localFullDossier }.take(850)
         return """
             Сгенерируй ОДНО короткое ударное push-уведомление для пользователя приложения «Жилистый Танк».
             Стиль: $toneDesc.
-            Текущее время и дата: $nowHhMm ($todayIso).
+            Текущее время и дата: $nowHhMm ($todayIso, ${dayAbbrev(dow)}).
             Контрольная точка: ${cp.focusPrompt}.
-            Тренировка дня (строго по дню недели): $todayTask.
+            Тренировка СЕГОДНЯ (${dayAbbrev(dow)}): $todayTask.
+            План на ЗАВТРА (${dayAbbrev(tomorrowDow)}): $tomorrowTask.
+            ${if (cfg.customExercisesSummary.isNotBlank()) "Свои упражнения: ${cfg.customExercisesSummary.take(350)}" else ""}
             ${if (blackoutSummary.isNotBlank()) "Электросеть (ГПВ): $blackoutSummary" else ""}
             ${if (liveLine.isNotBlank()) liveLine else ""}
-            ${if (cfg.dossierSummary.isNotBlank()) "Досье и режим (обращайся по имени, если указано): ${cfg.dossierSummary.take(650)}" else ""}
+            ${if (dossierForPrompt.isNotBlank()) "Досье и режим (обращайся по имени, если указано): $dossierForPrompt" else ""}
             ${if (cfg.suppsSummary.isNotBlank()) "Стек добавок: ${cfg.suppsSummary.take(250)}" else ""}
-            ${if (cfg.workoutPlanSummary.isNotBlank()) "План тренировок: ${cfg.workoutPlanSummary.take(450)}" else ""}
+            ${if (cfg.workoutPlanSummary.isNotBlank()) "План тренировок: ${cfg.workoutPlanSummary.take(700)}" else ""}
 
             ТРЕБОВАНИЯ:
-            - Опирайся на дату, уличную погоду и домашнюю среду, атмосферное давление (норма 748–765 мм рт. ст.; <748 пониженное, >765 повышенное), бури NOAA, график света (если передан — предупреждай про окна без света!), и статус воды/задач за сегодня.
+            - Опирайся на дату, время, упражнения на сегодня и завтра, свои упражнения, уличную погоду и домашнюю среду, атмосферное давление (норма 748–765 мм рт. ст.; <748 пониженное, >765 повышенное), бури NOAA, график света (если передан — предупреждай про окна без света!), и статус воды/задач за сегодня.
             - Строго ОДНО короткое ударное предложение в body (15–22 слова, макс 180 символов).$langLine
             - Верни ТОЛЬКО валидный JSON на одной-двух строках без markdown и без заглушек: {"title":"заголовок с эмодзи до 36 симв","body":"живое предложение до 180 симв"}
         """.trimIndent()
     }
 
-    private fun tryCallGeminiForPush(
+    private fun tryCallGeminiForPushWithStatus(
         cfg: PushConfig,
         apiKey: String,
         cp: Checkpoint,
         nowHhMm: String,
         todayTask: String,
         blackoutSummary: String = ""
-    ): Triple<String, String, String>? {
+    ): AiPushAttemptResult {
         val prompt = buildAiPushPrompt(cfg, cp, nowHhMm, todayTask, blackoutSummary)
         val hardDeadline = SystemClock.elapsedRealtime() + 22_000L
         var attempts = 0
+        var sawQuota429 = false
 
         for (model in AUTONOMOUS_MODEL_CASCADE) {
             val remaining = hardDeadline - SystemClock.elapsedRealtime()
@@ -817,6 +1155,7 @@ object CoachScheduler {
 
             if (!resp.ok) {
                 Log.w(TAG, "Push AI failed model=$model status=${resp.status}")
+                if (resp.status == 429) sawQuota429 = true
                 if (resp.status == 401 || resp.status == 403) break
                 continue
             }
@@ -824,10 +1163,13 @@ object CoachScheduler {
             val parsedText = extractGeminiText(resp.body) ?: continue
             val pair = parsePushTitleBody(parsedText, cp.defaultTitle)
             if (pair.second.isNotBlank()) {
-                return Triple(pair.first, pair.second, model)
+                return AiPushAttemptResult(
+                    success = Triple(pair.first, pair.second, model),
+                    sawQuota429 = sawQuota429
+                )
             }
         }
-        return null
+        return AiPushAttemptResult(success = null, sawQuota429 = sawQuota429)
     }
 
     private fun extractGeminiText(rawBody: String): String? {
@@ -849,14 +1191,16 @@ object CoachScheduler {
         }
     }
 
-    private fun tryCallCustomOpenAiForPush(
+    private fun tryCallCustomOpenAiForPushWithStatus(
         cfg: PushConfig,
         cp: Checkpoint,
         nowHhMm: String,
         todayTask: String,
         blackoutSummary: String = ""
-    ): Triple<String, String, String>? {
-        if (ResilientNetwork.checkCustomAiEndpoint(cfg.trainerCustomUrl) != null) return null
+    ): AiPushAttemptResult {
+        if (ResilientNetwork.checkCustomAiEndpoint(cfg.trainerCustomUrl) != null) {
+            return AiPushAttemptResult()
+        }
         val prompt = buildAiPushPrompt(cfg, cp, nowHhMm, todayTask, blackoutSummary)
         val payload = JSONObject()
             .put("model", cfg.trainerCustomModel)
@@ -880,14 +1224,14 @@ object CoachScheduler {
         )
         if (!resp.ok) {
             Log.w(TAG, "Push AI custom failed status=${resp.status}: ${resp.error}")
-            return null
+            return AiPushAttemptResult(success = null, sawQuota429 = resp.status == 429)
         }
-        val text = extractOpenAiText(resp.body) ?: return null
+        val text = extractOpenAiText(resp.body) ?: return AiPushAttemptResult()
         val pair = parsePushTitleBody(text, cp.defaultTitle)
         return if (pair.second.isNotBlank()) {
-            Triple(pair.first, pair.second, "${cfg.trainerCustomModel} (custom)")
+            AiPushAttemptResult(success = Triple(pair.first, pair.second, "${cfg.trainerCustomModel} (custom)"))
         } else {
-            null
+            AiPushAttemptResult()
         }
     }
 

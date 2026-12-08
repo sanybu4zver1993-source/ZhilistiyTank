@@ -1359,14 +1359,10 @@ class WebAppInterface(
         return try {
             val req = JSONObject(configJson)
             val enabled = req.optBoolean("enabled", false)
-            if (!enabled) {
-                CoachScheduler.clearAll(context)
-                return JSONObject().put("ok", true).put("enabled", false).put("exact", false).toString()
-            }
             val rawMode = req.optString("scheduleMode", "full_day").ifBlank { "full_day" }
             val mode = if (rawMode == "sparse_3h") "sparse_3h" else "full_day"
             val cfg = CoachScheduler.PushConfig(
-                enabled = true,
+                enabled = enabled,
                 aiEnabled = req.optBoolean("aiEnabled", true),
                 style = req.optString("style", "cheeky_wife").ifBlank { "cheeky_wife" },
                 scheduleMode = mode,
@@ -1379,13 +1375,24 @@ class WebAppInterface(
                 visionKey = VaultManager.getNativeSecret("visionKey"),
                 nextDnsHost = req.optString("nextDnsHost", ResilientNetwork.DEFAULT_NEXTDNS_HOST).trim(),
                 dossierSummary = req.optString("dossierSummary", "").take(1200),
-                workoutPlanSummary = req.optString("workoutPlanSummary", "").take(800),
+                workoutPlanSummary = req.optString("workoutPlanSummary", "").take(1800),
                 suppsSummary = req.optString("suppsSummary", "").take(400),
                 liveStateDay = req.optString("liveStateDay", "").take(20),
-                liveStateSummary = req.optString("liveStateSummary", "").take(900),
-                langCode = req.optString("langCode", "ru").trim().take(16).ifBlank { "ru" }
+                liveStateSummary = req.optString("liveStateSummary", "").take(1300),
+                langCode = req.optString("langCode", "ru").trim().take(16).ifBlank { "ru" },
+                customExercisesSummary = req.optString("customExercisesSummary", "").take(900),
+                localFullDossier = req.optString("localFullDossier", "").take(2600)
             )
             CoachScheduler.saveConfig(context, cfg)
+            if (!enabled) {
+                CoachScheduler.cancelAllAlarms(context)
+                return JSONObject()
+                    .put("ok", true)
+                    .put("enabled", false)
+                    .put("exact", false)
+                    .put("scheduleMode", mode)
+                    .toString()
+            }
             val exactOk = CoachScheduler.scheduleAllCheckpoints(context, mode)
             JSONObject()
                 .put("ok", true)
@@ -1395,6 +1402,23 @@ class WebAppInterface(
                 .toString()
         } catch (e: Exception) {
             JSONObject().put("ok", false).put("error", e.message ?: "Ошибка планировщика").toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun notifyTrainerLimitOfflineFallback(reason: String, customHint: String, force: Boolean): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        return try {
+            CoachScheduler.dispatchLimitFallbackNotification(
+                ctx = context,
+                reason = reason.take(120),
+                customHint = customHint.take(180),
+                force = force
+            ).toString()
+        } catch (e: Exception) {
+            JSONObject().put("ok", false).put("error", e.message ?: "Ошибка уведомления").toString()
         }
     }
 

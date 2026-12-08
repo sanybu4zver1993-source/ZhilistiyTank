@@ -18,16 +18,24 @@ class TankAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val isCoachPush = intent.getBooleanExtra("is_coach_push", false)
         if (isCoachPush) {
+            val isCustomSchedule = intent.getBooleanExtra("is_custom_schedule_push", false)
             val cpIdx = intent.getIntExtra("checkpoint_idx", 0)
+            val customSlotIdx = intent.getIntExtra("custom_slot_idx", 0)
+            val customLabel = intent.getStringExtra("custom_label") ?: ""
+            val customHhMm = intent.getStringExtra("custom_hhmm") ?: ""
             val appCtx = context.applicationContext
             val pendingResult = goAsync()
             pushExecutor.execute {
                 try {
                     val cfg = CoachScheduler.loadConfig(appCtx)
                     if (cfg.enabled) {
-                        val cp = CoachScheduler.DAILY_CHECKPOINTS.getOrElse(cpIdx) { CoachScheduler.DAILY_CHECKPOINTS[0] }
-                        CoachScheduler.scheduleCheckpoint(appCtx, cp, System.currentTimeMillis() + 60_000L)
-                        CoachScheduler.generateAndDispatchCoachPush(appCtx, cpIdx, isTestNow = false)
+                        if (isCustomSchedule) {
+                            CoachScheduler.dispatchCustomScheduleAlarm(appCtx, customSlotIdx, customLabel, customHhMm)
+                        } else {
+                            val cp = CoachScheduler.DAILY_CHECKPOINTS.getOrElse(cpIdx) { CoachScheduler.DAILY_CHECKPOINTS[0] }
+                            CoachScheduler.scheduleCheckpoint(appCtx, cp, System.currentTimeMillis() + 60_000L)
+                            CoachScheduler.generateAndDispatchCoachPush(appCtx, cpIdx, isTestNow = false)
+                        }
                     }
                 } catch (_: Throwable) {
                 } finally {

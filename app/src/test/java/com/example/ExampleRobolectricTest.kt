@@ -875,5 +875,86 @@ class ExampleRobolectricTest {
       cnsJs.contains("""placeholder="ГГГГ-ММ-ДД"""")
     )
     org.junit.Assert.assertTrue(foodJs.contains("MODIFIER_ONLY_STEMS"))
+    org.junit.Assert.assertTrue(aiJs.contains("buildLocalOfflineTrainerBrief"))
+    org.junit.Assert.assertTrue(aiJs.contains("notifyTrainerLimitOfflineFallback"))
+    org.junit.Assert.assertTrue(aiJs.contains("localFullDossier"))
+    org.junit.Assert.assertTrue(aiJs.contains("customExercisesSummary"))
+  }
+
+  @Test
+  fun `CoachScheduler smart offline notification sees dossier days times tomorrow exercise and fires limit alert`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    CoachScheduler.clearAll(context)
+
+    val cfg = CoachScheduler.PushConfig(
+      enabled = false,
+      aiEnabled = true,
+      style = "cheeky_wife",
+      workoutPlanSummary = """
+        Неделя 2.
+        Пн: Грудь и плечи в 17:30 (отжимания 4x12)
+        Вт: Спина и хват в 16:45 (тяга и планка)
+        Ср: Ноги 3-3-1-3
+      """.trimIndent(),
+      customExercisesSummary = "Планка у стены 3×45с; Эспандер кистевой 4×25",
+      localFullDossier = "Подъём 08:30, тренировка обычно 17:30, ужин до 19:40, колено беречь",
+      liveStateSummary = "BodyBattery: 78/100 | Вода: 1800/3000 мл"
+    )
+    CoachScheduler.saveConfig(context, cfg)
+    val loaded = CoachScheduler.loadConfig(context)
+    org.junit.Assert.assertTrue(loaded.customExercisesSummary.contains("Планка у стены"))
+    org.junit.Assert.assertTrue(loaded.localFullDossier.contains("17:30"))
+
+    val customSlots = CoachScheduler.extractCustomAlarmSlots(loaded)
+    org.junit.Assert.assertTrue(customSlots.any { it.first == 17 && it.second == 30 })
+    org.junit.Assert.assertTrue(customSlots.any { it.first == 16 && it.second == 45 })
+    org.junit.Assert.assertFalse(customSlots.any { it.first == 15 && it.second == 0 })
+
+    val (limitTitle, limitBody) = CoachScheduler.pickSmartOfflineNotification(
+      cfg = loaded,
+      checkpointIndex = 5,
+      dayOfWeekCalendar = java.util.Calendar.MONDAY,
+      nowHhMm = "17:10",
+      limitHit = true,
+      blackoutInfo = "Очередь 2.1",
+      reasonNote = "HTTP 429 (Тренер)"
+    )
+    org.junit.Assert.assertTrue(limitTitle.contains("Лимит ИИ"))
+    org.junit.Assert.assertTrue(limitBody.contains("Сегодня (Пн)"))
+    org.junit.Assert.assertTrue(limitBody.contains("Грудь и плечи в 17:30"))
+    org.junit.Assert.assertTrue(limitBody.contains("Завтра (Вт)"))
+    org.junit.Assert.assertTrue(limitBody.contains("Спина и хват в 16:45"))
+    org.junit.Assert.assertTrue(limitBody.contains("Планка у стены"))
+    org.junit.Assert.assertTrue(limitBody.contains("колено беречь"))
+    org.junit.Assert.assertTrue(limitBody.contains("1800/3000"))
+
+    val fixedNow = 1_796_720_000_000L
+    val firstAlert = CoachScheduler.dispatchLimitFallbackNotification(
+      ctx = context,
+      reason = "HTTP 429 (Тренер)",
+      customHint = "Лимит Тренера и резервного ключа",
+      force = false,
+      nowMillis = fixedNow
+    )
+    assertEquals(true, firstAlert.getBoolean("ok"))
+    assertEquals(false, firstAlert.getBoolean("cooldownSkipped"))
+    org.junit.Assert.assertTrue(firstAlert.getString("body").contains("Включи «AI-пиналка»"))
+
+    val skippedAlert = CoachScheduler.dispatchLimitFallbackNotification(
+      ctx = context,
+      reason = "HTTP 429 (Тренер)",
+      force = false,
+      nowMillis = fixedNow + 60_000L
+    )
+    assertEquals(true, skippedAlert.getBoolean("cooldownSkipped"))
+
+    val forcedAlert = CoachScheduler.dispatchLimitFallbackNotification(
+      ctx = context,
+      reason = "HTTP 429 (Фотограф)",
+      force = true,
+      nowMillis = fixedNow + 60_000L
+    )
+    assertEquals(false, forcedAlert.getBoolean("cooldownSkipped"))
+    CoachScheduler.clearAll(context)
   }
 }

@@ -945,6 +945,7 @@ window.applyCustomTimerPreset = (workSec, restSec, rounds, name) => {
     };
     window.loadCustomTimerConfigUI();
     saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     showToast(`⏱ Пресет: ${AppState.customTimerConfig.name} (${AppState.customTimerConfig.workSec}с/${AppState.customTimerConfig.restSec}с × ${AppState.customTimerConfig.rounds})`);
 };
 
@@ -961,6 +962,7 @@ window.startCustomIntervalTimer = () => {
 
     AppState.customTimerConfig = { name, workSec, restSec, rounds };
     saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
 
     setNativeKeepScreenOn(true);
     customTimerState = {
@@ -1125,6 +1127,7 @@ window.addCustomExerciseUI = () => {
     if (noteEl) noteEl.value = "";
     window.renderCustomExercisesUI();
     saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     showToast(`💪 Добавлено: ${name}`);
 };
 
@@ -1134,6 +1137,7 @@ window.deleteCustomExerciseUI = (id) => {
     AppState.customExercises = AppState.customExercises.filter(x => x.id !== id);
     window.renderCustomExercisesUI();
     saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     showToast("🗑 Упражнение удалено");
 };
 
@@ -1154,6 +1158,7 @@ window.logCustomExerciseUI = (id) => {
     window.renderHeatmap();
     if (window.renderDailyStatsLog) window.renderDailyStatsLog();
     saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     showToast(`✅ Зачтено: ${ex.name} (${detail})`);
 };
 
@@ -1176,6 +1181,7 @@ window.completeWorkout = () => {
     window.calculateRecoveryScore();
     window.renderHeatmap();
     saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     showToast("🏋️ Тренировка закрыта и отмечена в календаре!");
 };
 
@@ -1282,6 +1288,7 @@ window.logSquatWorkout = () => {
     window.renderHeatmap();
     if (window.renderDailyStatsLog) window.renderDailyStatsLog();
     saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     showToast(`🦵 Засчитано: ${note}`);
 };
 

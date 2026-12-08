@@ -1503,10 +1503,29 @@ window.buildWeeklyFeaturePack = () => {
             saved_to_food: Boolean(pm.savedToFood)
         }));
 
+    const weekdayAbbrevsRu = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
+    const todayDowLabel = weekdayAbbrevsRu[nowDate.getDay()];
+    const tomorrowDowLabel = weekdayAbbrevsRu[(nowDate.getDay() + 1) % 7];
+    const rawSchedText = String(AppState.workoutPlan?.weeklyScheduleText || window.DEFAULT_WEEKLY_WORKOUT_TEXT || "");
+    const extractDayWorkout = (lbl) => {
+        const m = rawSchedText.match(new RegExp(`(?:^|\\n)${lbl}\\s*[:\\-]\\s*(.+)`, "i"));
+        return m ? m[1].trim() : "";
+    };
     const workoutPlanCtx = {
         current_week: Number(AppState.workoutPlan?.currentWeek) || 1,
-        squat_plan: String(AppState.workoutPlan?.squatPlanText || window.DEFAULT_SQUAT_PLAN_TEXT || "").slice(0, 900),
-        weekly_schedule: String(AppState.workoutPlan?.weeklyScheduleText || window.DEFAULT_WEEKLY_WORKOUT_TEXT || "").slice(0, 500)
+        today_day: todayDowLabel,
+        today_task: extractDayWorkout(todayDowLabel),
+        tomorrow_day: tomorrowDowLabel,
+        tomorrow_task: extractDayWorkout(tomorrowDowLabel),
+        squat_plan: String(AppState.workoutPlan?.squatPlanText || window.DEFAULT_SQUAT_PLAN_TEXT || "").slice(0, 1200),
+        weekly_schedule: rawSchedText.slice(0, 900),
+        custom_exercises: (Array.isArray(AppState.customExercises) ? AppState.customExercises : []).slice(0, 20).map(ex => ({
+            name: ex.name,
+            sets: ex.sets,
+            reps: ex.reps,
+            note: ex.note || ""
+        })),
+        custom_timer: AppState.customTimerConfig || null
     };
 
     const recentSupp14d = recentEvents
@@ -2451,6 +2470,118 @@ function shouldAttachPhysiquePhotosToPrompt(userMsg) {
     return /(как я выгляж|оцени (форму|тело|фигуру|прогресс по фото|мышцы)|по фоткам тела|глянь форму|разбери (тело|форму|фигуру))/i.test(String(userMsg || ""));
 }
 
+function isQuotaLimitFailure(res) {
+    if (!res || res.ok) return false;
+    if (Number(res.status) === 429) return true;
+    const errLow = String(res.error || "").toLowerCase();
+    return /429|квот|лимит|quota|rate[\s_]*limit|resource_exhausted/.test(errLow);
+}
+
+function notifyLimitExhaustionToAndroid(sourceLabel, res, force = false) {
+    if (!isQuotaLimitFailure(res)) return;
+    try {
+        if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+        if (window.AndroidBridge && window.AndroidBridge.notifyTrainerLimitOfflineFallback) {
+            const reason = Number(res?.status) === 429
+                ? `HTTP 429 (${sourceLabel})`
+                : `Лимиты (${sourceLabel})`;
+            const hint = sourceLabel === "Фотограф"
+                ? "Фотограф и запасные ключи упёрлись в лимит — включён оффлайн-парсер и план Танка"
+                : "Тренер и запасные ключи упёрлись в лимит — работает автопилот по твоему досье и графику";
+            window.AndroidBridge.notifyTrainerLimitOfflineFallback(reason, hint, Boolean(force));
+        }
+    } catch (_) {}
+}
+
+function extractLocalDayTask(rawSched, dowIdx) {
+    const abbrevs = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
+    const lbl = abbrevs[dowIdx % 7];
+    const defaults = {
+        "Пн": "Грудь и плечи — базовые отжимания и жим в подконтрольном темпе",
+        "Вт": "Осанка и хват — вытяжение позвоночника, тяга и статика на кисти",
+        "Ср": "Ноги — приседания 3-3-1-3 без резких ударов в коленях",
+        "Чт": "Активное восстановление — 15 минут ходьбы и лёгкая растяжка",
+        "Пт": "Спина и руки — тяги, бицепс и укрепление предплечий",
+        "Сб": "Мобильность — разминка спины («кошка-собака») и хват",
+        "Вс": "Итоги недели — замер талии, сон и восстановление ЦНС"
+    };
+    const m = String(rawSched || "").match(new RegExp(`(?:^|\\n)${lbl}\\s*[:\\-]\\s*(.+)`, "i"));
+    return { day: lbl, task: (m && m[1].trim()) ? m[1].trim() : defaults[lbl] };
+}
+
+function buildLocalOfflineTrainerBrief(userMsg, res) {
+    const now = new Date();
+    const nowTime = now.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    const todayKey = window.todayKey ? window.todayKey() : now.toISOString().slice(0, 10);
+    const wp = AppState.workoutPlan || {};
+    const rawSched = wp.weeklyScheduleText || window.DEFAULT_WEEKLY_WORKOUT_TEXT || "";
+    const todayInfo = extractLocalDayTask(rawSched, now.getDay());
+    const tomorrowInfo = extractLocalDayTask(rawSched, (now.getDay() + 1) % 7);
+
+    const doneToday = (AppState.events || [])
+        .filter(e => e && !e.voided && (e.type === "workout" || e.type === "custom_exercise" || e.type === "isometric_done"))
+        .filter(e => (window.dayKeyFromDate ? window.dayKeyFromDate(new Date(e.ts || e.timestamp || Date.now())) : todayKey) === todayKey)
+        .slice(-5)
+        .map(e => {
+            const tm = new Date(e.ts || e.timestamp || Date.now()).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+            const lbl = e.payload?.note || e.payload?.name || e.payload?.label || "Тренировка";
+            return `${tm} ${lbl}`;
+        });
+
+    const customExList = (Array.isArray(AppState.customExercises) ? AppState.customExercises : [])
+        .slice(0, 8)
+        .map(ex => `${ex.name} (${ex.sets}×${ex.reps}${ex.note ? " · " + ex.note : ""})`);
+
+    const timerCfg = AppState.customTimerConfig;
+    const timerStr = timerCfg ? `${timerCfg.name} (${timerCfg.workSec}с/${timerCfg.restSec}с × ${timerCfg.rounds})` : "";
+
+    const d = AppState.dossier || {};
+    const dossierSource = [
+        d.goal ? `Цель: ${d.goal}` : "",
+        d.region ? `Город: ${d.region}` : "",
+        (d.height || d.weight) ? `${d.height || "?"}см / ${d.weight || "?"}кг` : "",
+        d.conditions ? `Условия: ${d.conditions}` : "",
+        d.fullText || ""
+    ].filter(Boolean).join("\n");
+    const timeLines = dossierSource
+        .split(/[\n|;]+/)
+        .map(s => s.replace(/\s+/g, " ").trim())
+        .filter(s => /\b([01]?\d|2[0-3]):[0-5]\d\b/.test(s) || /подъ[её]м|отбой|тренир|бад|завтрак|обед|ужин|присед/i.test(s))
+        .slice(0, 5);
+
+    const bb = AppState.bodyBattery ?? 85;
+    const w = Math.round(Number(AppState.water) || 0);
+    const wNorm = window.getWaterNorm ? window.getWaterNorm() : 3000;
+    const f = AppState.food || {};
+    const counts = AppState.suppTakenCounts || {};
+    const pendingSupps = Object.entries(AppState.suppMeta || {})
+        .filter(([, m]) => m && !m.archived)
+        .map(([k, m]) => {
+            const daily = Math.max(1, Math.round(Number(m.dailyDose) || 1));
+            const cnt = counts[k] !== undefined ? Math.round(Number(counts[k]) || 0) : (AppState.supps?.[k] ? daily : 0);
+            return cnt < daily ? `${m.label}(${cnt}/${daily})` : null;
+        })
+        .filter(Boolean)
+        .slice(0, 6);
+
+    const header = isQuotaLimitFailure(res)
+        ? `⚡ Лимиты ИИ сработали даже на запасных ключах (${nowTime}) — включаю умный оффлайн-автопилот Танка!`
+        : `📡 Облако недоступно (${res?.error || "оффлайн"}), держу твой режим по локальному кэшу (${nowTime}):`;
+
+    const lines = [
+        header,
+        `📅 Сегодня (${todayInfo.day}, неделя ${wp.currentWeek || 1}): ${todayInfo.task}` + (doneToday.length ? `\n   ✅ Уже отмечено: ${doneToday.join(", ")}` : "\n   ⏳ Сегодня тренировка ещё не закрыта"),
+        `⏭ Завтра (${tomorrowInfo.day}): ${tomorrowInfo.task}`,
+        customExList.length ? `🏋️ Свои упражнения: ${customExList.join("; ")}` : "",
+        timerStr ? `⏱ Таймер: ${timerStr}` : "",
+        timeLines.length ? `🪪 Досье и время:\n   • ${timeLines.join("\n   • ")}` : "",
+        `📊 Тело сейчас: ЦНС ${bb}/100 · вода ${w}/${wNorm} мл · КБЖУ ${Math.round(f.totalKcal || 0)} ккал (Б:${Math.round(f.totalB || 0)}г Ж:${Math.round(f.totalF || 0)}г У:${Math.round(f.totalU || 0)}г)`,
+        pendingSupps.length ? `💊 Остаток добавок на сегодня: ${pendingSupps.join(", ")}` : "💊 Добавки на сегодня закрыты"
+    ].filter(Boolean);
+
+    return lines.join("\n");
+}
+
 window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
     if (!window.assertVaultUnlocked()) return;
     if (chatInFlight) return showToast("⏳ Дождись ответа тренера...");
@@ -2587,15 +2718,15 @@ ${weeklyData}
     if (!VaultSession.unlocked || VaultSession.gen !== reqGen) return;
 
     if (!res.ok) {
-        const bb = AppState.bodyBattery ?? 85;
-        const w = Math.round(Number(AppState.water) || 0);
-        const wNorm = window.getWaterNorm ? window.getWaterNorm() : 3000;
-        const f = AppState.food || {};
-        const offlineNote = `📡 Связь с облаком упала (${res.error}), включаю оффлайн-кэш Танка: ЦНС ${bb}/100, вода ${w}/${wNorm} мл, за день ${Math.round(f.totalKcal || 0)} ккал (Б:${Math.round(f.totalB || 0)}г). Не филонь, проверь воду и тренировку дня! 😈🔥`;
-        const offBadge = res.model ? `Последняя модель: ${res.model}` : "Автономный резерв";
+        if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+        notifyLimitExhaustionToAndroid("Тренер", res, false);
+        const offlineNote = buildLocalOfflineTrainerBrief(msg, res);
+        const offBadge = isQuotaLimitFailure(res)
+            ? `⚡ Лимит ИИ · Автопилот (${res.model || "fallback"})`
+            : (res.model ? `Последняя модель: ${res.model}` : "Автономный резерв");
         const replyTime = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-        appendChatMessage("Вика (Оффлайн-кэш)", offlineNote, offBadge, null, replyTime);
-        recordDailyTrainerEntry("Вика (Оффлайн-кэш)", offlineNote, offBadge, null);
+        appendChatMessage("Вика (Оффлайн-автопилот)", offlineNote, offBadge, null, replyTime);
+        recordDailyTrainerEntry("Вика (Оффлайн-автопилот)", offlineNote, offBadge, null);
         return;
     }
 
@@ -2919,6 +3050,7 @@ ${weeklyData}
         if (!VaultSession.unlocked || VaultSession.gen !== reqGen || mySeq !== photoAnalysisSeq) return;
 
         if (!res.ok) {
+            notifyLimitExhaustionToAndroid("Фотограф", res, false);
             if (localMl && localMl.ok && localMl.openFoodFacts && Number(localMl.openFoodFacts.kcal100g) >= 0) {
                 const card = document.getElementById("photoResultCard");
                 if (card) card.style.display = "flex";
@@ -3177,6 +3309,7 @@ ${weeklyData}
         );
         if (!VaultSession.unlocked || VaultSession.gen !== reqGen) return;
         if (!res.ok) {
+            notifyLimitExhaustionToAndroid("Фотограф", res, false);
             if (window.OfflineFoodParser) {
                 const parsedOff = window.OfflineFoodParser.parseMealText(queryText);
                 if (parsedOff.count > 0) {
@@ -3928,6 +4061,17 @@ function buildCoachPushPayload() {
         (!hidePriv && d.fullText) ? d.fullText.slice(0, 750) : ""
     ].filter(Boolean);
 
+    // Full local dossier stays strictly on-device inside AES-GCM CoachScheduler prefs
+    const localFullDossierParts = [
+        d.region ? `Город: ${d.region}` : "",
+        d.height ? `Рост: ${d.height} см` : "",
+        d.weight ? `Вес: ${d.weight} кг` : "",
+        d.goal ? `Цель: ${d.goal}` : "",
+        d.conditions ? `Условия/здоровье: ${d.conditions}` : "",
+        d.allergies ? `Аллергии: ${d.allergies}` : "",
+        d.fullText ? d.fullText.slice(0, 2100) : ""
+    ].filter(Boolean);
+
     const activeSuppsList = Object.entries(AppState.suppMeta || {})
         .filter(([, meta]) => meta && !meta.archived)
         .slice(0, 14);
@@ -3960,6 +4104,15 @@ function buildCoachPushPayload() {
         : "";
     const caffMg = window.getActiveCaffeineMg ? window.getActiveCaffeineMg() : 0;
     const workoutDone = Array.isArray(AppState.workoutDays) && AppState.workoutDays.includes(today);
+    const todayWorkoutLogs = (AppState.events || [])
+        .filter(e => e && !e.voided && (e.type === "workout" || e.type === "custom_exercise" || e.type === "isometric_done"))
+        .filter(e => (window.dayKeyFromDate ? window.dayKeyFromDate(new Date(e.ts || e.timestamp || Date.now())) : today) === today)
+        .slice(-5)
+        .map(e => {
+            const tm = new Date(e.ts || e.timestamp || Date.now()).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+            const lbl = e.payload?.note || e.payload?.name || e.payload?.label || "Тренировка";
+            return `${tm} ${lbl}`;
+        });
     const env = window.getEnvironmentSnapshot ? window.getEnvironmentSnapshot() : {};
     const kpStr = env?.geomagnetic ? `Kp ${env.geomagnetic.currentKp} (${env.geomagnetic.currentLevel})` : "";
     const w = env?.weather;
@@ -3973,14 +4126,22 @@ function buildCoachPushPayload() {
         `Закрытые БАДы сегодня: ${takenSupps.length ? takenSupps.join(", ") : "пока 0"}`,
         `Осталось допить по БАДам: ${pendingSupps.length ? pendingSupps.join(", ") : "всё закрыто!"}`,
         `Активный кофеин: ${caffMg} мг`,
-        `Тренировка сегодня: ${workoutDone ? "ДА, закрыта" : "ещё нет"}`,
+        `Тренировка сегодня: ${workoutDone ? "ДА, закрыта" : "ещё нет"}${todayWorkoutLogs.length ? ` (${todayWorkoutLogs.join("; ")})` : ""}`,
         kpStr ? `Буря: ${kpStr}` : "",
         weatherStr ? `Погода: ${weatherStr}` : "",
         env?.blackout?.aiSummary ? `Свет: ${env.blackout.aiSummary}` : ""
     ].filter(Boolean);
 
     const wp = AppState.workoutPlan || {};
-    const workoutSummary = `Неделя ${wp.currentWeek || 1}.\n${wp.weeklyScheduleText || window.DEFAULT_WEEKLY_WORKOUT_TEXT || ""}\n${wp.squatPlanText || ""}`.slice(0, 780);
+    const workoutSummary = `Неделя ${wp.currentWeek || 1}.\n${wp.weeklyScheduleText || window.DEFAULT_WEEKLY_WORKOUT_TEXT || ""}\n${wp.squatPlanText || ""}`.slice(0, 1650);
+
+    const customExParts = (Array.isArray(AppState.customExercises) ? AppState.customExercises : [])
+        .slice(0, 15)
+        .map(ex => `${ex.name} ${ex.sets}×${ex.reps || "10"}${ex.note ? " (" + ex.note + ")" : ""}`);
+    const tCfg = AppState.customTimerConfig;
+    if (tCfg && tCfg.name) {
+        customExParts.push(`Таймер: ${tCfg.name} ${tCfg.workSec}с/${tCfg.restSec}с × ${tCfg.rounds}`);
+    }
 
     return {
         enabled: Boolean(cp.enabled),
@@ -3992,14 +4153,16 @@ function buildCoachPushPayload() {
         trainerCustomUrl: AppState.apiKeys?.trainerCustomUrl || "",
         trainerCustomModel: AppState.apiKeys?.trainerCustomModel || "",
         dossierSummary: dossierParts.join(" | ").slice(0, 1150),
+        localFullDossier: localFullDossierParts.join(" | ").slice(0, 2500),
         workoutPlanSummary: workoutSummary,
+        customExercisesSummary: customExParts.join("; ").slice(0, 880),
         suppsSummary: activeSuppsList.map(([k, m]) => {
             const d = Math.max(1, Math.round(Number(m.dailyDose) || 1));
             const c = counts[k] !== undefined ? Math.round(Number(counts[k]) || 0) : (AppState.supps?.[k] ? d : 0);
             return `${m.label}(${c}/${d})`;
         }).join(", ").slice(0, 380),
         liveStateDay: today,
-        liveStateSummary: liveParts.join(" | ").slice(0, 1100),
+        liveStateSummary: liveParts.join(" | ").slice(0, 1250),
         langCode: window.TankI18n ? window.TankI18n.getLanguage() : (AppState.i18nLang || "ru")
     };
 }
@@ -4107,7 +4270,9 @@ window.onCoachPushTestResult = (resStr) => {
         if (!res.ok) {
             return showToast("❌ " + (res.error || "Не удалось отправить тест-пуш"));
         }
-        const via = res.model === "offline_fallback" ? "оффлайн-банк" : `Gemini: ${res.model}`;
+        const via = res.model === "offline_limit_429"
+            ? "лимиты ИИ → оффлайн-автопилот (план на сегодня/завтра)"
+            : (res.model === "offline_fallback" ? "оффлайн-автопилот по досье и плану" : `Gemini: ${res.model}`);
         showToast(`🔔 AI-пиналка отправлена (${via})!`);
     } catch (_) {
         showToast("🔔 Тест-пуш отправлен!");
