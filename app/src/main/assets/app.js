@@ -119,12 +119,12 @@ window.DEFAULT_SQUAT_PLAN_TEXT = `ПРИСЕДАНИЯ: ПЛАН
 - При ЦНС ≤ 20 или боли в коленях — режим DELOAD (вдвое меньше или отдых).
 - Дыхание: плавный вдох вниз, спокойный выдох вверх, без рывков.`;
 
-window.DEFAULT_WEEKLY_WORKOUT_TEXT = `Пн: Грудь и плечи — базовые отжимания и жим в подконтрольном темпе
-Вт: Осанка и хват — вытяжение позвоночника, тяга и статика на кисти
+window.DEFAULT_WEEKLY_WORKOUT_TEXT = `Пн: Грудь и плечи — базовые отжимания и жим с гантелями/штангой в подконтрольном темпе
+Вт: Осанка и хват — вытяжение позвоночника + конкретно кистевой эспандер и гиробол (powerball) на сухожилия и предплечья
 Ср: Ноги — приседания 3-3-1-3 без резких ударов в коленях
 Чт: Восстановление — ходьба 15 минут и лёгкая растяжка
-Пт: Спина и руки — тяги, бицепс и укрепление предплечий
-Сб: Мобильность и хват — разминка спины («кошка-собака») и кисти
+Пт: Спина и руки — бери штангу/гантели, тяги на спину, бицепс и укрепление предплечий
+Сб: Мобильность и хват — разминка спины («кошка-собака») + эспандер/гиробол на кисти
 Вс: Итоги — замер талии, сон и восстановление ЦНС`;
 
 window.DEFAULT_GEMINI_CASCADE = [
@@ -190,6 +190,7 @@ function createDefaultState() {
             shareAvatarWithAi: true
         },
         dossierGallery: [],
+        coachRewardGallery: [],
         galleryAiPolicy: {
             autoArchiveMeals: true,
             weeklyPhysiqueDigest: false,
@@ -199,6 +200,13 @@ function createDefaultState() {
             lastWeeklyMealAt: 0
         },
         lastResetDate: window.todayKey(),
+        dailyComment: {
+            day: window.todayKey(),
+            text: "",
+            doneTags: [],
+            updatedAtTime: "",
+            skipCompleted: true
+        },
         i18nLang: window.TankI18n ? window.TankI18n.getLanguage() : "ru",
         onboardingDone: false,
         dossier: {
@@ -262,7 +270,8 @@ function createDefaultState() {
             enabled: false,
             aiEnabled: true,
             lockscreenVisible: true,
-            scheduleMode: "full_day"
+            scheduleMode: "full_day",
+            rewardDelaySec: 150
         },
         cnsTriggers: ["Дроны", "Тревога", "Новости", "Недосып", "Тяж. тренировка"],
         privacy: {
@@ -503,6 +512,21 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.dossierGallery = Array.isArray(safeRaw.dossierGallery)
         ? safeRaw.dossierGallery.filter(g => g && typeof g === "object" && typeof g.id === "string" && g.id.length > 0).slice(-250)
         : [];
+    merged.coachRewardGallery = Array.isArray(safeRaw.coachRewardGallery)
+        ? safeRaw.coachRewardGallery
+            .filter(r => r && typeof r === "object" && typeof r.id === "string" && r.id.length > 0)
+            .slice(-60)
+            .map(r => ({
+                id: String(r.id),
+                role: r.role === "vision" ? "vision" : "trainer",
+                tags: Array.isArray(r.tags) ? r.tags.slice(0, 8).map(t => String(t)) : [],
+                note: String(r.note || "").slice(0, 220),
+                ts: Math.max(0, finiteOr(r.ts, Date.now()))
+            }))
+        : [];
+    if (merged.dailyComment && Array.isArray(merged.dailyComment.doneTags)) {
+        merged.dailyComment.doneTags = merged.dailyComment.doneTags.map(t => t === "buteyko" ? "moriarty" : t);
+    }
     const rawPol = (safeRaw.galleryAiPolicy && typeof safeRaw.galleryAiPolicy === "object") ? safeRaw.galleryAiPolicy : {};
     merged.galleryAiPolicy = {
         autoArchiveMeals: rawPol.autoArchiveMeals !== false,
@@ -518,6 +542,7 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.coachPush.aiEnabled = merged.coachPush.aiEnabled !== false;
     merged.coachPush.lockscreenVisible = merged.coachPush.lockscreenVisible !== false;
     merged.coachPush.scheduleMode = merged.coachPush.scheduleMode === "sparse_3h" ? "sparse_3h" : "full_day";
+    merged.coachPush.rewardDelaySec = Math.max(15, Math.min(3600, Math.round(finiteOr(merged.coachPush.rewardDelaySec, 150))));
 
     merged.workoutPlan = safePlainAssign(Object.assign({}, def.workoutPlan), merged.workoutPlan);
     merged.workoutPlan.currentWeek = Math.max(1, Math.min(52, Math.round(finiteOr(merged.workoutPlan.currentWeek, 1))));
@@ -913,15 +938,35 @@ window.checkDailyReset = () => {
             trainer: pruneChatList(AppState.dailyChatLog?.trainer, 100),
             photographer: pruneChatList(AppState.dailyChatLog?.photographer, 40)
         };
+        const prevSkipPref = AppState.dailyComment?.skipCompleted !== false;
+        AppState.dailyComment = {
+            day: today,
+            text: "",
+            doneTags: [],
+            updatedAtTime: "",
+            skipCompleted: prevSkipPref
+        };
         AppState.lastResetDate = today;
         window.compactAppState();
         saveUIState();
-    } else if (!AppState.dailyChatLog || AppState.dailyChatLog.day !== today) {
-        AppState.dailyChatLog = {
-            day: today,
-            trainer: pruneChatList(AppState.dailyChatLog?.trainer, 100),
-            photographer: pruneChatList(AppState.dailyChatLog?.photographer, 40)
-        };
+    } else {
+        if (!AppState.dailyChatLog || AppState.dailyChatLog.day !== today) {
+            AppState.dailyChatLog = {
+                day: today,
+                trainer: pruneChatList(AppState.dailyChatLog?.trainer, 100),
+                photographer: pruneChatList(AppState.dailyChatLog?.photographer, 40)
+            };
+        }
+        if (!AppState.dailyComment || AppState.dailyComment.day !== today) {
+            const prevSkipPref = AppState.dailyComment?.skipCompleted !== false;
+            AppState.dailyComment = {
+                day: today,
+                text: "",
+                doneTags: [],
+                updatedAtTime: "",
+                skipCompleted: prevSkipPref
+            };
+        }
     }
 };
 
@@ -953,7 +998,9 @@ window.hydrateAllUI = () => {
     if (window.renderAiAvatarsUI) window.renderAiAvatarsUI();
     if (window.syncCoachNotificationAvatarToNative) window.syncCoachNotificationAvatarToNative();
     if (window.renderDossierGalleryUI) window.renderDossierGalleryUI();
+    if (window.renderRewardGalleryUI) window.renderRewardGalleryUI();
     if (window.restoreTodayChatsFromState) window.restoreTodayChatsFromState();
+    if (window.drainNativeCoachMessages) window.drainNativeCoachMessages(true);
     if (window.restoreLastPhotographerResultFromState) window.restoreLastPhotographerResultFromState();
     if (window.loadCoachPushSettingsUI) window.loadCoachPushSettingsUI();
     if (window.loadSecurityPrivacyUI) window.loadSecurityPrivacyUI();
@@ -963,6 +1010,7 @@ window.hydrateAllUI = () => {
     if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     if (window.maybeRunWeeklyGalleryDigests) window.maybeRunWeeklyGalleryDigests();
     if (window.refreshBlackoutUI) window.refreshBlackoutUI(false);
+    if (window.renderDailyCommentUI) window.renderDailyCommentUI();
     if (window.refreshAutomationStatusUI) window.refreshAutomationStatusUI();
     if (window.renderQuickMacrosUI) window.renderQuickMacrosUI();
 
@@ -1049,7 +1097,8 @@ window.wipeRuntimeSensitiveDom = () => {
         "customTimerName", "customTimerWorkSec", "customTimerRestSec", "customTimerRounds",
         "qrInputText", "squatPlanTextarea", "weeklyWorkoutTextarea",
         "blackoutInputText", "termuxScriptPathInput", "termuxScriptArgsInput", "macroTitleInput", "macroPayloadInput",
-        "citySearchInput", "wizCitySearchInput", "wizHeightInput", "wizWeightInput", "wizWaterNormInput", "tankgalPassInput"
+        "citySearchInput", "wizCitySearchInput", "wizHeightInput", "wizWeightInput", "wizWaterNormInput", "tankgalPassInput",
+        "rewardPhotoNoteInput"
     ];
     fields.forEach(id => {
         const el = document.getElementById(id);
@@ -1071,7 +1120,7 @@ window.wipeRuntimeSensitiveDom = () => {
         "pvtBaselineInfo", "airAlertDetail", "meteoDetailBox", "geomagDetailBox", "heatmapGrid",
         "foodKcalTargetHint", "bTarget", "fTarget", "uTarget", "progress30dSummary",
         "cnsChartStatsLine", "vaultStorageText", "coachPushStatusText", "chatPhotoAttachBar",
-        "suppsDailySummaryBar", "dossierGalleryGrid", "galleryIntegrityStatus",
+        "suppsDailySummaryBar", "dossierGalleryGrid", "galleryIntegrityStatus", "rewardGalleryGrid",
         "blackoutDetailBox", "blackoutAiWindowHint", "automationCapabilitiesBox", "automationTokenDisplay", "macrosListContainer",
         "citySearchResults", "wizCitySearchResults", "activeCityTimezoneHint", "wizActiveCityBadge", "tankgalStatusBox"
     ];
@@ -1168,8 +1217,9 @@ window.showModule = (id) => {
     if (id === "biometrics" && window.updatePvtBaselineUI) {
         window.updatePvtBaselineUI();
     }
-    if (id === "dossier" && window.renderDossierGalleryUI) {
-        window.renderDossierGalleryUI();
+    if (id === "dossier") {
+        if (window.renderDossierGalleryUI) window.renderDossierGalleryUI();
+        if (window.renderRewardGalleryUI) window.renderRewardGalleryUI();
     }
     if ((id === "chat" || id === "photographer") && window.loadApiKeysUI) {
         window.loadApiKeysUI();

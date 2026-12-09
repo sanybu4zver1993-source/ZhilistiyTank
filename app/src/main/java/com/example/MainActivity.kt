@@ -112,11 +112,19 @@ class MainActivity : ComponentActivity() {
 
     private val blackoutUpdateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action
             mainHandler.post {
-                webViewRef?.evaluateJavascript(
-                    "window.onNativeBlackoutUpdated && window.onNativeBlackoutUpdated();",
-                    null
-                )
+                if (action == CoachScheduler.ACTION_COACH_PUSH_POSTED) {
+                    webViewRef?.evaluateJavascript(
+                        "window.drainNativeCoachMessages && window.drainNativeCoachMessages(true);",
+                        null
+                    )
+                } else {
+                    webViewRef?.evaluateJavascript(
+                        "window.onNativeBlackoutUpdated && window.onNativeBlackoutUpdated();",
+                        null
+                    )
+                }
             }
         }
     }
@@ -395,10 +403,14 @@ class MainActivity : ComponentActivity() {
         }
 
         runCatching {
+            val filter = IntentFilter().apply {
+                addAction(BlackoutManager.ACTION_BLACKOUT_UPDATED)
+                addAction(CoachScheduler.ACTION_COACH_PUSH_POSTED)
+            }
             ContextCompat.registerReceiver(
                 this,
                 blackoutUpdateReceiver,
-                IntentFilter(BlackoutManager.ACTION_BLACKOUT_UPDATED),
+                filter,
                 ContextCompat.RECEIVER_NOT_EXPORTED
             )
             blackoutReceiverRegistered = true
@@ -1381,9 +1393,16 @@ class WebAppInterface(
                 liveStateSummary = req.optString("liveStateSummary", "").take(1300),
                 langCode = req.optString("langCode", "ru").trim().take(16).ifBlank { "ru" },
                 customExercisesSummary = req.optString("customExercisesSummary", "").take(900),
-                localFullDossier = req.optString("localFullDossier", "").take(2600)
+                localFullDossier = req.optString("localFullDossier", "").take(2600),
+                dailyCommentDay = req.optString("dailyCommentDay", "").take(20),
+                dailyCommentText = req.optString("dailyCommentText", "").take(1500),
+                dailyCommentTags = req.optString("dailyCommentTags", "").take(250),
+                skipCompletedCheckpoints = req.optBoolean("skipCompletedCheckpoints", true)
             )
             CoachScheduler.saveConfig(context, cfg)
+            if (req.has("rewardPhotosMeta")) {
+                CoachScheduler.saveRewardCatalog(context, req.optJSONArray("rewardPhotosMeta"))
+            }
             if (!enabled) {
                 CoachScheduler.cancelAllAlarms(context)
                 return JSONObject()
@@ -1423,6 +1442,35 @@ class WebAppInterface(
     }
 
     @JavascriptInterface
+    fun popPendingCoachChatMessagesJson(): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return "[]"
+        }
+        return runCatching {
+            CoachScheduler.popPendingChatMessages(context).toString()
+        }.getOrDefault("[]")
+    }
+
+    @JavascriptInterface
+    fun previewCoachSound(isBlackout: Boolean): Boolean {
+        return try {
+            val resId = if (isBlackout) R.raw.tank_blackout_alert else R.raw.tank_chime
+            val mp = android.media.MediaPlayer.create(context, resId) ?: return false
+            mp.setOnCompletionListener { player ->
+                runCatching { player.release() }
+            }
+            mp.setOnErrorListener { player, _, _ ->
+                runCatching { player.release() }
+                true
+            }
+            mp.start()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @JavascriptInterface
     fun testCoachNotificationNowAsync(checkpointIdx: Int, callbackName: String) {
         if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
             invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
@@ -1439,6 +1487,52 @@ class WebAppInterface(
                 JSONObject().put("ok", true).put("model", modelUsed)
             } catch (t: Throwable) {
                 JSONObject().put("ok", false).put("error", t.message ?: "Push failed")
+            }
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@execute
+            }
+            resObj.put("sessionGen", capturedGen)
+            invokeJsCallback(callbackName, resObj.toString())
+        }
+    }
+
+    @JavascriptInterface
+    fun scheduleCoachRewardNotification(contextHint: String, delaySeconds: Int): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        return try {
+            val armed = CoachScheduler.scheduleDelayedRewardPhoto(
+                ctx = context,
+                contextHint = contextHint.take(200),
+                delaySeconds = delaySeconds
+            )
+            JSONObject()
+                .put("ok", armed)
+                .put("delaySeconds", delaySeconds.coerceIn(5, 3600))
+                .toString()
+        } catch (e: Exception) {
+            JSONObject().put("ok", false).put("error", e.message ?: "Ошибка таймера награды").toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun testRewardNotificationNowAsync(photoId: String, contextHint: String, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
+        cryptoExecutor.execute {
+            val resObj = try {
+                CoachScheduler.dispatchRewardPhotoNotification(
+                    ctx = context,
+                    contextHint = contextHint.take(200),
+                    explicitPhotoId = photoId.trim()
+                )
+            } catch (t: Throwable) {
+                JSONObject().put("ok", false).put("error", t.message ?: "Ошибка награды")
             }
             if (!isSameSession(capturedGen)) {
                 invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())

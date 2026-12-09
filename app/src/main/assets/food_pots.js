@@ -961,6 +961,14 @@ window.startVoiceDossierText = () => {
     });
 };
 
+window.startVoiceDailyComment = () => {
+    launchUnifiedVoiceInput("Надиктуй, что уже сделал сегодня (во сколько встал, упражнения, коллаген)...", {
+        inputId: "dailyUserCommentInput",
+        append: true,
+        onAfter: () => { if (window.saveDailyCommentUI) window.saveDailyCommentUI(true); }
+    });
+};
+
 window.startVoiceChat = () => {
     launchUnifiedVoiceInput("Скажи тренеру (вопрос или что съел/выпил/принял)...", {
         inputId: "chatInput",

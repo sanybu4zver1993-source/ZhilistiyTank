@@ -232,8 +232,13 @@ object BlackoutManager {
             .putString(KEY_RAW_PREVIEW, rawText.trim().take(400))
             .commit()
 
+        val warningsArmed = runCatching {
+            CoachScheduler.scheduleBlackoutWarnings(ctx, nowMs)
+        }.getOrDefault(0)
+
         return getStatusJson(ctx, nowMs)
             .put("parsedCount", parsed.size)
+            .put("warningsArmed", warningsArmed)
             .put("noOutagesParsed", parsed.isEmpty() && rawText.isNotBlank())
     }
 
@@ -247,6 +252,7 @@ object BlackoutManager {
             .remove(KEY_AI_WINDOW_LAST_KEY)
             .remove(KEY_AI_WINDOW_LAST_HASH)
             .commit()
+        runCatching { CoachScheduler.cancelBlackoutWarnings(ctx) }
     }
 
     @Synchronized

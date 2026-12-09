@@ -270,6 +270,29 @@
                         </div>
                     </div>
 
+                    <div id="dailyCommentCard" class="card mb-2" style="border-color:rgba(3,218,198,0.42);">
+                        <div class="flex justify-between align-center mb-1 gap-1">
+                            <h3 style="margin:0;">📝 Мой коммент и что уже сделал</h3>
+                            <span id="dailyCommentStatusBadge" class="badge-pill text-xs">Сегодня: пусто</span>
+                        </div>
+                        <p class="text-xs text-muted mb-1">
+                            Рассказывай своими словами (или диктуй 🎤): во сколько проснулся, сколько минут делал Джеффа, 120 Микулина, дыхание и медитацию с Мориарти, коллаген или тренировку. Вика понимает живой текст, учитывает время и экономит токены!
+                        </p>
+                        <div id="dailyDoneChips" class="flex flex-wrap gap-1 mb-2"></div>
+                        <div class="input-group mb-1">
+                            <textarea id="dailyUserCommentInput" rows="3" maxlength="1500" placeholder="Напр: Проснулся в 07:20, выпил тёплой воды и сделал 120 ударов Микулина, потом 25 минут упражнений с Джефом, коллаген ещё не пил..."></textarea>
+                        </div>
+                        <label class="flex align-center gap-2 text-xs text-muted mb-2" style="cursor:pointer; min-height:42px;">
+                            <input type="checkbox" id="dailySkipDoneToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="toggleDailySkipCompletedUI(this.checked)">
+                            <span>⚡ Экономить токены: пропускать пуш, если этап уже отмечен</span>
+                        </label>
+                        <div class="grid-3 gap-1">
+                            <button type="button" id="btnVoiceDailyComment" class="btn btn-outline btn-sm" onclick="startVoiceDailyComment()">🎤 Голос</button>
+                            <button type="button" id="btnSaveDailyComment" class="btn btn-success btn-sm" onclick="saveDailyCommentUI()">💾 Сохранить</button>
+                            <button type="button" id="btnClearDailyComment" class="btn btn-outline btn-sm" onclick="clearDailyCommentUI()">🧹 Сброс</button>
+                        </div>
+                    </div>
+
                     <div id="meteoSpaceCard" class="card mb-2">
                         <div class="flex justify-between align-center mb-1">
                             <h3 style="margin:0;" data-i18n="meteo_title">🌦 Погода и Магнитные бури</h3>
@@ -407,6 +430,45 @@
                             <textarea id="dossierUserDesc" rows="5" maxlength="2500" placeholder="Опиши телосложение, травмы визуально, что качаешь или хочешь сушить..."></textarea>
                         </div>
                         <button type="button" class="btn btn-success btn-sm" onclick="saveUserAppearanceDescUI()">💾 Сохранить аватар и описание</button>
+                    </div>
+
+                    <div id="rewardGalleryCard" class="card flex-col gap-2 mt-2" style="border-color:rgba(244,114,182,0.45);">
+                        <div class="flex justify-between align-center gap-2">
+                            <h3 style="margin:0;">🎭 Мотивация Вики и Фотографа (18+)</h3>
+                            <span class="badge-pill">AES-256 · 0 токенов</span>
+                        </div>
+                        <p class="text-xs text-muted">
+                            Фото шифруются локально в Слот 0 и <b>не уходят в облако</b> (никаких фильтров и цензуры). Укажи образ и теги: когда отметишь выполненный блок в комменте — через выбранную паузу (после выхода из приложения) Вика или Фотограф пришлёт уведомление с фоткой + закинет её в чат!
+                        </p>
+                        <div class="grid-2 gap-2">
+                            <div class="input-group">
+                                <label>От кого бонус-кадр</label>
+                                <select id="rewardPhotoRoleSelect">
+                                    <option value="trainer">😈 Вика · Тренер</option>
+                                    <option value="vision">📸 Фотограф</option>
+                                </select>
+                            </div>
+                            <div class="input-group">
+                                <label>Задержка после зачёта</label>
+                                <select id="rewardDelaySelect" onchange="onRewardDelayChanged(this.value)">
+                                    <option value="15">⚡ Через 15 сек (тест)</option>
+                                    <option value="90">⏳ Через 1.5 мин</option>
+                                    <option value="150" selected>🔥 Через 2.5 мин</option>
+                                    <option value="300">⏱ Через 5 мин</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="rewardUploadTagChips" class="flex flex-wrap gap-1"></div>
+                        <div class="input-group">
+                            <label>Описание образа / позы для подписи</label>
+                            <input type="text" id="rewardPhotoNoteInput" maxlength="200" placeholder="Напр: в спортивном топе / в кружевном лифчике и трусиках">
+                        </div>
+                        <div class="grid-3 gap-1">
+                            <button type="button" id="btnCaptureRewardCamera" class="btn btn-primary btn-sm" onclick="captureRewardPhotoUI(true)">📷 Камера</button>
+                            <button type="button" id="btnPickRewardGallery" class="btn btn-outline btn-sm" onclick="captureRewardPhotoUI(false)">🖼 Из галереи</button>
+                            <button type="button" id="btnSendRewardNow" class="btn btn-success btn-sm" onclick="triggerRewardNowUI()">🎁 Прислать</button>
+                        </div>
+                        <div id="rewardGalleryGrid" class="gallery-grid"></div>
                     </div>
 
                     <div class="card flex-col gap-2 mt-2" style="border-color:rgba(3,218,198,0.4);">
@@ -1270,7 +1332,12 @@
                             <button class="btn btn-outline btn-sm" onclick="openBatteryOptimizationUI()">🔋 Без экономии АКБ</button>
                             <button class="btn btn-outline btn-sm" onclick="openCoachChannelSettingsUI()">🔊 Звук и канал</button>
                             <button class="btn btn-outline btn-sm" onclick="openAutoStartUI()">🚀 Автозапуск HyperOS</button>
+                            <button type="button" id="btnPreviewCoachSound" class="btn btn-outline btn-sm" onclick="previewCoachSoundUI(false)">🔔 Слушать «Викулю»</button>
+                            <button type="button" id="btnPreviewBlackoutSound" class="btn btn-outline btn-sm" onclick="previewCoachSoundUI(true)">⚡ Слушать звук света</button>
                         </div>
+                        <p class="text-xs text-muted" style="margin:0;">
+                            💡 Вшиты мягкие звонкие колокольчики (не бьют по ушам). Хочешь свой голос-фразу «Викуля на связи» (например, обработанную через SoX) — жми «🔊 Звук и канал» и выбери файл с телефона.
+                        </p>
                         <div class="card bg-dark flex-col gap-1 text-xs text-muted" style="padding:8px;">
                             <div class="font-bold text-main">🛠 Команды Shizuku (UID 2000) для Redmi 13C / HyperOS:</div>
                             <button type="button" class="btn btn-outline btn-sm text-left" style="font-family:monospace; font-size:11px; justify-content:flex-start;" onclick="copyShizukuCmd('dumpsys deviceidle whitelist +com.veinytank.app')">📋 whitelist Doze: +com.veinytank.app</button>

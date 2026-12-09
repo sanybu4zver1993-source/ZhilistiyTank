@@ -804,6 +804,19 @@ textarea {
     border: 1px solid rgba(255, 255, 255, 0.16);
 }
 
+.chat-reward-photo {
+    width: 100%;
+    max-width: 240px;
+    max-height: 260px;
+    border-radius: 10px;
+    object-fit: cover;
+    display: block;
+    margin-top: 8px;
+    border: 1px solid rgba(244, 114, 182, 0.45);
+    cursor: pointer;
+    background: #0d1117;
+}
+
 .preset-chip-row {
     display: flex;
     flex-wrap: wrap;

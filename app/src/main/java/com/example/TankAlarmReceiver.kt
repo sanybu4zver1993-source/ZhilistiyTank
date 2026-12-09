@@ -18,23 +18,40 @@ class TankAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val isCoachPush = intent.getBooleanExtra("is_coach_push", false)
         if (isCoachPush) {
+            val isBlackoutWarning = intent.getBooleanExtra("is_blackout_warning", false)
+            val isRewardPhotoPush = intent.getBooleanExtra("is_reward_photo_push", false)
             val isCustomSchedule = intent.getBooleanExtra("is_custom_schedule_push", false)
             val cpIdx = intent.getIntExtra("checkpoint_idx", 0)
             val customSlotIdx = intent.getIntExtra("custom_slot_idx", 0)
             val customLabel = intent.getStringExtra("custom_label") ?: ""
             val customHhMm = intent.getStringExtra("custom_hhmm") ?: ""
+            val rewardContext = intent.getStringExtra("reward_context") ?: ""
+            val rewardPhotoId = intent.getStringExtra("reward_photo_id") ?: ""
+            val blackoutStartMs = intent.getLongExtra("blackout_start_ms", 0L)
+            val blackoutEndMs = intent.getLongExtra("blackout_end_ms", 0L)
+            val blackoutOffsetMin = intent.getIntExtra("blackout_offset_min", 60)
             val appCtx = context.applicationContext
             val pendingResult = goAsync()
             pushExecutor.execute {
                 try {
-                    val cfg = CoachScheduler.loadConfig(appCtx)
-                    if (cfg.enabled) {
-                        if (isCustomSchedule) {
-                            CoachScheduler.dispatchCustomScheduleAlarm(appCtx, customSlotIdx, customLabel, customHhMm)
-                        } else {
-                            val cp = CoachScheduler.DAILY_CHECKPOINTS.getOrElse(cpIdx) { CoachScheduler.DAILY_CHECKPOINTS[0] }
-                            CoachScheduler.scheduleCheckpoint(appCtx, cp, System.currentTimeMillis() + 60_000L)
-                            CoachScheduler.generateAndDispatchCoachPush(appCtx, cpIdx, isTestNow = false)
+                    when {
+                        isBlackoutWarning -> {
+                            CoachScheduler.dispatchBlackoutWarningAlarm(appCtx, blackoutStartMs, blackoutEndMs, blackoutOffsetMin)
+                        }
+                        isRewardPhotoPush -> {
+                            CoachScheduler.dispatchRewardPhotoNotification(appCtx, rewardContext, rewardPhotoId)
+                        }
+                        else -> {
+                            val cfg = CoachScheduler.loadConfig(appCtx)
+                            if (cfg.enabled) {
+                                if (isCustomSchedule) {
+                                    CoachScheduler.dispatchCustomScheduleAlarm(appCtx, customSlotIdx, customLabel, customHhMm)
+                                } else {
+                                    val cp = CoachScheduler.DAILY_CHECKPOINTS.getOrElse(cpIdx) { CoachScheduler.DAILY_CHECKPOINTS[0] }
+                                    CoachScheduler.scheduleCheckpoint(appCtx, cp, System.currentTimeMillis() + 60_000L)
+                                    CoachScheduler.generateAndDispatchCoachPush(appCtx, cpIdx, isTestNow = false)
+                                }
+                            }
                         }
                     }
                 } catch (_: Throwable) {

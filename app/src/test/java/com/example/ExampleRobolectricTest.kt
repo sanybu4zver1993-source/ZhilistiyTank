@@ -957,4 +957,271 @@ class ExampleRobolectricTest {
     assertEquals(false, forcedAlert.getBoolean("cooldownSkipped"))
     CoachScheduler.clearAll(context)
   }
+
+  @Test
+  fun `CoachScheduler morning protocol specifics gear hints inbox queue and blackout T-60 T-30 alarms work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    CoachScheduler.clearAll(context)
+    BlackoutManager.clearSchedule(context)
+
+    // 1. Morning checkpoints (0..3) enforce exact sequence without generalizations
+    org.junit.Assert.assertTrue(CoachScheduler.DAILY_CHECKPOINTS[0].focusPrompt.contains("120 ударами Микулина"))
+    org.junit.Assert.assertTrue(CoachScheduler.DAILY_CHECKPOINTS[1].focusPrompt.contains("Джеф", ignoreCase = true))
+    org.junit.Assert.assertTrue(CoachScheduler.DAILY_CHECKPOINTS[1].focusPrompt.contains("сколиоз", ignoreCase = true))
+    org.junit.Assert.assertTrue(CoachScheduler.DAILY_CHECKPOINTS[1].focusPrompt.contains("пресс", ignoreCase = true))
+    org.junit.Assert.assertFalse(CoachScheduler.DAILY_CHECKPOINTS[2].focusPrompt.contains("Бутейко", ignoreCase = true))
+    org.junit.Assert.assertTrue(CoachScheduler.DAILY_CHECKPOINTS[2].focusPrompt.contains("Мориарти"))
+    org.junit.Assert.assertTrue(CoachScheduler.DAILY_CHECKPOINTS[2].focusPrompt.contains("коллаген"))
+    org.junit.Assert.assertTrue(CoachScheduler.DAILY_CHECKPOINTS[3].focusPrompt.contains("коллаген"))
+
+    val tueTask = CoachScheduler.weekdayWorkoutTask(java.util.Calendar.TUESDAY)
+    org.junit.Assert.assertTrue(tueTask.contains("эспандер"))
+    org.junit.Assert.assertTrue(tueTask.contains("гиробол"))
+
+    // 2. Native push-to-chat inbox is FIFO + atomic pop
+    val t0 = 1_796_730_000_000L
+    CoachScheduler.recordSentPushToInbox(
+      ctx = context,
+      notifId = 2101,
+      sender = "Вика · Тренер",
+      title = "⏰ Подъём",
+      body = "Шторы открой, тёплой воды выпей и 120 ударов Микулина.",
+      badge = "🤖 gemini-3.5-flash-lite",
+      nowMillis = t0
+    )
+    val popped1 = CoachScheduler.popPendingChatMessages(context)
+    assertEquals(1, popped1.length())
+    val item = popped1.getJSONObject(0)
+    org.junit.Assert.assertTrue(item.getString("id").startsWith("nat_2101_"))
+    assertEquals("Вика · Тренер", item.getString("sender"))
+    assertEquals("⏰ Подъём", item.getString("title"))
+    org.junit.Assert.assertTrue(item.getString("body").contains("120 ударов Микулина"))
+    assertEquals(0, CoachScheduler.popPendingChatMessages(context).length())
+
+    // 3. Future outage (>2h away) arms both T-60 and T-30 warnings
+    val refCal = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.DECEMBER, 8, 12, 0, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val refMs = refCal.timeInMillis
+    val futureJson = org.json.JSONArray().put(
+      org.json.JSONObject()
+        .put("startMs", refMs + 3 * 60 * 60_000L)
+        .put("endMs", refMs + 6 * 60 * 60_000L)
+        .put("kind", "GPV")
+    ).toString()
+    val futureIngest = BlackoutManager.ingestRawText(context, futureJson, "test", refMs)
+    assertEquals(2, futureIngest.getInt("warningsArmed"))
+
+    // 4. Imminent outage (45m away) dispatches immediate electric-stove warning once (deduped)
+    CoachScheduler.popPendingChatMessages(context)
+    val soonJson = org.json.JSONArray().put(
+      org.json.JSONObject()
+        .put("startMs", refMs + 45 * 60_000L)
+        .put("endMs", refMs + 180 * 60_000L)
+        .put("kind", "GPV")
+    ).toString()
+    val soonIngest = BlackoutManager.ingestRawText(context, soonJson, "test", refMs)
+    assertEquals(1, soonIngest.getInt("warningsArmed"))
+    val blackoutChatMsgs = CoachScheduler.popPendingChatMessages(context)
+    assertEquals(1, blackoutChatMsgs.length())
+    val boMsg = blackoutChatMsgs.getJSONObject(0)
+    org.junit.Assert.assertTrue(boMsg.getString("body").contains("электроплита"))
+    org.junit.Assert.assertTrue(boMsg.getString("body").contains("через 45 мин"))
+
+    // Re-ingesting the same schedule must not duplicate the immediate chat alert
+    BlackoutManager.ingestRawText(context, soonJson, "test", refMs + 10_000L)
+    assertEquals(0, CoachScheduler.popPendingChatMessages(context).length())
+
+    // 5. JS assets contain trainer chat sync & exact protocol/gear/stove directives
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(aiJs.contains("drainNativeCoachMessages"))
+    org.junit.Assert.assertTrue(aiJs.contains("120 ударов Микулина"))
+    org.junit.Assert.assertTrue(aiJs.contains("Мориарти"))
+    org.junit.Assert.assertTrue(aiJs.contains("гиробол"))
+    org.junit.Assert.assertTrue(aiJs.contains("электроплита"))
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("гиробол (powerball)"))
+    org.junit.Assert.assertTrue(appJs.contains("drainNativeCoachMessages"))
+
+    BlackoutManager.clearSchedule(context)
+    CoachScheduler.clearAll(context)
+  }
+
+  @Test
+  fun `CoachScheduler daily comment skips completed checkpoints saves tokens respects morning outage override and wires UI`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    CoachScheduler.clearAll(context)
+    BlackoutManager.clearSchedule(context)
+
+    assertEquals("tank_coach_v3", CoachScheduler.CHANNEL_ID)
+    assertEquals("tank_blackout_v3", CoachScheduler.CHANNEL_BLACKOUT_ID)
+
+    val calToday = java.util.Calendar.getInstance()
+    val todayIso = String.format(
+      "%04d-%02d-%02d",
+      calToday.get(java.util.Calendar.YEAR),
+      calToday.get(java.util.Calendar.MONTH) + 1,
+      calToday.get(java.util.Calendar.DAY_OF_MONTH)
+    )
+
+    val cfg = CoachScheduler.PushConfig(
+      enabled = true,
+      aiEnabled = true,
+      dailyCommentDay = todayIso,
+      dailyCommentText = "Встал в 07:45, уже сделал 120 ударов Микулина и блок Джеффа, выпил коллаген в 08:30",
+      dailyCommentTags = "wake,mikulin,jeff,collagen",
+      skipCompletedCheckpoints = true
+    )
+    CoachScheduler.saveConfig(context, cfg)
+    val loaded = CoachScheduler.loadConfig(context)
+    assertEquals(todayIso, loaded.dailyCommentDay)
+    assertEquals("wake,mikulin,jeff,collagen", loaded.dailyCommentTags)
+    assertEquals(true, loaded.skipCompletedCheckpoints)
+
+    // Completed checkpoints for today are skipped BEFORE spending Gemini tokens
+    assertEquals(true, CoachScheduler.shouldSkipCheckpointForComment(loaded, 0, todayIso, urgentOutageSoon = false))
+    assertEquals(true, CoachScheduler.shouldSkipCheckpointForComment(loaded, 1, todayIso, urgentOutageSoon = false))
+    // Step 2 (buteyko + collagen) skipped via text mentioning collagen + Mikulin/Jeff
+    assertEquals(true, CoachScheduler.shouldSkipCheckpointForComment(loaded, 2, todayIso, urgentOutageSoon = false))
+    // Step 3 (breakfast) & Step 5 (workout) NOT yet completed -> must fire!
+    assertEquals(false, CoachScheduler.shouldSkipCheckpointForComment(loaded, 3, todayIso, urgentOutageSoon = false))
+    assertEquals(false, CoachScheduler.shouldSkipCheckpointForComment(loaded, 5, todayIso, urgentOutageSoon = false))
+
+    // Urgent morning blackout overrides skip so user gets warned!
+    assertEquals(false, CoachScheduler.shouldSkipCheckpointForComment(loaded, 0, todayIso, urgentOutageSoon = true))
+
+    // Yesterday's comment never skips today's checkpoints
+    assertEquals(false, CoachScheduler.shouldSkipCheckpointForComment(loaded, 0, "2026-01-01", urgentOutageSoon = false))
+
+    // When skipped in generateAndDispatchCoachPush -> returns SKIPPED_BY_COMMENT (0 network calls)
+    val dispatchStatus = CoachScheduler.generateAndDispatchCoachPush(context, 0, isTestNow = false)
+    assertEquals("SKIPPED_BY_COMMENT", dispatchStatus)
+
+    // AI push prompt reflects daily comment
+    val prompt = CoachScheduler.buildAiPushPrompt(loaded, CoachScheduler.DAILY_CHECKPOINTS[3], "10:15", "Приседания")
+    org.junit.Assert.assertTrue(prompt.contains("КОММЕНТАРИЙ САНИ ЗА СЕГОДНЯ ($todayIso)"))
+    org.junit.Assert.assertTrue(prompt.contains("Встал в 07:45"))
+
+    // Morning outage (e.g. 09:10 when now is 08:00 = 70m away) triggers early catch-up warning!
+    val mornNow = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.DECEMBER, 9, 8, 0, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val mornOutageJson = org.json.JSONArray().put(
+      org.json.JSONObject()
+        .put("startMs", mornNow + 70 * 60_000L)
+        .put("endMs", mornNow + 240 * 60_000L)
+        .put("kind", "GPV")
+    ).toString()
+    BlackoutManager.ingestRawText(context, mornOutageJson, "test", mornNow)
+    val poppedMorn = CoachScheduler.popPendingChatMessages(context)
+    assertEquals(1, poppedMorn.length())
+    org.junit.Assert.assertTrue(poppedMorn.getJSONObject(0).getString("body").contains("через 70 мин"))
+
+    // UI assets: unique IDs + dailyCommentCard + sound preview buttons
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val idRegex = Regex("""\bid\s*=\s*"([^"]+)"""")
+    val counts = mutableMapOf<String, Int>()
+    idRegex.findAll(html).forEach { m ->
+      val id = m.groupValues[1]
+      counts[id] = (counts[id] ?: 0) + 1
+    }
+    org.junit.Assert.assertTrue(counts.filterValues { it > 1 }.isEmpty())
+    listOf(
+      "dailyCommentCard", "dailyCommentStatusBadge", "dailyDoneChips",
+      "dailyUserCommentInput", "dailySkipDoneToggle", "btnSaveDailyComment",
+      "btnPreviewCoachSound", "btnPreviewBlackoutSound",
+      "rewardGalleryCard", "rewardPhotoRoleSelect", "rewardDelaySelect",
+      "rewardUploadTagChips", "rewardPhotoNoteInput", "btnCaptureRewardCamera",
+      "btnPickRewardGallery", "btnSendRewardNow", "rewardGalleryGrid"
+    ).forEach { id ->
+      org.junit.Assert.assertTrue("Missing DOM id=$id", counts.containsKey(id))
+    }
+    org.junit.Assert.assertFalse("User-facing index.html must not contain Бутейко", html.contains("Бутейко", ignoreCase = true))
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(aiJs.contains("today_user_comment"))
+    org.junit.Assert.assertTrue(aiJs.contains("saveDailyCommentUI"))
+    org.junit.Assert.assertTrue(aiJs.contains("previewCoachSoundUI"))
+    org.junit.Assert.assertTrue(aiJs.contains("triggerRewardNowUI"))
+
+    BlackoutManager.clearSchedule(context)
+    CoachScheduler.clearAll(context)
+  }
+
+  @Test
+  fun `CoachScheduler parses natural Russian clauses with negations and dispatches encrypted BigPicture reward photo`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    CoachScheduler.clearAll(context)
+
+    val calToday = java.util.Calendar.getInstance()
+    val todayIso = String.format(
+      "%04d-%02d-%02d",
+      calToday.get(java.util.Calendar.YEAR),
+      calToday.get(java.util.Calendar.MONTH) + 1,
+      calToday.get(java.util.Calendar.DAY_OF_MONTH)
+    )
+
+    // Negation / future clause for Moriarty & collagen must NOT skip checkpoint 2 even when Mikulin & Jeff are done!
+    val cfg = CoachScheduler.PushConfig(
+      enabled = true,
+      aiEnabled = true,
+      style = "cheeky_wife",
+      dailyCommentDay = todayIso,
+      dailyCommentText = "Проснулся в 07:20, сделал 120 ударов Микулина и 25 мин с Джефом, но дыхание с Мориарти и коллаген ещё не пил",
+      dailyCommentTags = "",
+      skipCompletedCheckpoints = true
+    )
+    CoachScheduler.saveConfig(context, cfg)
+    assertEquals(true, CoachScheduler.shouldSkipCheckpointForComment(cfg, 0, todayIso, urgentOutageSoon = false))
+    assertEquals(true, CoachScheduler.shouldSkipCheckpointForComment(cfg, 1, todayIso, urgentOutageSoon = false))
+    assertEquals(false, CoachScheduler.shouldSkipCheckpointForComment(cfg, 2, todayIso, urgentOutageSoon = false))
+
+    // Positive Moriarty ("мариарти") + collagen phrase skips checkpoint 2
+    val cfgMoriartyDone = cfg.copy(
+      dailyCommentText = "Уже поделал дыхание и медитацию с Мариарти 15 мин, потом выпил коллаген и пошёл в душ"
+    )
+    assertEquals(true, CoachScheduler.shouldSkipCheckpointForComment(cfgMoriartyDone, 2, todayIso, urgentOutageSoon = false))
+
+    // Encrypted local 18+ reward stash + BigPicture notification + chat inbox photoId preservation
+    val bmp = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+    bmp.eraseColor(android.graphics.Color.MAGENTA)
+    val baos = java.io.ByteArrayOutputStream()
+    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, baos)
+    bmp.recycle()
+    val saveRes = VaultGalleryManager.saveEncryptedPhotoFromRawBytes(context, "rw_test_1", baos.toByteArray(), maxSide = 64)
+    assertEquals(true, saveRes.getBoolean("ok"))
+
+    val catalog = org.json.JSONArray().put(
+      org.json.JSONObject()
+        .put("id", "rw_test_1")
+        .put("role", "trainer")
+        .put("tags", org.json.JSONArray().put("bra").put("tease"))
+        .put("note", "в чёрном кружеве после треньки")
+    )
+    CoachScheduler.saveRewardCatalog(context, catalog)
+    val loadedCatalog = CoachScheduler.loadRewardCatalog(context)
+    assertEquals(1, loadedCatalog.size)
+    assertEquals("rw_test_1", loadedCatalog[0].id)
+
+    val dispatch = CoachScheduler.dispatchRewardPhotoNotification(
+      ctx = context,
+      contextHint = "выполнено: Дыхание с Мориарти + тренировка",
+      explicitPhotoId = "rw_test_1",
+      nowMillis = 1_796_740_000_000L
+    )
+    assertEquals(true, dispatch.getBoolean("ok"))
+    assertEquals(true, dispatch.getBoolean("hasBitmap"))
+    assertEquals("rw_test_1", dispatch.getString("photoId"))
+    org.junit.Assert.assertTrue(dispatch.getString("body").contains("в чёрном кружеве после треньки"))
+
+    val popped = CoachScheduler.popPendingChatMessages(context)
+    assertEquals(1, popped.length())
+    assertEquals("rw_test_1", popped.getJSONObject(0).getString("photoId"))
+
+    VaultGalleryManager.deletePhoto(context, "rw_test_1")
+    CoachScheduler.clearAll(context)
+  }
 }

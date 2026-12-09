@@ -565,10 +565,10 @@ window.AIRouter = {
 
     defaultSafetySettings() {
         return [
-            { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_ONLY_HIGH" },
-            { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_ONLY_HIGH" },
-            { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_ONLY_HIGH" },
-            { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_ONLY_HIGH" }
+            { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_NONE" },
+            { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_NONE" },
+            { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_NONE" },
+            { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_NONE" }
         ];
     },
 
@@ -1587,6 +1587,13 @@ window.buildWeeklyFeaturePack = () => {
             aiSummary: window.lastBlackoutSnapshot.aiSummary,
             windowKey: window.lastBlackoutSnapshot.windowKey
         } : null,
+        today_user_comment: (AppState.dailyComment && AppState.dailyComment.day === today) ? {
+            day: today,
+            updated_at: AppState.dailyComment.updatedAtTime || "",
+            done_tags: Array.isArray(AppState.dailyComment.doneTags) ? AppState.dailyComment.doneTags : [],
+            text: AppState.dailyComment.text || "",
+            skip_completed_pushes: AppState.dailyComment.skipCompleted !== false
+        } : null,
         current_recovery_score: AppState.bodyBattery || 0,
         active_caffeine_mg: window.getActiveCaffeineMg ? window.getActiveCaffeineMg() : 0,
         today_water_ml: AppState.water || 0,
@@ -2291,15 +2298,23 @@ function ensureTodayDailyChatLog() {
     return AppState.dailyChatLog;
 }
 
-function recordDailyTrainerEntry(sender, text, badge = null, appliedActions = null) {
+function recordDailyTrainerEntry(sender, text, badge = null, appliedActions = null, extraMeta = null) {
     if (!AppState || !VaultSession?.unlocked) return null;
     const log = ensureTodayDailyChatLog();
-    const now = Date.now();
-    const nowDay = window.todayKey ? window.todayKey() : new Date(now).toISOString().slice(0, 10);
-    const nowTime = new Date(now).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    const nativeId = extraMeta?.nativeId ? String(extraMeta.nativeId) : "";
+    if (nativeId && log.trainer.some(m => m && m.nativeId === nativeId)) {
+        return null;
+    }
+    const now = Number.isFinite(Number(extraMeta?.ts)) ? Number(extraMeta.ts) : Date.now();
+    const nowDay = extraMeta?.day
+        ? String(extraMeta.day)
+        : (window.todayKey ? window.todayKey() : new Date(now).toISOString().slice(0, 10));
+    const nowTime = extraMeta?.time
+        ? String(extraMeta.time)
+        : new Date(now).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
     const isUser = sender === "Ты" || sender === "Вы";
     const entry = {
-        id: "ch_" + now.toString(36) + "_" + Math.random().toString(36).slice(2, 5),
+        id: nativeId || ("ch_" + now.toString(36) + "_" + Math.random().toString(36).slice(2, 5)),
         role: isUser ? "user" : "model",
         sender: String(sender || "Тренер"),
         text: String(text || ""),
@@ -2309,13 +2324,86 @@ function recordDailyTrainerEntry(sender, text, badge = null, appliedActions = nu
         time: nowTime,
         ts: now
     };
+    if (extraMeta?.photoId) entry.photoId = String(extraMeta.photoId);
+    if (nativeId) entry.nativeId = nativeId;
     log.trainer.push(entry);
     if (log.trainer.length > 100) {
         log.trainer = log.trainer.slice(-100);
     }
-    if (window.flushVaultNow) window.flushVaultNow();
-    else if (window.saveUIState) window.saveUIState();
+    if (!extraMeta?.skipSave) {
+        if (window.flushVaultNow) window.flushVaultNow();
+        else if (window.saveUIState) window.saveUIState();
+    }
     return entry;
+}
+
+window.drainNativeCoachMessages = (renderToDom = true) => {
+    if (!AppState || !VaultSession?.unlocked || VaultSession.slot !== 0) return 0;
+    if (!window.AndroidBridge || !window.AndroidBridge.popPendingCoachChatMessagesJson) return 0;
+    let items = [];
+    try {
+        const raw = window.AndroidBridge.popPendingCoachChatMessagesJson();
+        const parsed = JSON.parse(raw || "[]");
+        if (Array.isArray(parsed)) items = parsed;
+    } catch (_) {
+        items = [];
+    }
+    if (items.length === 0) return 0;
+
+    const today = window.todayKey ? window.todayKey() : "";
+    let added = 0;
+    items.forEach(item => {
+        if (!item) return;
+        const title = String(item.title || "").trim();
+        const body = String(item.body || "").trim();
+        const fullText = [title, body].filter(Boolean).join("\n").trim();
+        if (!fullText) return;
+        const photoId = item.photoId ? String(item.photoId).trim() : "";
+        const entry = recordDailyTrainerEntry(
+            item.sender || "Вика · Пуш",
+            fullText,
+            item.badge || "🔔 Уведомление",
+            null,
+            {
+                nativeId: item.id || `nat_${item.notifId || 0}_${item.ts || Date.now()}`,
+                day: item.day,
+                time: item.time,
+                ts: item.ts,
+                photoId,
+                skipSave: true
+            }
+        );
+        if (!entry) return;
+        added++;
+        chatContextTurns.push({ role: "model", parts: [{ text: entry.text }] });
+        if (chatContextTurns.length > 8) chatContextTurns = chatContextTurns.slice(-8);
+        if (renderToDom) {
+            const tmDisplay = (entry.day && today && entry.day !== today)
+                ? `${entry.day.slice(5)} ${entry.time || ""}`.trim()
+                : entry.time;
+            appendChatMessage(entry.sender, entry.text, entry.badge, null, tmDisplay, true, entry.photoId ? { photoId: entry.photoId } : null);
+        }
+    });
+
+    if (added > 0) {
+        if (window.flushVaultNow) window.flushVaultNow();
+        else if (window.saveUIState) window.saveUIState();
+    }
+    return added;
+};
+
+if (!window.__vtCoachChatSyncBound) {
+    window.__vtCoachChatSyncBound = true;
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && VaultSession?.unlocked && VaultSession.slot === 0) {
+            window.drainNativeCoachMessages(true);
+        }
+    });
+    window.addEventListener("focus", () => {
+        if (VaultSession?.unlocked && VaultSession.slot === 0) {
+            window.drainNativeCoachMessages(true);
+        }
+    });
 }
 
 function recordDailyPhotographerEntry(pmEntry) {
@@ -2387,6 +2475,7 @@ function buildTodayChatRecallContext(expandFull) {
 window.restoreTodayChatsFromState = () => {
     const hist = document.getElementById("chatHistory");
     if (!hist) return;
+    if (window.drainNativeCoachMessages) window.drainNativeCoachMessages(false);
     const log = ensureTodayDailyChatLog();
     const list = log.trainer || [];
     const today = window.todayKey ? window.todayKey() : "";
@@ -2408,7 +2497,7 @@ window.restoreTodayChatsFromState = () => {
         const tmDisplay = (item.day && today && item.day !== today)
             ? `${item.day.slice(5)} ${item.time || ""}`.trim()
             : item.time;
-        appendChatMessage(item.sender, item.text, item.badge, item.appliedActions, tmDisplay, false);
+        appendChatMessage(item.sender, item.text, item.badge, item.appliedActions, tmDisplay, false, item.photoId ? { photoId: item.photoId } : null);
     });
 
     list.slice(-6).forEach(item => {
@@ -2497,16 +2586,30 @@ function extractLocalDayTask(rawSched, dowIdx) {
     const abbrevs = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
     const lbl = abbrevs[dowIdx % 7];
     const defaults = {
-        "Пн": "Грудь и плечи — базовые отжимания и жим в подконтрольном темпе",
-        "Вт": "Осанка и хват — вытяжение позвоночника, тяга и статика на кисти",
+        "Пн": "Грудь и плечи — базовые отжимания и жим с гантелями/штангой в подконтрольном темпе",
+        "Вт": "Осанка и хват — вытяжение позвоночника + конкретно кистевой эспандер и гиробол (powerball) на сухожилия и предплечья",
         "Ср": "Ноги — приседания 3-3-1-3 без резких ударов в коленях",
         "Чт": "Активное восстановление — 15 минут ходьбы и лёгкая растяжка",
-        "Пт": "Спина и руки — тяги, бицепс и укрепление предплечий",
-        "Сб": "Мобильность — разминка спины («кошка-собака») и хват",
+        "Пт": "Спина и руки — бери штангу/гантели, тяги на спину, бицепс и укрепление предплечий",
+        "Сб": "Мобильность и кисти — разминка спины («кошка-собака») + эспандер/гиробол на хват",
         "Вс": "Итоги недели — замер талии, сон и восстановление ЦНС"
     };
     const m = String(rawSched || "").match(new RegExp(`(?:^|\\n)${lbl}\\s*[:\\-]\\s*(.+)`, "i"));
     return { day: lbl, task: (m && m[1].trim()) ? m[1].trim() : defaults[lbl] };
+}
+
+function getMorningProtocolStageHint(nowDate) {
+    const mins = nowDate.getHours() * 60 + nowDate.getMinutes();
+    if (mins < 9 * 60 + 20) {
+        return "☀️ 09:00 Подъём: открой шторы, выпей тёплой воды -> обычная зарядка + 120 ударов Микулина.";
+    }
+    if (mins < 9 * 60 + 50) {
+        return "🦴 09:20 Блок с Джефом (~30м): 10 мин суглобы (чтобы не стать пердуном) + 10 мин против сколиоза + 10 мин пресс.";
+    }
+    if (mins < 10 * 60 + 25) {
+        return "🌬️ 09:50 Пауза 15м после Джефа -> 15–16 мин дыхание и медитация с Мориарти -> коллаген натощак -> душ 15–20 мин -> завтрак через ~30м после коллагена.";
+    }
+    return "";
 }
 
 function buildLocalOfflineTrainerBrief(userMsg, res) {
@@ -2546,8 +2649,8 @@ function buildLocalOfflineTrainerBrief(userMsg, res) {
     const timeLines = dossierSource
         .split(/[\n|;]+/)
         .map(s => s.replace(/\s+/g, " ").trim())
-        .filter(s => /\b([01]?\d|2[0-3]):[0-5]\d\b/.test(s) || /подъ[её]м|отбой|тренир|бад|завтрак|обед|ужин|присед/i.test(s))
-        .slice(0, 5);
+        .filter(s => /\b([01]?\d|2[0-3]):[0-5]\d\b/.test(s) || /подъ[её]м|отбой|тренир|бад|завтрак|обед|ужин|присед|эспандер|гиробол|микулин|мориарти|мариарти|коллаген/i.test(s))
+        .slice(0, 6);
 
     const bb = AppState.bodyBattery ?? 85;
     const w = Math.round(Number(AppState.water) || 0);
@@ -2564,12 +2667,29 @@ function buildLocalOfflineTrainerBrief(userMsg, res) {
         .filter(Boolean)
         .slice(0, 6);
 
+    let blackoutAlertLine = "";
+    const bo = window.lastBlackoutSnapshot;
+    if (bo && bo.status === "UPCOMING" && Number.isFinite(Number(bo.minutesUntilChange)) && bo.minutesUntilChange <= 90) {
+        blackoutAlertLine = `⚡ ВНИМАНИЕ: отключение света через ${bo.minutesUntilChange} мин! Дома ТОЛЬКО электроплита — срочно приготовь/подогрей еду и заряди девайсы!`;
+    } else if (bo && bo.aiSummary) {
+        blackoutAlertLine = `💡 Свет: ${bo.aiSummary}`;
+    }
+
+    const morningHint = getMorningProtocolStageHint(now);
+    const dc = (AppState.dailyComment && AppState.dailyComment.day === todayKey) ? AppState.dailyComment : null;
+    const dcParts = dc ? [
+        (Array.isArray(dc.doneTags) && dc.doneTags.length) ? dc.doneTags.join(", ") : "",
+        dc.text ? dc.text.trim().slice(0, 180) : ""
+    ].filter(Boolean) : [];
     const header = isQuotaLimitFailure(res)
         ? `⚡ Лимиты ИИ сработали даже на запасных ключах (${nowTime}) — включаю умный оффлайн-автопилот Танка!`
         : `📡 Облако недоступно (${res?.error || "оффлайн"}), держу твой режим по локальному кэшу (${nowTime}):`;
 
     const lines = [
         header,
+        dcParts.length ? `📝 Твой коммент (${dc.updatedAtTime || nowTime}): ${dcParts.join(" · ")}` : "",
+        blackoutAlertLine,
+        morningHint,
         `📅 Сегодня (${todayInfo.day}, неделя ${wp.currentWeek || 1}): ${todayInfo.task}` + (doneToday.length ? `\n   ✅ Уже отмечено: ${doneToday.join(", ")}` : "\n   ⏳ Сегодня тренировка ещё не закрыта"),
         `⏭ Завтра (${tomorrowInfo.day}): ${tomorrowInfo.task}`,
         customExList.length ? `🏋️ Свои упражнения: ${customExList.join("; ")}` : "",
@@ -2633,11 +2753,17 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
 
     const langDirective = window.getAiResponseLanguageDirective ? window.getAiResponseLanguageDirective() : "";
     const systemInstruction = `${styleBlock}${avatarCtx.textBlock}${langDirective}
-- Ты видишь ВСЮ его картину — и сегодняшний день, и долгосрочную динамику за месяцы/полгода/год: полное досье (\`dossier.fullText\`, рост/вес/аллергии/хроника), что и когда он ел (\`recent_food_14d\` и разборы от ИИ-Фотографа в \`recent_photo_meals_14d\` с граммовкой, позициями, временем и вердиктом Фотографа!), а также видишь приложенное фото прямо в сообщении пользователя (если он его прикрепил) и фото прогресса формы из крипто-галереи (\`gallery_summary\`), воду, БАДы/жидкий Гавискон (с миллиграммами, суточной нормой \`daily_dose\`, счётчиком \`taken_count_today\` и сроком годности \`expires_at\`), кофеин, сон, вес, актуальный план приседаний и тренировок (\`workout_plan\`), выполненные тренировки, PVT, настроения и триггеры стресса.
+- Ты видишь ВСЮ его картину — и сегодняшний день, и долгосрочную динамику за месяцы/полгода/год: полное досье (\`dossier.fullText\`, рост/вес/аллергии/хроника), что и когда он ел (\`recent_food_14d\` и разборы от ИИ-Фотографа в \`recent_photo_meals_14d\` с граммовкой, позициями, временем и вердиктом Фотографа!), а также видишь приложенное фото прямо в сообщении пользователя (если он его прикрепил) и фото прогресса формы из крипто-галереи (\`gallery_summary\`), воду, БАДы/жидкий Гавискон (с миллиграммами, суточной нормой \`daily_dose\`, счётчиком \`taken_count_today\` и сроком годности \`expires_at\`), кофеин, сон, вес, актуальный план приседаний и тренировок (\`workout_plan\`, \`custom_exercises\`), выполненные тренировки, PVT, настроения и триггеры стресса.
 - Для анализа прогресса или отката за месяц, 3 месяца, полгода и весь срок используй блок \`long_term_progress\`: \`period_comparisons\` (завершённые дни: \`last_7d\`, \`last_30d\`, \`prev_30d\`, \`last_90d\`, \`last_180d\`, \`last_365d\`, \`all_time\`, а текущий незавершённый день отдельно в \`today_partial\`), \`progress_deltas_30d_vs_prev_30d\`, \`monthly_breakdown\` (помесячная сводка), \`daily_30d\` (по дням за последний месяц), \`weight_timeline\` и \`notable_older_events\`.
-- Учитывай домашнюю среду из \`environment.home_environment\` и \`blackout_schedule\` (закрытый домашний контур, давление 748–765 мм рт. ст., бури Kp, а если загружен график света ГПВ — заранее предупреждай об окнах отключения).
+- УТРЕННИЙ ПРОТОКОЛ И КОЛЛАГЕН (ТОЧНО, БЕЗ ОБОБЩЕНИЙ):
+  1) 09:00 Подъём: встать, открыть шторы, выпить тёплой воды -> обычная зарядка + 120 ударов Микулина.
+  2) 09:20 Блок с Джефом (~30 мин): ~10 мин суглобы поправлять с Джефом (чтобы не стать пердуном), ~10 мин против сколиоза с Джефом, ~10 мин на пресс.
+  3) Пауза ~15 мин после упражнений Джефа -> 15–16 мин дыхание и медитация с Мориарти -> сразу выпить коллаген натощак -> душ 15–20 мин -> завтрак через 20–30 мин после коллагена (~10:20). Приём коллагена сразу после Мориарти перед 15–20 минутным душем идеален, так как к моменту завтрака проходит оптимальное 20–30 минутное окно натощак.
+- ЖЁСТКИЙ ЗАПРЕТ НА ОБОБЩЕНИЯ ТРЕНИРОВОК: НИКОГДА не пиши расплывчато («у тебя сегодня хват», «поработай над телом»). Всегда смотри \`dossier.fullText\`, \`workout_plan\` и \`custom_exercises\` и называй ТОЧНО: например, на сухожилия/хват — **кистевой эспандер и гиробол (powerball)**; на ноги — **приседания 3-3-1-3**; на верх/спину — **штангу, гантели или отжимания** ровно так, как прописано у пользователя!
+- БЫТ И ЭЛЕКТРИЧЕСТВО: дома НЕТ газовой плиты — ТОЛЬКО электроплита! Если в \`blackout_schedule\` загружен график света ГПВ и отключение скоро (особенно утром или в пределах 2.5 часов) или свет уже выключен — обязательно прямо рядом с советом по упражнению допиши, во сколько / через сколько минут отключат свет (пиши просто «отключение света», БЕЗ слова «алерты»)!
+- КОММЕНТАРИЙ ПОЛЬЗОВАТЕЛЯ ЗА СЕГОДНЯ (\`today_user_comment\`): перед ответом обязательно проверь \`today_user_comment\`. Саня пишет живым текстом со своими временами (во сколько проснулся, сколько минут делал упражнения). Если он встал раньше/позже и уже описал выполненные шаги (Микулин, Джефф, Мориарти, коллаген, душ, тренировка) — не повторяй то, что уже сделано! Учти реальное время, похвали и чётко скажи, через сколько минут и что делать дальше (с привязкой ко времени света).
 - Всегда держи режим на контроле: гоняй за недобор воды, белка/калорий (сравнивай \`today_food\` с расчётной нормой \`macro_targets\`), недобор дневной нормы витаминов (\`taken_count_today < daily_dose\`) или истекающий срок годности банки, жидкий Гавискон, поздний кофеин, недосып, приседания по текущему дню (\`workout_plan\`) или перегруз ЦНС.
-- Если в <today_chat_recall> есть история чата с тобой или с Фотографом — опирайся на неё точно, без галлюцинаций.
+- Если в <today_chat_recall> есть история чата с тобой (включая разосланные push-уведомления и предупреждения об отключении света) или с Фотографом — опирайся на неё точно, без галлюцинаций.
 - Никаких соплей, морализаторства и корпоративных извинений «как ИИ-модель».
 
 ЖЕЛЕЗНОЕ ПРАВИЛО ПРОТИВ ГАЛЛЮЦИНАЦИЙ:
@@ -2757,7 +2883,7 @@ window.generate14DayDigest = () => {
     window.sendChatMessage("Разбери жёстко мои последние 14 дней: сон, ЦНС/PVT, вода, кофеин, БЖУ, витамины, тренировки. Если данных мало — не выдумывай, так и скажи, и дай конкретные пинки на завтра.");
 };
 
-function appendChatMessage(sender, text, badge = null, appliedActions = null, timeStr = null, autoScroll = true) {
+function appendChatMessage(sender, text, badge = null, appliedActions = null, timeStr = null, autoScroll = true, extraOpts = null) {
     const hist = document.getElementById("chatHistory");
     if (!hist) return null;
     if (hist.children.length === 1 && hist.firstElementChild?.classList.contains("text-center")) {
@@ -2770,7 +2896,12 @@ function appendChatMessage(sender, text, badge = null, appliedActions = null, ti
 
     const timeTag = timeStr ? ` <span class="text-muted text-xs">· ${escapeHtml(timeStr)}</span>` : "";
     const colorClass = isUser ? "text-primary" : (isErr ? "text-danger" : "text-success");
+    const photoId = extraOpts && extraOpts.photoId ? String(extraOpts.photoId).trim() : "";
     let bubbleInner = `<strong class="text-sm ${colorClass}">${escapeHtml(sender)}</strong>${timeTag}<br><span style="white-space:pre-wrap;">${escapeHtml(text)}</span>`;
+    if (photoId) {
+        const safePid = escapeHtml(photoId);
+        bubbleInner += `<div><img class="chat-reward-photo" data-chat-photo-id="${safePid}" src="${GALLERY_TRANSPARENT_SVG}" alt="Бонус-фото"></div>`;
+    }
     if (Array.isArray(appliedActions) && appliedActions.length > 0) {
         bubbleInner += `<div class="mt-1 p-2 card bg-dark text-xs text-success" style="padding:6px 8px;">✅ <b>Записано в статистику:</b><br>${appliedActions.map(a => "• " + escapeHtml(a)).join("<br>")}</div>`;
     }
@@ -2778,13 +2909,14 @@ function appendChatMessage(sender, text, badge = null, appliedActions = null, ti
     bubbleInner += `<div class="chat-msg-footer">${badgeHtml}<button type="button" class="chat-copy-btn" title="Копировать сообщение">📋</button></div>`;
 
     if (!isUser) {
+        const roleType = String(sender || "").includes("Фотограф") ? "vision" : "trainer";
         const avImg = document.createElement("img");
         avImg.className = "chat-avatar-circle";
-        avImg.src = window.getAvatarSrc ? window.getAvatarSrc("trainer") : "avatars/avatar_trainer.jpg";
-        avImg.alt = "Аватар Вики";
-        avImg.dataset.avatarRole = "trainer";
-        avImg.title = "Нажми, чтобы сменить аватарку Вики";
-        avImg.onclick = () => { if (window.openAvatarPickerModal) window.openAvatarPickerModal("trainer"); };
+        avImg.src = window.getAvatarSrc ? window.getAvatarSrc(roleType) : (roleType === "vision" ? "avatars/avatar_photographer.jpg" : "avatars/avatar_trainer.jpg");
+        avImg.alt = roleType === "vision" ? "Аватар Фотографа" : "Аватар Вики";
+        avImg.dataset.avatarRole = roleType;
+        avImg.title = "Нажми, чтобы сменить аватарку";
+        avImg.onclick = () => { if (window.openAvatarPickerModal) window.openAvatarPickerModal(roleType); };
         row.appendChild(avImg);
     }
 
@@ -2794,6 +2926,15 @@ function appendChatMessage(sender, text, badge = null, appliedActions = null, ti
     const copyBtn = bubble.querySelector(".chat-copy-btn");
     if (copyBtn) {
         copyBtn.onclick = () => window.copyPlainTextToClipboard(text);
+    }
+    if (photoId) {
+        const chatImg = bubble.querySelector(".chat-reward-photo");
+        if (chatImg) {
+            chatImg.onclick = () => {
+                if (window.openRewardViewerModal) window.openRewardViewerModal(photoId);
+            };
+            hydrateChatPhotoElement(chatImg, photoId);
+        }
     }
     row.appendChild(bubble);
 
@@ -2809,6 +2950,25 @@ function appendChatMessage(sender, text, badge = null, appliedActions = null, ti
     hist.appendChild(row);
     if (autoScroll) hist.scrollTop = hist.scrollHeight;
     return row;
+}
+
+async function hydrateChatPhotoElement(imgEl, photoId) {
+    if (!imgEl || !photoId || !isMainVaultSlot0()) return;
+    ensureGalleryCacheCurrent();
+    const cached = galleryThumbCache.map[photoId];
+    if (cached) {
+        imgEl.src = cached;
+        return;
+    }
+    if (!window.AndroidBridge?.loadGalleryPhotoAsync) return;
+    const reqGen = VaultSession.gen;
+    const res = await callGalleryNativeAsync("loadGalleryPhotoAsync", [photoId, false], 20000);
+    if (!VaultSession.unlocked || VaultSession.gen !== reqGen || VaultSession.slot !== 0) return;
+    if (res.ok && res.base64) {
+        const url = `data:${res.mimeType || "image/jpeg"};base64,${res.base64}`;
+        galleryThumbCache.map[photoId] = url;
+        if (imgEl.isConnected) imgEl.src = url;
+    }
 }
 
 // --- Photo Food Vision (ИИ-Фотограф: честные граммы, вилки, без галлюцинаций) ---
@@ -4143,6 +4303,7 @@ function buildCoachPushPayload() {
         customExParts.push(`Таймер: ${tCfg.name} ${tCfg.workSec}с/${tCfg.restSec}с × ${tCfg.rounds}`);
     }
 
+    const dc = (AppState.dailyComment && AppState.dailyComment.day === today) ? AppState.dailyComment : {};
     return {
         enabled: Boolean(cp.enabled),
         aiEnabled: cp.aiEnabled !== false,
@@ -4163,9 +4324,207 @@ function buildCoachPushPayload() {
         }).join(", ").slice(0, 380),
         liveStateDay: today,
         liveStateSummary: liveParts.join(" | ").slice(0, 1250),
-        langCode: window.TankI18n ? window.TankI18n.getLanguage() : (AppState.i18nLang || "ru")
+        dailyCommentDay: dc.day === today ? today : "",
+        dailyCommentText: dc.day === today ? String(dc.text || "").slice(0, 1500) : "",
+        dailyCommentTags: (dc.day === today && Array.isArray(dc.doneTags)) ? dc.doneTags.join(",").slice(0, 250) : "",
+        skipCompletedCheckpoints: AppState.dailyComment?.skipCompleted !== false,
+        langCode: window.TankI18n ? window.TankI18n.getLanguage() : (AppState.i18nLang || "ru"),
+        rewardPhotosMeta: (Array.isArray(AppState.coachRewardGallery) ? AppState.coachRewardGallery : [])
+            .filter(r => r && r.id)
+            .slice(0, 60)
+            .map(r => ({
+                id: String(r.id),
+                role: r.role === "vision" ? "vision" : "trainer",
+                tags: Array.isArray(r.tags) ? r.tags.slice(0, 8) : [],
+                note: String(r.note || "").slice(0, 220)
+            }))
     };
 }
+
+const DAILY_DONE_CHIPS = [
+    { key: "wake", label: "☀️ Встал" },
+    { key: "water", label: "💧 Вода" },
+    { key: "mikulin", label: "🦵 Микулин 120" },
+    { key: "jeff", label: "🦴 Джефф 30м" },
+    { key: "moriarty", label: "🌬️ Мориарти" },
+    { key: "collagen", label: "💊 Коллаген" },
+    { key: "shower", label: "🚿 Душ" },
+    { key: "breakfast", label: "🍳 Завтрак" },
+    { key: "lunch", label: "🍗 Обед" },
+    { key: "workout", label: "🏋️ Тренировка" },
+    { key: "dinner", label: "🥗 Ужин" }
+];
+
+function ensureTodayDailyCommentObj() {
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    if (!AppState.dailyComment || AppState.dailyComment.day !== today) {
+        const keepSkip = AppState.dailyComment?.skipCompleted !== false;
+        AppState.dailyComment = {
+            day: today,
+            text: "",
+            doneTags: [],
+            updatedAtTime: "",
+            skipCompleted: keepSkip
+        };
+    }
+    if (!Array.isArray(AppState.dailyComment.doneTags)) {
+        AppState.dailyComment.doneTags = [];
+    } else {
+        AppState.dailyComment.doneTags = AppState.dailyComment.doneTags.map(t => t === "buteyko" ? "moriarty" : t);
+    }
+    return AppState.dailyComment;
+}
+
+window.renderDailyCommentUI = () => {
+    const dc = ensureTodayDailyCommentObj();
+    const chipsBox = document.getElementById("dailyDoneChips");
+    const inp = document.getElementById("dailyUserCommentInput");
+    const badge = document.getElementById("dailyCommentStatusBadge");
+    const skipCb = document.getElementById("dailySkipDoneToggle");
+
+    if (chipsBox) {
+        chipsBox.innerHTML = DAILY_DONE_CHIPS.map(ch => {
+            const active = dc.doneTags.includes(ch.key);
+            const cls = active ? "btn btn-success btn-sm" : "btn btn-outline btn-sm";
+            return `<button type="button" class="${cls}" style="width:auto; min-height:48px; padding:6px 12px; font-size:12px;" onclick="toggleDailyDoneTag('${ch.key}')">${active ? "✅ " : ""}${escapeHtml(ch.label)}</button>`;
+        }).join("");
+    }
+    if (inp && document.activeElement !== inp) {
+        inp.value = dc.text || "";
+    }
+    if (skipCb) {
+        skipCb.checked = dc.skipCompleted !== false;
+    }
+    if (badge) {
+        const tagCount = dc.doneTags.length;
+        const hasTxt = Boolean((dc.text || "").trim());
+        if (tagCount === 0 && !hasTxt) {
+            badge.innerText = "Сегодня: пусто";
+            badge.className = "badge-pill text-xs";
+        } else {
+            const tm = dc.updatedAtTime ? ` · ${dc.updatedAtTime}` : "";
+            badge.innerText = `✅ Отмечено: ${tagCount} + коммент${hasTxt ? " ✓" : ""}${tm}`;
+            badge.className = "badge-pill text-xs text-success";
+        }
+    }
+};
+
+function hasCompletedActivityInComment(dc) {
+    if (!dc) return false;
+    const rewardTags = new Set(["mikulin", "jeff", "moriarty", "collagen", "workout", "shower", "breakfast", "dinner"]);
+    if (Array.isArray(dc.doneTags) && dc.doneTags.some(t => rewardTags.has(t))) {
+        return true;
+    }
+    const txt = String(dc.text || "").trim();
+    if (!txt) return false;
+    return /(микулин|120\s*удар|джеф|суглоб|сколиоз|мориарти|мариарти|медитац|подышал|коллаген|душ|трениров|приседан|отжиман|эспандер|гиробол|штангу|гантел|зарядк.*сдел)/i.test(txt);
+}
+
+function maybeArmDelayedRewardFromComment(dc) {
+    if (!isMainVaultSlot0()) return false;
+    const pool = Array.isArray(AppState.coachRewardGallery) ? AppState.coachRewardGallery : [];
+    if (pool.length === 0 || !hasCompletedActivityInComment(dc)) return false;
+    if (!window.AndroidBridge?.scheduleCoachRewardNotification) return false;
+    const delaySec = Math.max(15, Math.min(3600, Math.round(Number(AppState.coachPush?.rewardDelaySec) || 150)));
+    const hintParts = [];
+    if (Array.isArray(dc.doneTags) && dc.doneTags.length > 0) hintParts.push(dc.doneTags.join(", "));
+    if (dc.text) hintParts.push(String(dc.text).trim().slice(0, 120));
+    try {
+        const res = JSON.parse(window.AndroidBridge.scheduleCoachRewardNotification(hintParts.join(" · "), delaySec) || "{}");
+        return Boolean(res.ok);
+    } catch (_) {
+        return false;
+    }
+}
+
+window.toggleDailyDoneTag = (tagKey) => {
+    if (!window.assertVaultUnlocked()) return;
+    const dc = ensureTodayDailyCommentObj();
+    const idx = dc.doneTags.indexOf(tagKey);
+    const nowTime = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    if (idx >= 0) {
+        dc.doneTags.splice(idx, 1);
+    } else {
+        dc.doneTags.push(tagKey);
+        const chipMeta = DAILY_DONE_CHIPS.find(c => c.key === tagKey);
+        const inp = document.getElementById("dailyUserCommentInput");
+        const curText = (inp ? inp.value : dc.text || "").trim();
+        const tagWord = chipMeta ? chipMeta.label.replace(/^[^\wА-Яа-яЁё]+/, "").trim() : tagKey;
+        const stampLine = `[${nowTime}] ${tagWord}`;
+        if (!curText.toLowerCase().includes(tagWord.toLowerCase())) {
+            dc.text = curText ? `${curText}; ${stampLine}` : stampLine;
+            if (inp) inp.value = dc.text;
+        }
+    }
+    dc.updatedAtTime = nowTime;
+    window.renderDailyCommentUI();
+    if (window.flushVaultNow) window.flushVaultNow();
+    else if (window.saveUIState) window.saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    if (idx < 0 && maybeArmDelayedRewardFromComment(dc)) {
+        const dSec = Math.round(Number(AppState.coachPush?.rewardDelaySec) || 150);
+        showToast(`🎁 Отмечено! Вика пришлёт бонус-фото через ~${dSec} сек`);
+    }
+};
+
+window.toggleDailySkipCompletedUI = (checked) => {
+    if (!window.assertVaultUnlocked()) return;
+    const dc = ensureTodayDailyCommentObj();
+    dc.skipCompleted = Boolean(checked);
+    if (window.flushVaultNow) window.flushVaultNow();
+    else if (window.saveUIState) window.saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    showToast(dc.skipCompleted
+        ? "⚡ Экономия токенов ВКЛ: выполненные этапы пуш не повторяет"
+        : "🔔 Пуши будут приходить даже по отмеченным этапам");
+};
+
+window.saveDailyCommentUI = (silent = false) => {
+    if (!window.assertVaultUnlocked()) return;
+    const dc = ensureTodayDailyCommentObj();
+    const inp = document.getElementById("dailyUserCommentInput");
+    dc.text = (inp ? inp.value : dc.text || "").trim().slice(0, 1500);
+    dc.updatedAtTime = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    window.renderDailyCommentUI();
+    if (window.flushVaultNow) window.flushVaultNow();
+    else if (window.saveUIState) window.saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    const armedReward = maybeArmDelayedRewardFromComment(dc);
+    if (!silent) {
+        const dSec = Math.round(Number(AppState.coachPush?.rewardDelaySec) || 150);
+        showToast(armedReward
+            ? `💾 Коммент сохранён · Бонус-фото от Вики придёт через ${dSec}с!`
+            : "💾 Коммент сохранён — Вика учтёт время и шаги перед следующим пушем!");
+    }
+};
+
+window.clearDailyCommentUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const dc = ensureTodayDailyCommentObj();
+    dc.text = "";
+    dc.doneTags = [];
+    dc.updatedAtTime = "";
+    const inp = document.getElementById("dailyUserCommentInput");
+    if (inp) inp.value = "";
+    window.renderDailyCommentUI();
+    if (window.flushVaultNow) window.flushVaultNow();
+    else if (window.saveUIState) window.saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    showToast("🧹 Дневной коммент очищен");
+};
+
+window.previewCoachSoundUI = (isBlackout = false) => {
+    if (window.AndroidBridge && window.AndroidBridge.previewCoachSound) {
+        const ok = window.AndroidBridge.previewCoachSound(Boolean(isBlackout));
+        if (ok) {
+            showToast(isBlackout ? "⚡ Играет звонкий сигнал света" : "🔔 Играет мягкий сигнал «Викуля на связи»");
+        } else {
+            showToast("⚠️ Не удалось воспроизвести звук");
+        }
+    } else {
+        showToast("🔊 Предпрослушка звуков доступна в Android APK");
+    }
+};
 
 window.loadCoachPushSettingsUI = () => {
     const cp = AppState.coachPush || {};
@@ -4765,6 +5124,208 @@ window.verifyGalleryIntegrityUI = async () => {
         : `<span class="text-warning">⚠️ Целых: ${okCount}, повреждено/отсутствует: ${badCount} (${kb} КБ)</span>`;
 };
 
+// --- Reward Photo Gallery (18+ Encrypted Local Motivation for Vika & Photographer, Zero Cloud Censorship) ---
+const REWARD_UPLOAD_TAGS = [
+    { key: "sport", label: "🏋️ В спорте/топе" },
+    { key: "casual", label: "👕 Домашняя" },
+    { key: "bra", label: "👙 Лифчик" },
+    { key: "panties", label: "🩲 Трусики" },
+    { key: "topless", label: "🍑 Попка/без верха" },
+    { key: "tease", label: "😈 Горячая" }
+];
+let selectedRewardUploadTags = ["sport", "tease"];
+
+window.renderRewardUploadTagsUI = () => {
+    const box = document.getElementById("rewardUploadTagChips");
+    if (!box) return;
+    box.innerHTML = REWARD_UPLOAD_TAGS.map(t => {
+        const active = selectedRewardUploadTags.includes(t.key);
+        const cls = active ? "btn btn-primary btn-sm" : "btn btn-outline btn-sm";
+        return `<button type="button" class="${cls}" style="width:auto; min-height:40px; padding:4px 10px; font-size:11px;" onclick="toggleRewardUploadTag('${t.key}')">${active ? "✓ " : ""}${escapeHtml(t.label)}</button>`;
+    }).join("");
+};
+
+window.toggleRewardUploadTag = (tagKey) => {
+    const idx = selectedRewardUploadTags.indexOf(tagKey);
+    if (idx >= 0) {
+        selectedRewardUploadTags.splice(idx, 1);
+    } else {
+        selectedRewardUploadTags.push(tagKey);
+    }
+    window.renderRewardUploadTagsUI();
+};
+
+window.onRewardDelayChanged = (val) => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!AppState.coachPush) AppState.coachPush = {};
+    AppState.coachPush.rewardDelaySec = Math.max(15, Math.min(3600, Math.round(Number(val) || 150)));
+    if (window.flushVaultNow) window.flushVaultNow(); else saveUIState();
+    showToast(`⏱ Задержка бонус-кадра: ${AppState.coachPush.rewardDelaySec} сек`);
+};
+
+window.renderRewardGalleryUI = () => {
+    window.renderRewardUploadTagsUI();
+    const delaySel = document.getElementById("rewardDelaySelect");
+    if (delaySel) {
+        delaySel.value = String(AppState.coachPush?.rewardDelaySec || 150);
+    }
+    ensureGalleryCacheCurrent();
+    const grid = document.getElementById("rewardGalleryGrid");
+    if (!grid) return;
+
+    if (!isMainVaultSlot0()) {
+        grid.innerHTML = `<div class="text-xs text-muted" style="grid-column:1 / -1;padding:10px;text-align:center;">🔒 Бонус-коллекция активна только в основном контуре (Слот 0).</div>`;
+        return;
+    }
+    const list = (Array.isArray(AppState.coachRewardGallery) ? AppState.coachRewardGallery : []).slice();
+    list.sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0));
+    if (list.length === 0) {
+        grid.innerHTML = `<div class="text-xs text-muted" style="grid-column:1 / -1;padding:10px;text-align:center;background:#0d1117;border:1px dashed var(--border);border-radius:10px;">Пока пусто. Загрузи сюда фотки Вики или Фотографа (лифчик, спорт, домашние, 18+) — всё шифруется локально, без облака и цензуры!</div>`;
+        return;
+    }
+
+    const toQueue = [];
+    grid.innerHTML = list.map(item => {
+        const safeId = escapeHtml(item.id || "");
+        const cachedSrc = galleryThumbCache.map[item.id];
+        if (!cachedSrc && item.id) toQueue.push(item.id);
+        const roleBadge = item.role === "vision" ? "📸" : "😈";
+        const tagCount = Array.isArray(item.tags) ? item.tags.length : 0;
+        const cap = item.note ? escapeHtml(item.note) : `${item.role === "vision" ? "Фотограф" : "Вика"} · ${tagCount} тег(а)`;
+        return `
+            <div class="gallery-card" data-reward-id="${safeId}" onclick="openRewardViewerModal('${safeId}')">
+                <span class="gallery-kind-badge">${roleBadge}</span>
+                <img id="galThumb_${safeId}" class="gallery-thumb" src="${cachedSrc || GALLERY_TRANSPARENT_SVG}" alt="Бонус-кадр">
+                <div class="gallery-card-meta">
+                    <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e6edf3;">${cap}</div>
+                </div>
+            </div>
+        `;
+    }).join("");
+
+    if (toQueue.length > 0 && window.AndroidBridge?.loadGalleryPhotoAsync) {
+        pendingGalleryThumbIds = toQueue.concat(pendingGalleryThumbIds.filter(id => !toQueue.includes(id)));
+        drainGalleryThumbQueue();
+    }
+};
+
+window.captureRewardPhotoUI = async (useCamera = false) => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!isMainVaultSlot0()) return showToast("🔒 Доступно только в основном контуре!");
+    if (!window.AndroidBridge?.takeGalleryPhotoAndStoreAsync || !window.AndroidBridge?.pickGalleryPhotoAndStoreAsync) {
+        return showToast("📸 Загрузка фото доступна в Android APK");
+    }
+
+    const roleSel = document.getElementById("rewardPhotoRoleSelect");
+    const noteEl = document.getElementById("rewardPhotoNoteInput");
+    const role = roleSel?.value === "vision" ? "vision" : "trainer";
+    const note = (noteEl?.value || "").trim().slice(0, 200);
+    const photoId = `rw_${role}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const fnName = useCamera ? "takeGalleryPhotoAndStoreAsync" : "pickGalleryPhotoAndStoreAsync";
+
+    showToast(useCamera ? "📷 Открываю камеру..." : "🖼 Выбери фото из галереи...");
+    const res = await callGalleryNativeAsync(fnName, [photoId, 1024], 120000);
+    if (!res.ok) {
+        if (!res.cancelled && !res.locked) showToast("❌ " + (res.error || "Не удалось сохранить фото"));
+        return;
+    }
+
+    ensureGalleryCacheCurrent();
+    if (res.thumbBase64) {
+        galleryThumbCache.map[photoId] = `data:image/jpeg;base64,${res.thumbBase64}`;
+    }
+
+    if (!Array.isArray(AppState.coachRewardGallery)) AppState.coachRewardGallery = [];
+    AppState.coachRewardGallery.unshift({
+        id: res.id || photoId,
+        role,
+        tags: selectedRewardUploadTags.slice(0, 8),
+        note,
+        ts: Date.now()
+    });
+    if (noteEl) noteEl.value = "";
+    if (window.flushVaultNow) window.flushVaultNow(); else saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    window.renderRewardGalleryUI();
+    showToast("✅ Бонус-фото зашифровано локально (0 облака, 0 цензуры)!");
+};
+
+window.openRewardViewerModal = async (photoId) => {
+    if (!window.assertVaultUnlocked() || !isMainVaultSlot0()) return;
+    const item = (AppState.coachRewardGallery || []).find(it => it && it.id === photoId);
+    const safeId = escapeHtml(photoId);
+    const roleTitle = item?.role === "vision" ? "📸 Бонус от Фотографа" : "😈 Бонус от Вики";
+    const tagsStr = Array.isArray(item?.tags) && item.tags.length
+        ? item.tags.map(k => REWARD_UPLOAD_TAGS.find(t => t.key === k)?.label || k).join(" · ")
+        : "без тегов";
+    const noteHtml = item?.note ? `<div>• <b>Описание:</b> ${escapeHtml(item.note)}</div>` : "";
+    const initialSrc = galleryThumbCache.map[photoId] || GALLERY_TRANSPARENT_SVG;
+
+    window.openAppModal(roleTitle, `
+        <div class="flex-col gap-2">
+            <img id="rewardFullViewerImg" src="${initialSrc}" alt="Бонус-кадр" style="width:100%;max-height:380px;object-fit:contain;border-radius:10px;background:#090d12;border:1px solid var(--border);">
+            <div id="rewardFullStatus" class="text-xs text-primary">⏳ Расшифровываю оригинал из локального контейнера...</div>
+            <div class="card bg-dark flex-col gap-1 text-xs" style="padding:8px;">
+                <div>• <b>Теги:</b> ${escapeHtml(tagsStr)}</div>
+                ${noteHtml}
+            </div>
+            <div class="grid-3 gap-1">
+                <button type="button" class="btn btn-primary btn-sm" onclick="triggerRewardNowUI('${safeId}')">📲 В пуш сейчас</button>
+                <button type="button" class="btn btn-danger btn-sm" onclick="deleteRewardPhotoUI('${safeId}')">🗑 Удалить</button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="closeAppModal()">Закрыть</button>
+            </div>
+        </div>
+    `);
+
+    const reqGen = VaultSession.gen;
+    const res = await callGalleryNativeAsync("loadGalleryPhotoAsync", [photoId, false], 20000);
+    if (!VaultSession.unlocked || VaultSession.gen !== reqGen) return;
+    const imgEl = document.getElementById("rewardFullViewerImg");
+    const stEl = document.getElementById("rewardFullStatus");
+    if (imgEl && res.ok && res.base64) {
+        imgEl.src = `data:${res.mimeType || "image/jpeg"};base64,${res.base64}`;
+        if (stEl) stEl.innerHTML = `<span class="text-success">✅ Расшифровано из Слот 0 (AES-256-GCM)</span>`;
+    } else if (stEl) {
+        stEl.innerHTML = `<span class="text-danger">⚠️ ${escapeHtml(res.error || "Ошибка расшифровки")}</span>`;
+    }
+};
+
+window.deleteRewardPhotoUI = (photoId) => {
+    if (!window.assertVaultUnlocked() || !isMainVaultSlot0()) return;
+    if (window.AndroidBridge?.deleteGalleryPhoto) {
+        try { window.AndroidBridge.deleteGalleryPhoto(photoId); } catch (_) {}
+    }
+    delete galleryThumbCache.map[photoId];
+    AppState.coachRewardGallery = (AppState.coachRewardGallery || []).filter(it => it && it.id !== photoId);
+    if (window.flushVaultNow) window.flushVaultNow(); else saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    window.closeAppModal();
+    window.renderRewardGalleryUI();
+    showToast("🗑 Фото удалено из бонус-коллекции");
+};
+
+window.triggerRewardNowUI = async (explicitPhotoId = "") => {
+    if (!window.assertVaultUnlocked() || !isMainVaultSlot0()) return;
+    const pool = Array.isArray(AppState.coachRewardGallery) ? AppState.coachRewardGallery : [];
+    if (pool.length === 0) {
+        return showToast("Сначала загрузи хотя бы 1 фото Вики или Фотографа выше!");
+    }
+    if (!window.AndroidBridge?.testRewardNotificationNowAsync) {
+        return showToast("Бонус-уведомления с фото работают в Android APK");
+    }
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    const dc = AppState.dailyComment || {};
+    const hint = (dc.text || (Array.isArray(dc.doneTags) ? dc.doneTags.join(", ") : "") || "зачёт дня").slice(0, 140);
+    showToast("🎁 Отправляю уведомление с фоткой...");
+    const res = await callGalleryNativeAsync("testRewardNotificationNowAsync", [explicitPhotoId || "", hint], 20000);
+    if (res.ok) {
+        if (window.drainNativeCoachMessages) window.drainNativeCoachMessages(true);
+        showToast("✅ Бонус-уведомление с фото отправлено в шторку и в чат!");
+    } else if (!res.locked) {
+        showToast("❌ " + (res.error || "Не удалось отправить бонус-кадр"));
+    }
+};
+
 window.loadRecentPhysiqueGalleryPartsAsync = async (maxCount = 2) => {
     if (!isMainVaultSlot0() || AppState.galleryAiPolicy?.neverSendToCloudAi) return [];
     const limit = Math.max(1, Math.min(4, Number(maxCount) || 2));
@@ -5026,8 +5587,12 @@ window.ingestBlackoutTextUI = () => {
             renderBlackoutStatusObj(res);
             if (inp && (res.parsedCount > 0 || res.noOutagesParsed)) inp.value = "";
             if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+            if (window.drainNativeCoachMessages) window.drainNativeCoachMessages(true);
+            const warnNote = res.warningsArmed > 0
+                ? ` · поставлено ${res.warningsArmed} напоминаний об отключении (за 60м / оффлайн 30м)`
+                : "";
             showToast(res.parsedCount > 0
-                ? `⚡ Загружено интервалов: ${res.parsedCount} (0 токенов!)`
+                ? `⚡ Загружено интервалов: ${res.parsedCount}${warnNote} (0 токенов!)`
                 : "⚡ Текст сохранён (активных интервалов на ближайшее время нет)");
         } catch (e) {
             showToast("❌ Ошибка разбора: " + e.message);
@@ -5054,6 +5619,7 @@ window.clearBlackoutUI = () => {
 window.onNativeBlackoutUpdated = () => {
     if (!VaultSession?.unlocked) return;
     if (window.syncWaterFromNative) window.syncWaterFromNative();
+    if (window.drainNativeCoachMessages) window.drainNativeCoachMessages(true);
     window.refreshBlackoutUI(false);
     window.refreshAutomationStatusUI();
 };

@@ -292,6 +292,25 @@ object VaultGalleryManager {
     }
 
     @Synchronized
+    fun loadDecryptedPhotoBitmap(ctx: Context, photoId: String, thumbOnly: Boolean = false): Bitmap? {
+        val safeId = runCatching { validateId(photoId) }.getOrNull() ?: return null
+        val dir = galleryDir(ctx)
+        val primary = File(dir, if (thumbOnly) "$safeId.thumb.enc" else "$safeId.full.enc")
+        val fallback = File(dir, "$safeId.thumb.enc")
+        val (file, aad) = when {
+            primary.exists() -> primary to (if (thumbOnly) "$safeId|thumb" else "$safeId|full")
+            fallback.exists() -> fallback to "$safeId|thumb"
+            else -> return null
+        }
+        return runCatching {
+            val res = readAndVerifyEncryptedRecord(ctx, file, aad) ?: return null
+            val bmp = BitmapFactory.decodeByteArray(res.first, 0, res.first.size)
+            res.first.fill(0)
+            bmp
+        }.getOrNull()
+    }
+
+    @Synchronized
     fun deletePhoto(ctx: Context, photoId: String): Boolean {
         val safeId = validateId(photoId)
         val dir = galleryDir(ctx)
