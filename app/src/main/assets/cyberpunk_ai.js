@@ -2564,7 +2564,14 @@ window.clearTrainerChat = () => {
 
 function shouldAttachPhysiquePhotosToPrompt(userMsg) {
     if (AppState.galleryAiPolicy?.neverSendToCloudAi) return false;
-    return /(как я выгляж|оцени (форму|тело|фигуру|прогресс по фото|мышцы)|по фоткам тела|глянь форму|разбери (тело|форму|фигуру))/i.test(String(userMsg || ""));
+    return /(как я выгляж|мо[иё] фот|мо[её] лиц|посмотри на меня|глянь (?:на )?(?:меня|фот|форму|галере)|оцени (?:форму|тело|фигуру|прогресс по фото|мышцы|меня|лицо|фот)|по фоткам (?:тела|моим|галереи)|разбери (?:тело|форму|фигуру|мои фот)|из (?:моей |крипто-?)?галере)/i.test(String(userMsg || ""));
+}
+
+function detectPreferredGalleryKindForPrompt(userMsg) {
+    const m = String(userMsg || "").toLowerCase().replace(/ё/g, "е");
+    if (/(лиц|мое фото|мои фот|на меня|личн)/i.test(m)) return "personal";
+    if (/(форму|тело|фигур|мышц|жир|осанк)/i.test(m)) return "physique";
+    return "";
 }
 
 function isQuotaLimitFailure(res) {
@@ -2846,20 +2853,26 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
     const rewardStashMeta = buildRewardStashSummaryForPrompt();
     const rewardStashJson = JSON.stringify(rewardStashMeta).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
 
-    // Lazy loading of encrypted physique photos only when requested or forced
+    // Lazy loading of encrypted personal/physique photos (never 18+ reward stash!) only when requested or forced
     let attachedPhysiqueCount = 0;
     const physiquePhotoParts = [];
-    if ((extraOpts.attachPhysiquePhotos || shouldAttachPhysiquePhotosToPrompt(msg)) &&
+    if ((extraOpts.explicitGalleryPhotoId || extraOpts.attachPhysiquePhotos || shouldAttachPhysiquePhotosToPrompt(msg)) &&
         !AppState.galleryAiPolicy?.neverSendToCloudAi &&
         VaultSession.slot === 0 &&
         window.loadRecentPhysiqueGalleryPartsAsync) {
-        const loaded = await window.loadRecentPhysiqueGalleryPartsAsync(extraOpts.maxPhysiquePhotos || 2);
+        const preferKind = extraOpts.preferKind || detectPreferredGalleryKindForPrompt(msg);
+        const loaded = await window.loadRecentPhysiqueGalleryPartsAsync(
+            extraOpts.maxPhysiquePhotos || 2,
+            preferKind,
+            extraOpts.explicitGalleryPhotoId || ""
+        );
         if (!VaultSession.unlocked || VaultSession.gen !== reqGen) {
             setChatBusy(false);
             return;
         }
         loaded.forEach(item => {
-            physiquePhotoParts.push({ text: `[Фото формы пользователя: ${item.weekday}, ${item.dateLabel} ${item.time}${item.weightKg ? `, вес ${item.weightKg} кг` : ""}${item.note ? `, заметка: ${item.note}` : ""}]` });
+            const labelPrefix = item.kind === "personal" ? "Личное фото пользователя (с лицом)" : "Фото формы пользователя";
+            physiquePhotoParts.push({ text: `[${labelPrefix}: ${item.weekday}, ${item.dateLabel} ${item.time}${item.weightKg ? `, вес ${item.weightKg} кг` : ""}${item.note ? `, заметка: ${item.note}` : ""}]` });
             physiquePhotoParts.push({ inline_data: { mime_type: item.mimeType || "image/jpeg", data: item.base64 } });
             attachedPhysiqueCount++;
         });
@@ -5261,8 +5274,9 @@ window.openGalleryViewerModal = async (photoId) => {
                 ${noteHtml}
                 <div>• <b>Контейнер:</b> AES-256-GCM · ${escapeHtml(sizeKb)} · SHA-256 <code>${shaPreview}</code></div>
             </div>
-            <div class="${canSetAsAvatar ? "grid-3" : "grid-2"} gap-1">
+            <div class="grid-2 gap-1">
                 ${canSetAsAvatar ? `<button type="button" class="btn btn-primary btn-sm" onclick="setGalleryPhotoAsUserAvatarUI('${safeId}')">👤 На аватарку</button>` : ""}
+                ${canSetAsAvatar ? `<button type="button" class="btn btn-success btn-sm" onclick="showGalleryPhotoToTrainerUI('${safeId}')">👁 Показать Вике</button>` : ""}
                 <button type="button" class="btn btn-danger btn-sm" onclick="deleteGalleryPhotoUI('${safeId}')">🗑 Удалить</button>
                 <button type="button" class="btn btn-outline btn-sm" onclick="closeAppModal()">Закрыть</button>
             </div>
@@ -5530,13 +5544,44 @@ window.triggerRewardNowUI = async (explicitPhotoId = "") => {
     }
 };
 
-window.loadRecentPhysiqueGalleryPartsAsync = async (maxCount = 2) => {
+window.showGalleryPhotoToTrainerUI = (photoId) => {
+    if (!window.assertVaultUnlocked() || !isMainVaultSlot0()) return;
+    if (AppState.galleryAiPolicy?.neverSendToCloudAi) {
+        return showToast("🔒 Отправка твоих фото в облачный ИИ отключена в настройках галереи!");
+    }
+    const item = (AppState.dossierGallery || []).find(it => it && it.id === photoId);
+    if (!item || (item.kind !== "personal" && item.kind !== "physique")) {
+        return showToast("Выбери личное фото или замер формы!");
+    }
+    window.closeAppModal();
+    window.showModule("chat");
+    const promptTxt = item.kind === "personal"
+        ? `Викуля, глянь моё личное фото (${item.dateLabel || ""}) из крипто-галереи${item.note ? `: «${item.note}»` : ""} — оцени меня по виду, энергии и настрою!`
+        : `Викуля, глянь мой замер формы (${item.dateLabel || ""}${item.weightKg ? `, вес ${item.weightKg} кг` : ""}) из крипто-галереи и дай разбор!`;
+    window.sendChatMessage(promptTxt, { explicitGalleryPhotoId: photoId, maxPhysiquePhotos: 1 });
+};
+
+window.loadRecentPhysiqueGalleryPartsAsync = async (maxCount = 2, preferKind = "", explicitPhotoId = "") => {
     if (!isMainVaultSlot0() || AppState.galleryAiPolicy?.neverSendToCloudAi) return [];
-    const limit = Math.max(1, Math.min(4, Number(maxCount) || 2));
-    const list = (AppState.dossierGallery || [])
-        .filter(it => it && it.kind === "physique" && it.id)
-        .sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0))
-        .slice(0, limit);
+    const gallery = Array.isArray(AppState.dossierGallery) ? AppState.dossierGallery : [];
+    let list;
+    if (explicitPhotoId) {
+        const hit = gallery.find(it => it && it.id === explicitPhotoId && (it.kind === "physique" || it.kind === "personal"));
+        list = hit ? [hit] : [];
+    } else {
+        const limit = Math.max(1, Math.min(4, Number(maxCount) || 2));
+        list = gallery
+            .filter(it => it && (it.kind === "physique" || it.kind === "personal") && it.id)
+            .sort((a, b) => {
+                if (preferKind) {
+                    const ap = a.kind === preferKind ? 1 : 0;
+                    const bp = b.kind === preferKind ? 1 : 0;
+                    if (ap !== bp) return bp - ap;
+                }
+                return (Number(b.ts) || 0) - (Number(a.ts) || 0);
+            })
+            .slice(0, limit);
+    }
     const out = [];
     for (const item of list) {
         if (!isMainVaultSlot0()) break;
@@ -5544,6 +5589,7 @@ window.loadRecentPhysiqueGalleryPartsAsync = async (maxCount = 2) => {
         if (res.ok && res.base64) {
             out.push({
                 id: item.id,
+                kind: item.kind || "physique",
                 weekday: item.weekday || "",
                 dateLabel: item.dateLabel || "",
                 time: item.time || "",
@@ -5561,18 +5607,18 @@ window.runPhysiqueCheckNowUI = () => {
     if (!window.assertVaultUnlocked()) return;
     if (!isMainVaultSlot0()) return showToast("🔒 Доступно только в основном контуре");
     if (AppState.galleryAiPolicy?.neverSendToCloudAi) {
-        return showToast("🔒 Отправка фото тела в облачный ИИ отключена в настройках галереи!");
+        return showToast("🔒 Отправка твоих фото в облачный ИИ отключена в настройках галереи!");
     }
-    const physList = (AppState.dossierGallery || []).filter(it => it && it.kind === "physique");
-    if (physList.length === 0) {
-        return showToast("Сначала добавь хотя бы 1 фото формы в крипто-галерею!");
+    const checkList = (AppState.dossierGallery || []).filter(it => it && (it.kind === "physique" || it.kind === "personal"));
+    if (checkList.length === 0) {
+        return showToast("Сначала добавь хотя бы 1 личное фото или фото формы в крипто-галерею!");
     }
     if (!AppState.galleryAiPolicy) AppState.galleryAiPolicy = {};
     AppState.galleryAiPolicy.lastWeeklyPhysiqueAt = Date.now();
     saveUIState();
     window.showModule("chat");
     window.sendChatMessage(
-        "Разбери мою форму по последним фото из крипто-галереи: осанка, прогресс мышц, оценка жира на глаз, динамика веса и план корректировки на неделю.",
+        "Разбери мои последние фото и форму из крипто-галереи: вид, осанка, прогресс мышц, динамика веса и план корректировки на неделю.",
         { attachPhysiquePhotos: true, maxPhysiquePhotos: 3 }
     );
 };
