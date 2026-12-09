@@ -1086,9 +1086,13 @@ window.exportGalleryTankgalUI = () => {
         return showToast("Доступно в Android APK");
     }
     setTankgalStatus("<span class='text-primary'>⏳ Выбери куда сохранить файл .tankgal (AES-256-GCM)...</span>");
+    const combinedMeta = [
+        ...(Array.isArray(AppState.dossierGallery) ? AppState.dossierGallery : []),
+        ...(Array.isArray(AppState.coachRewardGallery) ? AppState.coachRewardGallery.map(r => Object.assign({}, r, { bucket: "reward", kind: "reward" })) : [])
+    ];
     window.AndroidBridge.exportEncryptedGalleryBackupAsync(
         pass,
-        JSON.stringify(AppState.dossierGallery || []),
+        JSON.stringify(combinedMeta),
         "onTankgalExportResult"
     );
 };
@@ -1145,18 +1149,45 @@ window.onTankgalImportResult = (resStr) => {
         }
         const items = Array.isArray(res.items) ? res.items : [];
         if (!Array.isArray(AppState.dossierGallery)) AppState.dossierGallery = [];
-        const existingById = new Map(AppState.dossierGallery.map(it => [it.id, it]));
+        if (!Array.isArray(AppState.coachRewardGallery)) AppState.coachRewardGallery = [];
+        const existingDossierById = new Map(AppState.dossierGallery.map(it => [it.id, it]));
+        const existingRewardById = new Map(AppState.coachRewardGallery.map(it => [it.id, it]));
         let added = 0;
+        let rewardImported = 0;
         items.forEach(it => {
             if (!it || !it.id) return;
-            if (!existingById.has(it.id)) added++;
-            existingById.set(it.id, Object.assign({}, existingById.get(it.id) || {}, it));
+            const idStr = String(it.id);
+            const isReward = it.bucket === "reward" || it.kind === "reward" || idStr.startsWith("rw_");
+            if (isReward) {
+                if (!existingRewardById.has(idStr)) added++;
+                const cleanReward = Object.assign({}, existingRewardById.get(idStr) || {}, {
+                    id: idStr,
+                    role: it.role === "vision" ? "vision" : "trainer",
+                    tags: Array.isArray(it.tags) ? it.tags.slice(0, 8) : [],
+                    note: String(it.note || "").slice(0, 220),
+                    ts: Number(it.ts) || Date.now()
+                });
+                existingRewardById.set(idStr, cleanReward);
+                rewardImported++;
+            } else {
+                if (!existingDossierById.has(idStr)) added++;
+                const mergedDossier = Object.assign({}, existingDossierById.get(idStr) || {}, it);
+                if (!mergedDossier.kind) {
+                    mergedDossier.kind = idStr.startsWith("gu_") ? "personal" : (idStr.startsWith("gm_") ? "meal" : "physique");
+                }
+                existingDossierById.set(idStr, mergedDossier);
+            }
         });
-        AppState.dossierGallery = Array.from(existingById.values())
+        AppState.dossierGallery = Array.from(existingDossierById.values())
             .sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0))
             .slice(-250);
+        AppState.coachRewardGallery = Array.from(existingRewardById.values())
+            .sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0))
+            .slice(-60);
         if (window.flushVaultNow) window.flushVaultNow(); else if (window.saveUIState) window.saveUIState();
         if (window.renderDossierGalleryUI) window.renderDossierGalleryUI();
+        if (window.renderRewardGalleryUI) window.renderRewardGalleryUI();
+        if (rewardImported > 0 && window.syncCoachPushToNative) window.syncCoachPushToNative(true);
         setTankgalStatus(`<span class='text-success'>✅ Импортировано фото: ${res.importedCount || 0} (новых записей: ${added})</span>`);
         showToast(`✅ Восстановлено ${res.importedCount || 0} фото из .tankgal!`);
     } catch (_) {

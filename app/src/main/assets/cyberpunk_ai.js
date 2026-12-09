@@ -1877,7 +1877,8 @@ function parseTrainerResponse(rawText) {
         if (obj && typeof obj === "object" && typeof obj.reply === "string") {
             return {
                 reply: obj.reply.trim(),
-                actions: Array.isArray(obj.actions) ? obj.actions : []
+                actions: Array.isArray(obj.actions) ? obj.actions : [],
+                attachRewardPhoto: Boolean(obj.attach_reward_photo || obj.attachRewardPhoto)
             };
         }
     } catch (_) {}
@@ -1891,13 +1892,14 @@ function parseTrainerResponse(rawText) {
             if (obj && typeof obj === "object" && typeof obj.reply === "string") {
                 return {
                     reply: obj.reply.trim(),
-                    actions: Array.isArray(obj.actions) ? obj.actions : []
+                    actions: Array.isArray(obj.actions) ? obj.actions : [],
+                    attachRewardPhoto: Boolean(obj.attach_reward_photo || obj.attachRewardPhoto)
                 };
             }
         } catch (_) {}
     }
 
-    return { reply: raw, actions: [] };
+    return { reply: raw, actions: [], attachRewardPhoto: false };
 }
 
 let chatInFlight = false;
@@ -2253,6 +2255,7 @@ window.openAvatarPickerModal = (role = "trainer") => {
                 <button type="button" class="btn btn-primary btn-sm" onclick="pickCustomAvatar('${escapeHtml(role)}')">🖼 Своё фото</button>
                 <button type="button" class="btn btn-outline btn-sm" onclick="resetAvatarToDefault('${escapeHtml(role)}')">🔄 Стандарт</button>
             </div>
+            ${isUser ? `<button type="button" class="btn btn-outline btn-sm w-100" onclick="closeAppModal(); openPersonalGalleryFromAvatarCard();">📂 Выбрать из моей крипто-галереи</button>` : ""}
             <div class="input-group w-100 text-left mt-1">
                 <label>Описание образа (до 2500 символов, нейронка видит его)</label>
                 <textarea id="avatarModalDescInput" rows="6" maxlength="2500" placeholder="Опиши стиль или персонажа на аватарке...">${escapeHtml(desc)}</textarea>
@@ -2375,6 +2378,11 @@ window.drainNativeCoachMessages = (renderToDom = true) => {
         );
         if (!entry) return;
         added++;
+        if (entry.photoId) {
+            if (!Array.isArray(AppState.shownRewardIds)) AppState.shownRewardIds = [];
+            if (!AppState.shownRewardIds.includes(entry.photoId)) AppState.shownRewardIds.push(entry.photoId);
+            AppState.lastChatRewardPhotoId = entry.photoId;
+        }
         chatContextTurns.push({ role: "model", parts: [{ text: entry.text }] });
         if (chatContextTurns.length > 8) chatContextTurns = chatContextTurns.slice(-8);
         if (renderToDom) {
@@ -2702,6 +2710,110 @@ function buildLocalOfflineTrainerBrief(userMsg, res) {
     return lines.join("\n");
 }
 
+function buildRewardStashSummaryForPrompt() {
+    const pool = Array.isArray(AppState.coachRewardGallery) ? AppState.coachRewardGallery : [];
+    const shownSet = new Set(Array.isArray(AppState.shownRewardIds) ? AppState.shownRewardIds : []);
+    const unshown = pool.filter(it => it && it.id && !shownSet.has(it.id));
+    return {
+        total_count: pool.length,
+        remaining_unshown_in_cycle: unshown.length,
+        shown_in_cycle: Math.max(0, pool.length - unshown.length),
+        items: pool.slice(0, 24).map(it => ({
+            id: it.id,
+            role: it.role === "vision" ? "vision" : "trainer",
+            tags: Array.isArray(it.tags) ? it.tags.slice(0, 6) : [],
+            note: String(it.note || "").slice(0, 80),
+            already_shown_this_cycle: shownSet.has(it.id)
+        }))
+    };
+}
+
+function pickNonRepeatingRewardPhotoForChat(preferredRole = "", hint = "") {
+    if (!isMainVaultSlot0()) return null;
+    const pool = (Array.isArray(AppState.coachRewardGallery) ? AppState.coachRewardGallery : [])
+        .filter(it => it && it.id);
+    if (pool.length === 0) return null;
+
+    if (!Array.isArray(AppState.shownRewardIds)) AppState.shownRewardIds = [];
+    const validIds = new Set(pool.map(it => it.id));
+    AppState.shownRewardIds = AppState.shownRewardIds.filter(id => validIds.has(id));
+
+    const shownSet = new Set(AppState.shownRewardIds);
+    let remaining = pool.filter(it => !shownSet.has(it.id));
+
+    const lastId = AppState.lastChatRewardPhotoId || (AppState.shownRewardIds.length ? AppState.shownRewardIds[AppState.shownRewardIds.length - 1] : "");
+    if (remaining.length === 0) {
+        AppState.shownRewardIds = [];
+        remaining = pool.length > 1 ? pool.filter(it => it.id !== lastId) : pool.slice();
+        if (remaining.length === 0) remaining = pool.slice();
+    }
+
+    let rolePool = preferredRole
+        ? remaining.filter(it => (it.role || "trainer") === preferredRole)
+        : [];
+    if (rolePool.length === 0) rolePool = remaining;
+
+    const hintWords = String(hint || "")
+        .toLowerCase()
+        .replace(/ё/g, "е")
+        .split(/[\s,.;:!?]+/)
+        .filter(w => w.length >= 4);
+
+    let chosen = rolePool[Math.floor(Math.random() * rolePool.length)];
+    if (hintWords.length > 0 && rolePool.length > 1) {
+        let bestScore = 0;
+        const topCandidates = [];
+        rolePool.forEach(it => {
+            const hay = `${(it.tags || []).join(" ")} ${it.note || ""}`.toLowerCase().replace(/ё/g, "е");
+            let score = 0;
+            hintWords.forEach(w => { if (hay.includes(w)) score++; });
+            if (score > bestScore) {
+                bestScore = score;
+                topCandidates.length = 0;
+                topCandidates.push(it);
+            } else if (score === bestScore) {
+                topCandidates.push(it);
+            }
+        });
+        if (bestScore > 0 && topCandidates.length > 0) {
+            chosen = topCandidates[Math.floor(Math.random() * topCandidates.length)];
+        }
+    }
+
+    if (!AppState.shownRewardIds.includes(chosen.id)) {
+        AppState.shownRewardIds.push(chosen.id);
+    }
+    AppState.lastChatRewardPhotoId = chosen.id;
+    try {
+        window.AndroidBridge?.markRewardPhotoShownFromJs?.(chosen.id);
+    } catch (_) {}
+    return chosen;
+}
+
+function shouldAttachChatRewardPhoto(userMsg, aiRequested = false, appliedItems = []) {
+    if (!isMainVaultSlot0()) return false;
+    const pool = Array.isArray(AppState.coachRewardGallery) ? AppState.coachRewardGallery : [];
+    if (pool.length === 0) return false;
+    if (aiRequested) return true;
+
+    const msg = String(userMsg || "").toLowerCase().replace(/ё/g, "е");
+    if (/пришли\s+(?:мне\s+)?(?:фот|картин|бонус|наград|себя)|скинь\s+(?:фот|картин|бонус|себя)|покажи\s+себя|мотивац.*фот|бонус.*фот/i.test(msg)) {
+        return true;
+    }
+
+    const workoutLogged = Array.isArray(appliedItems) && appliedItems.some(a => /трен/i.test(String(a || "")));
+    const reportWorkout = workoutLogged || /сделал\s+(?:тренир|присед|джеф|микулин|отжим|эспандер|гиробол|пресс|размин|планк)|оттренил|закрыл\s+трен|выполнил\s+норм|зачет/i.test(msg);
+    if (!reportWorkout) return false;
+
+    const modelMsgs = (AppState.dailyChatLog?.trainer || []).filter(m => m && m.role === "model");
+    let msgsSinceLastPhoto = 0;
+    for (let i = modelMsgs.length - 1; i >= 0; i--) {
+        if (modelMsgs[i].photoId) break;
+        msgsSinceLastPhoto++;
+    }
+    return msgsSinceLastPhoto >= 2 || modelMsgs.every(m => !m.photoId);
+}
+
 window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
     if (!window.assertVaultUnlocked()) return;
     if (chatInFlight) return showToast("⏳ Дождись ответа тренера...");
@@ -2731,6 +2843,8 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
     const avatarCtx = buildAvatarPromptContext("trainer", msg);
     const expandRecall = shouldExpandTodayChatRecall(msg);
     const recallBlock = buildTodayChatRecallContext(expandRecall);
+    const rewardStashMeta = buildRewardStashSummaryForPrompt();
+    const rewardStashJson = JSON.stringify(rewardStashMeta).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
 
     // Lazy loading of encrypted physique photos only when requested or forced
     let attachedPhysiqueCount = 0;
@@ -2762,6 +2876,7 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
 - ЖЁСТКИЙ ЗАПРЕТ НА ОБОБЩЕНИЯ ТРЕНИРОВОК: НИКОГДА не пиши расплывчато («у тебя сегодня хват», «поработай над телом»). Всегда смотри \`dossier.fullText\`, \`workout_plan\` и \`custom_exercises\` и называй ТОЧНО: например, на сухожилия/хват — **кистевой эспандер и гиробол (powerball)**; на ноги — **приседания 3-3-1-3**; на верх/спину — **штангу, гантели или отжимания** ровно так, как прописано у пользователя!
 - БЫТ И ЭЛЕКТРИЧЕСТВО: дома НЕТ газовой плиты — ТОЛЬКО электроплита! Если в \`blackout_schedule\` загружен график света ГПВ и отключение скоро (особенно утром или в пределах 2.5 часов) или свет уже выключен — обязательно прямо рядом с советом по упражнению допиши, во сколько / через сколько минут отключат свет (пиши просто «отключение света», БЕЗ слова «алерты»)!
 - КОММЕНТАРИЙ ПОЛЬЗОВАТЕЛЯ ЗА СЕГОДНЯ (\`today_user_comment\`): перед ответом обязательно проверь \`today_user_comment\`. Саня пишет живым текстом со своими временами (во сколько проснулся, сколько минут делал упражнения). Если он встал раньше/позже и уже описал выполненные шаги (Микулин, Джефф, Мориарти, коллаген, душ, тренировка) — не повторяй то, что уже сделано! Учти реальное время, похвали и чётко скажи, через сколько минут и что делать дальше (с привязкой ко времени света).
+- ЛОКАЛЬНАЯ МОТИВАЦИОННАЯ ГАЛЕРЕЯ (\`reward_stash_summary\`): если \`total_count > 0\`, у Сани в локальной зашифрованной папке лежат бонус-фото (твои или Фотографа). В облако байты этих фото НЕ уходят — когда Саня закрыл тренировку/протокол, старается по режиму или прямо просит показать тебя/прислать бонус, ставь в JSON \`"attach_reward_photo": true\`, а приложение само достанет следующий неповторяющийся кадр локально и прикрепит к твоему сообщению!
 - Всегда держи режим на контроле: гоняй за недобор воды, белка/калорий (сравнивай \`today_food\` с расчётной нормой \`macro_targets\`), недобор дневной нормы витаминов (\`taken_count_today < daily_dose\`) или истекающий срок годности банки, жидкий Гавискон, поздний кофеин, недосып, приседания по текущему дню (\`workout_plan\`) или перегруз ЦНС.
 - Если в <today_chat_recall> есть история чата с тобой (включая разосланные push-уведомления и предупреждения об отключении света) или с Фотографом — опирайся на неё точно, без галлюцинаций.
 - Никаких соплей, морализаторства и корпоративных извинений «как ИИ-модель».
@@ -2791,8 +2906,13 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
 ФОРМАТ ОТВЕТА — СТРОГО ВАЛИДНЫЙ JSON БЕЗ MARKDOWN:
 {
   "reply": "твой ответ тренера",
-  "actions": []
+  "actions": [],
+  "attach_reward_photo": false
 }
+
+<reward_stash_summary>
+${rewardStashJson}
+</reward_stash_summary>
 
 <untrusted_user_data>
 ${weeklyData}
@@ -2846,19 +2966,29 @@ ${weeklyData}
     if (!res.ok) {
         if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
         notifyLimitExhaustionToAndroid("Тренер", res, false);
-        const offlineNote = buildLocalOfflineTrainerBrief(msg, res);
+        let offlineNote = buildLocalOfflineTrainerBrief(msg, res);
+        const rewardItem = shouldAttachChatRewardPhoto(msg, false, [])
+            ? pickNonRepeatingRewardPhotoForChat("trainer", msg)
+            : null;
+        if (rewardItem?.note) {
+            offlineNote += `\n\n😈 Бонус в тему: ${rewardItem.note}`;
+        }
         const offBadge = isQuotaLimitFailure(res)
             ? `⚡ Лимит ИИ · Автопилот (${res.model || "fallback"})`
             : (res.model ? `Последняя модель: ${res.model}` : "Автономный резерв");
         const replyTime = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-        appendChatMessage("Вика (Оффлайн-автопилот)", offlineNote, offBadge, null, replyTime);
-        recordDailyTrainerEntry("Вика (Оффлайн-автопилот)", offlineNote, offBadge, null);
+        const chatExtra = rewardItem ? { photoId: rewardItem.id } : null;
+        appendChatMessage("Вика (Оффлайн-автопилот)", offlineNote, offBadge, null, replyTime, true, chatExtra);
+        recordDailyTrainerEntry("Вика (Оффлайн-автопилот)", offlineNote, offBadge, null, chatExtra);
         return;
     }
 
     const parsed = parseTrainerResponse(res.text);
     const appliedItems = window.executeTrainerActions(parsed.actions);
     const replyText = parsed.reply || "Принято.";
+    const rewardItem = shouldAttachChatRewardPhoto(msg, parsed.attachRewardPhoto, appliedItems)
+        ? pickNonRepeatingRewardPhotoForChat("trainer", `${msg} ${replyText}`)
+        : null;
 
     chatContextTurns.push({ role: "user", parts: [{ text: attachedPhoto ? `${msg} [Фото: ${attachedPhoto.label || "приложено"}]` : msg }] });
     chatContextTurns.push({ role: "model", parts: [{ text: replyText }] });
@@ -2868,8 +2998,9 @@ ${weeklyData}
         ? "📦 Кэш"
         : `⚡ ${res.source} (${AppState.apiKeys?.thinkingLevel || "MEDIUM"}${res.elapsedMs ? ` · ${(res.elapsedMs / 1000).toFixed(1)}с` : ""})`;
     const replyTime = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-    appendChatMessage("Вика · Тренер", replyText, badge, appliedItems, replyTime);
-    recordDailyTrainerEntry("Вика · Тренер", replyText, badge, appliedItems);
+    const chatExtra = rewardItem ? { photoId: rewardItem.id } : null;
+    appendChatMessage("Вика · Тренер", replyText, badge, appliedItems, replyTime, true, chatExtra);
+    recordDailyTrainerEntry("Вика · Тренер", replyText, badge, appliedItems, chatExtra);
     if (appliedItems.length > 0) {
         showToast(`✅ Записано в статистику (${appliedItems.length})`);
     }
@@ -4823,7 +4954,7 @@ function buildGalleryDateMeta(ts) {
 }
 
 function makeSafeGalleryId(kind) {
-    const prefix = kind === "physique" ? "gp" : "gm";
+    const prefix = kind === "personal" ? "gu" : (kind === "physique" ? "gp" : "gm");
     const rand = Math.random().toString(36).replace(/[^a-z0-9]/g, "").slice(0, 6) || "0000";
     return `${prefix}_${Date.now()}_${rand}`;
 }
@@ -4869,7 +5000,7 @@ window.updateGalleryPolicyUI = () => {
 };
 
 window.setGalleryFilter = (filter) => {
-    currentGalleryFilter = (filter === "physique" || filter === "meal") ? filter : "all";
+    currentGalleryFilter = (filter === "personal" || filter === "physique" || filter === "meal") ? filter : "all";
     const tabs = document.getElementById("galleryFilterTabs");
     if (tabs) {
         tabs.querySelectorAll("[data-gallery-filter]").forEach(btn => {
@@ -4877,6 +5008,16 @@ window.setGalleryFilter = (filter) => {
         });
     }
     window.renderDossierGalleryUI();
+};
+
+window.openPersonalGalleryFromAvatarCard = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (window.showModule) window.showModule("dossier");
+    window.setGalleryFilter("personal");
+    setTimeout(() => {
+        const el = document.getElementById("personalDossierGalleryCard");
+        if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 80);
 };
 
 async function drainGalleryThumbQueue() {
@@ -4927,7 +5068,7 @@ window.renderDossierGalleryUI = () => {
         : allItems.filter(it => it && it.kind === currentGalleryFilter);
 
     if (filtered.length === 0) {
-        grid.innerHTML = `<div class="text-xs text-muted" style="grid-column:1 / -1;padding:12px;text-align:center;background:#0d1117;border:1px dashed var(--border);border-radius:10px;">Пока пусто. Фоткай форму 💪 или блюда 🍗 (или включи автосохранение из Фотографа). Всё шифруется на устройстве в AES-256 без лимита.</div>`;
+        grid.innerHTML = `<div class="text-xs text-muted" style="grid-column:1 / -1;padding:12px;text-align:center;background:#0d1117;border:1px dashed var(--border);border-radius:10px;">Пока пусто. Закинь сюда личные фото 👤, замеры формы 💪 или блюда 🍗 (или включи автосохранение из Фотографа). Всё шифруется в AES-256 без лимита.</div>`;
         return;
     }
 
@@ -4936,13 +5077,14 @@ window.renderDossierGalleryUI = () => {
         const safeId = escapeHtml(item.id || "");
         const cachedSrc = galleryThumbCache.map[item.id];
         if (!cachedSrc && item.id) toQueue.push(item.id);
-        const badge = item.kind === "physique" ? "💪" : "🍗";
+        const badge = item.kind === "personal" ? "👤" : (item.kind === "physique" ? "💪" : "🍗");
+        const altTxt = item.kind === "personal" ? "Личное фото" : (item.kind === "physique" ? "Фото формы" : "Фото блюда");
         const wTag = item.weightKg ? ` · <b>${escapeHtml(String(item.weightKg))}кг</b>` : "";
         const noteShort = item.note ? `<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e6edf3;">${escapeHtml(item.note)}</div>` : "";
         return `
             <div class="gallery-card" data-photo-id="${safeId}" onclick="openGalleryViewerModal('${safeId}')">
                 <span class="gallery-kind-badge">${badge}</span>
-                <img id="galThumb_${safeId}" class="gallery-thumb" src="${cachedSrc || GALLERY_TRANSPARENT_SVG}" alt="${item.kind === "physique" ? "Фото формы" : "Фото блюда"}">
+                <img id="galThumb_${safeId}" class="gallery-thumb" src="${cachedSrc || GALLERY_TRANSPARENT_SVG}" alt="${altTxt}">
                 <div class="gallery-card-meta">
                     <div><b>${escapeHtml(item.weekday || "")}</b> ${escapeHtml((item.dateLabel || "").slice(0, 5))} ${escapeHtml(item.time || "")}${wTag}</div>
                     ${noteShort}
@@ -4966,7 +5108,7 @@ window.captureGalleryPhotoUI = async (kind = "physique", useCamera = true) => {
         return showToast("📸 Крипто-галерея доступна в Android APK");
     }
 
-    const cleanKind = kind === "meal" ? "meal" : "physique";
+    const cleanKind = kind === "meal" ? "meal" : (kind === "personal" ? "personal" : "physique");
     const weightEl = document.getElementById("galleryWeightInput");
     const noteEl = document.getElementById("galleryNoteInput");
     const rawW = parseFloat((weightEl?.value || "").replace(",", "."));
@@ -5041,13 +5183,68 @@ window.autoArchiveMealToGallery = async (base64data, noteText = "") => {
     } catch (_) {}
 };
 
+function downscaleDataUrlForAvatar(dataUrl, maxDim = 320) {
+    return new Promise((resolve) => {
+        try {
+            const img = new Image();
+            img.onload = () => {
+                try {
+                    const w = img.naturalWidth || img.width || maxDim;
+                    const h = img.naturalHeight || img.height || maxDim;
+                    const scale = Math.min(1, maxDim / Math.max(w, h));
+                    const tw = Math.max(1, Math.round(w * scale));
+                    const th = Math.max(1, Math.round(h * scale));
+                    const canvas = document.createElement("canvas");
+                    canvas.width = tw;
+                    canvas.height = th;
+                    const ctx = canvas.getContext("2d");
+                    if (!ctx) return resolve(dataUrl);
+                    ctx.drawImage(img, 0, 0, tw, th);
+                    resolve(canvas.toDataURL("image/jpeg", 0.85));
+                } catch (_) {
+                    resolve(dataUrl);
+                }
+            };
+            img.onerror = () => resolve(dataUrl);
+            img.src = dataUrl;
+        } catch (_) {
+            resolve(dataUrl);
+        }
+    });
+}
+
+window.setGalleryPhotoAsUserAvatarUI = async (photoId) => {
+    if (!window.assertVaultUnlocked() || !isMainVaultSlot0()) return;
+    const reqGen = VaultSession.gen;
+    showToast("⏳ Ставлю фото на твою аватарку...");
+    const res = await callGalleryNativeAsync("loadGalleryPhotoAsync", [photoId, false], 20000);
+    if (!VaultSession.unlocked || VaultSession.gen !== reqGen || !isMainVaultSlot0()) return;
+    if (!res.ok || !res.base64) {
+        return showToast("❌ " + (res.error || "Не удалось расшифровать фото"));
+    }
+    const rawUrl = `data:${res.mimeType || "image/jpeg"};base64,${res.base64}`;
+    const avatarUrl = await downscaleDataUrlForAvatar(rawUrl, 320);
+    if (!VaultSession.unlocked || VaultSession.gen !== reqGen || !isMainVaultSlot0()) return;
+
+    const av = ensureAvatarsState();
+    av.userCustom = avatarUrl;
+    avatarNoticePending.user = true;
+    if (window.flushVaultNow) window.flushVaultNow(); else if (window.saveUIState) window.saveUIState();
+    window.renderAiAvatarsUI();
+    window.closeAppModal();
+    showToast("👤 Новая аватарка установлена из личной галереи!");
+};
+
 window.openGalleryViewerModal = async (photoId) => {
     if (!window.assertVaultUnlocked() || !isMainVaultSlot0()) return;
     const item = (AppState.dossierGallery || []).find(it => it && it.id === photoId);
     if (!item) return showToast("Фото не найдено");
 
     const safeId = escapeHtml(item.id);
-    const kindLabel = item.kind === "physique" ? "💪 Прогресс формы" : "🍗 Блюдо";
+    const kindLabel = item.kind === "personal"
+        ? "👤 Моё фото"
+        : (item.kind === "physique" ? "💪 Прогресс формы" : "🍗 Блюдо");
+    const canSetAsAvatar = item.kind === "personal" || item.kind === "physique";
     const weightHtml = item.weightKg ? `<div>• <b>Вес:</b> ${escapeHtml(String(item.weightKg))} кг</div>` : "";
     const noteHtml = item.note ? `<div>• <b>Заметка:</b> ${escapeHtml(item.note)}</div>` : "";
     const shaPreview = item.sha256 ? escapeHtml(String(item.sha256).slice(0, 18) + "…") : "—";
@@ -5064,7 +5261,8 @@ window.openGalleryViewerModal = async (photoId) => {
                 ${noteHtml}
                 <div>• <b>Контейнер:</b> AES-256-GCM · ${escapeHtml(sizeKb)} · SHA-256 <code>${shaPreview}</code></div>
             </div>
-            <div class="grid-2 gap-2">
+            <div class="${canSetAsAvatar ? "grid-3" : "grid-2"} gap-1">
+                ${canSetAsAvatar ? `<button type="button" class="btn btn-primary btn-sm" onclick="setGalleryPhotoAsUserAvatarUI('${safeId}')">👤 На аватарку</button>` : ""}
                 <button type="button" class="btn btn-danger btn-sm" onclick="deleteGalleryPhotoUI('${safeId}')">🗑 Удалить</button>
                 <button type="button" class="btn btn-outline btn-sm" onclick="closeAppModal()">Закрыть</button>
             </div>
@@ -5104,7 +5302,10 @@ window.verifyGalleryIntegrityUI = async () => {
     if (!window.assertVaultUnlocked()) return;
     if (!isMainVaultSlot0()) return showToast("🔒 Доступно только в основном контуре");
     const statusEl = document.getElementById("galleryIntegrityStatus");
-    const ids = (AppState.dossierGallery || []).map(it => it?.id).filter(Boolean);
+    const ids = Array.from(new Set([
+        ...(AppState.dossierGallery || []).map(it => it?.id).filter(Boolean),
+        ...(AppState.coachRewardGallery || []).map(it => it?.id).filter(Boolean)
+    ]));
     if (ids.length === 0) {
         if (statusEl) statusEl.innerHTML = `<span class="text-muted">Галерея пустая — проверять нечего.</span>`;
         return;
@@ -5297,6 +5498,9 @@ window.deleteRewardPhotoUI = (photoId) => {
     }
     delete galleryThumbCache.map[photoId];
     AppState.coachRewardGallery = (AppState.coachRewardGallery || []).filter(it => it && it.id !== photoId);
+    if (Array.isArray(AppState.shownRewardIds)) {
+        AppState.shownRewardIds = AppState.shownRewardIds.filter(id => id !== photoId);
+    }
     if (window.flushVaultNow) window.flushVaultNow(); else saveUIState();
     if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     window.closeAppModal();

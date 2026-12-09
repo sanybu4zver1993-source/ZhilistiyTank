@@ -1524,7 +1524,7 @@ class WebAppInterface(
             return
         }
         val capturedGen = VaultManager.getSessionGeneration()
-        cryptoExecutor.execute {
+        networkExecutor.execute {
             val resObj = try {
                 CoachScheduler.dispatchRewardPhotoNotification(
                     ctx = context,
@@ -1541,6 +1541,15 @@ class WebAppInterface(
             resObj.put("sessionGen", capturedGen)
             invokeJsCallback(callbackName, resObj.toString())
         }
+    }
+
+    @JavascriptInterface
+    fun markRewardPhotoShownFromJs(photoId: String): Boolean {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
+        val cleanId = photoId.trim().take(64)
+        if (cleanId.isBlank()) return false
+        CoachScheduler.markRewardPhotoShown(context, cleanId)
+        return true
     }
 
     @JavascriptInterface

@@ -191,6 +191,7 @@ function createDefaultState() {
         },
         dossierGallery: [],
         coachRewardGallery: [],
+        shownRewardIds: [],
         galleryAiPolicy: {
             autoArchiveMeals: true,
             weeklyPhysiqueDigest: false,
@@ -523,6 +524,9 @@ window.mergeStateWithDefaults = (rawObj) => {
                 note: String(r.note || "").slice(0, 220),
                 ts: Math.max(0, finiteOr(r.ts, Date.now()))
             }))
+        : [];
+    merged.shownRewardIds = Array.isArray(safeRaw.shownRewardIds)
+        ? safeRaw.shownRewardIds.filter(id => typeof id === "string" && id.trim().length > 0).slice(-120)
         : [];
     if (merged.dailyComment && Array.isArray(merged.dailyComment.doneTags)) {
         merged.dailyComment.doneTags = merged.dailyComment.doneTags.map(t => t === "buteyko" ? "moriarty" : t);
@@ -1098,7 +1102,7 @@ window.wipeRuntimeSensitiveDom = () => {
         "qrInputText", "squatPlanTextarea", "weeklyWorkoutTextarea",
         "blackoutInputText", "termuxScriptPathInput", "termuxScriptArgsInput", "macroTitleInput", "macroPayloadInput",
         "citySearchInput", "wizCitySearchInput", "wizHeightInput", "wizWeightInput", "wizWaterNormInput", "tankgalPassInput",
-        "rewardPhotoNoteInput"
+        "rewardPhotoNoteInput", "dailyUserCommentInput"
     ];
     fields.forEach(id => {
         const el = document.getElementById(id);
@@ -1120,7 +1124,7 @@ window.wipeRuntimeSensitiveDom = () => {
         "pvtBaselineInfo", "airAlertDetail", "meteoDetailBox", "geomagDetailBox", "heatmapGrid",
         "foodKcalTargetHint", "bTarget", "fTarget", "uTarget", "progress30dSummary",
         "cnsChartStatsLine", "vaultStorageText", "coachPushStatusText", "chatPhotoAttachBar",
-        "suppsDailySummaryBar", "dossierGalleryGrid", "galleryIntegrityStatus", "rewardGalleryGrid",
+        "suppsDailySummaryBar", "dossierGalleryGrid", "galleryIntegrityStatus", "rewardGalleryGrid", "dailyDoneChips",
         "blackoutDetailBox", "blackoutAiWindowHint", "automationCapabilitiesBox", "automationTokenDisplay", "macrosListContainer",
         "citySearchResults", "wizCitySearchResults", "activeCityTimezoneHint", "wizActiveCityBadge", "tankgalStatusBox"
     ];
@@ -1128,6 +1132,11 @@ window.wipeRuntimeSensitiveDom = () => {
         const el = document.getElementById(id);
         if (el) el.innerHTML = "";
     });
+    const dcBadge = document.getElementById("dailyCommentStatusBadge");
+    if (dcBadge) {
+        dcBadge.innerText = "Сегодня: пусто";
+        dcBadge.className = "badge-pill text-xs";
+    }
     window.lastOfflineParsedFoodMeta = null;
     const wizModal = document.getElementById("onboardingWizardModal");
     if (wizModal) wizModal.classList.remove("open");

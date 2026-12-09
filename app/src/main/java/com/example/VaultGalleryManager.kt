@@ -588,9 +588,19 @@ object VaultGalleryManager {
                 val id = f.name.removeSuffix(".full.enc")
                 val safeId = runCatching { validateId(id) }.getOrNull()
                 if (safeId != null && !metaById.containsKey(safeId)) {
-                    metaById[safeId] = JSONObject()
+                    val inferredKind = when {
+                        safeId.startsWith("rw_") -> "reward"
+                        safeId.startsWith("gu_") -> "personal"
+                        safeId.startsWith("gm_") -> "meal"
+                        else -> "physique"
+                    }
+                    val inferredObj = JSONObject()
                         .put("id", safeId)
-                        .put("kind", if (safeId.startsWith("gm_")) "meal" else "physique")
+                        .put("kind", inferredKind)
+                    if (safeId.startsWith("rw_")) {
+                        inferredObj.put("bucket", "reward")
+                    }
+                    metaById[safeId] = inferredObj
                 }
             }
         }
@@ -748,8 +758,17 @@ object VaultGalleryManager {
                                             merged.put("id", safeId)
                                             merged.put("sha256", saved.optString("sha256", ""))
                                             merged.put("bytes", saved.optInt("bytes", 0))
-                                            if (!merged.has("kind")) {
-                                                merged.put("kind", if (safeId.startsWith("gm_")) "meal" else "physique")
+                                            if (!merged.has("kind") || merged.optString("kind").isBlank()) {
+                                                val inferredKind = when {
+                                                    safeId.startsWith("rw_") -> "reward"
+                                                    safeId.startsWith("gu_") -> "personal"
+                                                    safeId.startsWith("gm_") -> "meal"
+                                                    else -> "physique"
+                                                }
+                                                merged.put("kind", inferredKind)
+                                            }
+                                            if (safeId.startsWith("rw_") && !merged.has("bucket")) {
+                                                merged.put("bucket", "reward")
                                             }
                                             importedItems.put(merged)
                                         } else {
@@ -783,6 +802,17 @@ object VaultGalleryManager {
                 combined.put("id", id)
                 combined.put("sha256", it.optString("sha256", combined.optString("sha256", "")))
                 combined.put("bytes", it.optInt("bytes", combined.optInt("bytes", 0)))
+                if (!combined.has("kind") || combined.optString("kind").isBlank()) {
+                    combined.put("kind", when {
+                        id.startsWith("rw_") -> "reward"
+                        id.startsWith("gu_") -> "personal"
+                        id.startsWith("gm_") -> "meal"
+                        else -> "physique"
+                    })
+                }
+                if (id.startsWith("rw_") && !combined.has("bucket")) {
+                    combined.put("bucket", "reward")
+                }
                 enriched.put(combined)
             } else {
                 enriched.put(it)

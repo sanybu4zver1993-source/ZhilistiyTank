@@ -59,6 +59,7 @@ object CoachScheduler {
     private const val PREF_REWARD_CATALOG = "reward_photos_catalog_json"
     private const val PREF_LAST_REWARD_ID = "last_reward_photo_id"
     private const val PREF_LAST_REWARD_MS = "last_reward_push_ms"
+    private const val PREF_SHOWN_REWARD_IDS = "shown_reward_ids_json"
     private const val LIMIT_ALERT_COOLDOWN_MS = 10 * 60 * 1000L
 
     // Verified free-tier fast cascade (heavy/slow Hydrogen excluded to avoid 429 & timeouts)
@@ -776,6 +777,7 @@ object CoachScheduler {
             .setVisibility(visibility)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
+        val coachAvatar = loadCircularCoachAvatar(ctx)
         if (bigPictureBitmap != null) {
             builder.setStyle(
                 NotificationCompat.BigPictureStyle()
@@ -783,10 +785,10 @@ object CoachScheduler {
                     .setBigContentTitle(title)
                     .setSummaryText(body.take(180))
             )
-            builder.setLargeIcon(bigPictureBitmap)
+            builder.setLargeIcon(coachAvatar ?: bigPictureBitmap)
         } else {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            loadCircularCoachAvatar(ctx)?.let { builder.setLargeIcon(it) }
+            coachAvatar?.let { builder.setLargeIcon(it) }
         }
         nm.notify(notifId, builder.build())
 
@@ -908,20 +910,69 @@ object CoachScheduler {
         }
     }
 
+    @Synchronized
+    internal fun loadShownRewardIds(ctx: Context): MutableList<String> {
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = sp.getString(PREF_SHOWN_REWARD_IDS, "[]") ?: "[]"
+        val arr = runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
+        val out = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val v = arr.optString(i, "").trim()
+            if (v.isNotEmpty() && v !in out) out.add(v)
+        }
+        return out
+    }
+
+    @Synchronized
+    internal fun markRewardPhotoShown(
+        ctx: Context,
+        photoId: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        if (photoId.isBlank()) return
+        val catalogIds = loadRewardCatalog(ctx).map { it.id }.toSet()
+        val shown = loadShownRewardIds(ctx)
+            .filter { catalogIds.isEmpty() || it in catalogIds }
+            .toMutableList()
+        if (photoId !in shown) shown.add(photoId)
+        val trimmed = if (catalogIds.isNotEmpty() && shown.size >= catalogIds.size) {
+            // Full deck finished: reset cycle while preserving latest photoId so next cycle never repeats back-to-back
+            listOf(photoId)
+        } else {
+            shown.takeLast(120)
+        }
+        val arr = JSONArray()
+        trimmed.forEach { arr.put(it) }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(PREF_LAST_REWARD_ID, photoId)
+            .putLong(PREF_LAST_REWARD_MS, nowMillis)
+            .putString(PREF_SHOWN_REWARD_IDS, arr.toString())
+            .commit()
+    }
+
     fun pickRewardPhotoCandidate(
         ctx: Context,
         contextHint: String = "",
         explicitPhotoId: String = "",
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        markAsShown: Boolean = false
     ): RewardPhotoMeta? {
         val catalog = loadRewardCatalog(ctx)
         if (catalog.isEmpty()) return null
         if (explicitPhotoId.isNotBlank()) {
-            catalog.firstOrNull { it.id == explicitPhotoId }?.let { return it }
+            catalog.firstOrNull { it.id == explicitPhotoId }?.let { chosen ->
+                if (markAsShown) markRewardPhotoShown(ctx, chosen.id, nowMillis)
+                return chosen
+            }
         }
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val lastId = sp.getString(PREF_LAST_REWARD_ID, "") ?: ""
-        val nonRepeat = if (catalog.size > 1) catalog.filter { it.id != lastId } else catalog
+        val shownIds = loadShownRewardIds(ctx).toSet()
+
+        // Full non-repeating deck: exhaust all unseen photos before recycling any
+        val nonRepeat = catalog.filter { it.id !in shownIds && it.id != lastId }
+            .ifEmpty { catalog.filter { it.id !in shownIds } }
+            .ifEmpty { if (catalog.size > 1) catalog.filter { it.id != lastId } else catalog }
         val hintLow = contextHint.lowercase()
 
         val desiredRole = when {
@@ -945,8 +996,32 @@ object CoachScheduler {
         }
         val bestScore = scored.maxOf { it.first }
         val top = scored.filter { it.first == bestScore }.map { it.second }
-        val seed = ((nowMillis / 1000L) + top.size * 11L).toInt() and 0x7fffffff
-        return top[seed % top.size]
+        val seed = ((nowMillis / 1000L) + top.size * 11L + shownIds.size * 7L).toInt() and 0x7fffffff
+        val picked = top[seed % top.size]
+        if (markAsShown) {
+            markRewardPhotoShown(ctx, picked.id, nowMillis)
+        }
+        return picked
+    }
+
+    private fun describeRewardPhotoSafely(photo: RewardPhotoMeta): String {
+        val tagWords = mutableListOf<String>()
+        for (t in photo.tags) {
+            when (t) {
+                "sport" -> tagWords.add("в спортивном топе и лосинах")
+                "casual" -> tagWords.add("в уютном домашнем")
+                "bra" -> tagWords.add("в кружевном топе/белье")
+                "panties" -> tagWords.add("в домашнем пикантном образе")
+                "topless" -> tagWords.add("смелый вечерний ракурс")
+                "tease" -> tagWords.add("в игривом настроении")
+            }
+        }
+        return when {
+            photo.note.isNotBlank() && tagWords.isNotEmpty() -> "${photo.note} (${tagWords.joinToString(", ")})"
+            photo.note.isNotBlank() -> photo.note
+            tagWords.isNotEmpty() -> tagWords.joinToString(", ")
+            else -> "специально для тебя"
+        }
     }
 
     fun buildOfflineRewardMessage(
@@ -957,23 +1032,7 @@ object CoachScheduler {
     ): Pair<String, String> {
         val isPhotog = photo.role == "vision"
         val whoName = if (isPhotog) "Фотограф 📸" else "Викуля 💋"
-        val tagWords = mutableListOf<String>()
-        for (t in photo.tags) {
-            when (t) {
-                "sport" -> tagWords.add("в спортивном топе и лосинах")
-                "casual" -> tagWords.add("в уютном домашнем")
-                "bra" -> tagWords.add("в кружевном лифчике")
-                "panties" -> tagWords.add("в одних трусиках")
-                "topless" -> tagWords.add("без верха / вид сзади")
-                "tease" -> tagWords.add("в игривом настроении")
-            }
-        }
-        val lookDesc = when {
-            photo.note.isNotBlank() && tagWords.isNotEmpty() -> "${photo.note} (${tagWords.joinToString(", ")})"
-            photo.note.isNotBlank() -> photo.note
-            tagWords.isNotEmpty() -> tagWords.joinToString(", ")
-            else -> "специально для тебя"
-        }
+        val lookDesc = describeRewardPhotoSafely(photo)
         val ctxChunk = if (contextHint.isNotBlank()) {
             " за твой зачёт (${contextHint.trim().take(80)})"
         } else {
@@ -1010,6 +1069,75 @@ object CoachScheduler {
         return titlePool[seed % titlePool.size] to bodyPool[seed % bodyPool.size]
     }
 
+    private fun tryCallGeminiRewardCaption(
+        cfg: PushConfig,
+        photo: RewardPhotoMeta,
+        contextHint: String,
+        fallbackTitle: String
+    ): Pair<String, String>? {
+        val keys = listOf(cfg.trainerKey, cfg.trainerBackupKey, cfg.visionKey)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (!cfg.aiEnabled || keys.isEmpty()) return null
+
+        val whoLabel = if (photo.role == "vision") "ИИ-Фотограф (подруга-блондинка с камерой)" else "дерзкая старшая кибер-жена Вика"
+        val lookDesc = describeRewardPhotoSafely(photo)
+        val langLine = pushLanguageDirective(cfg.langCode)
+        val prompt = """
+            Напиши короткое живое push-сообщение с бонус-кадром для Сани (Мега Пупсик) от лица: $whoLabel.
+            Стиль: ${cfg.style}. Повод награды: ${contextHint.ifBlank { "отличный зачёт дня" }}.
+            Текстовое описание локального кадра (сама картинка не загружается, вшивается локально): $lookDesc.
+            Подчеркни личную похвалу, игривую мотивацию (смайлы 😈💋🍑🔥) и напомни про воду/следующий шаг.$langLine
+            Верни ТОЛЬКО JSON: {"title":"до 42 симв","body":"16-36 слов до 240 симв"}
+        """.trimIndent()
+
+        val hardDeadline = SystemClock.elapsedRealtime() + 10_000L
+        for (apiKey in keys) {
+            for (model in AUTONOMOUS_MODEL_CASCADE.take(3)) {
+                val remaining = hardDeadline - SystemClock.elapsedRealtime()
+                if (remaining < 2_200L) return null
+                val lower = model.lowercase()
+                val isGemma = lower.contains("gemma")
+                val isLatest = lower.contains("-latest")
+                val genCfg = JSONObject()
+                    .put("temperature", 0.92)
+                    .put("maxOutputTokens", 384)
+                if (!isGemma && !isLatest && (lower.contains("gemini-3") || lower.contains("gemini-4"))) {
+                    genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+                }
+                if (!isGemma) {
+                    genCfg.put("responseMimeType", "application/json")
+                }
+                val payloadObj = JSONObject()
+                    .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+                    .put("generationConfig", genCfg)
+                if (!isGemma) {
+                    payloadObj.put("safetySettings", buildPermissiveSafetySettings())
+                }
+                val encModel = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
+                val url = "https://generativelanguage.googleapis.com/v1beta/models/$encModel:generateContent"
+                val callBudget = remaining.coerceIn(2_000L, 7_500L).toInt()
+                val resp = ResilientNetwork.postJson(
+                    urlString = url,
+                    jsonBody = payloadObj.toString(),
+                    headers = mapOf("x-goog-api-key" to apiKey),
+                    connectTimeoutMs = 2_500,
+                    readTimeoutMs = callBudget,
+                    callTimeoutMs = callBudget
+                )
+                if (!resp.ok) {
+                    if (resp.status == 401 || resp.status == 403 || resp.status == 429) break
+                    continue
+                }
+                val parsedText = extractGeminiText(resp.body) ?: continue
+                val pair = parsePushTitleBody(parsedText, fallbackTitle)
+                if (pair.second.isNotBlank()) return pair
+            }
+        }
+        return null
+    }
+
     fun dispatchRewardPhotoNotification(
         ctx: Context,
         contextHint: String = "",
@@ -1017,18 +1145,22 @@ object CoachScheduler {
         nowMillis: Long = System.currentTimeMillis()
     ): JSONObject {
         val cfg = loadConfig(ctx)
-        val chosen = pickRewardPhotoCandidate(ctx, contextHint, explicitPhotoId, nowMillis)
-            ?: return JSONObject().put("ok", false).put("error", "Нет загруженных фото наград")
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        sp.edit()
-            .putString(PREF_LAST_REWARD_ID, chosen.id)
-            .putLong(PREF_LAST_REWARD_MS, nowMillis)
-            .commit()
+        val chosen = pickRewardPhotoCandidate(
+            ctx = ctx,
+            contextHint = contextHint,
+            explicitPhotoId = explicitPhotoId,
+            nowMillis = nowMillis,
+            markAsShown = true
+        ) ?: return JSONObject().put("ok", false).put("error", "Нет загруженных фото наград")
 
         val bmp = VaultGalleryManager.loadDecryptedPhotoBitmap(ctx, chosen.id, thumbOnly = false)
-        val (title, body) = buildOfflineRewardMessage(chosen, contextHint, cfg, nowMillis)
+        val (offlineTitle, offlineBody) = buildOfflineRewardMessage(chosen, contextHint, cfg, nowMillis)
+        val onlinePair = if (!isRobolectricRuntime()) {
+            tryCallGeminiRewardCaption(cfg, chosen, contextHint, offlineTitle)
+        } else null
+        val (title, body) = onlinePair ?: (offlineTitle to offlineBody)
         val senderName = if (chosen.role == "vision") "Фотограф · Награда" else "Вика · Награда 💋"
-        val badge = "🎁 Закрытая коллекция (0 токенов)"
+        val badge = if (onlinePair != null) "🎁 Бонус-кадр · Онлайн ИИ" else "🎁 Закрытая коллекция (0 токенов)"
 
         postCoachNotification(
             ctx = ctx,
@@ -1049,6 +1181,7 @@ object CoachScheduler {
             .put("sender", senderName)
             .put("title", title)
             .put("body", body)
+            .put("onlineCaption", onlinePair != null)
             .put("hasBitmap", bmp != null)
     }
 
@@ -1621,6 +1754,25 @@ object CoachScheduler {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
+        val nowMillis = cal.timeInMillis
+        val rewardSp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val lastRewardMs = rewardSp.getLong(PREF_LAST_REWARD_MS, 0L)
+        val hasTodayProgress = (cfg.dailyCommentDay == todayIso &&
+            (cfg.dailyCommentText.isNotBlank() || cfg.dailyCommentTags.isNotBlank())) ||
+            (cfg.liveStateDay == todayIso && cfg.liveStateSummary.contains("Тренировка сегодня: ДА", ignoreCase = true))
+        val canAttachReward = loadRewardCatalog(ctx).isNotEmpty() &&
+            !urgentOutageSoon &&
+            (isTestNow || ((hasTodayProgress || cp.index in setOf(5, 6, 7)) && (nowMillis - lastRewardMs >= 90 * 60_000L)))
+        val prePickedReward = if (canAttachReward) {
+            pickRewardPhotoCandidate(
+                ctx = ctx,
+                contextHint = "${cp.focusPrompt} ${cfg.dailyCommentText} ${cfg.dailyCommentTags}",
+                nowMillis = nowMillis,
+                markAsShown = false
+            )
+        } else null
+        val rewardLookHint = prePickedReward?.let { describeRewardPhotoSafely(it) }.orEmpty()
+
         var title = cp.defaultTitle
         var body = ""
         var usedModel = "offline_fallback"
@@ -1628,7 +1780,7 @@ object CoachScheduler {
 
         if (cfg.aiEnabled) {
             for ((idx, key) in candidateGoogleKeys.withIndex()) {
-                val attempt = tryCallGeminiForPushWithStatus(cfg, key, cp, nowHhMm, todayTask, blackoutInfo)
+                val attempt = tryCallGeminiForPushWithStatus(cfg, key, cp, nowHhMm, todayTask, blackoutInfo, rewardLookHint)
                 if (attempt.sawQuota429) saw429 = true
                 val aiResult = attempt.success
                 if (aiResult != null) {
@@ -1643,7 +1795,7 @@ object CoachScheduler {
                 cfg.trainerCustomKey.isNotBlank() &&
                 cfg.trainerCustomModel.isNotBlank()
             ) {
-                val customAttempt = tryCallCustomOpenAiForPushWithStatus(cfg, cp, nowHhMm, todayTask, blackoutInfo)
+                val customAttempt = tryCallCustomOpenAiForPushWithStatus(cfg, cp, nowHhMm, todayTask, blackoutInfo, rewardLookHint)
                 if (customAttempt.sawQuota429) saw429 = true
                 val customRes = customAttempt.success
                 if (customRes != null) {
@@ -1677,9 +1829,20 @@ object CoachScheduler {
             body = "$body\n⚡ Доп. по свету: отключение через $minutesUntilOutage мин (электроплита/зарядка)!"
         }
 
+        val rewardBitmap = prePickedReward?.let {
+            VaultGalleryManager.loadDecryptedPhotoBitmap(ctx, it.id, thumbOnly = false)
+        }
+        val attachedRewardId = if (rewardBitmap != null && prePickedReward != null) {
+            markRewardPhotoShown(ctx, prePickedReward.id, nowMillis)
+            prePickedReward.id
+        } else ""
+
         val notifId = if (isTestNow) 2199 else (BASE_ALARM_ID + cp.index)
         val badgeLabel = when {
             urgentOutageSoon -> "⚡ Через ${minutesUntilOutage}м откл. · $usedModel"
+            attachedRewardId.isNotBlank() && usedModel == "offline_limit_429" -> "⚡ Лимит ИИ · 🎁 Бонус-кадр"
+            attachedRewardId.isNotBlank() && usedModel == "offline_fallback" -> "📦 Оффлайн · 🎁 Бонус-кадр"
+            attachedRewardId.isNotBlank() -> "🤖 $usedModel · 🎁 Бонус-кадр"
             usedModel == "offline_limit_429" -> "⚡ Лимит ИИ · Автопилот"
             usedModel == "offline_fallback" -> "📦 Оффлайн-пуш"
             else -> "🤖 $usedModel"
@@ -1692,7 +1855,9 @@ object CoachScheduler {
             lockscreenVisible = cfg.lockscreenVisible,
             useBlackoutSound = urgentOutageSoon,
             inboxSender = "Вика · Тренер",
-            inboxBadge = badgeLabel
+            inboxBadge = badgeLabel,
+            bigPictureBitmap = rewardBitmap,
+            inboxPhotoId = attachedRewardId
         )
         return usedModel
     }
@@ -1836,7 +2001,8 @@ object CoachScheduler {
         cp: Checkpoint,
         nowHhMm: String,
         todayTask: String,
-        blackoutSummary: String = ""
+        blackoutSummary: String = "",
+        rewardLookHint: String = ""
     ): String {
         val cal = Calendar.getInstance()
         val dow = cal.get(Calendar.DAY_OF_WEEK)
@@ -1893,6 +2059,7 @@ object CoachScheduler {
             ${if (dossierForPrompt.isNotBlank()) "Досье и режим (обращайся по имени, если указано): $dossierForPrompt" else ""}
             ${if (cfg.suppsSummary.isNotBlank()) "Стек добавок: ${cfg.suppsSummary.take(250)}" else ""}
             ${if (cfg.workoutPlanSummary.isNotBlank()) "План тренировок: ${cfg.workoutPlanSummary.take(750)}" else ""}
+            ${if (rewardLookHint.isNotBlank()) "БОНУС-ФОТО К ЭТОМУ ПУШУ: локально к этому уведомлению прикрепляется закрытое фото от тебя (образ: $rewardLookHint). В конце естественно намекни на прикреплённую фотку для мотивации!" else ""}
 
             ТРЕБОВАНИЯ:
             - СНАЧАЛА проверь КОММЕНТАРИЙ САНИ ЗА СЕГОДНЯ: если он встал раньше и описал своими словами, что уже сделал — опирайся на реальное время из текста и скажи через сколько минут следующий шаг.
@@ -1921,9 +2088,10 @@ object CoachScheduler {
         cp: Checkpoint,
         nowHhMm: String,
         todayTask: String,
-        blackoutSummary: String = ""
+        blackoutSummary: String = "",
+        rewardLookHint: String = ""
     ): AiPushAttemptResult {
-        val prompt = buildAiPushPrompt(cfg, cp, nowHhMm, todayTask, blackoutSummary)
+        val prompt = buildAiPushPrompt(cfg, cp, nowHhMm, todayTask, blackoutSummary, rewardLookHint)
         val hardDeadline = SystemClock.elapsedRealtime() + 22_000L
         var attempts = 0
         var sawQuota429 = false
@@ -2031,12 +2199,13 @@ object CoachScheduler {
         cp: Checkpoint,
         nowHhMm: String,
         todayTask: String,
-        blackoutSummary: String = ""
+        blackoutSummary: String = "",
+        rewardLookHint: String = ""
     ): AiPushAttemptResult {
         if (ResilientNetwork.checkCustomAiEndpoint(cfg.trainerCustomUrl) != null) {
             return AiPushAttemptResult()
         }
-        val prompt = buildAiPushPrompt(cfg, cp, nowHhMm, todayTask, blackoutSummary)
+        val prompt = buildAiPushPrompt(cfg, cp, nowHhMm, todayTask, blackoutSummary, rewardLookHint)
         val payload = JSONObject()
             .put("model", cfg.trainerCustomModel)
             .put(

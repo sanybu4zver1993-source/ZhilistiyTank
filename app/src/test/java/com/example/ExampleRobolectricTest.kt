@@ -1224,4 +1224,131 @@ class ExampleRobolectricTest {
     VaultGalleryManager.deletePhoto(context, "rw_test_1")
     CoachScheduler.clearAll(context)
   }
+
+  @Test
+  fun `Reward deck never repeats before full cycle attaches to scheduled push preserves kinds in tankgal and links personal gallery`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    CoachScheduler.clearAll(context)
+    BlackoutManager.clearSchedule(context)
+
+    // Save 3 distinct encrypted reward photos + 1 personal + 1 physique photo
+    val ids = listOf("rw_deck_1", "rw_deck_2", "rw_deck_3", "gu_pers_1", "gp_phys_1")
+    val bmp = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+    bmp.eraseColor(android.graphics.Color.CYAN)
+    val baos = java.io.ByteArrayOutputStream()
+    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, baos)
+    bmp.recycle()
+    val rawBytes = baos.toByteArray()
+    ids.forEach { id ->
+      val saveRes = VaultGalleryManager.saveEncryptedPhotoFromRawBytes(context, id, rawBytes, maxSide = 64)
+      assertEquals(true, saveRes.getBoolean("ok"))
+    }
+
+    val catalog = org.json.JSONArray()
+      .put(org.json.JSONObject().put("id", "rw_deck_1").put("role", "trainer").put("tags", org.json.JSONArray().put("sport")).put("note", "кадр один"))
+      .put(org.json.JSONObject().put("id", "rw_deck_2").put("role", "trainer").put("tags", org.json.JSONArray().put("bra")).put("note", "кадр два"))
+      .put(org.json.JSONObject().put("id", "rw_deck_3").put("role", "vision").put("tags", org.json.JSONArray().put("tease")).put("note", "кадр три"))
+    CoachScheduler.saveRewardCatalog(context, catalog)
+
+    // Pick 3 times -> must yield 3 unique IDs covering the entire deck before repeating
+    val firstCycle = mutableListOf<String>()
+    for (step in 0..2) {
+      val picked = CoachScheduler.pickRewardPhotoCandidate(
+        ctx = context,
+        contextHint = "зачёт дня",
+        nowMillis = 1_796_740_000_000L + step * 5_000L,
+        markAsShown = true
+      )
+      org.junit.Assert.assertNotNull(picked)
+      firstCycle.add(picked!!.id)
+    }
+    assertEquals(3, firstCycle.toSet().size)
+
+    // Pick 4th -> wraps cleanly without back-to-back repeat of 3rd pick
+    val fourthPick = CoachScheduler.pickRewardPhotoCandidate(
+      ctx = context,
+      contextHint = "тренировка",
+      nowMillis = 1_796_740_030_000L,
+      markAsShown = true
+    )
+    org.junit.Assert.assertNotNull(fourthPick)
+    org.junit.Assert.assertNotEquals(firstCycle.last(), fourthPick!!.id)
+
+    // Scheduled offline push attaches BigPicture reward bitmap & queues photoId into chat inbox
+    val calToday = java.util.Calendar.getInstance()
+    val todayIso = String.format(
+      "%04d-%02d-%02d",
+      calToday.get(java.util.Calendar.YEAR),
+      calToday.get(java.util.Calendar.MONTH) + 1,
+      calToday.get(java.util.Calendar.DAY_OF_MONTH)
+    )
+    CoachScheduler.saveConfig(
+      context,
+      CoachScheduler.PushConfig(
+        enabled = true,
+        aiEnabled = false,
+        dailyCommentDay = todayIso,
+        dailyCommentText = "Отпахал приседания 3-3-1-3"
+      )
+    )
+    val pushStatus = CoachScheduler.generateAndDispatchCoachPush(context, 5, isTestNow = true)
+    assertEquals("offline_fallback", pushStatus)
+    val inbox = CoachScheduler.popPendingChatMessages(context)
+    assertEquals(1, inbox.length())
+    val attachedId = inbox.getJSONObject(0).getString("photoId")
+    org.junit.Assert.assertTrue(attachedId.startsWith("rw_deck_"))
+
+    // .tankgal encrypted export/import round-trip preserves personal (gu_), physique (gp_), and reward (rw_) metadata
+    val metaToExport = org.json.JSONArray()
+      .put(org.json.JSONObject().put("id", "gu_pers_1").put("kind", "personal").put("note", "Моё фото"))
+      .put(org.json.JSONObject().put("id", "gp_phys_1").put("kind", "physique").put("weightKg", 74.5))
+      .put(org.json.JSONObject().put("id", "rw_deck_1").put("kind", "reward").put("bucket", "reward").put("role", "trainer").put("note", "кадр один"))
+      .toString()
+    val archiveOut = java.io.ByteArrayOutputStream()
+    val expRes = VaultGalleryManager.exportEncryptedGalleryArchive(context, metaToExport, "tank1234", archiveOut)
+    assertEquals(true, expRes.getBoolean("ok"))
+    org.junit.Assert.assertTrue(expRes.getInt("exportedCount") >= 3)
+
+    val impRes = VaultGalleryManager.importEncryptedGalleryArchive(
+      context,
+      "tank1234",
+      java.io.ByteArrayInputStream(archiveOut.toByteArray())
+    )
+    assertEquals(true, impRes.getBoolean("ok"))
+    val impItems = impRes.getJSONArray("items")
+    val kindMap = mutableMapOf<String, String>()
+    val bucketMap = mutableMapOf<String, String>()
+    for (i in 0 until impItems.length()) {
+      val obj = impItems.getJSONObject(i)
+      kindMap[obj.getString("id")] = obj.optString("kind", "")
+      bucketMap[obj.getString("id")] = obj.optString("bucket", "")
+    }
+    assertEquals("personal", kindMap["gu_pers_1"])
+    assertEquals("physique", kindMap["gp_phys_1"])
+    assertEquals("reward", kindMap["rw_deck_1"])
+    assertEquals("reward", bucketMap["rw_deck_1"])
+
+    // Final asset & JS integrity audit
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    listOf(
+      "personalDossierGalleryCard", "btnCapturePersonalCamera", "btnPickPersonalGallery"
+    ).forEach { id ->
+      org.junit.Assert.assertTrue("Missing DOM id=$id", html.contains("id=\"$id\""))
+    }
+    org.junit.Assert.assertTrue(html.contains("data-gallery-filter=\"personal\""))
+    org.junit.Assert.assertTrue(html.contains("openPersonalGalleryFromAvatarCard()"))
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(aiJs.contains("setGalleryPhotoAsUserAvatarUI"))
+    org.junit.Assert.assertTrue(aiJs.contains("pickNonRepeatingRewardPhotoForChat"))
+    org.junit.Assert.assertTrue(aiJs.contains("shownRewardIds"))
+    org.junit.Assert.assertTrue(aiJs.contains("attach_reward_photo"))
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("shownRewardIds"))
+    org.junit.Assert.assertTrue(appJs.contains("dailyUserCommentInput"))
+
+    ids.forEach { VaultGalleryManager.deletePhoto(context, it) }
+    CoachScheduler.clearAll(context)
+  }
 }

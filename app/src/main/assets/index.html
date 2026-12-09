@@ -417,12 +417,13 @@
                         <div class="flex align-center gap-2">
                             <img id="dossierUserAvatarImg" class="avatar-dossier-preview" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Crect width='80' height='80' rx='40' fill='%23161b22'/%3E%3Ccircle cx='40' cy='30' r='13' fill='%23bb86fc'/%3E%3Cpath d='M16 70c4-14 14-20 24-20s20 6 24 20' fill='%2303dac6'/%3E%3C/svg%3E" alt="Мой аватар">
                             <div class="flex-col gap-1" style="flex:1;">
-                                <div class="grid-3 gap-1">
+                                <div class="grid-2 gap-1">
                                     <button type="button" class="btn btn-primary btn-sm" onclick="takeUserAvatarCameraUI()">📸 Камера</button>
                                     <button type="button" class="btn btn-outline btn-sm" onclick="pickUserAvatarUI()">🖼 Фото</button>
+                                    <button type="button" class="btn btn-outline btn-sm" onclick="openPersonalGalleryFromAvatarCard()">📂 Моя галерея</button>
                                     <button type="button" class="btn btn-outline btn-sm" onclick="resetUserAvatarUI()">🔄 Сброс</button>
                                 </div>
-                                <span class="text-xs text-muted">Отображается в твоих пузырях чата. Можно описать внешность до 2500 символов.</span>
+                                <span class="text-xs text-muted">Отображается в твоих пузырях чата. Можно закидывать фотки в свою личную галерею и ставить оттуда на аватарку.</span>
                             </div>
                         </div>
                         <div class="input-group">
@@ -438,7 +439,7 @@
                             <span class="badge-pill">AES-256 · 0 токенов</span>
                         </div>
                         <p class="text-xs text-muted">
-                            Фото шифруются локально в Слот 0 и <b>не уходят в облако</b> (никаких фильтров и цензуры). Укажи образ и теги: когда отметишь выполненный блок в комменте — через выбранную паузу (после выхода из приложения) Вика или Фотограф пришлёт уведомление с фоткой + закинет её в чат!
+                            Фото шифруются локально в Слот 0 и <b>не уходят в облако</b> (без фильтров и цензуры). Кадры перебираются <b>строго по очереди без повторов</b>: Викуля и Фотограф присылают их как в живом чате, так и в онлайн ИИ-пушах и оффлайн-наградах после зачётов!
                         </p>
                         <div class="grid-2 gap-2">
                             <div class="input-group">
@@ -471,19 +472,21 @@
                         <div id="rewardGalleryGrid" class="gallery-grid"></div>
                     </div>
 
-                    <div class="card flex-col gap-2 mt-2" style="border-color:rgba(3,218,198,0.4);">
+                    <div id="personalDossierGalleryCard" class="card flex-col gap-2 mt-2" style="border-color:rgba(3,218,198,0.4);">
                         <div class="flex justify-between align-center gap-2">
-                            <h3 style="margin:0;" data-i18n="gallery_title">📸 Крипто-галерея прогресса и блюд</h3>
+                            <h3 style="margin:0;" data-i18n="gallery_title">📸 Моя личная крипто-галерея (Моё, Форма, Блюда)</h3>
                             <span class="badge-pill">AES-256 + SHA-256</span>
                         </div>
-                        <p class="text-xs text-muted">Хранится строго в закрытом приватном контейнере (Слот 0, без EXIF, скрыто через .nomedia). При «Скрыть» DOM мгновенно очищается.</p>
+                        <p class="text-xs text-muted">Личные фото (👤 Моё), замеры формы и блюда хранятся строго в закрытом приватном контейнере (Слот 0, без EXIF, скрыто через .nomedia). Личное фото можно в 1 клик поставить себе на аватарку.</p>
 
                         <div class="grid-2 gap-2">
                             <div class="input-group"><label>Вес к фото (кг, опц.)</label><input type="number" step="0.1" id="galleryWeightInput" placeholder="Напр: 78.2"></div>
-                            <div class="input-group"><label>Заметка (опц.)</label><input type="text" id="galleryNoteInput" placeholder="Утро натощак / обед"></div>
+                            <div class="input-group"><label>Заметка (опц.)</label><input type="text" id="galleryNoteInput" placeholder="Утро натощак / портрет / обед"></div>
                         </div>
 
                         <div class="grid-2 gap-2">
+                            <button type="button" id="btnCapturePersonalCamera" class="btn btn-primary btn-sm" onclick="captureGalleryPhotoUI('personal', true)">👤 Сфоткать своё</button>
+                            <button type="button" id="btnPickPersonalGallery" class="btn btn-outline btn-sm" onclick="captureGalleryPhotoUI('personal', false)">🖼 Своё из галереи</button>
                             <button type="button" class="btn btn-primary btn-sm" onclick="captureGalleryPhotoUI('physique', true)">📸 Сфоткать форму</button>
                             <button type="button" class="btn btn-outline btn-sm" onclick="captureGalleryPhotoUI('physique', false)">🖼 Форма из галереи</button>
                             <button type="button" class="btn btn-success btn-sm" onclick="captureGalleryPhotoUI('meal', true)">🍗 Сфоткать блюдо</button>
@@ -519,6 +522,7 @@
 
                         <div class="flex gap-1 flex-wrap" id="galleryFilterTabs">
                             <button type="button" class="chart-tab-btn active" data-gallery-filter="all" onclick="setGalleryFilter('all')">Все</button>
+                            <button type="button" class="chart-tab-btn" data-gallery-filter="personal" onclick="setGalleryFilter('personal')">👤 Моё</button>
                             <button type="button" class="chart-tab-btn" data-gallery-filter="physique" onclick="setGalleryFilter('physique')">💪 Форма</button>
                             <button type="button" class="chart-tab-btn" data-gallery-filter="meal" onclick="setGalleryFilter('meal')">🍗 Блюда</button>
                         </div>
