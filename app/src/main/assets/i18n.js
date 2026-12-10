@@ -259,7 +259,7 @@ window.TankI18n = (() => {
             air_alert_title: "🚨 Air Raid Radar",
             blackout_title: "⚡ Power Outage Schedule",
             meteo_title: "🌦 Weather & Geomagnetic Storms",
-            cns_title_prefix: "🔋 CNS Battery:",
+            cns_title_prefix: "🧠 CNS Energy:",
             activity_14d_title: "Activity (14 Days)",
             supps_today_title: "💊 Today's Supplement Stack",
             btn_refresh: "🔄 Refresh",

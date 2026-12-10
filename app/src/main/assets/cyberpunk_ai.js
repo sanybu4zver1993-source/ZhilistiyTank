@@ -187,6 +187,13 @@ function getEffectiveApiKeysSnapshot(allowEmptyFromDom = false) {
     }
 
     const defCascade = getCascadeDefaults();
+    let aiPoolList = Array.isArray(saved.aiPool) ? saved.aiPool : [];
+    if (window.AndroidBridge && window.AndroidBridge.getAiPoolJson) {
+        try {
+            const parsedPool = JSON.parse(window.AndroidBridge.getAiPoolJson() || "[]");
+            if (Array.isArray(parsedPool)) aiPoolList = parsedPool;
+        } catch (_) {}
+    }
     return {
         trainerKey,
         hasTrainerKey,
@@ -229,6 +236,7 @@ function getEffectiveApiKeysSnapshot(allowEmptyFromDom = false) {
         alertsInUaToken,
         hasAlertsInUaToken,
         alertsInUaTokenMasked,
+        aiPool: aiPoolList,
         cascadeMigratedV4: true,
         cascadeMigratedV5: true
     };
@@ -367,10 +375,13 @@ window.onSyncAiStylesChanged = (checked) => {
 
 window.refreshAiBadgesOnly = () => {
     const k = AppState.apiKeys || {};
+    const pool = Array.isArray(k.aiPool) ? k.aiPool : [];
+    const hasPoolTrainer = pool.some(p => p && p.enabled !== false && (p.hasKey || p.apiKey || p.allowLoopback || p.provider === "termux_local") && (!Array.isArray(p.roles) || p.roles.includes("trainer_chat")));
+    const hasPoolVision = pool.some(p => p && p.enabled !== false && (p.hasKey || p.apiKey || p.allowLoopback || p.provider === "termux_local") && Array.isArray(p.roles) && p.roles.includes("vision"));
     const hasCustomTrainer = Boolean(k.trainerCustomUrl && k.trainerCustomModel && (k.hasTrainerCustomKey || (k.trainerCustomKey || "").trim()));
     const hasCustomVision = Boolean(k.visionCustomUrl && k.visionCustomModel && (k.hasVisionCustomKey || (k.visionCustomKey || "").trim()));
-    const hasTrainerActive = Boolean(k.hasTrainerKey || k.hasTrainerBackupKey || k.hasVisionKey || k.hasVisionBackupKey || (k.trainerKey || "").trim() || hasCustomTrainer);
-    const hasVisionActive = Boolean(k.hasVisionKey || k.hasVisionBackupKey || k.hasTrainerKey || k.hasTrainerBackupKey || (k.visionKey || "").trim() || (k.trainerKey || "").trim() || hasCustomVision);
+    const hasTrainerActive = Boolean(k.hasTrainerKey || k.hasTrainerBackupKey || k.hasVisionKey || k.hasVisionBackupKey || (k.trainerKey || "").trim() || hasCustomTrainer || hasPoolTrainer);
+    const hasVisionActive = Boolean(k.hasVisionKey || k.hasVisionBackupKey || k.hasTrainerKey || k.hasTrainerBackupKey || (k.visionKey || "").trim() || (k.trainerKey || "").trim() || hasCustomVision || hasPoolVision);
     const trainerModel = k.trainerModel || k.trainerCustomModel || "gemini-4-hydrogen";
     const visionModel = k.visionModel || trainerModel || k.visionCustomModel || "gemini-4-hydrogen";
     const thinking = k.thinkingLevel || "MEDIUM";
@@ -689,6 +700,10 @@ window.AIRouter = {
         if (options.json) {
             out.response_format = { type: "json_object" };
         }
+        const epLow = String(options.endpointUrl || "").toLowerCase();
+        if (options.thinkingDisabled || epLow.includes("z.ai") || /^glm-/i.test(out.model)) {
+            out.thinking = { type: "disabled" };
+        }
         return out;
     },
 
@@ -734,10 +749,11 @@ window.AIRouter = {
             }
         });
 
-        let payload = this.buildOpenAiCompatPayload(model, contents, options);
+        let payload = this.buildOpenAiCompatPayload(model, contents, { ...options, endpointUrl: url });
         let res = await callOnce(payload);
-        if (!res.ok && res.status === 400 && payload.response_format) {
+        if (!res.ok && res.status === 400 && (payload.response_format || payload.thinking)) {
             delete payload.response_format;
+            delete payload.thinking;
             res = await callOnce(payload);
         }
         if (res.locked || (res.sessionGen !== undefined && res.sessionGen !== VaultSession.gen)) {
@@ -757,6 +773,172 @@ window.AIRouter = {
         } catch (e) {
             return { ok: false, status: 200, error: e?.message || "Ошибка разбора OpenAI JSON", model };
         }
+    },
+
+    buildGeminiRequestPayload(model, role, contents, options = {}) {
+        const isGemma = String(model || "").toLowerCase().includes("gemma");
+        let effectiveContents = contents;
+        if (isGemma && options.systemInstruction && Array.isArray(contents) && contents.length > 0) {
+            effectiveContents = contents.map((turn, idx) => {
+                if (idx !== 0 || !Array.isArray(turn?.parts)) return turn;
+                const firstParts = turn.parts.map((p, pIdx) => (
+                    pIdx === 0 && typeof p.text === "string"
+                        ? { ...p, text: `${options.systemInstruction}\n\nЗАПРОС ПОЛЬЗОВАТЕЛЯ:\n${p.text}` }
+                        : p
+                ));
+                return { ...turn, parts: firstParts };
+            });
+        }
+        const payload = {
+            contents: effectiveContents,
+            generationConfig: this.buildGenerationConfig(model, role, options)
+        };
+        if (!isGemma) {
+            payload.safetySettings = this.defaultSafetySettings();
+            if (options.systemInstruction) {
+                payload.systemInstruction = { parts: [{ text: options.systemInstruction }] };
+            }
+        }
+        return payload;
+    },
+
+    async tryAiPoolFailover(role, contents, options = {}, trace = [], deadlineAt = Date.now() + 45000) {
+        if (!(window.AndroidBridge && window.AndroidBridge.callAiPoolProfileAsync)) return null;
+        let pool = Array.isArray(AppState.apiKeys?.aiPool) ? AppState.apiKeys.aiPool : [];
+        if (pool.length === 0 && window.AndroidBridge.getAiPoolJson) {
+            try {
+                const parsed = JSON.parse(window.AndroidBridge.getAiPoolJson() || "[]");
+                if (Array.isArray(parsed)) pool = parsed;
+            } catch (_) {}
+        }
+        if (!Array.isArray(pool) || pool.length === 0) return null;
+
+        const targetRole = role === "vision" ? "vision" : "trainer_chat";
+        const hasImages = Array.isArray(contents) && contents.some(t =>
+            Array.isArray(t?.parts) && t.parts.some(p => p && p.inline_data && p.inline_data.data)
+        );
+        const candidates = pool
+            .filter(p => p && p.enabled !== false && p.id && p.modelId)
+            .filter(p => !Array.isArray(p.roles) || p.roles.length === 0 || p.roles.includes(targetRole))
+            .filter(p => p.hasKey || p.apiKey || p.allowLoopback || p.provider === "termux_local")
+            .filter(p => !hasImages || p.supportsVision || p.provider === "google" || /vision|vl|scout|maverick|4\.6v|gemma-4|gemini|pixtral|gpt-4o|nemotron/i.test(p.modelId || ""))
+            .sort((a, b) => (Number(a.priority) || 10) - (Number(b.priority) || 10));
+
+        if (candidates.length === 0) return null;
+
+        const ordered = [
+            ...candidates.filter(p => !this.isOnCooldown(`pool_${p.id}`, p.modelId)),
+            ...candidates.filter(p => this.isOnCooldown(`pool_${p.id}`, p.modelId))
+        ];
+
+        const callPoolOnce = (profileId, payloadObj, budgetMs) => new Promise((resolve) => {
+            const cbName = "__vtPoolAiCb_" + (++geminiCbCounter);
+            let settled = false;
+            const timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                delete window[cbName];
+                resolve({ ok: false, status: 0, error: "Таймаут профиля пула" });
+            }, budgetMs + 3000);
+            window[cbName] = (resStr) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                delete window[cbName];
+                try { resolve(JSON.parse(resStr || "{}")); } catch (_) { resolve({ ok: false, status: 0, error: "Битый JSON ответа пула" }); }
+            };
+            try {
+                window.AndroidBridge.callAiPoolProfileAsync(profileId, JSON.stringify(payloadObj), budgetMs, cbName);
+            } catch (e) {
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    delete window[cbName];
+                    resolve({ ok: false, status: 0, error: e?.message || "Ошибка вызова моста пула" });
+                }
+            }
+        });
+
+        let lastErr = null;
+        for (const prof of ordered) {
+            const rem = deadlineAt - Date.now();
+            if (rem < 2500) {
+                trace.push("POOL_DEADLINE");
+                break;
+            }
+            const perAttemptMs = Math.min(Math.max(4000, rem), prof.provider === "termux_local" ? 28000 : 18000);
+            const isGoogle = prof.provider === "google";
+            let payloadObj = isGoogle
+                ? this.buildGeminiRequestPayload(prof.modelId, role, contents, options)
+                : this.buildOpenAiCompatPayload(prof.modelId, contents, {
+                    ...options,
+                    endpointUrl: prof.endpointUrl,
+                    thinkingDisabled: Boolean(prof.thinkingDisabled || prof.provider === "zai" || String(prof.endpointUrl || "").includes("z.ai"))
+                });
+
+            let res = await callPoolOnce(prof.id, payloadObj, perAttemptMs);
+            if (!res.ok && res.status === 400) {
+                let changed = false;
+                if (isGoogle && payloadObj.generationConfig?.thinkingConfig) {
+                    delete payloadObj.generationConfig.thinkingConfig;
+                    changed = true;
+                }
+                if (isGoogle && payloadObj.generationConfig?.responseMimeType) {
+                    delete payloadObj.generationConfig.responseMimeType;
+                    changed = true;
+                }
+                if (!isGoogle && (payloadObj.response_format || payloadObj.thinking)) {
+                    delete payloadObj.response_format;
+                    delete payloadObj.thinking;
+                    changed = true;
+                }
+                if (changed) {
+                    res = await callPoolOnce(prof.id, payloadObj, Math.min(15000, perAttemptMs));
+                }
+            }
+
+            if (res.locked || (res.sessionGen !== undefined && res.sessionGen !== VaultSession.gen)) {
+                return { ok: false, locked: true, status: 0, source: "locked", error: "Сейф заблокирован" };
+            }
+            if (!res.ok) {
+                const st = Number(res.status) || 0;
+                const errTxt = extractHumanGeminiError(res);
+                trace.push(`${prof.label || prof.provider}:${st}`);
+                this.markModelCooldown(`pool_${prof.id}`, prof.modelId, st === 402 ? 429 : st, errTxt);
+                lastErr = { status: st, error: errTxt, model: prof.modelId };
+                continue;
+            }
+
+            try {
+                const parsed = JSON.parse(res.body || "{}");
+                let cleanText = "";
+                if (isGoogle) {
+                    const parts = parsed?.candidates?.[0]?.content?.parts || [];
+                    const nonThought = parts.filter(p => typeof p.text === "string" && !p.thought).map(p => p.text).join("\n").trim();
+                    const fb = parts.map(p => p.text || "").join("\n").trim();
+                    cleanText = nonThought || fb;
+                } else {
+                    const msgContent = parsed?.choices?.[0]?.message?.content;
+                    cleanText = Array.isArray(msgContent)
+                        ? msgContent.map(p => p?.text || "").join("\n").trim()
+                        : String(msgContent || "").trim();
+                }
+                if (!cleanText) {
+                    trace.push(`${prof.label || prof.provider}:EMPTY`);
+                    continue;
+                }
+                return {
+                    ok: true,
+                    text: cleanText,
+                    model: prof.modelId,
+                    source: `${prof.label || prof.provider} · ${prof.modelId} (пул)`
+                };
+            } catch (e) {
+                trace.push(`${prof.label || prof.provider}:bad_json`);
+                lastErr = { status: 200, error: e?.message || "Ошибка JSON пула", model: prof.modelId };
+            }
+        }
+        return lastErr ? { ok: false, ...lastErr } : null;
     },
 
     async executeSingleAttempt(keyOrRole, model, role, contents, options, attemptBudgetMs = 20000) {
@@ -851,12 +1033,18 @@ window.AIRouter = {
                 : (keys.hasTrainerCustomKey || keys.trainerCustomKey))
         );
 
-        if (!keyToken && !hasCustom) {
+        const hasPool = Array.isArray(keys.aiPool) && keys.aiPool.some(p =>
+            p && p.enabled !== false && p.modelId &&
+            (p.hasKey || p.apiKey || p.allowLoopback || p.provider === "termux_local") &&
+            (!Array.isArray(p.roles) || p.roles.includes(role === "vision" ? "vision" : "trainer_chat"))
+        );
+
+        if (!keyToken && !hasCustom && !hasPool) {
             return {
                 ok: false,
                 status: 0,
                 source: "no_key",
-                error: "API ключ Gemini (или OpenAI-резерв) не задан. Открой ⚙️ Настройки и вставь ключ."
+                error: "API ключ Gemini, OpenAI-резерв или профиль мульти-пула не заданы. Открой ⚙️ Настройки."
             };
         }
 
@@ -963,6 +1151,29 @@ window.AIRouter = {
                     source: attempt.isFallback ? `${attempt.model} (авто-резерв)` : attempt.model,
                     elapsedMs: Date.now() - started
                 };
+            }
+        }
+
+        // Dynamic Encrypted AI Pool failover (Groq / OpenRouter / Z.AI / NVIDIA / SambaNova / Termux 127.0.0.1)
+        if (hasPool) {
+            const poolBudgetMs = Math.max(20000, (options.deadlineMs || 65000) - (Date.now() - started));
+            const poolRes = await this.tryAiPoolFailover(role, contents, options, trace, Date.now() + poolBudgetMs);
+            if (poolRes && poolRes.locked) return poolRes;
+            if (poolRes && poolRes.ok) {
+                if (cacheKey) {
+                    this.cache[cacheKey] = { text: poolRes.text, ts: Date.now() };
+                    this.pruneCache();
+                }
+                return {
+                    ok: true,
+                    text: poolRes.text,
+                    source: poolRes.source,
+                    elapsedMs: Date.now() - started
+                };
+            }
+            if (poolRes) {
+                lastModel = poolRes.model || lastModel;
+                lastRes = { status: poolRes.status || 0, error: poolRes.error || "Ошибка пула провайдеров" };
             }
         }
 
@@ -1581,12 +1792,24 @@ window.buildWeeklyFeaturePack = () => {
         dossier: effectiveDossier,
         workout_plan: workoutPlanCtx,
         environment: window.getEnvironmentSnapshot ? window.getEnvironmentSnapshot() : null,
-        blackout_schedule: window.lastBlackoutSnapshot ? {
-            status: window.lastBlackoutSnapshot.status,
-            badgeText: window.lastBlackoutSnapshot.badgeText,
-            aiSummary: window.lastBlackoutSnapshot.aiSummary,
-            windowKey: window.lastBlackoutSnapshot.windowKey
-        } : null,
+        phone_battery: window.getDeviceBatterySnapshot ? window.getDeviceBatterySnapshot() : null,
+        blackout_schedule: (() => {
+            try {
+                if (window.AndroidBridge?.getBlackoutStateJson) {
+                    const liveBo = JSON.parse(window.AndroidBridge.getBlackoutStateJson() || "{}");
+                    if (liveBo && liveBo.ok) window.lastBlackoutSnapshot = liveBo;
+                }
+            } catch (_) {}
+            return window.lastBlackoutSnapshot ? {
+                status: window.lastBlackoutSnapshot.status,
+                badgeText: window.lastBlackoutSnapshot.badgeText,
+                activeEndTime: window.lastBlackoutSnapshot.activeEndTime || "",
+                nextStartTime: window.lastBlackoutSnapshot.nextStartTime || "",
+                minutesUntilChange: window.lastBlackoutSnapshot.minutesUntilChange,
+                aiSummary: window.lastBlackoutSnapshot.aiSummary,
+                windowKey: window.lastBlackoutSnapshot.windowKey
+            } : null;
+        })(),
         today_user_comment: (AppState.dailyComment && AppState.dailyComment.day === today) ? {
             day: today,
             updated_at: AppState.dailyComment.updatedAtTime || "",
@@ -2618,11 +2841,11 @@ function getMorningProtocolStageHint(nowDate) {
     if (mins < 9 * 60 + 20) {
         return "☀️ 09:00 Подъём: открой шторы, выпей тёплой воды -> обычная зарядка + 120 ударов Микулина.";
     }
-    if (mins < 9 * 60 + 50) {
-        return "🦴 09:20 Блок с Джефом (~30м): 10 мин суглобы (чтобы не стать пердуном) + 10 мин против сколиоза + 10 мин пресс.";
+    if (mins < 9 * 60 + 55) {
+        return "🦴 09:20 Блок с Джефом: 5–10 мин суглобы + ~10 мин сколиоз -> 10 мин перерыв -> 10 мин пресс.";
     }
-    if (mins < 10 * 60 + 25) {
-        return "🌬️ 09:50 Пауза 15м после Джефа -> 15–16 мин дыхание и медитация с Мориарти -> коллаген натощак -> душ 15–20 мин -> завтрак через ~30м после коллагена.";
+    if (mins < 10 * 60 + 35) {
+        return "🌬️ 09:50 Пауза 20м после пресса -> дыхание и медитация (Мориарти / проф. Огулов) -> коллаген + Вит C натощак -> душ 20 мин -> завтрак через ~30м после коллагена.";
     }
     return "";
 }
@@ -2845,6 +3068,30 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
     recordDailyTrainerEntry("Ты", displayUserMsg, null, null);
     if (overrideMsg === null && inputEl) inputEl.value = "";
 
+    // Sync user chat messages about light schedule or early restoration directly into BlackoutManager (0 AI tokens)
+    try {
+        const boNorm = String(msg || "").toLowerCase().replace(/ё/g, "е");
+        const looksLikeSchedule = /(?:початок|закінчення|гпв|график|отключ|без света|\b\d{1,2}[:.]\d{2}\s*[-–—]\s*\d{1,2}[:.]\d{2}\b)/i.test(boNorm) &&
+            /(?:свет|світло|гпв|график|отключ|очеред)/i.test(boNorm);
+        const looksPowerRestored = /(?:свет|світло|электричество).{0,24}(?:дали|включили|появился|вернулся|уже есть|увімкнули|з['’]явил)/i.test(boNorm) &&
+            !/(?:не\s+(?:дали|включили)|когда\s+(?:дадут|включат)|коли|\?)/i.test(boNorm);
+        if (looksLikeSchedule && window.AndroidBridge?.ingestBlackoutText) {
+            const parsedBo = JSON.parse(window.AndroidBridge.ingestBlackoutText(msg, "chat") || "{}");
+            if (parsedBo?.ok && parsedBo.parsedCount > 0) {
+                window.refreshBlackoutUI?.(false);
+                if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+                showToast(`⚡ График света из чата обновлён (${parsedBo.parsedCount})`);
+            }
+        } else if (looksPowerRestored && window.lastBlackoutSnapshot?.status === "BLACKOUT_NOW" && window.AndroidBridge?.markBlackoutRestoredEarly) {
+            const restoredBo = JSON.parse(window.AndroidBridge.markBlackoutRestoredEarly() || "{}");
+            if (restoredBo?.ok) {
+                window.refreshBlackoutUI?.(false);
+                if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+                showToast("⚡ Отметила в графике: свет уже дали!");
+            }
+        }
+    } catch (_) {}
+
     const weeklyData = window.buildWeeklyFeaturePack();
     const styleBlock = getAiStylePromptBlock(getEffectiveStyle("trainer"), "trainer");
     const avatarCtx = buildAvatarPromptContext("trainer", msg);
@@ -2856,7 +3103,53 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
     // Lazy loading of encrypted personal/physique photos (never 18+ reward stash!) only when requested or forced
     let attachedPhysiqueCount = 0;
     const physiquePhotoParts = [];
-    if ((extraOpts.explicitGalleryPhotoId || extraOpts.attachPhysiquePhotos || shouldAttachPhysiquePhotosToPrompt(msg)) &&
+    if (extraOpts.attachCollagePhotos &&
+        !AppState.galleryAiPolicy?.neverSendToCloudAi &&
+        VaultSession.slot === 0 &&
+        window.collectCollageTargetItems) {
+        const targets = window.collectCollageTargetItems();
+        if (targets.length >= 2 && window.AndroidBridge?.buildGalleryCollageBase64Async) {
+            const metaPayload = targets.map(t => ({
+                id: t.id,
+                dateLabel: t.dateLabel || "",
+                weightKg: t.weightKg || null,
+                kind: t.kind || ""
+            }));
+            const colRes = await callGalleryNativeAsync("buildGalleryCollageBase64Async", [JSON.stringify(metaPayload), 512], 30000);
+            if (!VaultSession.unlocked || VaultSession.gen !== reqGen) {
+                setChatBusy(false);
+                return;
+            }
+            if (colRes.ok && colRes.base64) {
+                const newest = targets[targets.length - 1];
+                let poseSummaryLine = "";
+                if (newest && window.AndroidBridge?.analyzeGalleryPoseOfflineAsync) {
+                    const poseRes = await callGalleryNativeAsync("analyzeGalleryPoseOfflineAsync", [newest.id], 20000);
+                    if (poseRes.ok && poseRes.poseDetected) {
+                        poseSummaryLine = `\n[Оффлайн ML Kit Pose на новом фото (${newest.dateLabel || ""}): балл осанки ${poseRes.postureScore}/100 · перекос плеч ${poseRes.shoulderTiltDeg}° · перекос таза ${poseRes.hipTiltDeg}° · отклонение корпуса ${poseRes.torsoLeanDeg}° · смещение головы ${poseRes.forwardHeadPct}% · ${poseRes.summary || ""}]`;
+                    } else if (poseRes.ok && poseRes.poseDetected === false && poseRes.summary) {
+                        poseSummaryLine = `\n[Оффлайн ML Kit Pose: ${poseRes.summary}]`;
+                    }
+                }
+                const spanDesc = targets.map((t, i) => `${i + 1}) ${t.dateLabel || ""}${t.weightKg ? ` (${t.weightKg}кг)` : ""}${t.note ? ` «${t.note}»` : ""}`).join(" → ");
+                physiquePhotoParts.push({ text: `[Склейка До→После 512px (${targets.length} фото, экономия токенов): ${spanDesc}]${poseSummaryLine}` });
+                physiquePhotoParts.push({ inline_data: { mime_type: "image/jpeg", data: colRes.base64 } });
+                attachedPhysiqueCount = 1;
+            }
+        }
+        if (attachedPhysiqueCount === 0 && targets.length > 0 && window.loadRecentPhysiqueGalleryPartsAsync) {
+            const fallbackLoaded = await window.loadRecentPhysiqueGalleryPartsAsync(1, "all", targets[targets.length - 1].id);
+            if (!VaultSession.unlocked || VaultSession.gen !== reqGen) {
+                setChatBusy(false);
+                return;
+            }
+            fallbackLoaded.forEach(item => {
+                physiquePhotoParts.push({ text: `[Фото пользователя: ${item.weekday}, ${item.dateLabel} ${item.time}${item.weightKg ? `, вес ${item.weightKg} кг` : ""}]` });
+                physiquePhotoParts.push({ inline_data: { mime_type: item.mimeType || "image/jpeg", data: item.base64 } });
+                attachedPhysiqueCount++;
+            });
+        }
+    } else if ((extraOpts.explicitGalleryPhotoId || extraOpts.attachPhysiquePhotos || shouldAttachPhysiquePhotosToPrompt(msg)) &&
         !AppState.galleryAiPolicy?.neverSendToCloudAi &&
         VaultSession.slot === 0 &&
         window.loadRecentPhysiqueGalleryPartsAsync) {
@@ -2884,11 +3177,12 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
 - Для анализа прогресса или отката за месяц, 3 месяца, полгода и весь срок используй блок \`long_term_progress\`: \`period_comparisons\` (завершённые дни: \`last_7d\`, \`last_30d\`, \`prev_30d\`, \`last_90d\`, \`last_180d\`, \`last_365d\`, \`all_time\`, а текущий незавершённый день отдельно в \`today_partial\`), \`progress_deltas_30d_vs_prev_30d\`, \`monthly_breakdown\` (помесячная сводка), \`daily_30d\` (по дням за последний месяц), \`weight_timeline\` и \`notable_older_events\`.
 - УТРЕННИЙ ПРОТОКОЛ И КОЛЛАГЕН (ТОЧНО, БЕЗ ОБОБЩЕНИЙ):
   1) 09:00 Подъём: встать, открыть шторы, выпить тёплой воды -> обычная зарядка + 120 ударов Микулина.
-  2) 09:20 Блок с Джефом (~30 мин): ~10 мин суглобы поправлять с Джефом (чтобы не стать пердуном), ~10 мин против сколиоза с Джефом, ~10 мин на пресс.
-  3) Пауза ~15 мин после упражнений Джефа -> 15–16 мин дыхание и медитация с Мориарти -> сразу выпить коллаген натощак -> душ 15–20 мин -> завтрак через 20–30 мин после коллагена (~10:20). Приём коллагена сразу после Мориарти перед 15–20 минутным душем идеален, так как к моменту завтрака проходит оптимальное 20–30 минутное окно натощак.
+  2) 09:20 Блок с Джефом: ~5–10 мин суглобы поправлять с Джефом + ~10 мин против сколиоза с Джефом -> **10 мин перерыв** -> ~10 мин пресс с Джефом.
+  3) **20 мин перерыв** после пресса с Джефом -> дыхание и медитация (**Мориарти / проф. Огулов**) -> сразу выпить **коллаген натощак + Вит C** -> **душ 20 мин** -> завтрак через **~30 мин** после коллагена (~10:20).
 - ЖЁСТКИЙ ЗАПРЕТ НА ОБОБЩЕНИЯ ТРЕНИРОВОК: НИКОГДА не пиши расплывчато («у тебя сегодня хват», «поработай над телом»). Всегда смотри \`dossier.fullText\`, \`workout_plan\` и \`custom_exercises\` и называй ТОЧНО: например, на сухожилия/хват — **кистевой эспандер и гиробол (powerball)**; на ноги — **приседания 3-3-1-3**; на верх/спину — **штангу, гантели или отжимания** ровно так, как прописано у пользователя!
-- БЫТ И ЭЛЕКТРИЧЕСТВО: дома НЕТ газовой плиты — ТОЛЬКО электроплита! Если в \`blackout_schedule\` загружен график света ГПВ и отключение скоро (особенно утром или в пределах 2.5 часов) или свет уже выключен — обязательно прямо рядом с советом по упражнению допиши, во сколько / через сколько минут отключат свет (пиши просто «отключение света», БЕЗ слова «алерты»)!
-- КОММЕНТАРИЙ ПОЛЬЗОВАТЕЛЯ ЗА СЕГОДНЯ (\`today_user_comment\`): перед ответом обязательно проверь \`today_user_comment\`. Саня пишет живым текстом со своими временами (во сколько проснулся, сколько минут делал упражнения). Если он встал раньше/позже и уже описал выполненные шаги (Микулин, Джефф, Мориарти, коллаген, душ, тренировка) — не повторяй то, что уже сделано! Учти реальное время, похвали и чётко скажи, через сколько минут и что делать дальше (с привязкой ко времени света).
+- БЫТ И ЭЛЕКТРИЧЕСТВО: дома НЕТ газовой плиты — ТОЛЬКО электроплита! Если \`blackout_schedule.status === "BLACKOUT_NOW"\`, СВЕТА СЕЙЧАС НЕТ — НИКОГДА не пиши, что свет дали/включили (если только Саня сам не написал об этом). Если отключение скоро (<= 2.5 ч) — обязательно предупреди прямо рядом с советом (пиши «отключение света», БЕЗ слова «алерты»!).
+- ЭНЕРГИЯ ТЕЛА vs ЗАРЯД СМАРТФОНА: внутреннее состояние Сани называй «энергия тела» или «ресурс ЦНС», а слово «батарея / АКБ» используй ТОЛЬКО про реальный заряд телефона (\`phone_battery.levelPct%\`)!
+- КОММЕНТАРИЙ ПОЛЬЗОВАТЕЛЯ ЗА СЕГОДНЯ (\`today_user_comment\`): перед ответом обязательно проверь \`today_user_comment\`. Саня пишет живым текстом со своими временами (во сколько проснулся, сколько минут делал упражнения). Если он встал раньше/позже и уже описал выполненные шаги (Микулин, Джефф, 10м/20м паузы, Мориарти / Огулов, коллаген + Вит C, душ, тренировка) — не повторяй то, что уже сделано! Учти реальное время, похвали и чётко скажи, через сколько минут и что делать дальше (с привязкой ко времени света).
 - ЛОКАЛЬНАЯ МОТИВАЦИОННАЯ ГАЛЕРЕЯ (\`reward_stash_summary\`): если \`total_count > 0\`, у Сани в локальной зашифрованной папке лежат бонус-фото (твои или Фотографа). В облако байты этих фото НЕ уходят — когда Саня закрыл тренировку/протокол, старается по режиму или прямо просит показать тебя/прислать бонус, ставь в JSON \`"attach_reward_photo": true\`, а приложение само достанет следующий неповторяющийся кадр локально и прикрепит к твоему сообщению!
 - Всегда держи режим на контроле: гоняй за недобор воды, белка/калорий (сравнивай \`today_food\` с расчётной нормой \`macro_targets\`), недобор дневной нормы витаминов (\`taken_count_today < daily_dose\`) или истекающий срок годности банки, жидкий Гавискон, поздний кофеин, недосып, приседания по текущему дню (\`workout_plan\`) или перегруз ЦНС.
 - Если в <today_chat_recall> есть история чата с тобой (включая разосланные push-уведомления и предупреждения об отключении света) или с Фотографом — опирайся на неё точно, без галлюцинаций.
@@ -3870,14 +4164,252 @@ window.clearNativeSecretUI = (role) => {
 };
 
 const CUSTOM_PROVIDER_PRESETS = {
-    zai: { url: "https://api.z.ai/api/paas/v4/chat/completions", model: "glm-4.5-flash", label: "Z.AI GLM Free" },
+    zai: { url: "https://api.z.ai/api/paas/v4/chat/completions", model: "glm-4.7-flash", label: "Z.AI GLM-4.7 Flash (Free)" },
     zai_vision: { url: "https://api.z.ai/api/paas/v4/chat/completions", model: "glm-4.6v-flash", label: "Z.AI GLM-4.6V Free" },
-    groq: { url: "https://api.groq.com/openai/v1/chat/completions", model: "llama-3.3-70b-versatile", label: "Groq Llama Free" },
-    groq_vision: { url: "https://api.groq.com/openai/v1/chat/completions", model: "meta-llama/llama-4-scout-17b-16e-instruct", label: "Groq Vision Free" },
+    groq: { url: "https://api.groq.com/openai/v1/chat/completions", model: "qwen/qwen3.8-27b", label: "Groq Qwen 3.8 Free" },
+    groq_oss: { url: "https://api.groq.com/openai/v1/chat/completions", model: "openai/gpt-oss-120b", label: "Groq GPT-OSS 120B" },
+    groq_vision: { url: "https://api.groq.com/openai/v1/chat/completions", model: "meta-llama/llama-4-scout-17b-16e-instruct", label: "Groq Scout Vision" },
     cerebras: { url: "https://api.cerebras.ai/v1/chat/completions", model: "llama-3.3-70b", label: "Cerebras Free" },
-    openrouter: { url: "https://openrouter.ai/api/v1/chat/completions", model: "meta-llama/llama-3.3-70b-instruct:free", label: "OpenRouter Free" },
-    openrouter_vision: { url: "https://openrouter.ai/api/v1/chat/completions", model: "meta-llama/llama-4-maverick:free", label: "OpenRouter Vision Free" },
-    grok: { url: "https://api.x.ai/v1/chat/completions", model: "grok-3-mini", label: "xAI Grok (платный, без $0 тира)" }
+    openrouter: { url: "https://openrouter.ai/api/v1/chat/completions", model: "openrouter/free", label: "OpenRouter Free Auto" },
+    openrouter_ds: { url: "https://openrouter.ai/api/v1/chat/completions", model: "deepseek/deepseek-chat-v3-0324:free", label: "OpenRouter DeepSeek Free" },
+    openrouter_vision: { url: "https://openrouter.ai/api/v1/chat/completions", model: "nvidia/nemotron-3.5-super-vl:free", label: "OpenRouter Nemotron VL" },
+    openrouter_gemma4: { url: "https://openrouter.ai/api/v1/chat/completions", model: "google/gemma-4-31b-it:free", label: "OpenRouter Gemma 4 31B" },
+    grok: { url: "https://api.x.ai/v1/chat/completions", model: "grok-3-mini", label: "xAI Grok (платный)" }
+};
+
+const AI_POOL_PRESETS = {
+    groq_qwen38: { label: "Groq Qwen 3.8", provider: "groq", url: "https://api.groq.com/openai/v1/chat/completions", model: "qwen/qwen3.8-27b", roles: ["trainer_chat", "auto_push", "voice_call"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
+    groq_oss120b: { label: "Groq GPT-OSS 120B", provider: "groq", url: "https://api.groq.com/openai/v1/chat/completions", model: "openai/gpt-oss-120b", roles: ["trainer_chat", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
+    groq_oss20b: { label: "Groq GPT-OSS 20B", provider: "groq", url: "https://api.groq.com/openai/v1/chat/completions", model: "openai/gpt-oss-20b", roles: ["trainer_chat", "auto_push", "voice_call"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
+    groq_vision: { label: "Groq Scout Vision", provider: "groq", url: "https://api.groq.com/openai/v1/chat/completions", model: "meta-llama/llama-4-scout-17b-16e-instruct", roles: ["vision", "trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: true },
+    openrouter_free: { label: "OpenRouter Free", provider: "openrouter", url: "https://openrouter.ai/api/v1/chat/completions", model: "openrouter/free", roles: ["trainer_chat", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
+    openrouter_deepseek: { label: "OpenRouter DeepSeek Free", provider: "openrouter", url: "https://openrouter.ai/api/v1/chat/completions", model: "deepseek/deepseek-chat-v3-0324:free", roles: ["trainer_chat", "auto_push", "voice_call"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
+    openrouter_nemotron_vl: { label: "OpenRouter Nemotron VL", provider: "openrouter", url: "https://openrouter.ai/api/v1/chat/completions", model: "nvidia/nemotron-3.5-super-vl:free", roles: ["vision", "trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: true },
+    openrouter_gemma4: { label: "OpenRouter Gemma 4 31B", provider: "openrouter", url: "https://openrouter.ai/api/v1/chat/completions", model: "google/gemma-4-31b-it:free", roles: ["trainer_chat", "vision", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: true },
+    zai_glm47: { label: "Z.AI GLM-4.7 Flash", provider: "zai", url: "https://api.z.ai/api/paas/v4/chat/completions", model: "glm-4.7-flash", roles: ["trainer_chat", "auto_push", "voice_call"], thinkingDisabled: true, allowLoopback: false, supportsVision: false },
+    zai_vision: { label: "Z.AI GLM-4.6V Vision", provider: "zai", url: "https://api.z.ai/api/paas/v4/chat/completions", model: "glm-4.6v-flash", roles: ["vision", "trainer_chat"], thinkingDisabled: true, allowLoopback: false, supportsVision: true },
+    cerebras: { label: "Cerebras", provider: "cerebras", url: "https://api.cerebras.ai/v1/chat/completions", model: "llama-3.3-70b", roles: ["trainer_chat", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
+    sambanova: { label: "SambaNova", provider: "sambanova", url: "https://api.sambanova.ai/v1/chat/completions", model: "Meta-Llama-3.3-70B-Instruct", roles: ["trainer_chat", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
+    nvidia_nim: { label: "NVIDIA NIM", provider: "nvidia", url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "qwen/qwen3-235b-a22b", roles: ["trainer_chat", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
+    kilo: { label: "Kilo", provider: "kilo", url: "https://api.kilo.ai/api/gateway/chat/completions", model: "openrouter/free", roles: ["trainer_chat", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
+    cloudflare: { label: "Cloudflare Workers AI", provider: "cloudflare", url: "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1/chat/completions", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", roles: ["trainer_chat", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
+    runcrate: { label: "Runcrate", provider: "runcrate", url: "https://api.runcrate.ai/v1/chat/completions", model: "gpt-4o-mini", roles: ["trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
+    grok: { label: "xAI Grok", provider: "grok", url: "https://api.x.ai/v1/chat/completions", model: "grok-3-mini", roles: ["trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
+    termux_ollama: { label: "Termux 127.0.0.1", provider: "termux_local", url: "http://127.0.0.1:11434/v1/chat/completions", model: "qwen2.5:1.5b", roles: ["trainer_chat", "auto_push", "voice_call"], thinkingDisabled: false, allowLoopback: true, supportsVision: false },
+    google_extra: { label: "Доп. ключ Google AI", provider: "google", url: "", model: "gemini-4-hydrogen", roles: ["trainer_chat", "vision", "auto_push", "voice_call"], thinkingDisabled: false, allowLoopback: false, supportsVision: true }
+};
+
+window.syncAiPoolFromNative = () => {
+    if (!AppState.apiKeys) AppState.apiKeys = {};
+    if (window.AndroidBridge && window.AndroidBridge.getAiPoolJson) {
+        try {
+            const arr = JSON.parse(window.AndroidBridge.getAiPoolJson() || "[]");
+            if (Array.isArray(arr)) AppState.apiKeys.aiPool = arr;
+        } catch (_) {}
+    }
+    return Array.isArray(AppState.apiKeys.aiPool) ? AppState.apiKeys.aiPool : [];
+};
+
+window.renderAiPoolUI = () => {
+    const box = document.getElementById("aiPoolListBox");
+    if (!box) return;
+    const pool = window.syncAiPoolFromNative().slice().sort((a, b) => (Number(a.priority) || 10) - (Number(b.priority) || 10));
+    if (pool.length === 0) {
+        box.innerHTML = `<div class="text-xs text-muted">Пул пуст — нажми любой пресет выше (+4 Groq, +4 OpenRouter, Z.AI, NVIDIA, Termux 127.0.0.1), вставь ключ и жми «💾 Сохранить в пул».</div>`;
+        return;
+    }
+    box.innerHTML = pool.map(p => {
+        const safeId = escapeHtml(p.id || "");
+        const stColor = p.enabled ? "text-success" : "text-muted";
+        const keyTxt = p.allowLoopback && !p.hasKey ? "Termux Local (без ключа)" : (p.hasKey ? `ключ ${escapeHtml(p.apiKeyMasked || "OK")}` : "без ключа");
+        const rolesArr = Array.isArray(p.roles) ? p.roles : [];
+        const rolesBadges = [
+            rolesArr.includes("trainer_chat") ? "💬" : "",
+            rolesArr.includes("auto_push") ? "📣" : "",
+            rolesArr.includes("vision") ? "📷" : "",
+            rolesArr.includes("voice_call") ? "📞" : ""
+        ].filter(Boolean).join(" ");
+        return `
+            <div class="card flex-col gap-1" style="padding:8px; background:#090d12; border-color:${p.enabled ? "rgba(16,185,129,0.4)" : "var(--border)"};">
+                <div class="flex justify-between align-center gap-2">
+                    <div class="text-xs font-bold ${stColor}">#${Number(p.priority) || 10} · ${escapeHtml(p.label || p.provider)} · ${rolesBadges || "💬"}</div>
+                    <div class="flex gap-1">
+                        <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:36px;" onclick="testAiPoolProfileUI('${safeId}')">🧪</button>
+                        <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:36px;" onclick="toggleAiPoolProfileUI('${safeId}')">${p.enabled ? "⏸" : "▶"}</button>
+                        <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:36px;" onclick="editAiPoolProfileUI('${safeId}')">✏️</button>
+                        <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:36px; color:var(--danger);" onclick="deleteAiPoolProfileUI('${safeId}')">✖</button>
+                    </div>
+                </div>
+                <div class="text-xs text-muted">${escapeHtml(p.provider)} · <code>${escapeHtml(p.modelId || "")}</code> · ${keyTxt}${p.thinkingDisabled ? " · no-think" : ""}${p.supportsVision ? " · Vision" : ""}</div>
+            </div>
+        `;
+    }).join("");
+};
+
+window.applyAiPoolPresetUI = (presetKey) => {
+    if (!window.assertVaultUnlocked()) return;
+    const p = AI_POOL_PRESETS[presetKey];
+    if (!p) return;
+    const setV = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    const setC = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
+    setV("aiPoolEditId", "");
+    setV("aiPoolLabelInput", p.label);
+    setV("aiPoolProviderSelect", p.provider);
+    setV("aiPoolUrlInput", p.url);
+    setV("aiPoolModelInput", p.model);
+    setV("aiPoolPriorityInput", String(((AppState.apiKeys?.aiPool?.length) || 0) * 5 + 10));
+    setC("aiPoolNoThinkingToggle", p.thinkingDisabled);
+    setC("aiPoolLoopbackToggle", p.allowLoopback);
+    setC("aiPoolSupportsVisionToggle", p.supportsVision);
+    setC("aiPoolRoleTrainer", p.roles.includes("trainer_chat"));
+    setC("aiPoolRolePush", p.roles.includes("auto_push"));
+    setC("aiPoolRoleVision", p.roles.includes("vision"));
+    setC("aiPoolRoleVoice", p.roles.includes("voice_call"));
+    showToast(`⚡ Выбран шаблон пула: ${p.label}`);
+};
+
+window.resetAiPoolFormUI = () => {
+    ["aiPoolEditId", "aiPoolLabelInput", "aiPoolUrlInput", "aiPoolKeyInput", "aiPoolModelInput"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = "";
+    });
+    const pr = document.getElementById("aiPoolPriorityInput");
+    if (pr) pr.value = "10";
+};
+
+window.saveAiPoolProfileUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const editId = (document.getElementById("aiPoolEditId")?.value || "").trim();
+    const label = (document.getElementById("aiPoolLabelInput")?.value || "").trim().slice(0, 60);
+    const provider = (document.getElementById("aiPoolProviderSelect")?.value || "openai_compat").trim();
+    const endpointUrl = (document.getElementById("aiPoolUrlInput")?.value || "").trim();
+    const rawKey = (document.getElementById("aiPoolKeyInput")?.value || "").trim();
+    const modelId = (document.getElementById("aiPoolModelInput")?.value || "").trim();
+    const priority = Math.max(1, Math.min(99, parseInt(document.getElementById("aiPoolPriorityInput")?.value || "10", 10) || 10));
+    const thinkingDisabled = Boolean(document.getElementById("aiPoolNoThinkingToggle")?.checked);
+    const allowLoopback = Boolean(document.getElementById("aiPoolLoopbackToggle")?.checked) || provider === "termux_local";
+    const supportsVision = Boolean(document.getElementById("aiPoolSupportsVisionToggle")?.checked);
+    const roles = [];
+    if (document.getElementById("aiPoolRoleTrainer")?.checked) roles.push("trainer_chat");
+    if (document.getElementById("aiPoolRolePush")?.checked) roles.push("auto_push");
+    if (document.getElementById("aiPoolRoleVision")?.checked) roles.push("vision");
+    if (document.getElementById("aiPoolRoleVoice")?.checked) roles.push("voice_call");
+
+    if (!modelId) return showToast("⚠️ Укажи Model ID!");
+    if (provider !== "google" && !endpointUrl) return showToast("⚠️ Укажи Endpoint URL!");
+    if (!editId && !rawKey && !allowLoopback) return showToast("⚠️ Вставь API Key!");
+
+    const profObj = {
+        id: editId || ("pool_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 5)),
+        label: label || `${provider} (${modelId.slice(0, 18)})`,
+        provider,
+        endpointUrl,
+        apiKey: rawKey,
+        keepExistingKey: Boolean(editId && !rawKey),
+        modelId,
+        enabled: true,
+        priority,
+        roles: roles.length > 0 ? roles : ["trainer_chat"],
+        thinkingDisabled,
+        allowLoopback,
+        supportsVision
+    };
+
+    if (window.AndroidBridge && window.AndroidBridge.upsertAiPoolProfile) {
+        const res = JSON.parse(window.AndroidBridge.upsertAiPoolProfile(JSON.stringify(profObj)) || "{}");
+        if (!res.ok) return showToast("❌ " + (res.error || "Не удалось сохранить профиль"));
+        if (res.pool && AppState.apiKeys) AppState.apiKeys.aiPool = res.pool;
+    } else {
+        if (!AppState.apiKeys) AppState.apiKeys = {};
+        const arr = Array.isArray(AppState.apiKeys.aiPool) ? AppState.apiKeys.aiPool.slice() : [];
+        const idx = arr.findIndex(x => x && x.id === profObj.id);
+        const entry = { ...profObj, hasKey: Boolean(rawKey || (idx >= 0 && arr[idx].hasKey)), apiKeyMasked: rawKey ? "••••" : (idx >= 0 ? arr[idx].apiKeyMasked : "") };
+        if (idx >= 0) arr[idx] = entry; else arr.push(entry);
+        AppState.apiKeys.aiPool = arr;
+    }
+    window.AIRouter.cache = {};
+    window.AIRouter.sessionCooldowns = {};
+    window.resetAiPoolFormUI();
+    window.renderAiPoolUI();
+    window.refreshAiBadgesOnly();
+    if (window.flushVaultNow) window.flushVaultNow(); else if (window.saveUIState) window.saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    showToast("✅ Профиль добавлен в зашифрованный пул!");
+};
+
+window.editAiPoolProfileUI = (profileId) => {
+    if (!window.assertVaultUnlocked()) return;
+    const prof = (AppState.apiKeys?.aiPool || []).find(p => p && p.id === profileId);
+    if (!prof) return showToast("Профиль не найден");
+    const setV = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    const setC = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
+    setV("aiPoolEditId", prof.id);
+    setV("aiPoolLabelInput", prof.label || "");
+    setV("aiPoolProviderSelect", prof.provider || "openai_compat");
+    setV("aiPoolUrlInput", prof.endpointUrl || "");
+    setV("aiPoolKeyInput", "");
+    setV("aiPoolModelInput", prof.modelId || "");
+    setV("aiPoolPriorityInput", String(prof.priority || 10));
+    setC("aiPoolNoThinkingToggle", prof.thinkingDisabled);
+    setC("aiPoolLoopbackToggle", prof.allowLoopback);
+    setC("aiPoolSupportsVisionToggle", prof.supportsVision);
+    const roles = Array.isArray(prof.roles) ? prof.roles : [];
+    setC("aiPoolRoleTrainer", roles.includes("trainer_chat"));
+    setC("aiPoolRolePush", roles.includes("auto_push"));
+    setC("aiPoolRoleVision", roles.includes("vision"));
+    setC("aiPoolRoleVoice", roles.includes("voice_call"));
+    showToast(`✏️ Редактируем «${prof.label}» (ключ можно не вводить заново)`);
+};
+
+window.toggleAiPoolProfileUI = (profileId) => {
+    if (!window.assertVaultUnlocked()) return;
+    const prof = (AppState.apiKeys?.aiPool || []).find(p => p && p.id === profileId);
+    if (!prof) return;
+    const updated = { ...prof, enabled: prof.enabled === false, keepExistingKey: true, apiKey: "" };
+    if (window.AndroidBridge?.upsertAiPoolProfile) {
+        const res = JSON.parse(window.AndroidBridge.upsertAiPoolProfile(JSON.stringify(updated)) || "{}");
+        if (res.ok && res.pool && AppState.apiKeys) AppState.apiKeys.aiPool = res.pool;
+    } else {
+        prof.enabled = updated.enabled;
+    }
+    window.renderAiPoolUI();
+    window.refreshAiBadgesOnly();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    showToast(updated.enabled ? "▶ Профиль пула включён" : "⏸ Профиль пула на паузе");
+};
+
+window.deleteAiPoolProfileUI = (profileId) => {
+    if (!window.assertVaultUnlocked()) return;
+    if (window.AndroidBridge?.deleteAiPoolProfile) {
+        const res = JSON.parse(window.AndroidBridge.deleteAiPoolProfile(profileId) || "{}");
+        if (res.ok && res.pool && AppState.apiKeys) AppState.apiKeys.aiPool = res.pool;
+    } else if (AppState.apiKeys && Array.isArray(AppState.apiKeys.aiPool)) {
+        AppState.apiKeys.aiPool = AppState.apiKeys.aiPool.filter(p => p && p.id !== profileId);
+    }
+    window.renderAiPoolUI();
+    window.refreshAiBadgesOnly();
+    if (window.flushVaultNow) window.flushVaultNow(); else if (window.saveUIState) window.saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    showToast("🗑 Профиль удалён из пула");
+};
+
+window.testAiPoolProfileUI = (profileId) => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!window.AndroidBridge?.testAiPoolProfileAsync) {
+        return showToast("Тест пула доступен в Android APK");
+    }
+    const cbName = "__vtTestPoolCb_" + (++geminiCbCounter);
+    showToast("🧪 Проверяю профиль пула...");
+    window[cbName] = (resStr) => {
+        delete window[cbName];
+        try {
+            const r = JSON.parse(resStr || "{}");
+            showToast(r.ok
+                ? `✅ ${r.label || "Пул"} ОК (${r.ms || 0}мс · ${r.via || "net"})`
+                : `❌ ${r.label || "Пул"}: HTTP ${r.status || 0} ${r.error || ""}`);
+        } catch (_) {}
+    };
+    window.AndroidBridge.testAiPoolProfileAsync(profileId, cbName);
 };
 
 window.applyCustomProviderPreset = (role, presetKey) => {
@@ -4149,8 +4681,9 @@ window.onGlobalNetworkDiagnosticsResult = (resStr) => {
                     ? ` | <span class="text-success">NextDNS(${escapeHtml(row.nextDnsProfile)}) OK (${row.nextDnsMs}мс)</span>`
                     : ` | <span class="text-warning">NextDNS ✖</span>`)
                 : "";
+            const dohRaw = String(row.dohSource || "DoH").replace(/^doh\s*:\s*/i, "DoH ");
             const dohBadge = row.dohOk
-                ? `<span class="text-success">${escapeHtml(row.dohSource || "DoH")} OK (${escapeHtml(row.dohIp)}, ${row.dohMs}мс)</span>`
+                ? `<span class="text-success">${escapeHtml(dohRaw)} OK (${escapeHtml(row.dohIp)}, ${row.dohMs}мс)</span>`
                 : `<span class="text-danger">DoH ✖ (${escapeHtml(row.dohError || "")})</span>`;
             return `<div>• <b>${escapeHtml(row.host)}:</b> ${sysBadge}${ndBadge} | ${dohBadge}</div>`;
         }).join("");
@@ -4173,6 +4706,17 @@ window.onGlobalNetworkDiagnosticsResult = (resStr) => {
         const trainerBkHtml = d.trainerBackupKeyTest?.configured ? renderKeyDiagLine("Тренер Резерв #2", d.trainerBackupKeyTest) : "";
         const visionHtml = renderKeyDiagLine("Gemini Фотограф", d.visionKeyTest);
         const visionBkHtml = d.visionBackupKeyTest?.configured ? renderKeyDiagLine("Фотограф Резерв #2", d.visionBackupKeyTest) : "";
+        const poolTests = Array.isArray(d.aiPoolTests) ? d.aiPoolTests : [];
+        const poolHtml = poolTests.length > 0
+            ? poolTests.map(pt => {
+                const badge = pt.ok
+                    ? `<span class="text-success">✅ ОК (${pt.ms || 0}мс · ${escapeHtml(pt.via || "")})</span>`
+                    : (pt.status === 429
+                        ? `<span class="text-warning">⚠️ HTTP 429 лимит</span>`
+                        : `<span class="text-danger">❌ HTTP ${pt.status || 0} ${escapeHtml((pt.error || "").slice(0, 70))}</span>`);
+                return `<div>• <b>${escapeHtml(pt.label || pt.provider)}</b> (${escapeHtml(pt.model || "")}): ${badge}</div>`;
+            }).join("")
+            : `<div class="text-muted">В мульти-пуле пока нет активных профилей.</div>`;
 
         const privDnsText = net.privateDnsActive ? `ВКЛ (${net.privateDnsHost || "системный"})` : "Выкл";
         const appNextDns = net.nextDnsProfileId ? `${net.nextDnsHost || net.nextDnsProfileId} (DoH активен)` : "Не задан";
@@ -4199,6 +4743,8 @@ window.onGlobalNetworkDiagnosticsResult = (resStr) => {
                 ${trainerBkHtml}
                 ${visionHtml}
                 ${visionBkHtml}
+                <div class="mt-1"><b>5. Мульти-пул (Groq / OpenRouter / Z.AI / Termux 127.0.0.1):</b></div>
+                ${poolHtml}
                 ${helpTip}
             </div>
         `;
@@ -4311,6 +4857,7 @@ window.loadApiKeysUI = () => {
     populateModelSelect("trainerModelSelect", k.trainerModels, k.trainerModel || "gemini-4-hydrogen");
     populateModelSelect("visionModelSelect", k.visionModels, k.visionModel || "gemini-4-hydrogen");
 
+    if (window.renderAiPoolUI) window.renderAiPoolUI();
     if (window.renderAiAvatarsUI) window.renderAiAvatarsUI();
     if (window.hydrateGalleryPolicyToggles) window.hydrateGalleryPolicyToggles();
     window.refreshAiBadgesOnly();
@@ -4489,10 +5036,10 @@ const DAILY_DONE_CHIPS = [
     { key: "wake", label: "☀️ Встал" },
     { key: "water", label: "💧 Вода" },
     { key: "mikulin", label: "🦵 Микулин 120" },
-    { key: "jeff", label: "🦴 Джефф 30м" },
-    { key: "moriarty", label: "🌬️ Мориарти" },
-    { key: "collagen", label: "💊 Коллаген" },
-    { key: "shower", label: "🚿 Душ" },
+    { key: "jeff", label: "🦴 Джефф (сугл+скол+пресс)" },
+    { key: "moriarty", label: "🌬️ Мориарти / Огулов" },
+    { key: "collagen", label: "💊 Коллаген + Вит C" },
+    { key: "shower", label: "🚿 Душ 20м" },
     { key: "breakfast", label: "🍳 Завтрак" },
     { key: "lunch", label: "🍗 Обед" },
     { key: "workout", label: "🏋️ Тренировка" },
@@ -5086,6 +5633,7 @@ window.renderDossierGalleryUI = () => {
     }
 
     const toQueue = [];
+    const selSet = new Set(selectedGalleryPhotoIds);
     grid.innerHTML = filtered.map(item => {
         const safeId = escapeHtml(item.id || "");
         const cachedSrc = galleryThumbCache.map[item.id];
@@ -5094,9 +5642,12 @@ window.renderDossierGalleryUI = () => {
         const altTxt = item.kind === "personal" ? "Личное фото" : (item.kind === "physique" ? "Фото формы" : "Фото блюда");
         const wTag = item.weightKg ? ` · <b>${escapeHtml(String(item.weightKg))}кг</b>` : "";
         const noteShort = item.note ? `<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e6edf3;">${escapeHtml(item.note)}</div>` : "";
+        const isSel = selSet.has(item.id);
+        const cardBorder = isSel ? "border:2px solid #00e5ff;" : "";
         return `
-            <div class="gallery-card" data-photo-id="${safeId}" onclick="openGalleryViewerModal('${safeId}')">
+            <div class="gallery-card" style="${cardBorder}" data-photo-id="${safeId}" onclick="openGalleryViewerModal('${safeId}')">
                 <span class="gallery-kind-badge">${badge}</span>
+                <button type="button" class="btn btn-outline btn-sm" style="position:absolute;top:4px;right:4px;z-index:2;width:auto;min-width:34px;min-height:34px;padding:2px 6px;font-size:12px;background:${isSel ? "rgba(0,229,255,0.28)" : "rgba(13,17,23,0.72)"};" onclick="event.stopPropagation(); toggleGallerySelectId('${safeId}')" title="Выбрать для склейки 512px">${isSel ? "☑️" : "⬜"}</button>
                 <img id="galThumb_${safeId}" class="gallery-thumb" src="${cachedSrc || GALLERY_TRANSPARENT_SVG}" alt="${altTxt}">
                 <div class="gallery-card-meta">
                     <div><b>${escapeHtml(item.weekday || "")}</b> ${escapeHtml((item.dateLabel || "").slice(0, 5))} ${escapeHtml(item.time || "")}${wTag}</div>
@@ -5106,10 +5657,179 @@ window.renderDossierGalleryUI = () => {
         `;
     }).join("");
 
+    if (window.renderGallerySelectionBar) window.renderGallerySelectionBar();
+
     if (toQueue.length > 0 && window.AndroidBridge?.loadGalleryPhotoAsync) {
         pendingGalleryThumbIds = toQueue.concat(pendingGalleryThumbIds.filter(id => !toQueue.includes(id)));
         drainGalleryThumbQueue();
     }
+};
+
+let selectedGalleryPhotoIds = [];
+
+window.renderGallerySelectionBar = () => {
+    const bar = document.getElementById("gallerySelectionBar");
+    const sum = document.getElementById("gallerySelectSummary");
+    if (!bar || !sum) return;
+    if (!selectedGalleryPhotoIds || selectedGalleryPhotoIds.length === 0) {
+        bar.style.display = "none";
+        sum.innerText = "";
+        return;
+    }
+    bar.style.display = "flex";
+    sum.innerText = `Выбрано для склейки: ${selectedGalleryPhotoIds.length} / 3`;
+};
+
+window.clearGallerySelectionUI = (silent = false) => {
+    selectedGalleryPhotoIds = [];
+    window.renderGallerySelectionBar();
+    if (!silent && document.getElementById("dossierGalleryGrid")) {
+        window.renderDossierGalleryUI();
+    }
+};
+
+window.toggleGallerySelectId = (photoId) => {
+    if (!photoId) return;
+    const idx = selectedGalleryPhotoIds.indexOf(photoId);
+    if (idx >= 0) {
+        selectedGalleryPhotoIds.splice(idx, 1);
+    } else {
+        if (selectedGalleryPhotoIds.length >= 3) selectedGalleryPhotoIds.shift();
+        selectedGalleryPhotoIds.push(photoId);
+    }
+    window.renderDossierGalleryUI();
+};
+
+window.collectCollageTargetItems = () => {
+    const all = Array.isArray(AppState.dossierGallery) ? AppState.dossierGallery : [];
+    if (selectedGalleryPhotoIds.length >= 2) {
+        return selectedGalleryPhotoIds
+            .map(id => all.find(it => it && it.id === id))
+            .filter(Boolean)
+            .sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0))
+            .slice(0, 3);
+    }
+    const phys = all
+        .filter(it => it && it.id && (it.kind === "physique" || it.kind === "personal"))
+        .sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0));
+    if (phys.length <= 3) return phys;
+    return [phys[0], phys[Math.floor(phys.length / 2)], phys[phys.length - 1]];
+};
+
+window.previewSelectedCollageUI = async () => {
+    if (!window.assertVaultUnlocked() || !isMainVaultSlot0()) return;
+    if (!window.AndroidBridge?.buildGalleryCollageBase64Async) {
+        return showToast("🧩 Склейка доступна в Android APK");
+    }
+    const targets = window.collectCollageTargetItems();
+    if (targets.length < 2) {
+        return showToast("Выбери ☑️ минимум 2 фото (или добавь 2+ фото формы/лица в галерею)!");
+    }
+    const metaPayload = targets.map(t => ({
+        id: t.id,
+        dateLabel: t.dateLabel || "",
+        weightKg: t.weightKg || null,
+        kind: t.kind || ""
+    }));
+    showToast(`🧩 Склеиваю ${targets.length} фото (512px)...`);
+    const res = await callGalleryNativeAsync("buildGalleryCollageBase64Async", [JSON.stringify(metaPayload), 512], 30000);
+    if (!res.ok || !res.base64) {
+        return showToast("❌ " + (res.error || "Не удалось склеить"));
+    }
+    const kb = Math.max(1, Math.round((Number(res.bytes) || 0) / 1024));
+    window.openAppModal("🧩 Склейка 512px (До → После)", `
+        <div class="flex-col gap-2">
+            <img src="data:image/jpeg;base64,${res.base64}" alt="Коллаж 512px" style="width:100%;max-height:360px;object-fit:contain;border-radius:10px;background:#0d1117;border:1px solid var(--border);">
+            <div class="text-xs text-muted">Панелей: <b>${targets.length}</b> · ${res.width}x${res.height}px · ~<b>${kb} КБ</b> (в ~3 раза меньше токенов!)</div>
+            <div class="grid-2 gap-2">
+                <button type="button" class="btn btn-primary btn-sm" onclick="closeAppModal(); runPhotoCheckLiteUI();">⚡ В Фото-чек Лайт</button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="closeAppModal()">Закрыть</button>
+            </div>
+        </div>
+    `);
+};
+
+window.analyzePhotoPoseOfflineUI = async (photoId, targetBoxId = "galleryPostureResultBox") => {
+    if (!window.assertVaultUnlocked() || !isMainVaultSlot0()) return;
+    if (!window.AndroidBridge?.analyzeGalleryPoseOfflineAsync) {
+        return showToast("🦴 ML Kit доступен в Android APK");
+    }
+    const box = document.getElementById(targetBoxId);
+    if (box) {
+        box.style.display = "block";
+        box.innerHTML = `<span class="text-primary">🦴 Считаю локальный скелет и осанку (0 токенов)...</span>`;
+    }
+    const res = await callGalleryNativeAsync("analyzeGalleryPoseOfflineAsync", [photoId], 20000);
+    if (!res.ok) {
+        const msg = res.error || "Фигура/ориентиры не распознаны";
+        if (box) box.innerHTML = `<span class="text-warning">⚠️ ${escapeHtml(msg)}</span>`;
+        else showToast("⚠️ " + msg);
+        return res;
+    }
+    if (res.poseDetected === false) {
+        const findingsArr = Array.isArray(res.findings) ? res.findings : [];
+        const fHtml = findingsArr.length > 0
+            ? `<div class="mt-1">${findingsArr.map(t => `• ${escapeHtml(t)}`).join("<br>")}</div>`
+            : "";
+        if (box) {
+            box.style.display = "block";
+            box.innerHTML = `<div class="font-bold text-warning">⚠️ ${escapeHtml(res.summary || "Силуэт не распознан чётко")}</div>${fHtml}`;
+        } else {
+            showToast("⚠️ " + (res.summary || "Силуэт не распознан"));
+        }
+        return res;
+    }
+    const findingsList = Array.isArray(res.findings) ? res.findings : (Array.isArray(res.tips) ? res.tips : []);
+    const tipsHtml = findingsList.length > 0
+        ? `<div class="mt-1">${findingsList.map(t => `• ${escapeHtml(t)}`).join("<br>")}</div>`
+        : "";
+    const headShift = res.forwardHeadPct ?? res.neckForwardDeg ?? 0;
+    const leanDeg = res.torsoLeanDeg ?? 0;
+    const html = `
+        <div class="font-bold text-success">🦴 Оффлайн осанка (ML Kit · 0 токенов): балл ${res.postureScore}/100</div>
+        <div class="text-muted">Плечи Δ: <b>${res.shoulderTiltDeg}°</b> · Таз Δ: <b>${res.hipTiltDeg}°</b> · Корпус: <b>${leanDeg}°</b> · Голова: <b>${headShift}%</b></div>
+        <div>${escapeHtml(res.summary || "")}</div>
+        ${tipsHtml}
+    `;
+    if (box) {
+        box.style.display = "block";
+        box.innerHTML = html;
+    }
+    return res;
+};
+
+window.analyzeSelectedOrLatestPoseOfflineUI = () => {
+    if (!window.assertVaultUnlocked() || !isMainVaultSlot0()) return;
+    const all = Array.isArray(AppState.dossierGallery) ? AppState.dossierGallery : [];
+    let targetId = selectedGalleryPhotoIds.find(id => all.some(it => it && it.id === id)) || "";
+    if (!targetId) {
+        const latest = all
+            .filter(it => it && it.id && (it.kind === "physique" || it.kind === "personal"))
+            .sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0))[0];
+        targetId = latest?.id || "";
+    }
+    if (!targetId) return showToast("Добавь хотя бы 1 фото формы или личное фото!");
+    window.analyzePhotoPoseOfflineUI(targetId, "galleryPostureResultBox");
+};
+
+window.runPhotoCheckLiteUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!isMainVaultSlot0()) return showToast("🔒 Доступно только в основном контуре");
+    if (AppState.galleryAiPolicy?.neverSendToCloudAi) {
+        return showToast("🔒 Отправка твоих фото в облачный ИИ отключена в настройках галереи!");
+    }
+    const targets = window.collectCollageTargetItems ? window.collectCollageTargetItems() : [];
+    if (targets.length === 0) {
+        return showToast("Сначала добавь фото в крипто-галерею (👤 Моё или 💪 Форма)!");
+    }
+    if (!AppState.galleryAiPolicy) AppState.galleryAiPolicy = {};
+    AppState.galleryAiPolicy.lastWeeklyPhysiqueAt = Date.now();
+    if (window.saveUIState) window.saveUIState();
+    window.showModule("chat");
+    window.sendChatMessage(
+        "Сделай быстрый Фото-чек Лайт по склейке 512px и локальной оффлайн-оценке осанки: форма, динамика, симметрия и 2 конкретных совета на неделю.",
+        { attachCollagePhotos: true }
+    );
 };
 
 window.captureGalleryPhotoUI = async (kind = "physique", useCamera = true) => {
@@ -5274,9 +5994,11 @@ window.openGalleryViewerModal = async (photoId) => {
                 ${noteHtml}
                 <div>• <b>Контейнер:</b> AES-256-GCM · ${escapeHtml(sizeKb)} · SHA-256 <code>${shaPreview}</code></div>
             </div>
+            <div id="galleryModalPoseBox" class="card bg-dark text-xs" style="display:none; padding:8px; border-color:rgba(16,185,129,0.45);"></div>
             <div class="grid-2 gap-1">
                 ${canSetAsAvatar ? `<button type="button" class="btn btn-primary btn-sm" onclick="setGalleryPhotoAsUserAvatarUI('${safeId}')">👤 На аватарку</button>` : ""}
                 ${canSetAsAvatar ? `<button type="button" class="btn btn-success btn-sm" onclick="showGalleryPhotoToTrainerUI('${safeId}')">👁 Показать Вике</button>` : ""}
+                ${canSetAsAvatar ? `<button type="button" class="btn btn-outline btn-sm" onclick="analyzePhotoPoseOfflineUI('${safeId}', 'galleryModalPoseBox')">🦴 Осанка (0 ток.)</button>` : ""}
                 <button type="button" class="btn btn-danger btn-sm" onclick="deleteGalleryPhotoUI('${safeId}')">🗑 Удалить</button>
                 <button type="button" class="btn btn-outline btn-sm" onclick="closeAppModal()">Закрыть</button>
             </div>
@@ -5729,7 +6451,8 @@ window.maybeRunWeeklyGalleryDigests = () => {
 
     const pol = AppState.galleryAiPolicy || {};
     const keys = AppState.apiKeys || {};
-    const hasTrainerKey = Boolean(keys.hasTrainerKey || (keys.trainerKey || "").trim() || (keys.trainerCustomUrl && keys.trainerCustomModel));
+    const hasPoolTrainer = Array.isArray(keys.aiPool) && keys.aiPool.some(p => p && p.enabled !== false && (p.hasKey || p.apiKey || p.allowLoopback));
+    const hasTrainerKey = Boolean(keys.hasTrainerKey || (keys.trainerKey || "").trim() || (keys.trainerCustomUrl && keys.trainerCustomModel) || hasPoolTrainer);
     const hasVisionKey = Boolean(keys.hasVisionKey || hasTrainerKey || (keys.visionKey || "").trim() || (keys.visionCustomUrl && keys.visionCustomModel));
     const weekMs = 7 * 24 * 60 * 60 * 1000;
     const now = Date.now();
@@ -5747,12 +6470,12 @@ window.maybeRunWeeklyGalleryDigests = () => {
     }
 
     if (pol.weeklyPhysiqueDigest && !pol.neverSendToCloudAi && hasTrainerKey && (now - (Number(pol.lastWeeklyPhysiqueAt) || 0)) >= weekMs) {
-        const hasRecentPhys = gallery.some(it => it && it.kind === "physique" && (now - (Number(it.ts) || 0)) >= 0 && (now - (Number(it.ts) || 0)) <= weekMs);
+        const hasRecentPhys = gallery.some(it => it && (it.kind === "physique" || it.kind === "personal") && (now - (Number(it.ts) || 0)) >= 0 && (now - (Number(it.ts) || 0)) <= weekMs);
         if (hasRecentPhys) {
             pol.lastWeeklyPhysiqueAt = now;
             if (window.saveUIState) window.saveUIState();
             setTimeout(() => {
-                if (isMainVaultSlot0()) showToast("💪 Прошло 7 дней — в Досье ждёт разбор твоей формы! Жми «🧠 Разбор тела».");
+                if (isMainVaultSlot0()) showToast("💪 Прошло 7 дней — в Досье ждёт разбор твоей формы! Жми «⚡ Фото-чек Лайт» или «🧠 Разбор тела».");
             }, 4000);
         }
     }
@@ -5896,10 +6619,14 @@ window.refreshAutomationStatusUI = () => {
             : `<span class="text-muted">⚪ ${escapeHtml(noTxt)}</span>`;
 
         if (box) {
+            const accStatus = st.accessibilityConnectedLive
+                ? "<span class='text-success'>✅ подключён (live)</span>"
+                : (st.accessibilityEnabled ? "<span class='text-warning'>⚠️ включён, перезапусти</span>" : "<span class='text-muted'>⚪ выкл</span>");
             box.innerHTML = [
                 `🛡 Shizuku: ${st.shizukuInstalled ? yn(st.shizukuPermGranted, "право выдано", "установлен, нужно право") : "<span class='text-muted'>не найден</span>"}`,
                 `📟 Termux: ${st.termuxInstalled ? yn(st.termuxPermGranted, "RUN_COMMAND OK", "установлен, нужно право") : "<span class='text-muted'>не найден</span>"}`,
                 `🤖 MacroDroid: ${st.macrodroidInstalled ? "<span class='text-success'>✅ установлен</span>" : "<span class='text-muted'>не найден</span>"}`,
+                `♿ Спец. возможности: ${accStatus} · 📲 Звонок поверх: ${yn(st.fullScreenIntentGranted, "разрешён", "нужно право")}`,
                 `🔔 NotificationListener: ${yn(st.notifListenerGranted, "включён", "выкл")}`,
                 `⏰ Точные будильники: ${yn(st.exactAlarmsGranted, "разрешено", "ограничено")} · 🔋 Без экон. АКБ: ${yn(st.batteryUnrestricted, "да", "нет")}`
             ].join("<br>");
@@ -6066,4 +6793,219 @@ window.deleteQuickMacroUI = (idx) => {
     AppState.macros.splice(idx, 1);
     if (window.flushVaultNow) window.flushVaultNow(); else if (window.saveUIState) window.saveUIState();
     window.renderQuickMacrosUI();
+};
+
+// --- Offline Vika Incoming Call (.ogg clips + Android TTS + 5-min redial) ---
+let cachedVikaCallConfig = null;
+
+window.openFullScreenIntentSettingsUI = () => {
+    if (window.AndroidBridge?.openFullScreenIntentSettings) {
+        window.AndroidBridge.openFullScreenIntentSettings();
+    } else {
+        showToast("Настройка экрана поверх блокировки доступна в Android APK");
+    }
+};
+
+function renderVikaScheduleSlots(slots) {
+    const box = document.getElementById("vikaScheduleSlotsBox");
+    if (!box) return;
+    const list = Array.isArray(slots) && slots.length > 0 ? slots : [
+        { hour: 9, minute: 0, scenario: "morning", enabled: true },
+        { hour: 15, minute: 0, scenario: "workout", enabled: true },
+        { hour: 21, minute: 0, scenario: "care", enabled: false }
+    ];
+    box.innerHTML = list.slice(0, 6).map((s, idx) => {
+        const hh = String(Math.max(0, Math.min(23, Number(s.hour) || 0))).padStart(2, "0");
+        const mm = String(Math.max(0, Math.min(59, Number(s.minute) || 0))).padStart(2, "0");
+        const sc = String(s.scenario || "general");
+        return `
+            <div class="flex align-center gap-2 vika-slot-row" data-slot-idx="${idx}">
+                <input type="checkbox" class="checkbox vika-slot-enabled" style="width:18px;height:18px;flex-shrink:0;" ${s.enabled ? "checked" : ""}>
+                <input type="time" class="vika-slot-time" value="${hh}:${mm}" style="width:98px;">
+                <select class="vika-slot-scenario" style="flex:1;">
+                    <option value="morning" ${sc === "morning" ? "selected" : ""}>☀️ Утро</option>
+                    <option value="workout" ${sc === "workout" ? "selected" : ""}>💪 Тренировка</option>
+                    <option value="tease" ${sc === "tease" ? "selected" : ""}>😈 Мотивация</option>
+                    <option value="care" ${sc === "care" ? "selected" : ""}>❤️ Забота</option>
+                    <option value="general" ${sc === "general" ? "selected" : ""}>📲 Общий</option>
+                </select>
+            </div>
+        `;
+    }).join("");
+}
+
+function renderVikaClipsUI(clips) {
+    const box = document.getElementById("vikaClipsListBox");
+    if (!box) return;
+    const list = Array.isArray(clips) ? clips : [];
+    if (list.length === 0) {
+        box.innerHTML = `<div class="text-xs text-muted">Пока нет загруженных .ogg / аудио-фраз — звонок работает через встроенный голос TTS (100% оффлайн).</div>`;
+        return;
+    }
+    const catLabels = { morning: "☀️ Утро", workout: "💪 Трен.", tease: "😈 Подкол", care: "❤️ Забота", general: "📲 Общие" };
+    box.innerHTML = list.map(c => {
+        const safeId = escapeHtml(c.id || "");
+        const catTxt = catLabels[c.category] || c.category || "general";
+        const kb = Math.max(1, Math.round((Number(c.sizeBytes) || 0) / 1024));
+        return `
+            <div class="flex align-center justify-between gap-2 card" style="padding:6px 8px;">
+                <div class="text-xs" style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                    <b>${escapeHtml(catTxt)}</b> · ${escapeHtml(c.displayName || c.name || c.fileName || "clip.ogg")} <span class="text-muted">(${kb} КБ)</span>
+                </div>
+                <div class="flex gap-1" style="flex-shrink:0;">
+                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:34px;" onclick="previewVikaClipUI('${safeId}')">▶</button>
+                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:34px; color:var(--danger);" onclick="deleteVikaClipUI('${safeId}')">🗑</button>
+                </div>
+            </div>
+        `;
+    }).join("");
+}
+
+window.loadVikaCallUI = () => {
+    if (!window.AndroidBridge?.getVikaCallConfigJson) {
+        renderVikaScheduleSlots(null);
+        renderVikaClipsUI([]);
+        return;
+    }
+    try {
+        const cfg = JSON.parse(window.AndroidBridge.getVikaCallConfigJson() || "{}");
+        if (cfg.locked || !cfg.ok) return;
+        cachedVikaCallConfig = cfg;
+        const setC = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
+        const setV = (id, v) => { const el = document.getElementById(id); if (el) el.value = String(v ?? ""); };
+        setC("vikaCallEnabledToggle", cfg.enabled);
+        setV("vikaCallerLabelInput", cfg.callerLabel || "Викуля ❤️");
+        setC("vikaStealthCallerToggle", cfg.stealthCallerName);
+        setC("vikaPreferClipsToggle", cfg.preferVoiceClips !== false);
+        setV("vikaRedialMinutesSelect", cfg.redialOnDeclineMinutes ?? 5);
+        setC("vikaTtsAiToggle", cfg.ttsOnlineAiEnabled);
+        renderVikaScheduleSlots(cfg.scheduleSlots);
+
+        const banner = document.getElementById("vikaRedialBanner");
+        if (banner) {
+            const redialMs = Number(cfg.redialScheduledAtMs) || 0;
+            if (redialMs > Date.now()) {
+                const etaStr = new Date(redialMs).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+                banner.style.display = "flex";
+                banner.innerHTML = `
+                    <span class="text-warning">🔁 Автоперезвон запланирован на <b>${escapeHtml(etaStr)}</b> (${escapeHtml(cfg.redialScenario || "general")})</span>
+                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:36px;" onclick="cancelVikaRedialUI()">✖ Отменить</button>
+                `;
+            } else {
+                banner.style.display = "none";
+                banner.innerHTML = "";
+            }
+        }
+    } catch (_) {}
+
+    if (window.AndroidBridge?.listVikaVoiceClipsJson) {
+        try {
+            const clips = JSON.parse(window.AndroidBridge.listVikaVoiceClipsJson() || "[]");
+            renderVikaClipsUI(clips);
+        } catch (_) {}
+    }
+};
+
+window.saveVikaCallConfigUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!window.AndroidBridge?.saveVikaCallConfig) return;
+    const rows = Array.from(document.querySelectorAll("#vikaScheduleSlotsBox .vika-slot-row"));
+    const scheduleSlots = rows.map(row => {
+        const enabled = Boolean(row.querySelector(".vika-slot-enabled")?.checked);
+        const timeVal = String(row.querySelector(".vika-slot-time")?.value || "09:00");
+        const parts = timeVal.split(":");
+        const hour = Math.max(0, Math.min(23, parseInt(parts[0], 10) || 9));
+        const minute = Math.max(0, Math.min(59, parseInt(parts[1], 10) || 0));
+        const scenario = String(row.querySelector(".vika-slot-scenario")?.value || "general");
+        return { hour, minute, scenario, enabled };
+    });
+
+    const payload = {
+        enabled: Boolean(document.getElementById("vikaCallEnabledToggle")?.checked),
+        callerLabel: (document.getElementById("vikaCallerLabelInput")?.value || "Викуля ❤️").trim() || "Викуля ❤️",
+        stealthCallerName: Boolean(document.getElementById("vikaStealthCallerToggle")?.checked),
+        preferVoiceClips: Boolean(document.getElementById("vikaPreferClipsToggle")?.checked),
+        redialOnDeclineMinutes: parseInt(document.getElementById("vikaRedialMinutesSelect")?.value || "5", 10) || 0,
+        ttsOnlineAiEnabled: Boolean(document.getElementById("vikaTtsAiToggle")?.checked),
+        scheduleSlots
+    };
+
+    try {
+        const res = JSON.parse(window.AndroidBridge.saveVikaCallConfig(JSON.stringify(payload)) || "{}");
+        if (res.ok) {
+            cachedVikaCallConfig = res;
+            showToast(payload.enabled ? "📞 Расписание звонков Вики сохранено!" : "🔕 Звонки Вики выключены");
+        }
+    } catch (e) {
+        showToast("❌ " + e.message);
+    }
+};
+
+window.importVikaClipsUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!window.AndroidBridge?.importVikaVoiceClipsAsync) {
+        return showToast("🎵 Импорт .ogg доступен в Android APK");
+    }
+    const category = document.getElementById("vikaImportCategorySelect")?.value || "general";
+    const cbName = "__vtImportVikaClipsCb_" + (++geminiCbCounter);
+    window[cbName] = (resStr) => {
+        delete window[cbName];
+        try {
+            const res = JSON.parse(resStr || "{}");
+            if (res.cancelled) return;
+            if (res.ok) {
+                renderVikaClipsUI(res.clips || []);
+                showToast(`✅ Загружено аудио-клипов: ${res.importedCount ?? res.added ?? 0}`);
+            } else {
+                showToast("❌ " + (res.error || "Ошибка импорта"));
+            }
+        } catch (_) {}
+    };
+    window.AndroidBridge.importVikaVoiceClipsAsync(category, cbName);
+};
+
+window.deleteVikaClipUI = (clipId) => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!window.AndroidBridge?.deleteVikaVoiceClip) return;
+    try {
+        const res = JSON.parse(window.AndroidBridge.deleteVikaVoiceClip(clipId) || "{}");
+        if (res.ok) {
+            renderVikaClipsUI(res.clips || []);
+            showToast("🗑 Аудио-клип удалён");
+        }
+    } catch (_) {}
+};
+
+window.previewVikaClipUI = (clipId) => {
+    if (!window.assertVaultUnlocked()) return;
+    if (window.AndroidBridge?.previewVikaVoiceClip) {
+        const ok = window.AndroidBridge.previewVikaVoiceClip(clipId);
+        if (!ok) showToast("⚠️ Не удалось воспроизвести клип");
+    }
+};
+
+window.testVikaTtsNowUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!window.AndroidBridge?.testVikaTtsNow) return showToast("Доступно только в Android APK");
+    const scenario = document.getElementById("vikaScenarioSelect")?.value || "general";
+    const phrase = (document.getElementById("vikaTestPhraseInput")?.value || "").trim();
+    const spoken = window.AndroidBridge.testVikaTtsNow(phrase, scenario);
+    showToast(`🔊 TTS: ${String(spoken || "").slice(0, 60)}`);
+};
+
+window.triggerVikaCallNowUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!window.AndroidBridge?.triggerVikaCallNow) return showToast("Доступно только в Android APK");
+    const scenario = document.getElementById("vikaScenarioSelect")?.value || "morning";
+    window.AndroidBridge.triggerVikaCallNow(scenario);
+    showToast("📞 Запускаю экран входящего вызова Вики...");
+};
+
+window.cancelVikaRedialUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (window.AndroidBridge?.cancelVikaRedial) {
+        window.AndroidBridge.cancelVikaRedial();
+        window.loadVikaCallUI();
+        showToast("🔕 Запланированный автоперезвон отменён");
+    }
 };

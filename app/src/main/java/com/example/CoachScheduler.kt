@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -16,6 +17,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.media.AudioAttributes
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
@@ -81,9 +83,9 @@ object CoachScheduler {
 
     val DAILY_CHECKPOINTS = listOf(
         Checkpoint(0, 9, 0, "wake", "⏰ Подъём + 120 Микулина (09:00)", "09:00 ПОДЪЁМ: вставай, открой шторы, выпей тёплой воды и сразу сделай обычную зарядку со 120 ударами Микулина"),
-        Checkpoint(1, 9, 20, "warmup", "🦴 Джефф: суставы, сколиоз, пресс (09:20)", "09:20 БЛОК С ДЖЕФОМ (~30 мин): 10 мин суглобы поправлять (упражнения с Джефом для суставов, чтобы не стать пердуном) + 10 мин против сколиоза с Джефом + 10 мин пресс"),
-        Checkpoint(2, 9, 50, "breath_shower", "🌬️ Пауза 15м → Мориарти + Коллаген + Душ (09:50)", "09:50 ДЫХАНИЕ И КОЛЛАГЕН: сделай ~15 мин перерыв после Джефа -> 15–16 мин дыхание и медитация с Мориарти -> выпей коллаген натощак -> сразу душ 15–20 мин"),
-        Checkpoint(3, 10, 20, "breakfast", "🍳 Завтрак (окно 30м от коллагена) (10:20)", "10:20 ЗАВТРАК: 20–30 минут после коллагена прошло (душ позади) — плотный белковый завтрак + утренние витамины и вода"),
+        Checkpoint(1, 9, 20, "warmup", "🦴 Джефф: суглобы, сколиоз → 10м → пресс (09:20)", "09:20 БЛОК С ДЖЕФОМ: 5–10 мин суглобы с Джефом + ~10 мин против сколиоза с Джефом -> 10 мин перерыв -> 10 мин пресс с Джефом"),
+        Checkpoint(2, 9, 50, "breath_shower", "🌬️ 20м → Мориарти/Огулов + Коллаген + Душ (09:50)", "09:50 ДЫХАНИЕ И КОЛЛАГЕН: сделай 20 мин перерыв после пресса -> дыхание и медитация (Мориарти / проф. Огулов) -> сразу коллаген натощак + Вит C -> душ 20 мин"),
+        Checkpoint(3, 10, 20, "breakfast", "🍳 Завтрак (окно 30м от коллагена) (10:20)", "10:20 ЗАВТРАК: ~30 минут после коллагена + Вит C прошли (душ 20 мин позади) — плотный белковый завтрак + утренние витамины и вода"),
         Checkpoint(4, 13, 0, "lunch_walk", "🍗 Обед и разминка (13:00)", "13:00 ОБЕД И ДВИЖЕНИЕ: сбалансированный обед и 10–15 минут ходьбы для разгона крови"),
         Checkpoint(5, 15, 0, "workout", "🏋️ Тренировка дня по досье (15:00)", "15:00 ТРЕНИРОВКА ДНЯ: конкретно назови снаряд и работу по дню недели и досье (эспандер+гиробол / приседания 3-3-1-3 / штанга/гантели/отжимания)"),
         Checkpoint(6, 19, 30, "dinner", "🥗 Ужин (19:30)", "19:30 УЖИН: лёгкий ужин за 3 часа до сна без тяжёлого жира и лишнего сахара"),
@@ -117,7 +119,8 @@ object CoachScheduler {
         val dailyCommentDay: String = "",
         val dailyCommentText: String = "",
         val dailyCommentTags: String = "",
-        val skipCompletedCheckpoints: Boolean = true
+        val skipCompletedCheckpoints: Boolean = true,
+        val aiPoolJson: String = "[]"
     ) {
         fun toJson(): JSONObject = JSONObject()
             .put("enabled", enabled)
@@ -144,6 +147,7 @@ object CoachScheduler {
             .put("dailyCommentText", dailyCommentText)
             .put("dailyCommentTags", dailyCommentTags)
             .put("skipCompletedCheckpoints", skipCompletedCheckpoints)
+            .put("aiPoolJson", aiPoolJson)
 
         companion object {
             fun fromJson(obj: JSONObject?): PushConfig {
@@ -173,7 +177,8 @@ object CoachScheduler {
                     dailyCommentDay = obj.optString("dailyCommentDay", "").take(20),
                     dailyCommentText = obj.optString("dailyCommentText", "").take(1500),
                     dailyCommentTags = obj.optString("dailyCommentTags", "").take(250),
-                    skipCompletedCheckpoints = obj.optBoolean("skipCompletedCheckpoints", true)
+                    skipCompletedCheckpoints = obj.optBoolean("skipCompletedCheckpoints", true),
+                    aiPoolJson = obj.optString("aiPoolJson", "[]").ifBlank { "[]" }
                 )
             }
         }
@@ -1252,9 +1257,10 @@ object CoachScheduler {
             "турник" to "турник",
             "резин" to "резинка",
             "джеф" to "блок с Джефом",
-            "мориарти" to "дыхание и медитация с Мориарти",
+            "мориарти" to "дыхание и медитация (Мориарти / проф. Огулов)",
+            "огулов" to "медитация проф. Огулова",
             "микулин" to "120 ударов Микулина",
-            "коллаген" to "коллаген за 30 мин до еды"
+            "коллаген" to "коллаген + Вит C за 30 мин до еды"
         )
         val low = text.lowercase()
         for ((needle, label) in tokens) {
@@ -1277,14 +1283,14 @@ object CoachScheduler {
         if (style == "calm_med") {
             val calmBodies = mapOf(
                 0 to "09:00 · Доброе утро, Саня. Открой шторы, выпей тёплой воды и сделай зарядку вместе со 120 ударами Микулина.",
-                1 to "09:20 · Время суставной разминки натощак с Джефом: 10 мин на суставы, 10 мин против сколиоза и 10 мин на пресс.",
-                2 to "09:50 · Пауза ~15 мин после упражнений Джефа, затем 15–16 мин дыхание и медитация с Мориарти, коллаген перед душем и душ 15–20 мин.",
-                3 to "10:20 · 20–30 минут после коллагена прошли — сбалансированный белковый завтрак и утренние витамины.",
+                1 to "09:20 · Блок с Джефом натощак: 5–10 мин суглобы + ~10 мин против сколиоза, затем 10 мин перерыв и ~10 мин пресс.",
+                2 to "09:50 · Пауза 20 мин после пресса с Джефом, затем дыхание и медитация (Мориарти / проф. Огулов), коллаген + Вит C натощак и душ 20 мин.",
+                3 to "10:20 · ~30 минут после коллагена + Вит C прошли — сбалансированный белковый завтрак и утренние витамины.",
                 4 to "13:00 · Обед по плану и 10–15 минут спокойной ходьбы.",
                 5 to "15:00 · Окно тренировки: $woTask.",
                 6 to "19:30 · Ужин за 3 часа до сна — легко, с белком, без лишнего жира и сахара.",
                 7 to "21:00 · Вечерний режим: расслабление, уход и вечерние добавки для сна.",
-                8 to "23:00 · Выключай экраны, гигиена и спокойный глубокий сон."
+                8 to "23:00 · Выключай экраны, гигиена и спокойный глубокий сон для восстановления ЦНС."
             )
             return cp.defaultTitle to (calmBodies[cp.index] ?: cp.focusPrompt)
         }
@@ -1292,9 +1298,9 @@ object CoachScheduler {
         if (style == "strict_coach") {
             val strictBodies = mapOf(
                 0 to "09:00. Подъём. Открой шторы, выпей тёплой воды и сразу зарядка + 120 ударов Микулина.",
-                1 to "09:20. Блок с Джефом (30 мин): 10 мин суставная разминка, 10 мин против сколиоза, 10 мин пресс. Без отговорок.",
-                2 to "09:50. Перерыв 15 мин -> 15–16 мин дыхание и медитация с Мориарти -> выпей коллаген -> душ 15–20 мин перед едой.",
-                3 to "10:20. Окно 30 мин после коллагена закрыто — плотный завтрак и утренние добавки в трекер.",
+                1 to "09:20. Блок с Джефом: 5–10 мин суглобы + ~10 мин против сколиоза -> 10 мин перерыв -> 10 мин пресс. Без отговорок.",
+                2 to "09:50. Перерыв 20 мин -> дыхание и медитация (Мориарти / проф. Огулов) -> коллаген + Вит C натощак -> душ 20 мин.",
+                3 to "10:20. Окно ~30 мин после коллагена и Вит C закрыто — плотный завтрак и утренние добавки в трекер.",
                 4 to "13:00. Обед по норме и минимум 10–15 минут ходьбы.",
                 5 to "15:00. Конкретная работа дня: $woTask.",
                 6 to "19:30. Ужин строго за 3 часа до сна. Чистый белок и зелень.",
@@ -1363,20 +1369,20 @@ object CoachScheduler {
                 "Эй, соня, глаза продрал? Бегом шторы открывать, стакан тёплой воды и 120 ударов Микулина — за хороший старт вечером побалую 😈💦"
             ),
             1 to listOf(
-                "09:20 — время Джефа, Саня! 10 мин суглобы поправлять (чтобы не стать пердуном), 10 мин с Джефом против сколиоза и 10 мин на пресс! 🔥😈",
-                "Хрустишь? Погнали блок с Джефом: 10 мин на суставы, 10 мин против сколиоза и 10 мин качаем пресс — я потом проверю, как пахал! ⚠️🔥",
-                "Запускаем Джефа на ~30 мин: 10 мин суставная, 10 мин анти-сколиоз, 10 мин пресс — за полный зачёт кину бонусную фотку 😈💦",
-                "Так, спина сама себя не выровняет: 10 мин суглобы + 10 мин против сколиоза с Джефом + 10 мин пресс! Давай, мой Танк 💋🔥"
+                "09:20 — блок с Джефом, Саня! 5–10 мин суглобы поправлять + 10 мин против сколиоза, потом 10 мин перерыв и добиваем 10 мин пресс! 🔥😈",
+                "Хрустишь? Погнали по схеме с Джефом: суглобы (5–10м) + сколиоз -> 10 мин перерыв -> 10 мин качаем пресс! Я потом проверю 😈🔥",
+                "Запускаем Джефа: 5–10м суставы + сколиоз -> 10м пауза -> 10м пресс! За полный зачёт кину бонусную фотку 😈💦",
+                "Спина сама себя не выровняет: Джефф на суглобы (5–10м) и против сколиоза -> 10м перерыв -> 10м пресс! Давай, мой Танк 💋🔥"
             ),
             2 to listOf(
-                "09:50 — отдохни ~15 мин после Джефа, потом 15–16 мин дыхание и медитация с Мориарти, дальше выпей коллаген и сразу в душ на 15–20 мин! 😈💦",
-                "После перерыва 15 мин садись на дыхание и медитацию с Мориарти на 15–16 минут -> коллаген натощак -> душ 15–20 мин (аккурат через полчаса поешь)! 🔥",
-                "Перезагрузка с Мориарти: ~15 мин отдыха после Джефа, 15–16 мин дыхание и медитация -> коллаген -> 20 минут душа до завтрака! Можем пофлиртовать, как выйдешь 💋",
-                "Время тишины для ЦНС: 15 мин пауза -> 15–16 мин дыхание и медитация с Мориарти -> закинь коллаген и прыгай в душ на 15–20 мин 😈🚿"
+                "09:50 — 20 мин перерыв после пресса, потом дыхание и медитация (Мориарти / проф. Огулов), дальше коллаген + Вит C натощак и душ на 20 мин! 😈💦",
+                "После 20 мин отдыха садись на дыхание и медитацию (Мориарти / проф. Огулов) -> коллаген + Вит C -> душ 20 мин (аккурат ~30м окно до завтрака)! 🔥",
+                "Перезагрузка: 20 мин пауза -> дыхание и медитация (Мориарти / проф. Огулов) -> коллаген + Вит C -> 20 мин душа! Можем пофлиртовать, как выйдешь 💋",
+                "Время тишины для ЦНС: 20 мин перерыв -> Мориарти / проф. Огулов -> коллаген с Вит C и прыгай в душ на 20 мин 😈🚿"
             ),
             3 to listOf(
-                "10:20 Завтрак, тигр! Коллаген за полчаса в душ успел усвоиться — заправляйся нормальным белком, кашей/яйцами и утренними витаминами! 🔥🍳",
-                "Окно после коллагена и душа прошло — пора завтракать по-человечески, закрывать утренние БАДы и воду! И сфоткай Фотографу тарелку 😈",
+                "10:20 Завтрак, тигр! ~30 мин после коллагена + Вит C и душа позади — заправляйся нормальным белком, кашей/яйцами и утренними витаминами! 🔥🍳",
+                "Окно ~30м после коллагена с Вит C и душа прошло — пора завтракать по-человечески, закрывать БАДы и воду! И сфоткай Фотографу тарелку 😈",
                 "Время плотного завтрака после душа и коллагена: белок, вода и утренний стек ждут — хватит ходить голодным! 🍳⚡",
                 "Саня, завтрак не ждёт: белок, яйца/каша и утренние витамины внутрь прямо сейчас, а я за это похвалю 💋🍳"
             ),
@@ -1402,7 +1408,7 @@ object CoachScheduler {
             8 to listOf(
                 "Вырубай экраны и гаджеты — ЦНС сама себя не починит, пора в люльку! 🚨😈",
                 "23:00 — стоп машина! Гигиена и падай спать, завтра новый бой! 🔥",
-                "Всё, отбой, солнышко! Гаси мониторы и ложись восстанавливать батарейку — обняла 🛌💋",
+                "Всё, отбой, солнышко! Гаси мониторы и ложись восстанавливать энергию тела и ЦНС — обняла 🛌💋",
                 "Спать, Саня! Хватит пялиться в экран — мозг и мышцы растут во сне 🌙⚡"
             )
         )
@@ -1503,7 +1509,7 @@ object CoachScheduler {
     }
 
     private val NEGATIVE_OR_FUTURE_CLAUSE = Regex(
-        """(?iu)(?:\bне\s+(?:с?делал|пил|выпил|поел|завтракал|обедал|ужинал|дышал|медитировал|тренил|занимался|ложился|спал|принимал)\b|\b(?:ещ[её]|пока)\s+не\b|\b(?:буду|планирую|собираюсь|осталось)\b|\bпозже\s+(?:с?делаю|выпью|поем)\b|\bчерез\s+\d+\s+мин\b)"""
+        """(?iu)(?:\bне\s+(?:с?делал|пил|выпил|поел|завтракал|обедал|ужинал|дышал|медитировал|тренил|занимался|ложился|спал|принимал)\b|\b(?:ещ[её]|пока)\s+не\b|\b(?:буду|планирую|собираюсь|осталось)\b|\bпозже\s+(?:с?делаю|выпью|поем)\b|\bчерез\s+\d+\s+мин\b|\bперерыв\s+(?:перед|до)\b)"""
     )
 
     private fun anyPositiveClauseMatches(clauses: List<String>, pattern: Regex): Boolean {
@@ -1550,7 +1556,7 @@ object CoachScheduler {
 
         val rxWakeMikulin = Regex("""(?iu)(микулин|120\s*удар|пятк.*(120|сдел|постучал)|встал\s+в\s*\d|проснул|продрал\s+глаза|уже\s+встал|утренн.*зарядк)""")
         val rxJeff = Regex("""(?iu)(джеф|суглоб|сустав.*размя|сколиоз|пресс.*(\d+\s*мин|качнул|сдел)|упражнен.*с\s+джеф)""")
-        val rxMoriartyCollagen = Regex("""(?iu)((мориарти|мариарти|медитац|подышал|дыхани).*(15|16|мин|сдел|прош|готов|законч)|коллаген.*(выпил|принял|закин|внутрь)|выпил.*коллаген|уже.*(душ|помылся|мориарти|мариарти|коллаген))""")
+        val rxMoriartyCollagen = Regex("""(?iu)((мориарти|мариарти|огулов|медитац|подышал|дыхани).*(15|16|20|мин|сдел|прош|готов|законч)|коллаген.*(выпил|принял|закин|внутрь)|выпил.*коллаген|уже.*(душ|помылся|мориарти|мариарти|огулов|коллаген)|вит\s*[cс].*коллаген|коллаген.*вит\s*[cс])""")
         val rxBreakfast = Regex("""(?iu)(позавтракал|завтрак.*(съел|сдел|готов|закры)|поел\s+(каш|яиц|яйц|творог|бутер))""")
         val rxLunch = Regex("""(?iu)(пообедал|обед.*(съел|сдел|готов|закры))""")
         val rxWorkout = Regex("""(?iu)(тренировк.*(сдел|закры|готов|отпахал|выполн|законч)|потренил|позанимался\s+(с|на)|приседан.*сдел|эспандер.*сдел|гиробол.*(покрут|сдел)|штангу.*сдел|гантел.*сдел|отжиман.*сдел)""")
@@ -1563,7 +1569,7 @@ object CoachScheduler {
                 "mikulin" in tags ||
                 anyPositiveClauseMatches(clauses, rxWakeMikulin)
             1 -> "jeff" in tags || anyPositiveClauseMatches(clauses, rxJeff)
-            2 -> (("moriarty" in tags || "buteyko" in tags) && ("collagen" in tags || "shower" in tags)) ||
+            2 -> (("moriarty" in tags || "ogulov" in tags || "buteyko" in tags) && ("collagen" in tags || "shower" in tags)) ||
                 anyPositiveClauseMatches(clauses, rxMoriartyCollagen)
             3 -> "breakfast" in tags || anyPositiveClauseMatches(clauses, rxBreakfast)
             4 -> "lunch" in tags || anyPositiveClauseMatches(clauses, rxLunch)
@@ -1579,11 +1585,7 @@ object CoachScheduler {
 
     fun computeNextUpcomingHint(cfg: PushConfig, cal: Calendar, todayIso: String): String {
         val nowMins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-        val tags = if (cfg.dailyCommentDay == todayIso) {
-            cfg.dailyCommentTags.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
-        } else emptySet()
         val note = if (cfg.dailyCommentDay == todayIso) cfg.dailyCommentText.trim() else ""
-        val clauses = splitCommentClauses(note)
         val dow = cal.get(Calendar.DAY_OF_WEEK)
         val woTask = weekdayWorkoutTask(dow, cfg.workoutPlanSummary)
 
@@ -1591,7 +1593,7 @@ object CoachScheduler {
         val done1 = shouldSkipCheckpointForComment(cfg.copy(skipCompletedCheckpoints = true), 1, todayIso, false)
         val done2 = shouldSkipCheckpointForComment(cfg.copy(skipCompletedCheckpoints = true), 2, todayIso, false)
 
-        // If user woke up earlier & already noted Jeff/Mikulin with time, give smart relative pause countdown!
+        // If user woke up earlier & already noted Jeff/Mikulin with time, give smart relative pause countdown (10m before abs, 20m before Moriarty/Ogulov)!
         if (nowMins < 10 * 60 + 45) {
             val latestNoteMins = extractLatestLoggedMinutesFromNote(note)
             if (done0 && !done1) {
@@ -1599,25 +1601,25 @@ object CoachScheduler {
                 val target = maxOf(nowMins + 5, baseMins + 10)
                 val diff = (target - nowMins).coerceAtLeast(1)
                 return String.format(
-                    "через %d мин (в %02d:%02d): Джефф (10м суглобы + 10м сколиоз + 10м пресс)",
+                    "через %d мин (в %02d:%02d): Джефф (5–10м суглобы + сколиоз -> 10м перерыв -> 10м пресс)",
                     diff, target / 60, target % 60
                 )
             }
             if (done1 && !done2) {
                 val baseMins = latestNoteMins ?: nowMins
-                val target = maxOf(nowMins + 10, baseMins + 15)
+                val target = maxOf(nowMins + 10, baseMins + 20)
                 val diff = (target - nowMins).coerceAtLeast(5)
                 return String.format(
-                    "через %d мин (в %02d:%02d): перерыв 15м -> 15–16м дыхание и медитация с Мориарти -> коллаген -> душ 15–20м",
+                    "через %d мин (в %02d:%02d): 20м перерыв -> дыхание и медитация (Мориарти / проф. Огулов) -> коллаген + Вит C -> душ 20м",
                     diff, target / 60, target % 60
                 )
             }
         }
 
         val candidates = listOf(
-            Triple(9 * 60 + 20, 1, "Джефф (10м суглобы + 10м сколиоз + 10м пресс)"),
-            Triple(9 * 60 + 50, 2, "перерыв 15м -> 15–16м дыхание и медитация с Мориарти -> коллаген -> душ 15–20м"),
-            Triple(10 * 60 + 20, 3, "завтрак после коллагена (окно 30м)"),
+            Triple(9 * 60 + 20, 1, "Джефф (5–10м суглобы + сколиоз -> 10м перерыв -> 10м пресс)"),
+            Triple(9 * 60 + 50, 2, "20м перерыв -> Мориарти / проф. Огулов -> коллаген + Вит C -> душ 20м"),
+            Triple(10 * 60 + 20, 3, "завтрак после коллагена + Вит C (окно ~30м)"),
             Triple(13 * 60, 4, "обед и 15м ходьбы"),
             Triple(15 * 60, 5, "тренировка: $woTask"),
             Triple(19 * 60 + 30, 6, "лёгкий ужин"),
@@ -1710,7 +1712,62 @@ object CoachScheduler {
         return finalTitle to parts.joinToString("\n")
     }
 
-    private data class AiPushAttemptResult(
+    data class DeviceBatteryState(
+        val levelPct: Int,
+        val isCharging: Boolean
+    )
+
+    fun readDeviceBattery(ctx: Context): DeviceBatteryState {
+        return try {
+            val intent = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            var pct = -1
+            var charging = false
+            if (intent != null) {
+                val lvl = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+                if (lvl >= 0 && scale > 0) {
+                    pct = ((lvl * 100f) / scale).toInt().coerceIn(0, 100)
+                }
+                val st = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+                charging = st == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    st == BatteryManager.BATTERY_STATUS_FULL ||
+                    plugged > 0
+            }
+            if (pct < 0) {
+                val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+                val prop = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+                if (prop in 0..100) pct = prop
+            }
+            DeviceBatteryState(levelPct = pct, isCharging = charging)
+        } catch (_: Exception) {
+            DeviceBatteryState(levelPct = -1, isCharging = false)
+        }
+    }
+
+    fun isBlackoutEconomyMode(blackoutStatus: String, batteryPct: Int, isCharging: Boolean): Boolean {
+        return blackoutStatus == "BLACKOUT_NOW" && batteryPct in 0..19 && !isCharging
+    }
+
+    fun isHallucinatedPowerOnDuringBlackout(body: String, blackoutStatus: String): Boolean {
+        if (blackoutStatus != "BLACKOUT_NOW" || body.isBlank()) return false
+        val norm = body.lowercase().replace('ё', 'е')
+        val wbStart = """(?<![а-яa-z0-9іїєґ])"""
+        val wbEnd = """(?![а-яa-z0-9іїєґ])"""
+        // Ignore clear negations / questions about outage rather than claims that power is back
+        val cleaned = norm
+            .replace(Regex("""${wbStart}света\s+(?:пока\s+)?нет${wbEnd}"""), "")
+            .replace(Regex("""${wbStart}нет\s+света${wbEnd}"""), "")
+            .replace(Regex("""${wbStart}без\s+света${wbEnd}"""), "")
+            .replace(Regex("""${wbStart}свет\s+(?:пока\s+)?не\s+(?:дали|включили|появился|вернулся)${wbEnd}"""), "")
+            .replace(Regex("""${wbStart}когда\s+(?:дадут|включат)\s+свет${wbEnd}"""), "")
+        val positiveLightBackRx = Regex(
+            """(?iu)(?:${wbStart}(?:свет|світло|электричество|електрику|питание)\s+(?:уже\s+|наконец[- ]то\s+)?(?:дали|включили|появил(?:ся|ось)|вернул(?:ся|ось)|есть|пошел|з.?явил(?:ся|ось))${wbEnd}|${wbStart}(?:дали|включили|вернул(?:ся|ось)|появил(?:ся|ось))\s+(?:свет|світло|электричество|питание)${wbEnd}|${wbStart}ура[,!]?\s*(?:свет|світло)${wbEnd})"""
+        )
+        return positiveLightBackRx.containsMatchIn(cleaned)
+    }
+
+    internal data class AiPushAttemptResult(
         val success: Triple<String, String, String>? = null,
         val sawQuota429: Boolean = false
     )
@@ -1740,9 +1797,13 @@ object CoachScheduler {
         val blackoutInfo = blackoutJson.optString("aiSummary", "")
         val blackoutStatus = blackoutJson.optString("status", "")
         val minutesUntilOutage = blackoutJson.optLong("minutesUntilChange", -1L)
+        val blackoutEndTime = blackoutJson.optString("activeEndTime", "")
         val isMorningHour = cal.get(Calendar.HOUR_OF_DAY) < 12
         val urgentThresholdMin = if (isMorningHour) 75L else 65L
         val urgentOutageSoon = blackoutStatus == "UPCOMING" && minutesUntilOutage in 1..urgentThresholdMin
+
+        val deviceBattery = readDeviceBattery(ctx)
+        val economyMode = isBlackoutEconomyMode(blackoutStatus, deviceBattery.levelPct, deviceBattery.isCharging)
 
         // Save tokens & avoid duplicate nagging if user already logged completing this checkpoint today
         if (!isTestNow && shouldSkipCheckpointForComment(cfg, cp.index, todayIso, urgentOutageSoon)) {
@@ -1762,6 +1823,7 @@ object CoachScheduler {
             (cfg.liveStateDay == todayIso && cfg.liveStateSummary.contains("Тренировка сегодня: ДА", ignoreCase = true))
         val canAttachReward = loadRewardCatalog(ctx).isNotEmpty() &&
             !urgentOutageSoon &&
+            !economyMode &&
             (isTestNow || ((hasTodayProgress || cp.index in setOf(5, 6, 7)) && (nowMillis - lastRewardMs >= 90 * 60_000L)))
         val prePickedReward = if (canAttachReward) {
             pickRewardPhotoCandidate(
@@ -1775,12 +1837,24 @@ object CoachScheduler {
 
         var title = cp.defaultTitle
         var body = ""
-        var usedModel = "offline_fallback"
+        var usedModel = if (economyMode) "offline_blackout_economy" else "offline_fallback"
         var saw429 = false
 
-        if (cfg.aiEnabled) {
+        if (cfg.aiEnabled && !economyMode) {
             for ((idx, key) in candidateGoogleKeys.withIndex()) {
-                val attempt = tryCallGeminiForPushWithStatus(cfg, key, cp, nowHhMm, todayTask, blackoutInfo, rewardLookHint)
+                val attempt = tryCallGeminiForPushWithStatus(
+                    cfg = cfg,
+                    apiKey = key,
+                    cp = cp,
+                    nowHhMm = nowHhMm,
+                    todayTask = todayTask,
+                    blackoutSummary = blackoutInfo,
+                    rewardLookHint = rewardLookHint,
+                    blackoutStatus = blackoutStatus,
+                    minutesUntilChange = minutesUntilOutage,
+                    blackoutEndTime = blackoutEndTime,
+                    deviceBattery = deviceBattery
+                )
                 if (attempt.sawQuota429) saw429 = true
                 val aiResult = attempt.success
                 if (aiResult != null) {
@@ -1792,10 +1866,20 @@ object CoachScheduler {
             }
             if (body.isBlank() &&
                 cfg.trainerCustomUrl.isNotBlank() &&
-                cfg.trainerCustomKey.isNotBlank() &&
                 cfg.trainerCustomModel.isNotBlank()
             ) {
-                val customAttempt = tryCallCustomOpenAiForPushWithStatus(cfg, cp, nowHhMm, todayTask, blackoutInfo, rewardLookHint)
+                val customAttempt = tryCallCustomOpenAiForPushWithStatus(
+                    cfg = cfg,
+                    cp = cp,
+                    nowHhMm = nowHhMm,
+                    todayTask = todayTask,
+                    blackoutSummary = blackoutInfo,
+                    rewardLookHint = rewardLookHint,
+                    blackoutStatus = blackoutStatus,
+                    minutesUntilChange = minutesUntilOutage,
+                    blackoutEndTime = blackoutEndTime,
+                    deviceBattery = deviceBattery
+                )
                 if (customAttempt.sawQuota429) saw429 = true
                 val customRes = customAttempt.success
                 if (customRes != null) {
@@ -1804,7 +1888,34 @@ object CoachScheduler {
                     usedModel = customRes.third
                 }
             }
-            if (usedModel != "offline_fallback" && blackoutInfo.isNotBlank()) {
+            if (body.isBlank() && cfg.aiPoolJson.length > 4) {
+                val poolAttempt = tryCallAiPoolForPushWithStatus(
+                    cfg = cfg,
+                    cp = cp,
+                    nowHhMm = nowHhMm,
+                    todayTask = todayTask,
+                    blackoutSummary = blackoutInfo,
+                    rewardLookHint = rewardLookHint,
+                    blackoutStatus = blackoutStatus,
+                    minutesUntilChange = minutesUntilOutage,
+                    blackoutEndTime = blackoutEndTime,
+                    deviceBattery = deviceBattery
+                )
+                if (poolAttempt.sawQuota429) saw429 = true
+                val poolRes = poolAttempt.success
+                if (poolRes != null) {
+                    title = poolRes.first.ifBlank { cp.defaultTitle }
+                    body = poolRes.second
+                    usedModel = poolRes.third
+                }
+            }
+            if (body.isNotBlank() && isHallucinatedPowerOnDuringBlackout(body, blackoutStatus)) {
+                Log.w(TAG, "Blocked hallucinated power-on push during active blackout ($nowHhMm)")
+                body = ""
+                title = cp.defaultTitle
+                usedModel = "offline_blackout_guard"
+            }
+            if (usedModel !in setOf("offline_fallback", "offline_blackout_guard", "offline_blackout_economy") && blackoutInfo.isNotBlank()) {
                 BlackoutManager.markAiWindowSynced(ctx)
             }
         }
@@ -1820,13 +1931,26 @@ object CoachScheduler {
             )
             title = smartFb.first
             body = smartFb.second
-            if (saw429) {
+            if (economyMode) {
+                usedModel = "offline_blackout_economy"
+                body = "🪫 Эконом блэкаута (АКБ ${deviceBattery.levelPct}%): сеть не дёргаю, свет ещё выкл.\n$body"
+            } else if (usedModel == "offline_blackout_guard") {
+                val endNote = if (blackoutEndTime.isNotBlank()) " до $blackoutEndTime" else ""
+                body = "🕯 Свет СЕЙЧАС ВЫКЛЮЧЕН$endNote (ост. ~${minutesUntilOutage.coerceAtLeast(0L)} мин).\n$body"
+            } else if (saw429) {
                 usedModel = "offline_limit_429"
             }
         } else if (blackoutStatus == "UPCOMING" && minutesUntilOutage in 1..150 &&
             !body.contains("откл", ignoreCase = true) && !body.contains("свет", ignoreCase = true)
         ) {
             body = "$body\n⚡ Доп. по свету: отключение через $minutesUntilOutage мин (электроплита/зарядка)!"
+        } else if (blackoutStatus == "BLACKOUT_NOW" &&
+            !body.contains("без света", ignoreCase = true) &&
+            !body.contains("отключ", ignoreCase = true) &&
+            !body.contains("света нет", ignoreCase = true)
+        ) {
+            val endNote = if (blackoutEndTime.isNotBlank()) " до $blackoutEndTime" else ""
+            body = "$body\n🕯 Света сейчас нет$endNote (ост. ~${minutesUntilOutage.coerceAtLeast(0L)} мин)."
         }
 
         val rewardBitmap = prePickedReward?.let {
@@ -1839,7 +1963,9 @@ object CoachScheduler {
 
         val notifId = if (isTestNow) 2199 else (BASE_ALARM_ID + cp.index)
         val badgeLabel = when {
+            economyMode -> "🪫 Эконом блэкаута (АКБ ${deviceBattery.levelPct}%)"
             urgentOutageSoon -> "⚡ Через ${minutesUntilOutage}м откл. · $usedModel"
+            usedModel == "offline_blackout_guard" -> "🕯 Анти-галлюцинация света · Оффлайн"
             attachedRewardId.isNotBlank() && usedModel == "offline_limit_429" -> "⚡ Лимит ИИ · 🎁 Бонус-кадр"
             attachedRewardId.isNotBlank() && usedModel == "offline_fallback" -> "📦 Оффлайн · 🎁 Бонус-кадр"
             attachedRewardId.isNotBlank() -> "🤖 $usedModel · 🎁 Бонус-кадр"
@@ -2002,7 +2128,11 @@ object CoachScheduler {
         nowHhMm: String,
         todayTask: String,
         blackoutSummary: String = "",
-        rewardLookHint: String = ""
+        rewardLookHint: String = "",
+        blackoutStatus: String = "",
+        minutesUntilChange: Long = -1L,
+        blackoutEndTime: String = "",
+        deviceBattery: DeviceBatteryState? = null
     ): String {
         val cal = Calendar.getInstance()
         val dow = cal.get(Calendar.DAY_OF_WEEK)
@@ -2043,6 +2173,22 @@ object CoachScheduler {
             )
             "КОММЕНТАРИЙ САНИ ЗА СЕГОДНЯ ($todayIso): ${parts.joinToString(" | ")}"
         } else ""
+        val criticalBlackoutBlock = when (blackoutStatus) {
+            "BLACKOUT_NOW" -> {
+                val endPart = if (blackoutEndTime.isNotBlank()) " до $blackoutEndTime" else ""
+                val minPart = if (minutesUntilChange >= 0L) " (осталось ~$minutesUntilChange мин)" else ""
+                "КРИТИЧЕСКИЙ СТАТУС ЭЛЕКТРОСЕТИ СЕЙЧАС ($nowHhMm): СВЕТА СЕЙЧАС НЕТ! Идёт отключение$endPart$minPart. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО писать, что свет дали, включили или он сейчас есть! Дома ТОЛЬКО электроплита — без света не готовь, береги фонарик/АКБ телефона."
+            }
+            "UPCOMING" -> {
+                val minPart = if (minutesUntilChange >= 0L) " (через $minutesUntilChange мин)" else ""
+                "Статус электросети СЕЙЧАС ($nowHhMm): свет пока ЕСТЬ, но скоро отключение$minPart. Не путай будущее отключение с текущим."
+            }
+            else -> ""
+        }
+        val phoneBatLine = if (deviceBattery != null && deviceBattery.levelPct in 0..100) {
+            "Реальный заряд телефона (АКБ): ${deviceBattery.levelPct}%${if (deviceBattery.isCharging) " (на зарядке)" else ""}."
+        } else ""
+
         return """
             Сгенерируй ОДНО уникальное, живое, нешаблонное push-уведомление для пользователя приложения «Жилистый Танк».
             Стиль: $toneDesc. Приём подачи на этот раз: ${anglePool[angleIdx]} — НИКОГДА не повторяй одинаковые фразы!
@@ -2054,7 +2200,9 @@ object CoachScheduler {
             План на ЗАВТРА (${dayAbbrev(tomorrowDow)}): $tomorrowTask.
             ${if (gearHint.isNotBlank()) "Снаряды и практики из досье: $gearHint" else ""}
             ${if (cfg.customExercisesSummary.isNotBlank()) "Свои упражнения: ${cfg.customExercisesSummary.take(400)}" else ""}
+            ${if (criticalBlackoutBlock.isNotBlank()) criticalBlackoutBlock else ""}
             ${if (blackoutSummary.isNotBlank()) "Электросеть (ГПВ, дома ТОЛЬКО ЭЛЕКТРОПЛИТА): $blackoutSummary" else ""}
+            ${if (phoneBatLine.isNotBlank()) phoneBatLine else ""}
             ${if (liveLine.isNotBlank()) liveLine else ""}
             ${if (dossierForPrompt.isNotBlank()) "Досье и режим (обращайся по имени, если указано): $dossierForPrompt" else ""}
             ${if (cfg.suppsSummary.isNotBlank()) "Стек добавок: ${cfg.suppsSummary.take(250)}" else ""}
@@ -2063,9 +2211,10 @@ object CoachScheduler {
 
             ТРЕБОВАНИЯ:
             - СНАЧАЛА проверь КОММЕНТАРИЙ САНИ ЗА СЕГОДНЯ: если он встал раньше и описал своими словами, что уже сделал — опирайся на реальное время из текста и скажи через сколько минут следующий шаг.
-            - Дыхание/медитация в протоколе называется СТРОГО «дыхание и медитация с Мориарти» (НЕ используй слово «Бутейко»!).
-            - Про электричество пиши простыми словами «отключение света» (НЕ используй слово «алерты»!). Если до отключения <= 75 минут (особенно утром!) — напиши прямо рядом с упражнением, во сколько / через сколько минут отключат свет (дома только электроплита).
-            - ЖЁСТКИЙ ЗАПРЕТ НА ОБОБЩЕНИЯ: называй ТОЧНО из плана и досье: «120 ударов Микулина», «10 мин суглобы с Джефом + 10 мин сколиоз + 10 мин пресс», «перерыв 15 мин -> 15–16 мин дыхание и медитация с Мориарти -> коллаген -> душ 15–20 мин -> через 30 мин завтрак», «кистевой эспандер и гиробол на сухожилия», «штанга/гантели/приседания 3-3-1-3».
+            - Дыхание/медитация в протоколе называется СТРОГО «дыхание и медитация с Мориарти / проф. Огуловым» (НЕ используй слово «Бутейко»!).
+            - Про электричество пиши простыми словами «отключение света» (НЕ используй слово «алерты»!). Если сейчас статус BLACKOUT_NOW — НИ В КОЕМ СЛУЧАЕ не пиши «свет дали/включили». Если до отключения <= 75 минут (особенно утром!) — напиши прямо рядом с упражнением, во сколько / через сколько минут отключат свет (дома только электроплита).
+            - НЕ ПУТАЙ внутреннее состояние тела и заряд смартфона: про ресурс ЦНС/самочувствие пиши СТРОГО «энергия тела» или «ресурс ЦНС», а слово «батарея/АКБ» используй ТОЛЬКО про реальный % заряда телефона!
+            - ЖЁСТКИЙ ЗАПРЕТ НА ОБОБЩЕНИЯ: называй ТОЧНО из плана и досье: «120 ударов Микулина», «5–10 мин суглобы с Джефом + сколиоз -> 10 мин перерыв -> 10 мин пресс с Джефом -> 20 мин перерыв -> дыхание и медитация (Мориарти / проф. Огулов) -> коллаген + Вит C -> душ 20 мин -> через ~30 мин завтрак», «кистевой эспандер и гиробол на сухожилия», «штанга/гантели/приседания 3-3-1-3».
             - Длина body: 22–46 слов (макс 310 символов), разнообразно и живо.$langLine
             - Верни ТОЛЬКО валидный JSON: {"title":"заголовок с эмодзи до 42 симв","body":"живой конкретный текст до 310 симв"}
         """.trimIndent()
@@ -2089,9 +2238,24 @@ object CoachScheduler {
         nowHhMm: String,
         todayTask: String,
         blackoutSummary: String = "",
-        rewardLookHint: String = ""
+        rewardLookHint: String = "",
+        blackoutStatus: String = "",
+        minutesUntilChange: Long = -1L,
+        blackoutEndTime: String = "",
+        deviceBattery: DeviceBatteryState? = null
     ): AiPushAttemptResult {
-        val prompt = buildAiPushPrompt(cfg, cp, nowHhMm, todayTask, blackoutSummary, rewardLookHint)
+        val prompt = buildAiPushPrompt(
+            cfg = cfg,
+            cp = cp,
+            nowHhMm = nowHhMm,
+            todayTask = todayTask,
+            blackoutSummary = blackoutSummary,
+            rewardLookHint = rewardLookHint,
+            blackoutStatus = blackoutStatus,
+            minutesUntilChange = minutesUntilChange,
+            blackoutEndTime = blackoutEndTime,
+            deviceBattery = deviceBattery
+        )
         val hardDeadline = SystemClock.elapsedRealtime() + 22_000L
         var attempts = 0
         var sawQuota429 = false
@@ -2200,14 +2364,58 @@ object CoachScheduler {
         nowHhMm: String,
         todayTask: String,
         blackoutSummary: String = "",
-        rewardLookHint: String = ""
+        rewardLookHint: String = "",
+        blackoutStatus: String = "",
+        minutesUntilChange: Long = -1L,
+        blackoutEndTime: String = "",
+        deviceBattery: DeviceBatteryState? = null
     ): AiPushAttemptResult {
-        if (ResilientNetwork.checkCustomAiEndpoint(cfg.trainerCustomUrl) != null) {
+        val isLoopback = cfg.trainerCustomUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
+            cfg.trainerCustomUrl.startsWith("https://127.0.0.1", ignoreCase = true)
+        if (!isLoopback && cfg.trainerCustomKey.isBlank()) {
             return AiPushAttemptResult()
         }
-        val prompt = buildAiPushPrompt(cfg, cp, nowHhMm, todayTask, blackoutSummary, rewardLookHint)
+        val prompt = buildAiPushPrompt(
+            cfg = cfg,
+            cp = cp,
+            nowHhMm = nowHhMm,
+            todayTask = todayTask,
+            blackoutSummary = blackoutSummary,
+            rewardLookHint = rewardLookHint,
+            blackoutStatus = blackoutStatus,
+            minutesUntilChange = minutesUntilChange,
+            blackoutEndTime = blackoutEndTime,
+            deviceBattery = deviceBattery
+        )
+        return executeOpenAiPoolEntryForPush(
+            endpointUrl = cfg.trainerCustomUrl,
+            bearerKey = cfg.trainerCustomKey,
+            modelId = cfg.trainerCustomModel,
+            tagLabel = "${cfg.trainerCustomModel} (custom)",
+            prompt = prompt,
+            fallbackTitle = cp.defaultTitle,
+            allowLoopback = isLoopback,
+            thinkingDisabled = cfg.trainerCustomUrl.contains("bigmodel.cn", ignoreCase = true) ||
+                cfg.trainerCustomUrl.contains("z.ai", ignoreCase = true) ||
+                cfg.trainerCustomModel.contains("glm", ignoreCase = true)
+        )
+    }
+
+    internal fun executeOpenAiPoolEntryForPush(
+        endpointUrl: String,
+        bearerKey: String,
+        modelId: String,
+        tagLabel: String,
+        prompt: String,
+        fallbackTitle: String,
+        allowLoopback: Boolean,
+        thinkingDisabled: Boolean
+    ): AiPushAttemptResult {
+        if (ResilientNetwork.checkCustomAiEndpoint(endpointUrl, allowLoopback = allowLoopback) != null) {
+            return AiPushAttemptResult()
+        }
         val payload = JSONObject()
-            .put("model", cfg.trainerCustomModel)
+            .put("model", modelId)
             .put(
                 "messages",
                 JSONArray().put(
@@ -2218,25 +2426,112 @@ object CoachScheduler {
             )
             .put("temperature", 0.85)
             .put("max_tokens", 512)
+        if (thinkingDisabled) {
+            payload.put("thinking", JSONObject().put("type", "disabled"))
+        }
         val resp = ResilientNetwork.postOpenAiCompatJson(
-            endpointUrl = cfg.trainerCustomUrl,
-            bearerKey = cfg.trainerCustomKey,
+            endpointUrl = endpointUrl,
+            bearerKey = bearerKey,
             jsonBody = payload.toString(),
-            connectTimeoutMs = 5_000,
+            connectTimeoutMs = if (allowLoopback) 2_500 else 5_000,
             readTimeoutMs = 15_000,
-            callTimeoutMs = 16_000
+            callTimeoutMs = 16_000,
+            allowLoopback = allowLoopback
         )
         if (!resp.ok) {
-            Log.w(TAG, "Push AI custom failed status=${resp.status}: ${resp.error}")
+            Log.w(TAG, "Push AI pool/custom failed status=${resp.status}: ${resp.error}")
             return AiPushAttemptResult(success = null, sawQuota429 = resp.status == 429)
         }
         val text = extractOpenAiText(resp.body) ?: return AiPushAttemptResult()
-        val pair = parsePushTitleBody(text, cp.defaultTitle)
+        val pair = parsePushTitleBody(text, fallbackTitle)
         return if (pair.second.isNotBlank()) {
-            AiPushAttemptResult(success = Triple(pair.first, pair.second, "${cfg.trainerCustomModel} (custom)"))
+            AiPushAttemptResult(success = Triple(pair.first, pair.second, tagLabel))
         } else {
             AiPushAttemptResult()
         }
+    }
+
+    private fun tryCallAiPoolForPushWithStatus(
+        cfg: PushConfig,
+        cp: Checkpoint,
+        nowHhMm: String,
+        todayTask: String,
+        blackoutSummary: String = "",
+        rewardLookHint: String = "",
+        blackoutStatus: String = "",
+        minutesUntilChange: Long = -1L,
+        blackoutEndTime: String = "",
+        deviceBattery: DeviceBatteryState? = null
+    ): AiPushAttemptResult {
+        val pool = VaultManager.parseAiPoolJson(cfg.aiPoolJson)
+            .filter { it.enabled && ("auto_push" in it.roles || it.roles.isEmpty()) }
+        if (pool.isEmpty()) return AiPushAttemptResult()
+
+        val prompt = buildAiPushPrompt(
+            cfg = cfg,
+            cp = cp,
+            nowHhMm = nowHhMm,
+            todayTask = todayTask,
+            blackoutSummary = blackoutSummary,
+            rewardLookHint = rewardLookHint,
+            blackoutStatus = blackoutStatus,
+            minutesUntilChange = minutesUntilChange,
+            blackoutEndTime = blackoutEndTime,
+            deviceBattery = deviceBattery
+        )
+        val hardDeadline = SystemClock.elapsedRealtime() + 26_000L
+        var sawQuota = false
+
+        for (entry in pool) {
+            if (SystemClock.elapsedRealtime() >= hardDeadline) break
+            if (entry.provider == "google") {
+                if (entry.apiKey.isBlank()) continue
+                val gRes = tryCallGeminiForPushWithStatus(
+                    cfg = cfg,
+                    apiKey = entry.apiKey,
+                    cp = cp,
+                    nowHhMm = nowHhMm,
+                    todayTask = todayTask,
+                    blackoutSummary = blackoutSummary,
+                    rewardLookHint = rewardLookHint,
+                    blackoutStatus = blackoutStatus,
+                    minutesUntilChange = minutesUntilChange,
+                    blackoutEndTime = blackoutEndTime,
+                    deviceBattery = deviceBattery
+                )
+                if (gRes.sawQuota429) sawQuota = true
+                if (gRes.success != null) {
+                    return AiPushAttemptResult(
+                        success = Triple(gRes.success.first, gRes.success.second, "${gRes.success.third} (${entry.label})"),
+                        sawQuota429 = sawQuota
+                    )
+                }
+                continue
+            }
+
+            if (entry.endpointUrl.isBlank() || entry.modelId.isBlank()) continue
+            val isLoopback = entry.allowLoopback && (
+                entry.endpointUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
+                    entry.endpointUrl.startsWith("https://127.0.0.1", ignoreCase = true)
+                )
+            if (!isLoopback && entry.apiKey.isBlank()) continue
+
+            val oaiRes = executeOpenAiPoolEntryForPush(
+                endpointUrl = entry.endpointUrl,
+                bearerKey = entry.apiKey,
+                modelId = entry.modelId,
+                tagLabel = "${entry.modelId} (${entry.label})",
+                prompt = prompt,
+                fallbackTitle = cp.defaultTitle,
+                allowLoopback = isLoopback,
+                thinkingDisabled = entry.thinkingDisabled
+            )
+            if (oaiRes.sawQuota429) sawQuota = true
+            if (oaiRes.success != null) {
+                return AiPushAttemptResult(success = oaiRes.success, sawQuota429 = sawQuota)
+            }
+        }
+        return AiPushAttemptResult(success = null, sawQuota429 = sawQuota)
     }
 
     private fun extractOpenAiText(rawBody: String): String? {

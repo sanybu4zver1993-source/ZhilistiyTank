@@ -103,6 +103,7 @@ dependencies {
   implementation(libs.mlkit.obj.detection)
   implementation(libs.mlkit.barcode.scanning)
   implementation(libs.mlkit.text.recognition)
+  implementation(libs.mlkit.pose.detection)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

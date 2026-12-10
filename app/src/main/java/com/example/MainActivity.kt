@@ -90,6 +90,9 @@ class MainActivity : ComponentActivity() {
     private var pendingTankgalSessionGen: Long = -1L
     private var pendingTankgalPass: String? = null
     private var pendingTankgalMetaJson: String? = null
+    private var pendingVikaAudioCallbackName: String? = null
+    private var pendingVikaAudioCategory: String = "general"
+    private var pendingVikaAudioSessionGen: Long = -1L
 
     private var awaitingSystemResult = false
     private var systemResultDeadlineMs = 0L
@@ -106,6 +109,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var voiceFoodLauncher: ActivityResultLauncher<Intent>
     private lateinit var tankgalExportLauncher: ActivityResultLauncher<String>
     private lateinit var tankgalImportLauncher: ActivityResultLauncher<Array<String>>
+    private lateinit var vikaAudioImportLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var notifPermissionLauncher: ActivityResultLauncher<String>
     private lateinit var automationPermLauncher: ActivityResultLauncher<Array<String>>
     private var blackoutReceiverRegistered = false
@@ -383,6 +387,37 @@ class MainActivity : ComponentActivity() {
                     }
                 } catch (t: Throwable) {
                     JSONObject().put("ok", false).put("error", t.message ?: "Ошибка импорта .tankgal").toString()
+                }
+                invokeJsCallback(cbName, res)
+            }
+        }
+
+        vikaAudioImportLauncher = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            clearExternalFlowGrace()
+            val cbName = pendingVikaAudioCallbackName
+            val category = pendingVikaAudioCategory
+            val capturedGen = pendingVikaAudioSessionGen
+            clearPendingVikaAudioState()
+            if (cbName == null) return@registerForActivityResult
+
+            if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@registerForActivityResult
+            }
+            if (uris.isNullOrEmpty()) {
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("cancelled", true).toString())
+                return@registerForActivityResult
+            }
+
+            imageExecutor.execute {
+                val res = try {
+                    if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                        JSONObject().put("ok", false).put("locked", true).toString()
+                    } else {
+                        VikaCallManager.importClipsFromUris(applicationContext, uris, category).toString()
+                    }
+                } catch (t: Throwable) {
+                    JSONObject().put("ok", false).put("error", t.message ?: "Ошибка импорта аудио").toString()
                 }
                 invokeJsCallback(cbName, res)
             }
@@ -713,6 +748,33 @@ class MainActivity : ComponentActivity() {
         pendingTankgalSessionGen = -1L
         pendingTankgalPass = null
         pendingTankgalMetaJson = null
+    }
+
+    fun clearPendingVikaAudioState() {
+        pendingVikaAudioCallbackName = null
+        pendingVikaAudioCategory = "general"
+        pendingVikaAudioSessionGen = -1L
+    }
+
+    fun launchVikaAudioImportPicker(category: String, callbackName: String) {
+        mainHandler.post {
+            if (!VaultManager.hasActiveSession() || VaultManager.getActiveSlot() != 0) {
+                clearPendingVikaAudioState()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@post
+            }
+            pendingVikaAudioCallbackName = callbackName
+            pendingVikaAudioCategory = category.trim().ifBlank { "general" }
+            pendingVikaAudioSessionGen = VaultManager.getSessionGeneration()
+            try {
+                launchExternalSystemFlow(ttlMs = 120_000L) {
+                    vikaAudioImportLauncher.launch(arrayOf("audio/*", "application/ogg", "application/octet-stream"))
+                }
+            } catch (e: Exception) {
+                clearPendingVikaAudioState()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", e.message ?: "SAF недоступен").toString())
+            }
+        }
     }
 
     fun launchTankgalExportPicker(password: String, galleryMetaJson: String, callbackName: String) {
@@ -1087,12 +1149,23 @@ class WebAppInterface(
         }
     }
 
+    @Volatile
+    private var previewPlayer: android.media.MediaPlayer? = null
+    @Volatile
+    private var previewTts: android.speech.tts.TextToSpeech? = null
+    @Volatile
+    private var previewTtsReady = false
+
     @JavascriptInterface
     fun lockVaultSessionNow() {
         activity.setKeepScreenOnInternal(false)
         activity.setFlagSecureInternal(false)
         activity.clearPendingTankgalState()
+        activity.clearPendingVikaAudioState()
         aqEndpointCache.clear()
+        runCatching { previewPlayer?.stop() }
+        runCatching { previewPlayer?.release() }
+        previewPlayer = null
         try {
             cryptoExecutor.execute {
                 VaultManager.clearSessionInRam()
@@ -1105,6 +1178,13 @@ class WebAppInterface(
     fun shutdown(clearVaultSession: Boolean = true) {
         mainHandler.removeCallbacksAndMessages(null)
         aqEndpointCache.clear()
+        runCatching { previewPlayer?.stop() }
+        runCatching { previewPlayer?.release() }
+        previewPlayer = null
+        runCatching { previewTts?.stop() }
+        runCatching { previewTts?.shutdown() }
+        previewTts = null
+        previewTtsReady = false
         if (clearVaultSession) {
             runCatching {
                 cryptoExecutor.execute { VaultManager.clearSessionInRam() }
@@ -1397,7 +1477,8 @@ class WebAppInterface(
                 dailyCommentDay = req.optString("dailyCommentDay", "").take(20),
                 dailyCommentText = req.optString("dailyCommentText", "").take(1500),
                 dailyCommentTags = req.optString("dailyCommentTags", "").take(250),
-                skipCompletedCheckpoints = req.optBoolean("skipCompletedCheckpoints", true)
+                skipCompletedCheckpoints = req.optBoolean("skipCompletedCheckpoints", true),
+                aiPoolJson = VaultManager.getRawAiPoolJson()
             )
             CoachScheduler.saveConfig(context, cfg)
             if (req.has("rewardPhotosMeta")) {
@@ -1714,6 +1795,44 @@ class WebAppInterface(
                 }.getOrElse { e ->
                     JSONObject().put("ok", false).put("error", e.message ?: "Ошибка проверки")
                 }
+            }
+            invokeJsCallback(callbackName, out.toString())
+        }
+    }
+
+    @JavascriptInterface
+    fun buildGalleryCollageBase64Async(itemsJson: String, maxPanelSide: Int, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
+        cryptoExecutor.execute {
+            val out = if (!isSameSession(capturedGen) || VaultManager.getActiveSlot() != 0) {
+                JSONObject().put("ok", false).put("locked", true)
+            } else {
+                PoseAndCollageHelper.buildCollageBase64FromGalleryIds(
+                    ctx = context,
+                    itemsJson = itemsJson,
+                    panelMaxSidePx = maxPanelSide.coerceIn(256, 768)
+                )
+            }
+            invokeJsCallback(callbackName, out.toString())
+        }
+    }
+
+    @JavascriptInterface
+    fun analyzeGalleryPoseOfflineAsync(photoId: String, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
+        cryptoExecutor.execute {
+            val out = if (!isSameSession(capturedGen) || VaultManager.getActiveSlot() != 0) {
+                JSONObject().put("ok", false).put("locked", true)
+            } else {
+                PoseAndCollageHelper.analyzeGalleryPoseOffline(context, photoId)
             }
             invokeJsCallback(callbackName, out.toString())
         }
@@ -2126,6 +2245,199 @@ class WebAppInterface(
         callOpenAiCompatAsync(endpointUrl, keyOrRole, probeBody, 15_000L, callbackName)
     }
 
+    @JavascriptInterface
+    fun getAiPoolJson(): String {
+        if (!requireActiveSession()) return "[]"
+        return VaultManager.getAiPoolSanitizedJson()
+    }
+
+    @JavascriptInterface
+    fun upsertAiPoolProfile(profileJson: String): String {
+        if (!requireActiveSession()) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        val ok = VaultManager.upsertAiPoolProfile(profileJson)
+        val arr = runCatching { JSONArray(VaultManager.getAiPoolSanitizedJson()) }.getOrDefault(JSONArray())
+        return JSONObject().put("ok", ok).put("pool", arr).toString()
+    }
+
+    @JavascriptInterface
+    fun deleteAiPoolProfile(profileId: String): String {
+        if (!requireActiveSession()) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        val ok = VaultManager.deleteAiPoolProfile(profileId)
+        val arr = runCatching { JSONArray(VaultManager.getAiPoolSanitizedJson()) }.getOrDefault(JSONArray())
+        return JSONObject().put("ok", ok).put("pool", arr).toString()
+    }
+
+    @JavascriptInterface
+    fun callAiPoolProfileAsync(
+        profileId: String,
+        payloadJson: String,
+        deadlineMs: Long,
+        callbackName: String
+    ) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(
+                callbackName,
+                JSONObject().put("ok", false).put("status", 0).put("locked", true).put("error", "Сейф заблокирован").toString()
+            )
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
+        networkExecutor.execute {
+            val resultJson = try {
+                val entry = VaultManager.getAiPoolProfileById(profileId)
+                if (entry == null) {
+                    JSONObject().put("ok", false).put("status", 0).put("error", "Профиль пула не найден")
+                } else if (entry.provider == "google") {
+                    if (entry.apiKey.isBlank() || entry.modelId.isBlank()) {
+                        JSONObject().put("ok", false).put("status", 0).put("error", "У Google-профиля не указан ключ или модель")
+                    } else {
+                        val startedAt = SystemClock.elapsedRealtime()
+                        val res = callGeminiWithFallback(entry.apiKey, entry.modelId.removePrefix("models/"), payloadJson, deadlineMs = deadlineMs)
+                        res.put("elapsedMs", SystemClock.elapsedRealtime() - startedAt)
+                        res.put("provider", "google")
+                        res
+                    }
+                } else {
+                    val isLoop = entry.allowLoopback && entry.endpointUrl.startsWith("http://127.0.0.1", ignoreCase = true)
+                    val budget = deadlineMs.coerceIn(4_000L, 65_000L).toInt()
+                    val startedAt = SystemClock.elapsedRealtime()
+                    val resp = ResilientNetwork.postOpenAiCompatJson(
+                        endpointUrl = entry.endpointUrl,
+                        bearerKey = entry.apiKey,
+                        jsonBody = payloadJson,
+                        connectTimeoutMs = if (isLoop) 3_000 else minOf(10_000, budget - 500).coerceAtLeast(1_500),
+                        readTimeoutMs = budget,
+                        callTimeoutMs = budget,
+                        allowLoopback = isLoop
+                    )
+                    val elapsed = SystemClock.elapsedRealtime() - startedAt
+                    if (resp.ok) {
+                        JSONObject()
+                            .put("ok", true)
+                            .put("status", resp.status)
+                            .put("body", resp.body)
+                            .put("provider", entry.provider)
+                            .put("endpoint", if (isLoop) "termux-loopback" else "ai-pool-openai")
+                            .put("resolvedVia", resp.resolvedVia)
+                            .put("elapsedMs", elapsed)
+                    } else {
+                        val errDetail = extractGeminiErrorMsg(resp.body).ifBlank { resp.error }.ifBlank { "HTTP ${resp.status}" }
+                        JSONObject()
+                            .put("ok", false)
+                            .put("status", resp.status)
+                            .put("body", resp.body)
+                            .put("provider", entry.provider)
+                            .put("endpoint", if (isLoop) "termux-loopback" else "ai-pool-openai")
+                            .put("resolvedVia", resp.resolvedVia)
+                            .put("error", errDetail)
+                            .put("elapsedMs", elapsed)
+                    }
+                }
+            } catch (t: Throwable) {
+                JSONObject().put("ok", false).put("status", 0).put("error", t.message ?: "Ошибка профиля AI Pool")
+            }
+
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("status", 0).put("locked", true).toString())
+                return@execute
+            }
+            resultJson.put("sessionGen", capturedGen)
+            invokeJsCallback(callbackName, resultJson.toString())
+        }
+    }
+
+    @JavascriptInterface
+    fun testAiPoolProfileAsync(profileId: String, callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
+        networkExecutor.execute {
+            val out = try {
+                val entry = VaultManager.getAiPoolProfileById(profileId)
+                if (entry == null) {
+                    JSONObject().put("ok", false).put("error", "Профиль не найден")
+                } else {
+                    probeSinglePoolProfile(entry)
+                }
+            } catch (t: Throwable) {
+                JSONObject().put("ok", false).put("error", t.message ?: "Ошибка проверки профиля")
+            }
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@execute
+            }
+            out.put("sessionGen", capturedGen)
+            invokeJsCallback(callbackName, out.toString())
+        }
+    }
+
+    private fun probeSinglePoolProfile(entry: VaultManager.Companion.AiPoolProfile): JSONObject {
+        val tStart = SystemClock.elapsedRealtime()
+        val isLoop = entry.allowLoopback && entry.endpointUrl.startsWith("http://127.0.0.1", ignoreCase = true)
+        val out = JSONObject()
+            .put("id", entry.id)
+            .put("label", entry.label)
+            .put("provider", entry.provider)
+            .put("model", entry.modelId)
+            .put("apiKeyMasked", VaultManager.maskSecret(entry.apiKey))
+            .put("hasKey", entry.apiKey.isNotEmpty())
+            .put("enabled", entry.enabled)
+            .put("allowLoopback", isLoop)
+
+        if (entry.provider == "google") {
+            if (entry.apiKey.isBlank()) {
+                return out.put("ok", false).put("status", 0).put("error", "Пустой ключ Google")
+            }
+            val model = entry.modelId.removePrefix("models/").ifBlank { "gemini-3.5-flash-lite" }
+            val res = probeGeminiKey(entry.apiKey, model)
+            out.put("ok", res.optBoolean("ok", false))
+                .put("status", res.optInt("status", 0))
+                .put("via", res.optString("resolvedVia", ""))
+                .put("ms", SystemClock.elapsedRealtime() - tStart)
+                .put("error", res.optString("error", ""))
+            return out
+        }
+
+        if (entry.endpointUrl.isBlank() || entry.modelId.isBlank()) {
+            return out.put("ok", false).put("status", 0).put("error", "Не указан URL или Model ID")
+        }
+        if (!isLoop && entry.apiKey.isBlank()) {
+            return out.put("ok", false).put("status", 0).put("error", "Пустой API ключ")
+        }
+
+        val probe = JSONObject()
+            .put("model", entry.modelId)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Ответь словом: ОК")))
+            .put("max_tokens", 16)
+            .put("temperature", 0)
+        if (entry.thinkingDisabled) {
+            probe.put("thinking", JSONObject().put("type", "disabled"))
+        }
+        val resp = ResilientNetwork.postOpenAiCompatJson(
+            endpointUrl = entry.endpointUrl,
+            bearerKey = entry.apiKey,
+            jsonBody = probe.toString(),
+            connectTimeoutMs = if (isLoop) 2_500 else 6_000,
+            readTimeoutMs = if (isLoop) 8_000 else 10_000,
+            callTimeoutMs = if (isLoop) 9_000 else 11_000,
+            allowLoopback = isLoop
+        )
+        val ms = SystemClock.elapsedRealtime() - tStart
+        val err = if (resp.ok) "" else (extractGeminiErrorMsg(resp.body).ifBlank { resp.error }.ifBlank { "HTTP ${resp.status}" })
+        return out
+            .put("ok", resp.ok)
+            .put("status", resp.status)
+            .put("via", resp.resolvedVia)
+            .put("ms", ms)
+            .put("error", err)
+    }
+
     private fun callGeminiWithFallback(
         cleanKey: String,
         cleanModel: String,
@@ -2480,6 +2792,29 @@ class WebAppInterface(
                     out.put("visionBackupKeyTest", JSONObject().put("configured", false))
                 }
 
+                // 5. Dynamic AI Pool profiles (Groq, OpenRouter, Z.AI, Termux 127.0.0.1, extra Google keys)
+                val poolTests = JSONArray()
+                VaultManager.getRawAiPoolList().take(12).forEach { entry ->
+                    if (entry.enabled) {
+                        poolTests.put(probeSinglePoolProfile(entry))
+                    } else {
+                        poolTests.put(
+                            JSONObject()
+                                .put("id", entry.id)
+                                .put("label", entry.label)
+                                .put("provider", entry.provider)
+                                .put("model", entry.modelId)
+                                .put("apiKeyMasked", VaultManager.maskSecret(entry.apiKey))
+                                .put("hasKey", entry.apiKey.isNotEmpty())
+                                .put("enabled", false)
+                                .put("ok", false)
+                                .put("status", 0)
+                                .put("error", "Профиль отключён")
+                        )
+                    }
+                }
+                out.put("aiPoolTests", poolTests)
+
                 out.put("ok", true)
             } catch (t: Throwable) {
                 out.put("ok", false).put("error", "${t.javaClass.simpleName}: ${t.message ?: "Diagnostic error"}")
@@ -2656,6 +2991,32 @@ class WebAppInterface(
     }
 
     @JavascriptInterface
+    fun markBlackoutRestoredEarly(): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        return BlackoutManager.markPowerRestoredEarly(context).toString()
+    }
+
+    @JavascriptInterface
+    fun getDeviceBatteryJson(): String {
+        if (!requireActiveSession()) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        val bat = CoachScheduler.readDeviceBattery(context)
+        val bo = BlackoutManager.getStatusJson(context)
+        val boStatus = bo.optString("status", "")
+        val economy = CoachScheduler.isBlackoutEconomyMode(boStatus, bat.levelPct, bat.isCharging)
+        return JSONObject()
+            .put("ok", true)
+            .put("levelPct", bat.levelPct)
+            .put("isCharging", bat.isCharging)
+            .put("blackoutStatus", boStatus)
+            .put("blackoutEconomy", economy)
+            .toString()
+    }
+
+    @JavascriptInterface
     fun markBlackoutAiWindowSynced(): Boolean {
         if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
         BlackoutManager.markAiWindowSynced(context)
@@ -2722,6 +3083,168 @@ class WebAppInterface(
                 openAppDetailsSettings()
             }
         }
+    }
+
+    @JavascriptInterface
+    fun openFullScreenIntentSettings() {
+        mainHandler.post {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                try {
+                    val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                        data = Uri.parse("package:${context.packageName}")
+                    }
+                    activity.launchExternalSystemFlow {
+                        activity.startActivity(intent)
+                    }
+                    return@post
+                } catch (_: Exception) {
+                }
+            }
+            openAppDetailsSettings()
+        }
+    }
+
+    // --- Offline Vika Call, Local .ogg Clips & Device TTS ---
+    @JavascriptInterface
+    fun getVikaCallConfigJson(): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        return VikaCallManager.getConfigWithStatusJson(context).put("ok", true).toString()
+    }
+
+    @JavascriptInterface
+    fun saveVikaCallConfig(configJson: String): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        return try {
+            val obj = JSONObject(configJson)
+            val cfg = VikaCallManager.CallConfig.fromJson(obj)
+            VikaCallManager.saveConfig(context, cfg)
+            val exactOk = if (cfg.enabled) {
+                VikaCallManager.scheduleAutoCallSlots(context)
+            } else {
+                VikaCallManager.cancelAutoCallSlots(context)
+                false
+            }
+            VikaCallManager.getConfigWithStatusJson(context)
+                .put("ok", true)
+                .put("exact", exactOk)
+                .toString()
+        } catch (t: Throwable) {
+            JSONObject().put("ok", false).put("error", t.message ?: "Ошибка сохранения настроек звонка").toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun listVikaVoiceClipsJson(): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return "[]"
+        return VikaCallManager.listClipsJson(context).toString()
+    }
+
+    @JavascriptInterface
+    fun importVikaVoiceClipsAsync(category: String, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        activity.launchVikaAudioImportPicker(category, callbackName)
+    }
+
+    @JavascriptInterface
+    fun deleteVikaVoiceClip(clipId: String): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        val ok = VikaCallManager.deleteClip(context, clipId)
+        return JSONObject()
+            .put("ok", ok)
+            .put("clips", VikaCallManager.listClipsJson(context))
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun previewVikaVoiceClip(clipId: String): Boolean {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
+        val file = VikaCallManager.resolveClipFile(context, clipId) ?: return false
+        return try {
+            runCatching { previewPlayer?.stop() }
+            runCatching { previewPlayer?.release() }
+            previewPlayer = null
+            val mp = android.media.MediaPlayer()
+            mp.setDataSource(file.absolutePath)
+            mp.setOnCompletionListener { player ->
+                runCatching { player.release() }
+                if (previewPlayer === player) previewPlayer = null
+            }
+            mp.setOnErrorListener { player, _, _ ->
+                runCatching { player.release() }
+                if (previewPlayer === player) previewPlayer = null
+                true
+            }
+            mp.prepare()
+            mp.start()
+            previewPlayer = mp
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun testVikaTtsNow(phrase: String, scenario: String): Boolean {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
+        val cfg = VikaCallManager.loadConfig(context)
+        val text = phrase.trim().ifBlank { VikaCallManager.buildOfflinePhrase(context, scenario, forceNext = true) }
+        mainHandler.post {
+            val existing = previewTts
+            if (existing != null && previewTtsReady) {
+                existing.setSpeechRate(cfg.ttsRate)
+                existing.setPitch(cfg.ttsPitch)
+                existing.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "vt_tts_preview")
+                return@post
+            }
+            previewTtsReady = false
+            runCatching { previewTts?.shutdown() }
+            var engine: android.speech.tts.TextToSpeech? = null
+            engine = android.speech.tts.TextToSpeech(context) { status ->
+                val e = engine ?: return@TextToSpeech
+                if (status == android.speech.tts.TextToSpeech.SUCCESS) {
+                    previewTtsReady = true
+                    runCatching { e.language = java.util.Locale("ru", "RU") }
+                    e.setSpeechRate(cfg.ttsRate)
+                    e.setPitch(cfg.ttsPitch)
+                    e.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "vt_tts_preview")
+                }
+            }
+            previewTts = engine
+        }
+        return true
+    }
+
+    @JavascriptInterface
+    fun triggerVikaCallNow(scenario: String, phrase: String, clipId: String): Boolean {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
+        mainHandler.post {
+            VikaCallManager.triggerIncomingCall(
+                ctx = context,
+                scenario = scenario.ifBlank { "tease" },
+                explicitPhrase = phrase,
+                explicitClipId = clipId,
+                isRedial = false
+            )
+        }
+        return true
+    }
+
+    @JavascriptInterface
+    fun cancelVikaRedial(): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        VikaCallManager.cancelRedial(context)
+        return VikaCallManager.getConfigWithStatusJson(context).put("ok", true).toString()
     }
 
     @JavascriptInterface

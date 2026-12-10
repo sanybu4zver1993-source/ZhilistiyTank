@@ -301,7 +301,8 @@ class ExampleRobolectricTest {
       style = "calm_med",
       workoutPlanSummary = ""
     )
-    org.junit.Assert.assertTrue(calmBody.contains("разминки"))
+    org.junit.Assert.assertTrue(calmBody.contains("суглобы"))
+    org.junit.Assert.assertTrue(calmBody.contains("10 мин перерыв"))
   }
 
   @Test
@@ -1351,4 +1352,343 @@ class ExampleRobolectricTest {
     ids.forEach { VaultGalleryManager.deletePhoto(context, it) }
     CoachScheduler.clearAll(context)
   }
+
+  @Test
+  fun `Part A blackout anti-hallucination early power restore economy mode and morning intervals work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    CoachScheduler.clearAll(context)
+    BlackoutManager.clearSchedule(context)
+
+    // 1. Hallucinated power-on push blocker during active BLACKOUT_NOW
+    assertEquals(true, CoachScheduler.isHallucinatedPowerOnDuringBlackout("Ура, свет дали! Бегом готовь ужин!", "BLACKOUT_NOW"))
+    assertEquals(true, CoachScheduler.isHallucinatedPowerOnDuringBlackout("Включили свет в 21:00, заряжай телефон!", "BLACKOUT_NOW"))
+    assertEquals(true, CoachScheduler.isHallucinatedPowerOnDuringBlackout("Электричество вернулось — врубай плиту!", "BLACKOUT_NOW"))
+    assertEquals(false, CoachScheduler.isHallucinatedPowerOnDuringBlackout("Света пока нет до 22:00, береги заряд АКБ и ужинай спокойно.", "BLACKOUT_NOW"))
+    assertEquals(false, CoachScheduler.isHallucinatedPowerOnDuringBlackout("Без света держим режим, не срывайся на сладкое.", "BLACKOUT_NOW"))
+    assertEquals(false, CoachScheduler.isHallucinatedPowerOnDuringBlackout("Свет не дали, график продлили.", "BLACKOUT_NOW"))
+    assertEquals(false, CoachScheduler.isHallucinatedPowerOnDuringBlackout("Свет дали! Всё по плану.", "CLEAR"))
+
+    // 2. Blackout economy mode predicate & battery state reader
+    assertEquals(true, CoachScheduler.isBlackoutEconomyMode("BLACKOUT_NOW", 15, false))
+    assertEquals(false, CoachScheduler.isBlackoutEconomyMode("BLACKOUT_NOW", 15, true))
+    assertEquals(false, CoachScheduler.isBlackoutEconomyMode("BLACKOUT_NOW", 20, false))
+    assertEquals(false, CoachScheduler.isBlackoutEconomyMode("UPCOMING", 10, false))
+
+    @Suppress("DEPRECATION")
+    context.sendStickyBroadcast(
+      android.content.Intent(android.content.Intent.ACTION_BATTERY_CHANGED).apply {
+        putExtra(android.os.BatteryManager.EXTRA_LEVEL, 14)
+        putExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
+        putExtra(android.os.BatteryManager.EXTRA_STATUS, android.os.BatteryManager.BATTERY_STATUS_DISCHARGING)
+        putExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0)
+      }
+    )
+    val lowBattery = CoachScheduler.readDeviceBattery(context)
+    assertEquals(14, lowBattery.levelPct)
+    assertEquals(false, lowBattery.isCharging)
+
+    // Active blackout right now + future interval later -> BLACKOUT_NOW with activeEndTime
+    val nowMs = System.currentTimeMillis()
+    val twoOutagesJson = org.json.JSONArray()
+      .put(
+        org.json.JSONObject()
+          .put("startMs", nowMs - 30 * 60_000L)
+          .put("endMs", nowMs + 90 * 60_000L)
+          .put("kind", "GPV")
+      )
+      .put(
+        org.json.JSONObject()
+          .put("startMs", nowMs + 5 * 60 * 60_000L)
+          .put("endMs", nowMs + 8 * 60 * 60_000L)
+          .put("kind", "GPV")
+      )
+      .toString()
+    val ingestRes = BlackoutManager.ingestRawText(context, twoOutagesJson, "test", nowMs)
+    assertEquals("BLACKOUT_NOW", ingestRes.getString("status"))
+    org.junit.Assert.assertTrue(ingestRes.getString("activeEndTime").isNotBlank())
+
+    // Dispatch during BLACKOUT_NOW + 14% discharging -> skips AI calls via offline_blackout_economy
+    CoachScheduler.saveConfig(
+      context,
+      CoachScheduler.PushConfig(
+        enabled = true,
+        aiEnabled = true,
+        trainerKey = "fake_gemini_key_should_not_be_called"
+      )
+    )
+    val econStatus = CoachScheduler.generateAndDispatchCoachPush(context, 7, isTestNow = true)
+    assertEquals("offline_blackout_economy", econStatus)
+    val econMsgs = CoachScheduler.popPendingChatMessages(context)
+    assertEquals(1, econMsgs.length())
+    org.junit.Assert.assertTrue(econMsgs.getJSONObject(0).getString("body").contains("Эконом блэкаута"))
+
+    // 3. markPowerRestoredEarly drops active blackout while keeping future outage
+    val restoredRes = BlackoutManager.markPowerRestoredEarly(context, nowMs)
+    assertEquals("UPCOMING", restoredRes.getString("status"))
+    org.junit.Assert.assertTrue(restoredRes.getString("nextStartTime").isNotBlank())
+    assertEquals("", restoredRes.optString("activeEndTime", ""))
+
+    // 4. Updated morning protocol intervals & body energy vs phone battery terminology
+    org.junit.Assert.assertTrue(CoachScheduler.DAILY_CHECKPOINTS[1].focusPrompt.contains("10 мин перерыв"))
+    org.junit.Assert.assertTrue(CoachScheduler.DAILY_CHECKPOINTS[2].focusPrompt.contains("20 мин перерыв"))
+    org.junit.Assert.assertTrue(CoachScheduler.DAILY_CHECKPOINTS[2].focusPrompt.contains("Огулов"))
+    org.junit.Assert.assertTrue(CoachScheduler.DAILY_CHECKPOINTS[2].focusPrompt.contains("Вит C"))
+
+    val mornCal = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.DECEMBER, 10, 9, 32, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val mornIso = "2026-12-10"
+    val hintCfg = CoachScheduler.PushConfig(
+      dailyCommentDay = mornIso,
+      dailyCommentText = "Сделал 120 ударов Микулина и весь блок Джеффа в 09:30",
+      dailyCommentTags = "wake,mikulin,jeff"
+    )
+    val nextHint = CoachScheduler.computeNextUpcomingHint(hintCfg, mornCal, mornIso)
+    org.junit.Assert.assertTrue(nextHint.contains("20м перерыв"))
+    org.junit.Assert.assertTrue(nextHint.contains("Огулов"))
+
+    for (i in 0..8) {
+      val (_, bodyText) = CoachScheduler.pickOfflineFallback(i, java.util.Calendar.MONDAY, "cheeky_wife", "")
+      org.junit.Assert.assertFalse("Body slot $i should not confuse human energy with батарейку", bodyText.contains("батарейк", ignoreCase = true))
+    }
+
+    // 5. WebView UI/JS fixes for Часть А
+    val styleCss = context.assets.open("style.css").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(styleCss.contains(".sleep-input-grid"))
+    org.junit.Assert.assertTrue(styleCss.contains("overflow-wrap: break-word"))
+
+    val potsJs = context.assets.open("food_pots.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(potsJs.contains("Кастрюли сейчас пусты"))
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("r.ts <= nowMs"))
+    org.junit.Assert.assertFalse(appJs.contains("r.status === \"estimated\" ||"))
+    org.junit.Assert.assertTrue(appJs.contains("isBlackoutEconomyMode"))
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(aiJs.contains("markBlackoutRestoredEarly"))
+    org.junit.Assert.assertTrue(aiJs.contains("проф. Огулов"))
+
+    BlackoutManager.clearSchedule(context)
+    CoachScheduler.clearAll(context)
+  }
+
+  @Test
+  fun `Part B AI Pool Termux loopback Vika call collage 512px pose metrics and WebView contracts work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    VaultManager.clearSessionInRam()
+
+    // 1. Termux 127.0.0.1 loopback validation vs strict SSRF blocks
+    org.junit.Assert.assertNotNull(
+      ResilientNetwork.checkCustomAiEndpoint("http://127.0.0.1:11434/v1/chat/completions", allowLoopback = false)
+    )
+    org.junit.Assert.assertNull(
+      ResilientNetwork.checkCustomAiEndpoint("http://127.0.0.1:11434/v1/chat/completions", allowLoopback = true)
+    )
+    org.junit.Assert.assertNotNull(
+      ResilientNetwork.checkCustomAiEndpoint("http://localhost:11434/v1/chat/completions", allowLoopback = true)
+    )
+    org.junit.Assert.assertNotNull(
+      ResilientNetwork.checkCustomAiEndpoint("http://192.168.1.50:8080/v1/chat/completions", allowLoopback = true)
+    )
+
+    // 2. VaultManager Dynamic AI Pool CRUD & RAM wipe
+    VaultManager.setActiveSessionForUnitTest(0)
+    try {
+      val groqOk = VaultManager.upsertAiPoolProfile(
+        org.json.JSONObject()
+          .put("id", "groq_main")
+          .put("label", "Groq Primary")
+          .put("provider", "groq")
+          .put("endpointUrl", "https://api.groq.com/openai/v1/chat/completions")
+          .put("apiKey", "gsk_secret_123456")
+          .put("modelId", "llama-3.3-70b-versatile")
+          .put("priority", 30)
+          .put("roles", org.json.JSONArray().put("trainer_chat").put("auto_push"))
+          .toString()
+      )
+      val termuxOk = VaultManager.upsertAiPoolProfile(
+        org.json.JSONObject()
+          .put("id", "termux_local")
+          .put("label", "Termux Ollama")
+          .put("provider", "termux")
+          .put("endpointUrl", "http://127.0.0.1:11434/v1/chat/completions")
+          .put("apiKey", "")
+          .put("modelId", "qwen2.5:3b")
+          .put("priority", 5)
+          .put("allowLoopback", true)
+          .put("roles", org.json.JSONArray().put("trainer_chat"))
+          .toString()
+      )
+      org.junit.Assert.assertTrue(groqOk && termuxOk)
+
+      val sortedPool = VaultManager.getRawAiPoolList()
+      assertEquals(2, sortedPool.size)
+      assertEquals("termux_local", sortedPool[0].id)
+      assertEquals("groq_main", sortedPool[1].id)
+      org.junit.Assert.assertTrue(sortedPool[0].allowLoopback)
+
+      // Update label with keepExistingKey = true and blank apiKey -> preserves secret
+      org.junit.Assert.assertTrue(
+        VaultManager.upsertAiPoolProfile(
+          org.json.JSONObject()
+            .put("id", "groq_main")
+            .put("label", "Groq Renamed")
+            .put("apiKey", "")
+            .put("keepExistingKey", true)
+            .toString()
+        )
+      )
+      assertEquals("gsk_secret_123456", VaultManager.getAiPoolProfileById("groq_main")?.apiKey)
+      assertEquals("Groq Renamed", VaultManager.getAiPoolProfileById("groq_main")?.label)
+
+      val sanitizedArr = org.json.JSONArray(VaultManager.getAiPoolSanitizedJson())
+      val groqSan = (0 until sanitizedArr.length()).map { sanitizedArr.getJSONObject(it) }
+        .first { it.getString("id") == "groq_main" }
+      assertEquals("", groqSan.getString("apiKey"))
+      org.junit.Assert.assertTrue(groqSan.getBoolean("hasKey"))
+      org.junit.Assert.assertTrue(groqSan.getString("apiKeyMasked").isNotBlank())
+
+      val exportedSecrets = VaultManager.exportNativeSecretsJson()
+      assertEquals(2, exportedSecrets.getJSONArray("aiPool").length())
+      org.junit.Assert.assertTrue(VaultManager.deleteAiPoolProfile("termux_local"))
+      assertEquals(1, VaultManager.getRawAiPoolList().size)
+
+      VaultManager.restoreNativeSecretsFromJson(exportedSecrets)
+      assertEquals(2, VaultManager.getRawAiPoolList().size)
+    } finally {
+      VaultManager.clearSessionInRam()
+    }
+    assertEquals("[]", VaultManager.getAiPoolSanitizedJson())
+    org.junit.Assert.assertTrue(VaultManager.getRawAiPoolList().isEmpty())
+
+    // 3. Accessibility service detection when disabled by default
+    org.junit.Assert.assertFalse(BlackoutManager.isAccessibilityEnabledForApp(context))
+
+    // 4. Vika offline call: voice clips, non-repeating pick, offline phrases, 5-min redial
+    VikaCallManager.clearAll(context)
+    try {
+      val clip1 = VikaCallManager.addClipBytesForTestOrInternal(
+        ctx = context,
+        displayName = "morning_01.ogg",
+        bytes = ByteArray(64) { 0x4F },
+        category = "morning",
+        ext = "ogg"
+      )
+      val clip2 = VikaCallManager.addClipBytesForTestOrInternal(
+        ctx = context,
+        displayName = "morning_02.ogg",
+        bytes = ByteArray(64) { 0x5A },
+        category = "morning",
+        ext = "ogg"
+      )
+      org.junit.Assert.assertNotNull(clip1)
+      org.junit.Assert.assertNotNull(clip2)
+
+      val pickedFirst = VikaCallManager.pickNextClip(context, "morning")!!
+      val pickedSecond = VikaCallManager.pickNextClip(context, "morning", avoidClipId = pickedFirst.id)!!
+      org.junit.Assert.assertNotEquals(pickedFirst.id, pickedSecond.id)
+
+      org.junit.Assert.assertTrue(VikaCallManager.deleteClip(context, clip1!!.id))
+      assertEquals(1, VikaCallManager.listClips(context).size)
+
+      val morningPhrases = (0..2).map { VikaCallManager.buildOfflinePhrase(context, "morning", forceNext = true) }
+      val workoutPhrases = (0..2).map { VikaCallManager.buildOfflinePhrase(context, "workout", forceNext = true) }
+      org.junit.Assert.assertTrue(morningPhrases.all { it.contains("Микулин", ignoreCase = true) })
+      org.junit.Assert.assertTrue(workoutPhrases.all { it.contains("Джеф", ignoreCase = true) })
+      org.junit.Assert.assertTrue(workoutPhrases.any { it.contains("перерыв", ignoreCase = true) && it.contains("Огулов", ignoreCase = true) })
+
+      val nowMs = 1_765_400_000_000L
+      val redialAt = VikaCallManager.scheduleFiveMinuteRedial(context, "tease", "Алло!", "", nowMs)
+      assertEquals(nowMs + 5 * 60_000L, redialAt)
+      VikaCallManager.cancelRedial(context)
+      val cfgJson = VikaCallManager.getConfigWithStatusJson(context)
+      assertEquals(0L, cfgJson.getLong("redialScheduledAtMs"))
+    } finally {
+      VikaCallManager.clearAll(context)
+    }
+
+    // 5. Pose metrics + 512px before/after collage builder
+    val straight = PoseAndCollageHelper.computePostureMetrics(
+      leftShoulder = 100f to 200f,
+      rightShoulder = 220f to 200f,
+      leftHip = 110f to 360f,
+      rightHip = 210f to 360f,
+      leftEar = 140f to 140f,
+      rightEar = 180f to 140f
+    )
+    org.junit.Assert.assertTrue(straight.postureScore >= 95)
+
+    val tilted = PoseAndCollageHelper.computePostureMetrics(
+      leftShoulder = 100f to 185f,
+      rightShoulder = 220f to 215f,
+      leftHip = 110f to 355f,
+      rightHip = 210f to 372f,
+      leftEar = 175f to 140f,
+      rightEar = 215f to 140f
+    )
+    org.junit.Assert.assertTrue(tilted.shoulderTiltDeg > 4f)
+    org.junit.Assert.assertTrue(tilted.postureScore < straight.postureScore)
+
+    val dummyBmp = android.graphics.Bitmap.createBitmap(400, 600, android.graphics.Bitmap.Config.ARGB_8888)
+    dummyBmp.eraseColor(android.graphics.Color.DKGRAY)
+    val dummyBaos = java.io.ByteArrayOutputStream()
+    dummyBmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, dummyBaos)
+    dummyBmp.recycle()
+    val rawJpeg = dummyBaos.toByteArray()
+
+    try {
+      val save1 = VaultGalleryManager.saveEncryptedPhotoFromRawBytes(context, "gp_col_1", rawJpeg, 512)
+      val save2 = VaultGalleryManager.saveEncryptedPhotoFromRawBytes(context, "gp_col_2", rawJpeg, 512)
+      org.junit.Assert.assertTrue(save1.getBoolean("ok") && save2.getBoolean("ok"))
+
+      val tooFew = PoseAndCollageHelper.buildCollageBase64FromGalleryIds(
+        context,
+        org.json.JSONArray().put(org.json.JSONObject().put("id", "gp_col_1")).toString(),
+        512
+      )
+      org.junit.Assert.assertFalse(tooFew.getBoolean("ok"))
+
+      val collageRes = PoseAndCollageHelper.buildCollageBase64FromGalleryIds(
+        context,
+        org.json.JSONArray()
+          .put(org.json.JSONObject().put("id", "gp_col_1").put("dateLabel", "01.12").put("weightKg", 72.5).put("kind", "physique"))
+          .put(org.json.JSONObject().put("id", "gp_col_2").put("dateLabel", "10.12").put("weightKg", 73.1).put("kind", "personal"))
+          .toString(),
+        512
+      )
+      org.junit.Assert.assertTrue(collageRes.getBoolean("ok"))
+      assertEquals(2, collageRes.getInt("count"))
+      org.junit.Assert.assertTrue(collageRes.getInt("height") <= 512)
+      val colBytes = android.util.Base64.decode(collageRes.getString("base64"), android.util.Base64.NO_WRAP)
+      org.junit.Assert.assertTrue(colBytes.size > 100)
+    } finally {
+      VaultGalleryManager.wipeAll(context)
+    }
+
+    // 6. WebView HTML unique IDs & JS/HTML Part B contract verification
+    val indexHtml = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val idRegex = Regex("""\bid\s*=\s*"([^"]+)"""")
+    val idCounts = mutableMapOf<String, Int>()
+    idRegex.findAll(indexHtml).forEach { m ->
+      val idVal = m.groupValues[1]
+      idCounts[idVal] = (idCounts[idVal] ?: 0) + 1
+    }
+    val dupIds = idCounts.filterValues { it > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate DOM IDs found in index.html: $dupIds", dupIds.isEmpty())
+
+    org.junit.Assert.assertTrue(indexHtml.contains("aiPoolListBox"))
+    org.junit.Assert.assertTrue(indexHtml.contains("vikaCallCard"))
+    org.junit.Assert.assertTrue(indexHtml.contains("btnPhotoCheckLiteChat"))
+    org.junit.Assert.assertTrue(indexHtml.contains("galleryPostureResultBox"))
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(aiJs.contains("tryAiPoolFailover"))
+    org.junit.Assert.assertTrue(aiJs.contains("runPhotoCheckLiteUI"))
+    org.junit.Assert.assertTrue(aiJs.contains("(it.kind === \"physique\" || it.kind === \"personal\")"))
+    org.junit.Assert.assertTrue(aiJs.contains("forwardHeadPct"))
+    org.junit.Assert.assertTrue(aiJs.contains("importedCount"))
+  }
 }
+

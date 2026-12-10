@@ -264,6 +264,7 @@ function createDefaultState() {
             alertsInUaToken: "",
             hasAlertsInUaToken: false,
             alertsInUaTokenMasked: "",
+            aiPool: [],
             cascadeMigratedV4: true,
             cascadeMigratedV5: true
         },
@@ -449,6 +450,27 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.apiKeys.visionCustomModel = String(rawApiKeys.visionCustomModel || "").trim();
     merged.apiKeys.hasAlertsInUaToken = Boolean(rawApiKeys.hasAlertsInUaToken || (rawApiKeys.alertsInUaToken || "").trim());
     merged.apiKeys.alertsInUaTokenMasked = String(rawApiKeys.alertsInUaTokenMasked || "");
+    const rawPool = Array.isArray(rawApiKeys.aiPool) ? rawApiKeys.aiPool : [];
+    merged.apiKeys.aiPool = rawPool
+        .filter(p => p && typeof p === "object" && !Array.isArray(p) && String(p.id || "").trim())
+        .slice(0, 24)
+        .map(p => ({
+            id: String(p.id || "").trim(),
+            label: String(p.label || "").trim().slice(0, 60),
+            provider: String(p.provider || "openai_compat").trim(),
+            endpointUrl: String(p.endpointUrl || "").trim(),
+            apiKey: (window.AndroidBridge && window.AndroidBridge.updateNativeSecret) ? "" : String(p.apiKey || "").trim(),
+            hasKey: Boolean(p.hasKey || (p.apiKey || "").trim()),
+            apiKeyMasked: String(p.apiKeyMasked || ""),
+            modelId: String(p.modelId || "").trim(),
+            enabled: p.enabled !== false,
+            priority: Number.isFinite(Number(p.priority)) ? Number(p.priority) : 10,
+            roles: Array.isArray(p.roles) ? p.roles.map(r => String(r || "").trim()).filter(Boolean) : ["trainer_chat"],
+            thinkingDisabled: Boolean(p.thinkingDisabled),
+            allowLoopback: Boolean(p.allowLoopback),
+            supportsVision: Boolean(p.supportsVision)
+        }));
+    delete merged.apiKeys.aiPoolJson;
     if (window.AndroidBridge && window.AndroidBridge.updateNativeSecret) {
         merged.apiKeys.trainerKey = "";
         merged.apiKeys.trainerBackupKey = "";
@@ -999,14 +1021,17 @@ window.hydrateAllUI = () => {
     if (window.renderHeatmap) window.renderHeatmap();
     if (window.renderWorkoutPlanUI) window.renderWorkoutPlanUI();
     if (window.loadApiKeysUI) window.loadApiKeysUI();
+    if (window.renderAiPoolUI) window.renderAiPoolUI();
     if (window.renderAiAvatarsUI) window.renderAiAvatarsUI();
     if (window.syncCoachNotificationAvatarToNative) window.syncCoachNotificationAvatarToNative();
     if (window.renderDossierGalleryUI) window.renderDossierGalleryUI();
+    if (window.renderGallerySelectionBar) window.renderGallerySelectionBar();
     if (window.renderRewardGalleryUI) window.renderRewardGalleryUI();
     if (window.restoreTodayChatsFromState) window.restoreTodayChatsFromState();
     if (window.drainNativeCoachMessages) window.drainNativeCoachMessages(true);
     if (window.restoreLastPhotographerResultFromState) window.restoreLastPhotographerResultFromState();
     if (window.loadCoachPushSettingsUI) window.loadCoachPushSettingsUI();
+    if (window.loadVikaCallUI) window.loadVikaCallUI();
     if (window.loadSecurityPrivacyUI) window.loadSecurityPrivacyUI();
     if (window.updatePvtBaselineUI) window.updatePvtBaselineUI();
     if (window.renderDailyStatsLog) window.renderDailyStatsLog();
@@ -1026,11 +1051,36 @@ window.hydrateAllUI = () => {
     if (!alertPollInterval) {
         alertPollInterval = setInterval(() => {
             if (VaultSession.unlocked && !document.hidden) {
+                if (window.isBlackoutEconomyMode && window.isBlackoutEconomyMode()) {
+                    const nowTs = Date.now();
+                    if ((nowTs - (window.__lastEconomyPollMs || 0)) < 5 * 60 * 1000) {
+                        return;
+                    }
+                    window.__lastEconomyPollMs = nowTs;
+                }
                 window.refreshAirAlerts(false);
                 window.refreshGeomagnetic(false);
             }
         }, 45000);
     }
+};
+
+window.getDeviceBatterySnapshot = () => {
+    try {
+        if (window.AndroidBridge && window.AndroidBridge.getDeviceBatteryJson) {
+            const d = JSON.parse(window.AndroidBridge.getDeviceBatteryJson() || "{}");
+            if (d && d.ok) return d;
+        }
+    } catch (_) {}
+    return null;
+};
+
+window.isBlackoutEconomyMode = () => {
+    const bo = window.lastBlackoutSnapshot;
+    const bat = window.getDeviceBatterySnapshot();
+    if (bat && typeof bat.blackoutEconomy === "boolean") return bat.blackoutEconomy;
+    const isBo = bo && bo.status === "BLACKOUT_NOW";
+    return Boolean(isBo && bat && bat.levelPct >= 0 && bat.levelPct < 20 && !bat.isCharging);
 };
 
 window.applySecurityPrivacyToNative = () => {
@@ -1102,7 +1152,9 @@ window.wipeRuntimeSensitiveDom = () => {
         "qrInputText", "squatPlanTextarea", "weeklyWorkoutTextarea",
         "blackoutInputText", "termuxScriptPathInput", "termuxScriptArgsInput", "macroTitleInput", "macroPayloadInput",
         "citySearchInput", "wizCitySearchInput", "wizHeightInput", "wizWeightInput", "wizWaterNormInput", "tankgalPassInput",
-        "rewardPhotoNoteInput", "dailyUserCommentInput"
+        "rewardPhotoNoteInput", "dailyUserCommentInput",
+        "aiPoolEditId", "aiPoolLabelInput", "aiPoolUrlInput", "aiPoolKeyInput", "aiPoolModelInput", "aiPoolPriorityInput",
+        "vikaCallerLabelInput", "vikaTestPhraseInput"
     ];
     fields.forEach(id => {
         const el = document.getElementById(id);
@@ -1126,12 +1178,18 @@ window.wipeRuntimeSensitiveDom = () => {
         "cnsChartStatsLine", "vaultStorageText", "coachPushStatusText", "chatPhotoAttachBar",
         "suppsDailySummaryBar", "dossierGalleryGrid", "galleryIntegrityStatus", "rewardGalleryGrid", "dailyDoneChips",
         "blackoutDetailBox", "blackoutAiWindowHint", "automationCapabilitiesBox", "automationTokenDisplay", "macrosListContainer",
-        "citySearchResults", "wizCitySearchResults", "activeCityTimezoneHint", "wizActiveCityBadge", "tankgalStatusBox"
+        "citySearchResults", "wizCitySearchResults", "activeCityTimezoneHint", "wizActiveCityBadge", "tankgalStatusBox",
+        "aiPoolListBox", "vikaClipsListBox", "vikaRedialBanner", "galleryPostureResultBox", "gallerySelectSummary"
     ];
     clearHtmlIds.forEach(id => {
         const el = document.getElementById(id);
         if (el) el.innerHTML = "";
     });
+    ["gallerySelectionBar", "galleryPostureResultBox", "vikaRedialBanner"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = "none";
+    });
+    if (window.clearGallerySelectionUI) window.clearGallerySelectionUI(true);
     const dcBadge = document.getElementById("dailyCommentStatusBadge");
     if (dcBadge) {
         dcBadge.innerText = "Сегодня: пусто";
@@ -2808,7 +2866,8 @@ window.onWeatherLoaded = (wrapperStr) => {
             const pressHeaderHtml = pressureMm !== null
                 ? ` · <span class="${pressInfo.cls}" title="Давление: ${escapeHtml(pressInfo.label)} (норма 748–765 мм рт. ст.)">${pressureMm}мм</span>`
                 : "";
-            const headerHtml = `${wmo.icon} ${escapeHtml(city.cityName)}: ${escapeHtml(tempStr)}°C · 💨 ${escapeHtml(windStr)}м/с${pressHeaderHtml}`;
+            const windPressGroup = `<span style="white-space:nowrap;">💨 ${escapeHtml(windStr)}м/с${pressHeaderHtml}</span>`;
+            const headerHtml = `${wmo.icon} ${escapeHtml(city.cityName)}: ${escapeHtml(tempStr)}°C · ${windPressGroup}`;
 
             let trendHtml = `<span class="text-muted">→ стабильно</span>`;
             if (trendMm3h !== null && Math.abs(trendMm3h) >= 2) {
@@ -2998,7 +3057,7 @@ window.onGeomagneticLoaded = (wrapperStr) => {
         const nowMs = Date.now();
         let current = null;
         for (const r of records) {
-            if (r.status === "observed" || r.status === "estimated" || r.ts <= nowMs) {
+            if (r.ts <= nowMs) {
                 current = r;
             }
         }
@@ -3026,6 +3085,7 @@ window.onGeomagneticLoaded = (wrapperStr) => {
         const d0Info = classifyKpLevel(d0Peak.kp, d0Peak.noaaScale);
         const nowTimeStr = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
         const curTimeStr = new Date(current.ts).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        const curEndStr = new Date(current.ts + 3 * 3600 * 1000).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
         const statusTag = current.status === "estimated" ? "оценка" : (current.status === "predicted" ? "прогноз" : "замер");
 
         const badgeKp = current;
@@ -3047,7 +3107,7 @@ window.onGeomagneticLoaded = (wrapperStr) => {
             : "";
 
         const detailHtml = `
-            <div>🧲 <b>Магнитная буря:</b> <span class="text-primary font-bold">${escapeHtml(nowTimeStr)}</span> · <span class="${curInfo.cls} font-bold">${escapeHtml(formatKpBalls(current.kp))} — ${escapeHtml(curInfo.label)}</span> <span class="text-xs text-muted">(NOAA · ${escapeHtml(statusTag)} ${escapeHtml(curTimeStr)}${viaNote} · обн. раз в 2ч)</span></div>
+            <div>🧲 <b>Магнитная буря:</b> <span class="text-primary font-bold">${escapeHtml(nowTimeStr)}</span> · <span class="${curInfo.cls} font-bold">${escapeHtml(formatKpBalls(current.kp))} — ${escapeHtml(curInfo.label)}</span> <span class="text-xs text-muted">(NOAA · ${escapeHtml(statusTag)} ${escapeHtml(curTimeStr)}–${escapeHtml(curEndStr)}${viaNote} · обн. раз в 2ч)</span></div>
             <div class="text-xs text-muted mt-1">📅 По дням: ${renderDayPill("Сегодня", today, d0Peak)} · ${renderDayPill("Завтра", tomorrow, d1Peak)} · ${renderDayPill("Послезавтра", dayAfter, d2Peak)}</div>
             ${adviceLine}
         `;
@@ -3131,7 +3191,7 @@ window.exportMedicalReportTxt = () => {
         report += `${d.fullText.trim()}\n\n`;
     }
 
-    report += "--- ПОТОЧНИЙ СТАН (ЦНС / BODY BATTERY) ---\n";
+    report += "--- ПОТОЧНИЙ СТАН (ЦНС / ЕНЕРГІЯ ТІЛА) ---\n";
     report += `Оцінка ресурсу: ${AppState.bodyBattery} / 100\n`;
     report += `Вода сьогодні: ${AppState.water} / ${window.getWaterNorm()} мл\n`;
     report += `КБЖУ сьогодні: ${AppState.food.totalKcal} ккал (Б:${AppState.food.totalB} Ж:${AppState.food.totalF} У:${AppState.food.totalU})\n\n`;
@@ -3299,7 +3359,8 @@ window.verifyDomContract = () => {
         "squatPacerDisplay", "btnToggleSquatPacer",
         "blackoutStatusBadge", "blackoutCard", "blackoutDetailBox",
         "proIntegrationsDetails", "automationCapabilitiesBox", "macrosListContainer",
-        "citySearchInput", "citySearchResults", "onboardingWizardModal", "tankgalPassInput", "presetPasteBtn"
+        "citySearchInput", "citySearchResults", "onboardingWizardModal", "tankgalPassInput", "presetPasteBtn",
+        "aiPoolListBox", "vikaCallCard", "btnPhotoCheckLiteChat", "galleryPostureResultBox"
     ];
     const missing = requiredIds.filter(id => !document.getElementById(id));
     if (missing.length > 0) {
@@ -3309,7 +3370,8 @@ window.verifyDomContract = () => {
         "lockToStealth", "saveDossier", "analyzePhotographerTextNote", "runGlobalNetworkDiagnosticsUI",
         "updateSecurityPrivacySettings", "refreshEnvironmentTelemetry", "saveWorkoutPlan",
         "updateCoachPushSettingsUI", "refreshBlackoutUI", "ingestBlackoutTextUI", "refreshAutomationStatusUI",
-        "searchCitiesUI", "openOnboardingWizard", "exportKeylessPresetUI", "exportGalleryTankgalUI"
+        "searchCitiesUI", "openOnboardingWizard", "exportKeylessPresetUI", "exportGalleryTankgalUI",
+        "saveAiPoolProfileUI", "loadVikaCallUI", "runPhotoCheckLiteUI", "analyzePhotoPoseOfflineUI"
     ];
     const missingFns = requiredFns.filter(fn => typeof window[fn] !== "function");
     if (missingFns.length > 0) {

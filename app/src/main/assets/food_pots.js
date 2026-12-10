@@ -759,12 +759,12 @@ window.renderQuickFoodCatalog = () => {
             ? ` · ост. ${d.remainingWeight}г`
             : (d.pieceGrams ? ` · ${d.alwaysPieces ? "1 шт" : "порц"} ~${d.pieceGrams}г` : "");
         return `
-            <button type="button" class="city-result-item" style="min-height:40px; padding:6px 10px; ${isSel ? "border-color:var(--primary); background:rgba(187,134,252,0.16);" : ""}" onclick="selectQuickFoodProduct('${escapeHtml(k.replace(/'/g, "\\'"))}')">
-                <div style="flex:1; min-width:0;">
-                    <div class="text-xs font-bold" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(label)}</div>
-                    <div class="text-xs text-muted">${Math.round(d.k)} ккал/100г · Б${d.b.toFixed ? d.b.toFixed(1) : d.b} Ж${d.f.toFixed ? d.f.toFixed(1) : d.f} У${d.u.toFixed ? d.u.toFixed(1) : d.u}${escapeHtml(unitHint)}</div>
+            <button type="button" class="city-result-item" style="height:auto; min-height:54px; padding:9px 10px; align-items:flex-start; ${isSel ? "border-color:var(--primary); background:rgba(187,134,252,0.16);" : ""}" onclick="selectQuickFoodProduct('${escapeHtml(k.replace(/'/g, "\\'"))}')">
+                <div style="flex:1; min-width:0; line-height:1.35;">
+                    <div class="text-xs font-bold" style="line-height:1.35; word-break:normal; overflow-wrap:break-word;">${escapeHtml(label)}</div>
+                    <div class="text-xs text-muted" style="line-height:1.35; margin-top:2px; word-break:normal; overflow-wrap:break-word;">${Math.round(d.k)} ккал/100г · Б${d.b.toFixed ? d.b.toFixed(1) : d.b} Ж${d.f.toFixed ? d.f.toFixed(1) : d.f} У${d.u.toFixed ? d.u.toFixed(1) : d.u}${escapeHtml(unitHint)}</div>
                 </div>
-                <span class="badge-pill">${isSel ? "✓" : "+"}</span>
+                <span class="badge-pill" style="flex-shrink:0; align-self:center;">${isSel ? "✓" : "+"}</span>
             </button>
         `;
     }).join("");
@@ -1325,7 +1325,12 @@ window.renderActivePotsQuickBar = () => {
     const pots = AppState.activePots || {};
     const activeTypes = ["green", "white"].filter(t => pots[t] && Number(pots[t].remainingWeight) > 0);
     if (activeTypes.length === 0) {
-        bar.innerHTML = "";
+        bar.innerHTML = `
+            <div class="pot-quick-card text-xs text-muted" style="border-style:dashed; line-height:1.4;">
+                <div class="font-bold text-primary mb-1">🍲 Кастрюли сейчас пусты</div>
+                Жми <b>«🟢 Зеленая (3л)»</b> или <b>«🌼 Белая (2л)»</b> выше → вбей сухую крупу/мясо и итоговый вес готовой кастрюли. Появятся быстрые кнопки порций <b>+200г / +300г / +400г</b>, а остаток будет вычитаться сам (даже из чата с Викой!).
+            </div>
+        `;
         return;
     }
 

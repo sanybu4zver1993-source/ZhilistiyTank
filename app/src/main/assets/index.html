@@ -247,17 +247,17 @@
                     <h2 data-i18n="dash_title">🎛 Оперативная сводка</h2>
 
                     <div id="airAlertCard" class="card mb-2">
-                        <div class="flex justify-between align-center mb-1">
-                            <h3 style="margin:0;" data-i18n="air_alert_title">🚨 Воздушная тревога</h3>
-                            <button class="btn btn-outline btn-sm" style="width:auto;" data-i18n="btn_refresh" onclick="refreshAirAlerts(true)">🔄 Обновить</button>
+                        <div class="flex justify-between align-center mb-1 gap-2 flex-wrap">
+                            <h3 style="margin:0; flex:1 1 auto; min-width:0;" data-i18n="air_alert_title">🚨 Воздушная тревога</h3>
+                            <button class="btn btn-outline btn-sm" style="width:auto; flex-shrink:0;" data-i18n="btn_refresh" onclick="refreshAirAlerts(true)">🔄 Обновить</button>
                         </div>
                         <p id="airAlertDetail" class="text-sm text-muted">Выбери город в Досье для проверки тревог...</p>
                     </div>
 
                     <div id="blackoutCard" class="card mb-2" style="border-color:rgba(241,196,15,0.35);">
-                        <div class="flex justify-between align-center mb-1">
-                            <h3 style="margin:0;" data-i18n="blackout_title">⚡ График света (ЧОЕ / ДТЭК / текст)</h3>
-                            <button class="btn btn-outline btn-sm" style="width:auto;" onclick="refreshBlackoutUI(true)">🔄</button>
+                        <div class="flex justify-between align-center mb-1 gap-2 flex-wrap">
+                            <h3 style="margin:0; flex:1 1 auto; min-width:0;" data-i18n="blackout_title">⚡ График света (ЧОЕ / ДТЭК / текст)</h3>
+                            <button class="btn btn-outline btn-sm" style="width:auto; flex-shrink:0;" onclick="refreshBlackoutUI(true)">🔄</button>
                         </div>
                         <div id="blackoutDetailBox" class="text-sm text-muted mb-1">График не загружен. Вставь текст от бота/Облэнерго или «Поделиться» из Telegram в «Жилистый Танк» (разбор 0 токенов!).</div>
                         <div id="blackoutAiWindowHint" class="text-xs text-muted mb-2"></div>
@@ -271,16 +271,16 @@
                     </div>
 
                     <div id="dailyCommentCard" class="card mb-2" style="border-color:rgba(3,218,198,0.42);">
-                        <div class="flex justify-between align-center mb-1 gap-1">
-                            <h3 style="margin:0;">📝 Мой коммент и что уже сделал</h3>
+                        <div class="flex justify-between align-center mb-1 gap-1 flex-wrap">
+                            <h3 style="margin:0; flex:1 1 auto; min-width:0;">📝 Мой коммент и что уже сделал</h3>
                             <span id="dailyCommentStatusBadge" class="badge-pill text-xs">Сегодня: пусто</span>
                         </div>
                         <p class="text-xs text-muted mb-1">
-                            Рассказывай своими словами (или диктуй 🎤): во сколько проснулся, сколько минут делал Джеффа, 120 Микулина, дыхание и медитацию с Мориарти, коллаген или тренировку. Вика понимает живой текст, учитывает время и экономит токены!
+                            Рассказывай своими словами (или диктуй 🎤): во сколько проснулся, Микулин 120, Джефф (суглобы 5–10м + сколиоз -> 10м пауза -> пресс 10м), 20м пауза -> Мориарти / проф. Огулов, коллаген + Вит C, душ 20м или тренировку. Вика понимает живой текст, считает интервалы и экономит токены!
                         </p>
                         <div id="dailyDoneChips" class="flex flex-wrap gap-1 mb-2"></div>
                         <div class="input-group mb-1">
-                            <textarea id="dailyUserCommentInput" rows="3" maxlength="1500" placeholder="Напр: Проснулся в 07:20, выпил тёплой воды и сделал 120 ударов Микулина, потом 25 минут упражнений с Джефом, коллаген ещё не пил..."></textarea>
+                            <textarea id="dailyUserCommentInput" rows="3" maxlength="1500" placeholder="Напр: Проснулся в 07:20, тёплая вода + 120 ударов Микулина, сделал Джеффа суглобы и сколиоз, сейчас 10 мин перерыв перед прессом..."></textarea>
                         </div>
                         <label class="flex align-center gap-2 text-xs text-muted mb-2" style="cursor:pointer; min-height:42px;">
                             <input type="checkbox" id="dailySkipDoneToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="toggleDailySkipCompletedUI(this.checked)">
@@ -518,6 +518,19 @@
                             <button type="button" class="btn btn-outline btn-sm" onclick="verifyGalleryIntegrityUI()">🔍 SHA-256</button>
                         </div>
 
+                        <div class="grid-3 gap-1">
+                            <button type="button" class="btn btn-outline btn-sm" onclick="previewSelectedCollageUI()">🧩 Склейка 512px</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="runPhotoCheckLiteUI()">⚡ Фото-чек Лайт</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="analyzeSelectedOrLatestPoseOfflineUI()">🦴 Осанка (0 ток.)</button>
+                        </div>
+
+                        <div id="gallerySelectionBar" class="card bg-dark flex justify-between align-center gap-2 text-xs" style="display:none; padding:8px; border-color:rgba(0,229,255,0.45);">
+                            <span id="gallerySelectSummary" class="text-primary">Выбрано: 0</span>
+                            <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:36px;" onclick="clearGallerySelectionUI()">✖ Сброс</button>
+                        </div>
+
+                        <div id="galleryPostureResultBox" class="card bg-dark text-xs" style="display:none; padding:8px; border-color:rgba(16,185,129,0.45);"></div>
+
                         <div id="galleryIntegrityStatus" class="text-xs text-muted"></div>
 
                         <div class="flex gap-1 flex-wrap" id="galleryFilterTabs">
@@ -558,7 +571,7 @@
                         <div class="card bg-dark flex-col gap-2" style="padding:10px; border-color:rgba(187,134,252,0.3);">
                             <div class="text-xs font-bold text-primary">🔍 Быстрый оффлайн-поиск еды (г или шт)</div>
                             <input type="text" id="quickFoodSearchInput" placeholder="Поиск: яйцо, сырок, бутерброд, гречка..." oninput="renderQuickFoodCatalog()">
-                            <div id="quickFoodResults" class="city-results-list" style="max-height:175px;"></div>
+                            <div id="quickFoodResults" class="city-results-list" style="max-height:245px;"></div>
                             <div class="flex gap-2 align-center">
                                 <input type="number" id="quickFoodGramsInput" step="0.5" min="0.5" max="5000" placeholder="Кол-во" style="flex:1; min-width:0;" oninput="recalcQuickFoodPreview(true)">
                                 <select id="quickFoodUnitSelect" class="pot-unit-select" onchange="onQuickFoodUnitChanged(this.value)">
@@ -771,7 +784,7 @@
                 <div id="module-sleep" class="module">
                     <h2>🛌 Сон, ЦНС и Аналитика</h2>
                     <div class="card flex-col gap-2 mb-2">
-                        <div class="grid-2 gap-2">
+                        <div class="sleep-input-grid">
                             <div class="input-group">
                                 <label>Часов сна</label>
                                 <input type="number" step="0.5" id="sleepHours" placeholder="7.5">
@@ -1026,11 +1039,14 @@
                             <div class="text-muted text-sm text-center">Укажи свой Gemini API ключ в ⚙️ Настройки. Пиши, диктуй 🎤 или прикрепляй фото 📷 — всё учту и запишу в статистику.</div>
                         </div>
                         <div id="chatPhotoAttachBar" class="card bg-dark align-center gap-2" style="display:none; padding:6px 8px; border-color:rgba(0,229,255,0.4);"></div>
-                        <div class="flex gap-2 align-center">
-                            <textarea id="chatInput" rows="2" placeholder="Напиши или надиктуй: вопрос, еда, вода, витамины, сон..." style="flex:1; min-height:48px; resize:none;"></textarea>
-                            <button id="btnPhotoChat" type="button" class="btn btn-outline" style="width:auto; min-width:48px; min-height:48px; padding:0 10px;" onclick="attachPhotoForChatUI()" title="Прикрепить фото">📷</button>
-                            <button id="btnVoiceChat" type="button" class="btn btn-outline" style="width:auto; min-width:48px; min-height:48px; padding:0 10px;" onclick="startVoiceChat()" title="Голосовой ввод">🎤</button>
-                            <button id="chatSendBtn" type="button" class="btn btn-primary" style="width:auto; min-width:50px; min-height:48px;" onclick="sendChatMessage()">🚀</button>
+                        <div class="chat-composer">
+                            <textarea id="chatInput" rows="2" placeholder="Напиши или надиктуй: вопрос, еда, вода, витамины, свет, сон..." style="width:100%; min-height:54px; resize:vertical;"></textarea>
+                            <div class="chat-composer-actions" style="flex-wrap:wrap;">
+                                <button id="btnPhotoChat" type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:52px; min-height:46px; padding:0 12px;" onclick="attachPhotoForChatUI()" title="Прикрепить фото">📷 Фото</button>
+                                <button id="btnPhotoCheckLiteChat" type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:52px; min-height:46px; padding:0 10px;" onclick="runPhotoCheckLiteUI()" title="Склейка 2–3 фото 512px + ML Kit осанка (экономия токенов)">⚡ Чек 512px</button>
+                                <button id="btnVoiceChat" type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:52px; min-height:46px; padding:0 12px;" onclick="startVoiceChat()" title="Голосовой ввод">🎤 Голос</button>
+                                <button id="chatSendBtn" type="button" class="btn btn-primary btn-sm" style="flex:1; min-width:110px; min-height:46px;" onclick="sendChatMessage()">🚀 Отправить</button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -1190,39 +1206,40 @@
                         <hr class="border-gray" style="margin:6px 0;">
 
                         <div class="card bg-dark flex-col gap-2" style="padding:10px; border-color:rgba(56,189,248,0.35);">
-                            <div class="text-xs font-bold" style="color:#38bdf8;">🛰 Универсальный OpenAI-совместимый резерв (если упал весь Google)</div>
-                            <p class="text-xs text-muted">Z.AI GLM, Groq, Cerebras и OpenRouter имеют бесплатный тир. У xAI Grok $0 фри-кредитов нет (только платный). Работает только по HTTPS без локальных IP.</p>
+                            <div class="text-xs font-bold" style="color:#38bdf8;">🛰 Универсальный OpenAI-совместимый резерв (если упал Google)</div>
+                            <p class="text-xs text-muted">Z.AI GLM-4.7, Groq (Qwen 3.8 / GPT-OSS 120B), Cerebras, SambaNova, NVIDIA NIM и OpenRouter Free работают по HTTPS. Локальный Termux (127.0.0.1) — в мульти-пуле ниже.</p>
 
-                            <div class="text-xs font-bold text-primary">💬 Резерв для Тренера и AI-пушей</div>
+                            <div class="text-xs font-bold text-primary">💬 Быстрый резерв для Тренера и AI-пушей</div>
                             <div class="preset-chip-row">
-                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'zai')">🟢 Z.AI GLM Free</button>
-                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'groq')">⚡ Groq Llama</button>
-                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'cerebras')">🧠 Cerebras</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'groq')">⚡ Groq Qwen 3.8</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'groq_oss')">🚀 Groq GPT-OSS 120B</button>
                                 <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'openrouter')">🛰 OpenRouter Free</button>
-                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'grok')">💸 xAI Grok (платный)</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'openrouter_ds')">🧠 DeepSeek Free</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'zai')">🟢 Z.AI GLM-4.7</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'cerebras')">💎 Cerebras</button>
                             </div>
                             <div class="input-group"><label>Endpoint URL (https://.../chat/completions)</label><input type="url" id="trainerCustomUrl" placeholder="https://api.groq.com/openai/v1/chat/completions" onchange="syncApiKeysFromInputs(true)"></div>
                             <div class="grid-2 gap-2">
                                 <div class="input-group">
                                     <label>API Key (Bearer)</label>
                                     <div class="flex gap-1">
-                                        <input type="password" id="trainerCustomKey" placeholder="gsk_... / csk_..." style="flex:1;" oninput="syncApiKeysFromInputs(true)" onchange="syncApiKeysFromInputs(true)">
+                                        <input type="password" id="trainerCustomKey" placeholder="gsk_... / sk-or-..." style="flex:1;" oninput="syncApiKeysFromInputs(true)" onchange="syncApiKeysFromInputs(true)">
                                         <button type="button" class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" onclick="clearNativeSecretUI('trainerCustom')">✖</button>
                                     </div>
                                     <div id="trainerCustomKeyHint" class="text-xs text-muted"></div>
                                 </div>
-                                <div class="input-group"><label>Model ID</label><input type="text" id="trainerCustomModel" placeholder="llama-3.3-70b-versatile" onchange="syncApiKeysFromInputs(true)"></div>
+                                <div class="input-group"><label>Model ID</label><input type="text" id="trainerCustomModel" placeholder="qwen/qwen3.8-27b" onchange="syncApiKeysFromInputs(true)"></div>
                             </div>
                             <button type="button" class="btn btn-outline btn-sm" id="btnTestTrainerCustom" onclick="testCustomProviderUI('trainer')">🧪 Тест резерва Тренера</button>
 
                             <hr class="border-gray" style="margin:4px 0;">
 
-                            <div class="text-xs font-bold text-success">📷 Резерв для Фотографа (Vision)</div>
+                            <div class="text-xs font-bold text-success">📷 Быстрый резерв для Фотографа (Vision)</div>
                             <div class="preset-chip-row">
-                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('vision', 'groq_vision')">⚡ Groq Vision</button>
-                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('vision', 'openrouter_vision')">🛰 OpenRouter Vision Free</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('vision', 'groq_vision')">⚡ Groq Scout Vision</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('vision', 'openrouter_vision')">🛰 OpenRouter Nemotron VL</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('vision', 'openrouter_gemma4')">💎 OpenRouter Gemma 4</button>
                                 <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('vision', 'zai_vision')">🟢 Z.AI GLM-4.6V Free</button>
-                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('vision', 'grok')">💸 xAI Grok (платный)</button>
                             </div>
                             <div class="input-group"><label>Endpoint URL Vision (https://.../chat/completions)</label><input type="url" id="visionCustomUrl" placeholder="https://api.groq.com/openai/v1/chat/completions" onchange="syncApiKeysFromInputs(true)"></div>
                             <div class="grid-2 gap-2">
@@ -1237,6 +1254,112 @@
                                 <div class="input-group"><label>Vision Model ID</label><input type="text" id="visionCustomModel" placeholder="meta-llama/llama-4-scout-17b-16e-instruct" onchange="syncApiKeysFromInputs(true)"></div>
                             </div>
                             <button type="button" class="btn btn-outline btn-sm" id="btnTestVisionCustom" onclick="testCustomProviderUI('vision')">🧪 Тест резерва Фотографа</button>
+                        </div>
+
+                        <hr class="border-gray" style="margin:6px 0;">
+
+                        <div class="card bg-dark flex-col gap-2" style="padding:10px; border-color:rgba(16,185,129,0.4);">
+                            <div class="text-xs font-bold text-success">🌐 Мульти-пул провайдеров и Termux 127.0.0.1 (Groq / OpenRouter / Z.AI / NVIDIA / SambaNova)</div>
+                            <p class="text-xs text-muted" style="margin:0;">Добавь сколько угодно ключей (+4 Groq, +4 OpenRouter, Z.AI, Cerebras, SambaNova, Kilo, Cloudflare, Runcrate, NVIDIA NIM, локальный Termux). Роутер сам перекидывает на следующий при 429/лимите.</p>
+
+                            <div class="preset-chip-row">
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('groq_qwen38')">⚡ Groq Qwen 3.8</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('groq_oss120b')">🚀 Groq OSS-120B</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('groq_oss20b')">⚡ Groq OSS-20B</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('groq_vision')">📷 Groq Vision</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('openrouter_free')">🛰 OpenRouter Free</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('openrouter_deepseek')">🧠 OpenRouter DeepSeek</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('openrouter_nemotron_vl')">📷 OpenRouter Nemotron VL</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('openrouter_gemma4')">💎 OpenRouter Gemma 4</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('zai_glm47')">🟢 Z.AI GLM-4.7</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('zai_vision')">📷 Z.AI GLM-4.6V</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('cerebras')">🧩 Cerebras</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('sambanova')">🔥 SambaNova</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('nvidia_nim')">🟩 NVIDIA NIM</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('kilo')">⚙️ Kilo</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('cloudflare')">☁️ Cloudflare</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('runcrate')">📦 Runcrate</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('grok')">💸 xAI Grok</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('termux_ollama')">📟 Termux 127.0.0.1</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('google_extra')">🤖 Доп. Google AI</button>
+                            </div>
+
+                            <input type="hidden" id="aiPoolEditId" value="">
+                            <div class="grid-2 gap-2">
+                                <div class="input-group">
+                                    <label>Название профиля</label>
+                                    <input type="text" id="aiPoolLabelInput" placeholder="Groq #2 / Termux Qwen">
+                                </div>
+                                <div class="input-group">
+                                    <label>Провайдер</label>
+                                    <select id="aiPoolProviderSelect">
+                                        <option value="groq">Groq</option>
+                                        <option value="openrouter">OpenRouter</option>
+                                        <option value="zai">Z.AI (GLM)</option>
+                                        <option value="cerebras">Cerebras</option>
+                                        <option value="sambanova">SambaNova</option>
+                                        <option value="nvidia">NVIDIA NIM</option>
+                                        <option value="kilo">Kilo</option>
+                                        <option value="cloudflare">Cloudflare Workers AI</option>
+                                        <option value="runcrate">Runcrate</option>
+                                        <option value="grok">xAI Grok</option>
+                                        <option value="termux_local">Termux Local (127.0.0.1)</option>
+                                        <option value="google">Google Gemini AI</option>
+                                        <option value="openai_compat">Другой OpenAI-compat</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="input-group">
+                                <label>Endpoint URL (https://... или http://127.0.0.1:порты/...)</label>
+                                <input type="url" id="aiPoolUrlInput" placeholder="https://api.groq.com/openai/v1/chat/completions">
+                            </div>
+
+                            <div class="grid-2 gap-2">
+                                <div class="input-group">
+                                    <label>API Key (пусто при правке = оставить)</label>
+                                    <input type="password" id="aiPoolKeyInput" placeholder="gsk_... / sk-or-... (для Termux опц.)">
+                                </div>
+                                <div class="input-group">
+                                    <label>Model ID</label>
+                                    <input type="text" id="aiPoolModelInput" placeholder="qwen/qwen3.8-27b">
+                                </div>
+                            </div>
+
+                            <div class="grid-2 gap-2">
+                                <div class="input-group">
+                                    <label>Приоритет (1 = самый первый)</label>
+                                    <input type="number" id="aiPoolPriorityInput" min="1" max="99" value="10">
+                                </div>
+                                <div class="flex flex-col justify-center gap-1 text-xs text-muted">
+                                    <label class="flex align-center gap-1" style="cursor:pointer;">
+                                        <input type="checkbox" id="aiPoolNoThinkingToggle" class="checkbox" style="width:16px;height:16px;">
+                                        <span>Откл. thinking (Z.AI)</span>
+                                    </label>
+                                    <label class="flex align-center gap-1" style="cursor:pointer;">
+                                        <input type="checkbox" id="aiPoolLoopbackToggle" class="checkbox" style="width:16px;height:16px;">
+                                        <span>Разрешить 127.0.0.1 (Termux)</span>
+                                    </label>
+                                    <label class="flex align-center gap-1" style="cursor:pointer;">
+                                        <input type="checkbox" id="aiPoolSupportsVisionToggle" class="checkbox" style="width:16px;height:16px;">
+                                        <span>Поддержка фото (Vision)</span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div class="flex flex-wrap gap-2 text-xs text-muted">
+                                <label class="flex align-center gap-1" style="cursor:pointer;"><input type="checkbox" id="aiPoolRoleTrainer" class="checkbox" style="width:16px;height:16px;" checked><span>💬 Чат</span></label>
+                                <label class="flex align-center gap-1" style="cursor:pointer;"><input type="checkbox" id="aiPoolRolePush" class="checkbox" style="width:16px;height:16px;" checked><span>📣 AI-пуши</span></label>
+                                <label class="flex align-center gap-1" style="cursor:pointer;"><input type="checkbox" id="aiPoolRoleVision" class="checkbox" style="width:16px;height:16px;"><span>📷 Vision</span></label>
+                                <label class="flex align-center gap-1" style="cursor:pointer;"><input type="checkbox" id="aiPoolRoleVoice" class="checkbox" style="width:16px;height:16px;"><span>📞 Звонок TTS</span></label>
+                            </div>
+
+                            <div class="grid-2 gap-2">
+                                <button type="button" class="btn btn-primary btn-sm" onclick="saveAiPoolProfileUI()">💾 Сохранить в пул</button>
+                                <button type="button" class="btn btn-outline btn-sm" onclick="resetAiPoolFormUI()">🧹 Сброс формы</button>
+                            </div>
+
+                            <div id="aiPoolListBox" class="flex-col gap-2 mt-1"></div>
                         </div>
 
                         <hr class="border-gray" style="margin:6px 0;">
@@ -1336,6 +1459,7 @@
                             <button class="btn btn-outline btn-sm" onclick="openBatteryOptimizationUI()">🔋 Без экономии АКБ</button>
                             <button class="btn btn-outline btn-sm" onclick="openCoachChannelSettingsUI()">🔊 Звук и канал</button>
                             <button class="btn btn-outline btn-sm" onclick="openAutoStartUI()">🚀 Автозапуск HyperOS</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="openFullScreenIntentSettingsUI()">📲 Звонок поверх экрана</button>
                             <button type="button" id="btnPreviewCoachSound" class="btn btn-outline btn-sm" onclick="previewCoachSoundUI(false)">🔔 Слушать «Викулю»</button>
                             <button type="button" id="btnPreviewBlackoutSound" class="btn btn-outline btn-sm" onclick="previewCoachSoundUI(true)">⚡ Слушать звук света</button>
                         </div>
@@ -1346,7 +1470,91 @@
                             <div class="font-bold text-main">🛠 Команды Shizuku (UID 2000) для Redmi 13C / HyperOS:</div>
                             <button type="button" class="btn btn-outline btn-sm text-left" style="font-family:monospace; font-size:11px; justify-content:flex-start;" onclick="copyShizukuCmd('dumpsys deviceidle whitelist +com.veinytank.app')">📋 whitelist Doze: +com.veinytank.app</button>
                             <button type="button" class="btn btn-outline btn-sm text-left" style="font-family:monospace; font-size:11px; justify-content:flex-start;" onclick="copyShizukuCmd('appops set com.veinytank.app SCHEDULE_EXACT_ALARM allow')">📋 exact alarm: SCHEDULE_EXACT_ALARM allow</button>
-                            <button type="button" class="btn btn-outline btn-sm text-left" style="font-family:monospace; font-size:11px; justify-content:flex-start;" onclick="copyShizukuCmd('cmd appops set com.veinytank.app RUN_IN_BACKGROUND allow')">📋 фоновая работа: cmd appops RUN_IN_BACKGROUND allow</button>
+                            <button type="button" class="btn btn-outline btn-sm text-left" style="font-family:monospace; font-size:11px; justify-content:flex-start;" onclick="copyShizukuCmd('cmd appops set com.veinytank.app RUN_ANY_IN_BACKGROUND allow')">📋 фон HyperOS: RUN_ANY_IN_BACKGROUND allow</button>
+                            <button type="button" class="btn btn-outline btn-sm text-left" style="font-family:monospace; font-size:11px; justify-content:flex-start;" onclick="copyShizukuCmd('cmd appops set com.veinytank.app USE_FULL_SCREEN_INTENT allow')">📋 звонок: USE_FULL_SCREEN_INTENT allow</button>
+                            <button type="button" class="btn btn-outline btn-sm text-left" style="font-family:monospace; font-size:11px; justify-content:flex-start;" onclick="copyShizukuCmd('cmd appops set com.veinytank.app SYSTEM_ALERT_WINDOW allow')">📋 поверх окон: SYSTEM_ALERT_WINDOW allow</button>
+                        </div>
+                    </div>
+
+                    <div id="vikaCallCard" class="card flex-col gap-2 mb-2" style="border-color:rgba(0,229,255,0.42);">
+                        <h3 style="margin:0; color:#38bdf8;">📞 Локальный звонок от Вики (.ogg + TTS)</h3>
+                        <p class="text-xs text-muted" style="margin:0;">100% оффлайн экран входящего вызова поверх блокировки: сначала крутит твои нарезанные .ogg / аудио-фразы, а если их нет — голос Android TTS. При сбросе «Отклонить» автоматически перезвонит!</p>
+
+                        <label class="flex align-center gap-2 text-sm font-bold" style="cursor:pointer; min-height:48px;">
+                            <input type="checkbox" id="vikaCallEnabledToggle" class="checkbox" style="width:20px;height:20px;flex-shrink:0;" onchange="saveVikaCallConfigUI()">
+                            <span>📲 Включить расписание звонков от Вики</span>
+                        </label>
+
+                        <div id="vikaRedialBanner" class="card bg-dark flex justify-between align-center gap-2 text-xs" style="display:none; padding:8px; border-color:rgba(241,196,15,0.55);"></div>
+
+                        <div class="grid-2 gap-2">
+                            <div class="input-group">
+                                <label>Имя на экране звонка</label>
+                                <input type="text" id="vikaCallerLabelInput" placeholder="Викуля ❤️" onchange="saveVikaCallConfigUI()">
+                            </div>
+                            <div class="input-group">
+                                <label>Автоперезвон при сбросе</label>
+                                <select id="vikaRedialMinutesSelect" onchange="saveVikaCallConfigUI()">
+                                    <option value="0">Не перезванивать</option>
+                                    <option value="5" selected>Через 5 минут</option>
+                                    <option value="10">Через 10 минут</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="flex flex-col gap-1 text-xs text-muted">
+                            <label class="flex align-center gap-2" style="cursor:pointer; min-height:40px;">
+                                <input type="checkbox" id="vikaStealthCallerToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" onchange="saveVikaCallConfigUI()">
+                                <span>🕵️ Маскировка звонящего («Будильник · Напоминание»)</span>
+                            </label>
+                            <label class="flex align-center gap-2" style="cursor:pointer; min-height:40px;">
+                                <input type="checkbox" id="vikaPreferClipsToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="saveVikaCallConfigUI()">
+                                <span>🎵 Приоритет нарезанных .ogg / голосовых фраз перед TTS</span>
+                            </label>
+                            <label class="flex align-center gap-2" style="cursor:pointer; min-height:40px;">
+                                <input type="checkbox" id="vikaTtsAiToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" onchange="saveVikaCallConfigUI()">
+                                <span>🧠 Генерировать свежую фразу для TTS из пула (если в сети)</span>
+                            </label>
+                        </div>
+
+                        <div class="card bg-dark flex-col gap-2" style="padding:8px;">
+                            <div class="text-xs font-bold text-primary">⏰ Слоты расписания звонков:</div>
+                            <div id="vikaScheduleSlotsBox" class="flex-col gap-1"></div>
+                            <button type="button" class="btn btn-primary btn-sm" onclick="saveVikaCallConfigUI()">💾 Сохранить настройки звонков</button>
+                        </div>
+
+                        <div class="card bg-dark flex-col gap-2" style="padding:8px;">
+                            <div class="text-xs font-bold text-success">🧪 Проверка звонка и голоса прямо сейчас:</div>
+                            <div class="grid-2 gap-2">
+                                <select id="vikaScenarioSelect">
+                                    <option value="morning">☀️ Утро (Микулин/Джефф/Огулов)</option>
+                                    <option value="workout">💪 Тренировка и режим</option>
+                                    <option value="tease">😈 Подкол и мотивация</option>
+                                    <option value="care">❤️ Забота и вода</option>
+                                    <option value="general">📲 Общий вызов</option>
+                                </select>
+                                <input type="text" id="vikaTestPhraseInput" placeholder="Текст для теста TTS (опц.)">
+                            </div>
+                            <div class="grid-3 gap-1">
+                                <button type="button" class="btn btn-success btn-sm" onclick="triggerVikaCallNowUI()">📞 Позвонить сейчас</button>
+                                <button type="button" class="btn btn-outline btn-sm" onclick="testVikaTtsNowUI()">🔊 Тест TTS</button>
+                                <button type="button" class="btn btn-outline btn-sm" onclick="openFullScreenIntentSettingsUI()">🔓 Поверх экрана</button>
+                            </div>
+                        </div>
+
+                        <div class="card bg-dark flex-col gap-2" style="padding:8px;">
+                            <div class="text-xs font-bold text-warning">🎵 Банк оффлайн-аудио Вики (.ogg / mp3 / wav):</div>
+                            <div class="flex gap-2">
+                                <select id="vikaImportCategorySelect" style="flex:1;">
+                                    <option value="general">📲 Общие / Любые</option>
+                                    <option value="morning">☀️ Утро / Пробуждение</option>
+                                    <option value="workout">💪 Тренировка / Пинок</option>
+                                    <option value="tease">😈 Игривые / Подкол</option>
+                                    <option value="care">❤️ Забота / Вода / Сон</option>
+                                </select>
+                                <button type="button" class="btn btn-primary btn-sm" style="width:auto;" onclick="importVikaClipsUI()">🎵 Загрузить .ogg</button>
+                            </div>
+                            <div id="vikaClipsListBox" class="flex-col gap-1 mt-1"></div>
                         </div>
                     </div>
 

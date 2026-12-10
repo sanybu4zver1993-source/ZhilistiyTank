@@ -711,6 +711,11 @@ function buildBackupSnapshot() {
                 secretFields.forEach(f => {
                     snapshot.apiKeys[f] = String(sec[f] || "");
                 });
+                if (typeof sec.aiPoolJson === "string" && sec.aiPoolJson.trim()) {
+                    snapshot.apiKeys.aiPoolJson = sec.aiPoolJson;
+                } else if (Array.isArray(sec.aiPool) && sec.aiPool.length > 0) {
+                    snapshot.apiKeys.aiPoolJson = JSON.stringify(sec.aiPool);
+                }
             } catch (_) {}
         }
     } else {
@@ -729,6 +734,8 @@ function buildBackupSnapshot() {
         snapshot.apiKeys.visionCustomKeyMasked = "";
         snapshot.apiKeys.hasAlertsInUaToken = false;
         snapshot.apiKeys.alertsInUaTokenMasked = "";
+        snapshot.apiKeys.aiPool = [];
+        snapshot.apiKeys.aiPoolJson = "";
     }
     return snapshot;
 }
@@ -744,7 +751,8 @@ function applyImportedBackupState(importedState) {
             visionKey: String(impKeys.visionKey || "").trim(),
             visionBackupKey: String(impKeys.visionBackupKey || "").trim(),
             visionCustomKey: String(impKeys.visionCustomKey || "").trim(),
-            alertsInUaToken: String(impKeys.alertsInUaToken || "").trim()
+            alertsInUaToken: String(impKeys.alertsInUaToken || "").trim(),
+            aiPoolJson: String(impKeys.aiPoolJson || "").trim()
         };
         if (Object.values(secretPayload).some(Boolean)) {
             window.AndroidBridge.restoreNativeBackupSecrets(JSON.stringify(secretPayload));
@@ -757,6 +765,7 @@ function applyImportedBackupState(importedState) {
             delete cloned.apiKeys.visionBackupKey;
             delete cloned.apiKeys.visionCustomKey;
             delete cloned.apiKeys.alertsInUaToken;
+            delete cloned.apiKeys.aiPoolJson;
         }
     }
     window.AppState = window.mergeStateWithDefaults(cloned);
@@ -764,6 +773,12 @@ function applyImportedBackupState(importedState) {
         try {
             const st = JSON.parse(window.AndroidBridge.getSecretsStatus() || "{}");
             Object.assign(window.AppState.apiKeys, st);
+        } catch (_) {}
+    }
+    if (window.AndroidBridge && window.AndroidBridge.getAiPoolJson && window.AppState.apiKeys) {
+        try {
+            const poolArr = JSON.parse(window.AndroidBridge.getAiPoolJson() || "[]");
+            if (Array.isArray(poolArr)) window.AppState.apiKeys.aiPool = poolArr;
         } catch (_) {}
     }
     window.flushVaultNow();

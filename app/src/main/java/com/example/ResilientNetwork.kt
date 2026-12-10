@@ -401,7 +401,7 @@ object ResilientNetwork {
                 if (ips.isEmpty()) {
                     throw UnknownHostException("$label($qType)=empty(dnsStatus=$status)")
                 }
-                return ips to "doh:$label"
+                return ips to "DoH $label"
             }
         } catch (t: Throwable) {
             if (t is UnknownHostException) throw t
@@ -839,17 +839,16 @@ object ResilientNetwork {
 
     /**
      * Validates custom OpenAI-compatible AI endpoint URL against non-HTTPS schemes and SSRF hosts.
+     * When allowLoopback is true, permits ONLY literal 127.0.0.1 (http or https) for local Termux LLM servers,
+     * while continuing to reject all other private/internal CIDRs and domains.
      * Returns null when valid, or a localized error message when rejected.
      */
-    fun checkCustomAiEndpoint(rawUrl: String): String? {
+    fun checkCustomAiEndpoint(rawUrl: String, allowLoopback: Boolean = false): String? {
         val trimmed = rawUrl.trim()
         if (trimmed.isEmpty()) return "URL эндпоинта пуст"
         val parsed = runCatching { java.net.URI(trimmed) }.getOrNull()
             ?: return "Некорректный формат URL"
         val scheme = parsed.scheme?.lowercase() ?: ""
-        if (scheme != "https") {
-            return "Разрешён только защищённый HTTPS (получено: ${scheme.ifEmpty { "none" }})"
-        }
         if (!parsed.rawUserInfo.isNullOrEmpty()) {
             return "Учётные данные в URL запрещены"
         }
@@ -858,6 +857,20 @@ object ResilientNetwork {
             return "Отсутствует домен в URL"
         }
         val hostNoBrackets = rawHost.removePrefix("[").removeSuffix("]")
+        val isLiteralLoopback = hostNoBrackets == "127.0.0.1"
+        if (allowLoopback && isLiteralLoopback) {
+            if (scheme != "http" && scheme != "https") {
+                return "Для 127.0.0.1 разрешены только HTTP или HTTPS"
+            }
+            if (parsed.port != -1 && parsed.port !in 1..65535) {
+                return "Некорректный порт локального сервера"
+            }
+            return null
+        }
+
+        if (scheme != "https") {
+            return "Разрешён только защищённый HTTPS (получено: ${scheme.ifEmpty { "none" }})"
+        }
         if (hostNoBrackets == "localhost" ||
             hostNoBrackets.endsWith(".localhost") ||
             hostNoBrackets.endsWith(".local") ||
@@ -888,46 +901,76 @@ object ResilientNetwork {
         jsonBody: String,
         connectTimeoutMs: Int = 10_000,
         readTimeoutMs: Int = 28_000,
-        callTimeoutMs: Int = 30_000
+        callTimeoutMs: Int = 30_000,
+        allowLoopback: Boolean = false
     ): HttpResponse {
         val cleanUrl = endpointUrl.trim()
         val cleanKey = bearerKey.trim()
-        val urlErr = checkCustomAiEndpoint(cleanUrl)
+        val urlErr = checkCustomAiEndpoint(cleanUrl, allowLoopback = allowLoopback)
         if (urlErr != null) {
             return HttpResponse(ok = false, status = 400, body = "", error = urlErr)
-        }
-        if (cleanKey.isEmpty()) {
-            return HttpResponse(ok = false, status = 401, body = "", error = "Ключ резервного провайдера не задан")
         }
         val parsed = runCatching { java.net.URL(cleanUrl) }.getOrNull()
             ?: return HttpResponse(ok = false, status = 400, body = "", error = "Некорректный URL")
         val host = parsed.host.lowercase()
+        val isLocalTermuxLoopback = allowLoopback && host == "127.0.0.1"
 
-        // DNS-level SSRF guard: ensure every resolved IP is public before sending Bearer key
-        val resolved = runCatching { resilientDns.lookup(host) }.getOrElse { err ->
-            return HttpResponse(
-                ok = false,
-                status = 0,
-                body = "",
-                error = err.message ?: "Ошибка DNS для $host",
-                resolvedVia = "dns-failed"
-            )
+        if (!isLocalTermuxLoopback && cleanKey.isEmpty()) {
+            return HttpResponse(ok = false, status = 401, body = "", error = "Ключ резервного провайдера не задан")
         }
-        if (resolved.any { isPrivateOrRestrictedAddress(it) }) {
-            return HttpResponse(
-                ok = false,
-                status = 403,
-                body = "",
-                error = "Заблокирован доступ к приватному/локальному IP ($host)",
-                resolvedVia = "ssrf-blocked"
-            )
+
+        if (!isLocalTermuxLoopback) {
+            // DNS-level SSRF guard: ensure every resolved IP is public before sending Bearer key
+            val resolved = runCatching { resilientDns.lookup(host) }.getOrElse { err ->
+                return HttpResponse(
+                    ok = false,
+                    status = 0,
+                    body = "",
+                    error = err.message ?: "Ошибка DNS для $host",
+                    resolvedVia = "dns-failed"
+                )
+            }
+            if (resolved.any { isPrivateOrRestrictedAddress(it) }) {
+                return HttpResponse(
+                    ok = false,
+                    status = 403,
+                    body = "",
+                    error = "Заблокирован доступ к приватному/локальному IP ($host)",
+                    resolvedVia = "ssrf-blocked"
+                )
+            }
         }
 
         val headers = LinkedHashMap<String, String>()
-        headers["Authorization"] = "Bearer $cleanKey"
+        if (cleanKey.isNotEmpty()) {
+            headers["Authorization"] = "Bearer $cleanKey"
+        }
         if (host == "openrouter.ai" || host.endsWith(".openrouter.ai")) {
             headers["HTTP-Referer"] = "https://veinytank.local"
             headers["X-Title"] = "VeinyTank"
+        }
+
+        if (isLocalTermuxLoopback) {
+            val started = SystemClock.elapsedRealtime()
+            val localClient = OkHttpClient.Builder()
+                .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .apply {
+                    if (callTimeoutMs > 0) {
+                        callTimeout(callTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                    }
+                }
+                .build()
+            val mediaType = "application/json; charset=UTF-8".toMediaType()
+            val builder = Request.Builder()
+                .url(cleanUrl)
+                .header("Accept", "application/json")
+                .header("User-Agent", USER_AGENT)
+                .post(jsonBody.toRequestBody(mediaType))
+            headers.forEach { (k, v) -> builder.header(k, v) }
+            lastResolutionSource["127.0.0.1"] = "termux-loopback"
+            return executeCall(localClient, builder.build(), "127.0.0.1", cleanUrl, started)
         }
 
         return postJson(

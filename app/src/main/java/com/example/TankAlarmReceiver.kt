@@ -16,6 +16,24 @@ class TankAlarmReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        val isVikaCall = intent.getBooleanExtra("is_vika_call", false)
+        if (isVikaCall) {
+            val appCtx = context.applicationContext
+            val isRedial = intent.getBooleanExtra("is_vika_redial", false)
+            val scenario = intent.getStringExtra("call_scenario") ?: "general"
+            val phrase = intent.getStringExtra("call_phrase") ?: ""
+            val clipId = intent.getStringExtra("call_clip_id") ?: ""
+            val cfg = VikaCallManager.loadConfig(appCtx)
+            if (isRedial) {
+                VikaCallManager.cancelRedial(appCtx)
+                VikaCallManager.triggerIncomingCall(appCtx, scenario, phrase, clipId, isRedial = true)
+            } else if (cfg.enabled) {
+                VikaCallManager.scheduleAutoCallSlots(appCtx, System.currentTimeMillis() + 60_000L)
+                VikaCallManager.triggerIncomingCall(appCtx, scenario, phrase, clipId, isRedial = false)
+            }
+            return
+        }
+
         val isCoachPush = intent.getBooleanExtra("is_coach_push", false)
         if (isCoachPush) {
             val isBlackoutWarning = intent.getBooleanExtra("is_blackout_warning", false)

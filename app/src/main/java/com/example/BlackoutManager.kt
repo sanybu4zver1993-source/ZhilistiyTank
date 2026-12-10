@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -256,6 +257,34 @@ object BlackoutManager {
     }
 
     @Synchronized
+    fun markPowerRestoredEarly(ctx: Context, nowMs: Long = System.currentTimeMillis()): JSONObject {
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val rawArr = runCatching { JSONArray(sp.getString(KEY_INTERVALS_JSON, "[]") ?: "[]") }.getOrDefault(JSONArray())
+        val keptArr = JSONArray()
+        for (i in 0 until rawArr.length()) {
+            val o = rawArr.optJSONObject(i) ?: continue
+            val sMs = o.optLong("startMs", 0L)
+            val eMs = o.optLong("endMs", 0L)
+            // Keep only strictly upcoming intervals; drop active outage containing nowMs
+            if (sMs > nowMs && eMs > sMs) {
+                keptArr.put(o)
+            }
+        }
+        sp.edit()
+            .putString(KEY_INTERVALS_JSON, keptArr.toString())
+            .putLong(KEY_UPDATED_AT_MS, nowMs)
+            .putString(KEY_SOURCE, "chat_restored")
+            .remove(KEY_AI_WINDOW_LAST_KEY)
+            .remove(KEY_AI_WINDOW_LAST_HASH)
+            .commit()
+        runCatching {
+            CoachScheduler.cancelBlackoutWarnings(ctx)
+            CoachScheduler.scheduleBlackoutWarnings(ctx, nowMs)
+        }
+        return getStatusJson(ctx, nowMs)
+    }
+
+    @Synchronized
     fun recordMacroTrigger(ctx: Context, label: String, nowMs: Long = System.currentTimeMillis()) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_LAST_MACRO_NOTE, label.take(120))
@@ -369,6 +398,8 @@ object BlackoutManager {
             .put("status", statusCode)
             .put("badgeText", badgeText)
             .put("minutesUntilChange", minutesUntilChange)
+            .put("activeEndTime", activeNow?.let { fmtTime(it.endMs) } ?: "")
+            .put("nextStartTime", nextUp?.let { fmtDayTime(it.startMs) } ?: "")
             .put("aiSummary", aiSummary)
             .put("windowKey", windowKey)
             .put("aiWindowSynced", !windowPendingForAi)
@@ -417,10 +448,25 @@ object BlackoutManager {
     }
 
     fun isAccessibilityEnabledForApp(ctx: Context): Boolean {
+        if (TankAccessibilityService.isConnected()) return true
         val flat = runCatching {
             Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
         }.getOrNull() ?: return false
-        return flat.contains(ctx.packageName)
+        val fullName = "${ctx.packageName}/${TankAccessibilityService::class.java.name}"
+        val shortName = "${ctx.packageName}/.TankAccessibilityService"
+        return flat.split(':').any { entry ->
+            val clean = entry.trim()
+            clean.equals(fullName, ignoreCase = true) || clean.equals(shortName, ignoreCase = true)
+        }
+    }
+
+    fun canUseFullScreenIntentCompat(ctx: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.canUseFullScreenIntent() == true
+        } else {
+            true
+        }
     }
 
     fun inspectAutomationCapabilities(ctx: Context): JSONObject {
@@ -447,6 +493,7 @@ object BlackoutManager {
         } else {
             true
         }
+        val fullScreenIntentGranted = canUseFullScreenIntentCompat(ctx)
 
         return JSONObject()
             .put("shizukuInstalled", shizukuInstalled)
@@ -456,8 +503,10 @@ object BlackoutManager {
             .put("macrodroidInstalled", macrodroidInstalled)
             .put("notifListenerGranted", isNotificationListenerEnabled(ctx))
             .put("accessibilityEnabled", isAccessibilityEnabledForApp(ctx))
+            .put("accessibilityConnectedLive", TankAccessibilityService.isConnected())
             .put("postNotificationsGranted", notifPerm)
             .put("exactAlarmsGranted", exactAlarm)
+            .put("fullScreenIntentGranted", fullScreenIntentGranted)
             .put("batteryUnrestricted", batteryUnrestricted)
             .put("automationToken", getOrCreateAutomationToken(ctx))
             .put("ingestAction", ACTION_INGEST_EVENT)

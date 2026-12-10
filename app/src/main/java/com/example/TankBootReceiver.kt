@@ -17,6 +17,7 @@ class TankBootReceiver : BroadcastReceiver() {
             val appCtx = context.applicationContext
             WaterSyncBus.rescheduleOnBoot(appCtx)
             CoachScheduler.rescheduleOnBootIfEnabled(appCtx)
+            VikaCallManager.rescheduleOnBoot(appCtx)
         }
     }
 }

@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Жилистый Танк</string>
+    <string name="tank_accessibility_service_desc">Помогает Жилистому Танку держать устойчивые фоновые напоминания, утренние звонки и мосты с MacroDroid/Termux в HyperOS без чтения содержимого экрана.</string>
+    <string name="vika_call_activity_label">Входящий вызов</string>
 </resources>
