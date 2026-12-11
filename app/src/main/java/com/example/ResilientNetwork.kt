@@ -10,10 +10,13 @@ import android.util.Log
 import okhttp3.Call
 import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.io.File
 import java.net.InetAddress
 import java.net.URLEncoder
 import java.net.UnknownHostException
@@ -914,8 +917,10 @@ object ResilientNetwork {
             ?: return HttpResponse(ok = false, status = 400, body = "", error = "Некорректный URL")
         val host = parsed.host.lowercase()
         val isLocalTermuxLoopback = allowLoopback && host == "127.0.0.1"
+        val isAnonymousPublicHost = host == "oai.endpoints.kepler.ai.cloud.ovh.net" ||
+            host.endsWith(".kepler.ai.cloud.ovh.net")
 
-        if (!isLocalTermuxLoopback && cleanKey.isEmpty()) {
+        if (!isLocalTermuxLoopback && !isAnonymousPublicHost && cleanKey.isEmpty()) {
             return HttpResponse(ok = false, status = 401, body = "", error = "Ключ резервного провайдера не задан")
         }
 
@@ -981,5 +986,93 @@ object ResilientNetwork {
             readTimeoutMs = readTimeoutMs,
             callTimeoutMs = callTimeoutMs
         )
+    }
+
+    fun postMultipartAudio(
+        endpointUrl: String,
+        bearerKey: String,
+        audioFile: File,
+        audioMediaType: String = "audio/wav",
+        extraFields: Map<String, String> = emptyMap(),
+        connectTimeoutMs: Int = 8_000,
+        readTimeoutMs: Int = 22_000,
+        callTimeoutMs: Int = 25_000,
+        allowLoopback: Boolean = false
+    ): HttpResponse {
+        val started = SystemClock.elapsedRealtime()
+        val cleanUrl = endpointUrl.trim()
+        val cleanKey = bearerKey.trim()
+        val urlErr = checkCustomAiEndpoint(cleanUrl, allowLoopback = allowLoopback)
+        if (urlErr != null) {
+            return HttpResponse(ok = false, status = 400, body = "", error = urlErr)
+        }
+        val parsed = runCatching { java.net.URL(cleanUrl) }.getOrNull()
+            ?: return HttpResponse(ok = false, status = 400, body = "", error = "Некорректный URL")
+        val host = parsed.host.lowercase()
+        val isLocalLoop = allowLoopback && host == "127.0.0.1"
+        if (!isLocalLoop && cleanKey.isEmpty()) {
+            return HttpResponse(ok = false, status = 401, body = "", error = "API-ключ для STT не задан")
+        }
+        if (!audioFile.exists() || !audioFile.isFile || audioFile.length() <= 44L) {
+            return HttpResponse(ok = false, status = 400, body = "", error = "Пустой аудио-файл")
+        }
+
+        if (!isLocalLoop) {
+            val resolved = runCatching { resilientDns.lookup(host) }.getOrElse { err ->
+                return HttpResponse(
+                    ok = false,
+                    status = 0,
+                    body = "",
+                    error = err.message ?: "Ошибка DNS для $host",
+                    resolvedVia = "dns-failed"
+                )
+            }
+            if (resolved.any { isPrivateOrRestrictedAddress(it) }) {
+                return HttpResponse(
+                    ok = false,
+                    status = 403,
+                    body = "",
+                    error = "Заблокирован доступ к приватному/локальному IP ($host)",
+                    resolvedVia = "ssrf-blocked"
+                )
+            }
+        }
+
+        val multipart = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart(
+                "file",
+                audioFile.name,
+                audioFile.asRequestBody(audioMediaType.toMediaType())
+            )
+        extraFields.forEach { (k, v) ->
+            multipart.addFormDataPart(k, v)
+        }
+
+        val builder = Request.Builder()
+            .url(cleanUrl)
+            .header("Accept", "application/json")
+            .header("User-Agent", USER_AGENT)
+            .post(multipart.build())
+        if (cleanKey.isNotEmpty()) {
+            builder.header("Authorization", "Bearer $cleanKey")
+        }
+
+        val client = if (isLocalLoop) {
+            OkHttpClient.Builder()
+                .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .callTimeout(callTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .build()
+        } else {
+            httpClient.newBuilder()
+                .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .callTimeout(callTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .build()
+        }
+        return executeCall(client, builder.build(), host, cleanUrl, started)
     }
 }

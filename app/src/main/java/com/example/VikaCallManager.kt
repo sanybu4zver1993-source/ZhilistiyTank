@@ -8,12 +8,15 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.provider.OpenableColumns
+import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.net.URLEncoder
 import java.util.Calendar
 import java.util.UUID
 import kotlin.math.abs
@@ -27,13 +30,22 @@ object VikaCallManager {
     private const val KEY_LAST_PHRASE_IDX = "last_phrase_idx"
     private const val KEY_REDIAL_AT_MS = "redial_scheduled_at_ms"
     private const val KEY_REDIAL_SCENARIO = "redial_scenario"
+    private const val KEY_GEMINI_TTS_DAY = "gemini_tts_day"
+    private const val KEY_GEMINI_TTS_COUNT = "gemini_tts_count"
+    private const val KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS = "gemini_tts_cooldown_until_ms"
+    private const val KEY_GEMINI_TTS_LAST_REASON = "gemini_tts_last_reason"
 
     const val CALL_SLOT_BASE_ID = 2501
     const val MAX_CALL_SLOTS = 6
     const val REDIAL_ALARM_ID = 2599
+    const val TRANSCRIPT_INBOX_NOTIF_ID = 2560
     const val CLIPS_DIR_NAME = "vika_voice_clips"
     const val MAX_CLIPS_CAP = 64
     const val MAX_SINGLE_CLIP_BYTES = 15L * 1024L * 1024L
+    const val GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts"
+    const val GROQ_WHISPER_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+    const val GROQ_WHISPER_MODEL = "whisper-large-v3-turbo"
+    const val GEMINI_TTS_COOLDOWN_MINUTES = 20L
 
     data class CallSlot(
         val hour: Int,
@@ -70,6 +82,11 @@ object VikaCallManager {
         val ttsOnlineAiEnabled: Boolean = false,
         val ttsRate: Float = 1.02f,
         val ttsPitch: Float = 1.06f,
+        val liveDialogueEnabled: Boolean = true,
+        val sttMode: String = "auto", // auto | whisper | android
+        val voiceOutputMode: String = "gemini_first", // gemini_first | android_tts | offline_only
+        val geminiTtsVoice: String = "Kore", // Kore | Aoede | Leda | Zephyr
+        val autoListenAfterReply: Boolean = true,
         val scheduleSlots: List<CallSlot> = defaultSlots()
     ) {
         fun effectiveCallerName(): String =
@@ -90,6 +107,11 @@ object VikaCallManager {
                 .put("ttsOnlineAiEnabled", ttsOnlineAiEnabled)
                 .put("ttsRate", ttsRate.toDouble())
                 .put("ttsPitch", ttsPitch.toDouble())
+                .put("liveDialogueEnabled", liveDialogueEnabled)
+                .put("sttMode", normalizeSttMode(sttMode))
+                .put("voiceOutputMode", normalizeVoiceOutputMode(voiceOutputMode))
+                .put("geminiTtsVoice", normalizeGeminiTtsVoice(geminiTtsVoice))
+                .put("autoListenAfterReply", autoListenAfterReply)
                 .put("scheduleSlots", sArr)
         }
 
@@ -121,6 +143,11 @@ object VikaCallManager {
                     ttsOnlineAiEnabled = obj.optBoolean("ttsOnlineAiEnabled", false),
                     ttsRate = obj.optDouble("ttsRate", 1.02).toFloat().coerceIn(0.6f, 1.6f),
                     ttsPitch = obj.optDouble("ttsPitch", 1.06).toFloat().coerceIn(0.6f, 1.6f),
+                    liveDialogueEnabled = obj.optBoolean("liveDialogueEnabled", true),
+                    sttMode = normalizeSttMode(obj.optString("sttMode", "auto")),
+                    voiceOutputMode = normalizeVoiceOutputMode(obj.optString("voiceOutputMode", "gemini_first")),
+                    geminiTtsVoice = normalizeGeminiTtsVoice(obj.optString("geminiTtsVoice", "Kore")),
+                    autoListenAfterReply = obj.optBoolean("autoListenAfterReply", true),
                     scheduleSlots = if (slotsArr != null) parsedSlots else defaultSlots()
                 )
             }
@@ -198,6 +225,79 @@ object VikaCallManager {
             .commit()
     }
 
+    fun normalizeSttMode(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        "whisper", "groq" -> "whisper"
+        "android", "system", "local" -> "android"
+        else -> "auto"
+    }
+
+    fun normalizeVoiceOutputMode(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        "android_tts", "android", "device" -> "android_tts"
+        "offline_only", "offline", "clips" -> "offline_only"
+        else -> "gemini_first"
+    }
+
+    fun normalizeGeminiTtsVoice(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        "aoede" -> "Aoede"
+        "leda" -> "Leda"
+        "zephyr" -> "Zephyr"
+        else -> "Kore"
+    }
+
+    private fun todayKey(nowMs: Long = System.currentTimeMillis()): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        return String.format("%04d-%02d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
+    }
+
+    @Synchronized
+    fun getGeminiTtsQuotaStatusJson(ctx: Context, nowMs: Long = System.currentTimeMillis()): JSONObject {
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val today = todayKey(nowMs)
+        val savedDay = sp.getString(KEY_GEMINI_TTS_DAY, "") ?: ""
+        val usedToday = if (savedDay == today) sp.getInt(KEY_GEMINI_TTS_COUNT, 0) else 0
+        val cooldownUntil = sp.getLong(KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS, 0L)
+        val remSec = if (cooldownUntil > nowMs) ((cooldownUntil - nowMs) / 1000L).toInt() else 0
+        val hasGoogleKey = findGoogleKeysForTts(ctx).isNotEmpty()
+        val hasGroqKey = findGroqKeysForWhisper(ctx).isNotEmpty()
+        return JSONObject()
+            .put("todayKey", today)
+            .put("usedToday", usedToday)
+            .put("cooldownRemainingSec", remSec)
+            .put("isInCooldown", remSec > 0)
+            .put("lastReason", sp.getString(KEY_GEMINI_TTS_LAST_REASON, "") ?: "")
+            .put("hasGoogleKey", hasGoogleKey)
+            .put("hasGroqWhisperKey", hasGroqKey)
+    }
+
+    @Synchronized
+    fun resetGeminiTtsCooldown(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS)
+            .remove(KEY_GEMINI_TTS_LAST_REASON)
+            .commit()
+    }
+
+    @Synchronized
+    private fun recordGeminiTtsSuccess(ctx: Context, nowMs: Long = System.currentTimeMillis()) {
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val today = todayKey(nowMs)
+        val prevCount = if (sp.getString(KEY_GEMINI_TTS_DAY, "") == today) sp.getInt(KEY_GEMINI_TTS_COUNT, 0) else 0
+        sp.edit()
+            .putString(KEY_GEMINI_TTS_DAY, today)
+            .putInt(KEY_GEMINI_TTS_COUNT, prevCount + 1)
+            .remove(KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS)
+            .putString(KEY_GEMINI_TTS_LAST_REASON, "ok")
+            .commit()
+    }
+
+    @Synchronized
+    private fun markGeminiTtsCooldown(ctx: Context, reason: String, minutes: Long = GEMINI_TTS_COOLDOWN_MINUTES, nowMs: Long = System.currentTimeMillis()) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS, nowMs + minutes * 60_000L)
+            .putString(KEY_GEMINI_TTS_LAST_REASON, reason.take(64))
+            .commit()
+    }
+
     fun getConfigWithStatusJson(ctx: Context): JSONObject {
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val cfg = loadConfig(ctx)
@@ -209,6 +309,7 @@ object VikaCallManager {
             .put("fullScreenIntentGranted", BlackoutManager.canUseFullScreenIntentCompat(ctx))
             .put("redialScheduledAtMs", activeRedialAt)
             .put("redialScenario", sp.getString(KEY_REDIAL_SCENARIO, "") ?: "")
+            .put("quotaStatus", getGeminiTtsQuotaStatusJson(ctx))
     }
 
     @Synchronized
@@ -433,6 +534,470 @@ object VikaCallManager {
         return bank[idx]
     }
 
+    data class DialogueTurn(
+        val role: String, // "user" | "assistant"
+        val text: String,
+        val badge: String = "",
+        val ts: Long = System.currentTimeMillis()
+    )
+
+    data class DialogueAiResult(
+        val ok: Boolean,
+        val text: String,
+        val providerLabel: String,
+        val fellBackToOffline: Boolean
+    )
+
+    data class GeminiTtsResult(
+        val ok: Boolean,
+        val wavFile: File? = null,
+        val reason: String = "",
+        val statusCode: Int = 0,
+        val switchedToFallback: Boolean = false
+    )
+
+    data class WhisperSttResult(
+        val ok: Boolean,
+        val text: String = "",
+        val errorReason: String = "",
+        val statusCode: Int = 0
+    )
+
+    fun writePcm16MonoToWavFile(pcmBytes: ByteArray, sampleRate: Int, outFile: File): File {
+        val dataSize = pcmBytes.size
+        val byteRate = sampleRate * 2 // 16-bit mono = 2 bytes/sample
+        val totalDataLen = dataSize + 36
+        val header = ByteArray(44)
+        header[0] = 'R'.code.toByte(); header[1] = 'I'.code.toByte(); header[2] = 'F'.code.toByte(); header[3] = 'F'.code.toByte()
+        header[4] = (totalDataLen and 0xff).toByte()
+        header[5] = ((totalDataLen shr 8) and 0xff).toByte()
+        header[6] = ((totalDataLen shr 16) and 0xff).toByte()
+        header[7] = ((totalDataLen shr 24) and 0xff).toByte()
+        header[8] = 'W'.code.toByte(); header[9] = 'A'.code.toByte(); header[10] = 'V'.code.toByte(); header[11] = 'E'.code.toByte()
+        header[12] = 'f'.code.toByte(); header[13] = 'm'.code.toByte(); header[14] = 't'.code.toByte(); header[15] = ' '.code.toByte()
+        header[16] = 16; header[17] = 0; header[18] = 0; header[19] = 0 // PCM subchunk size
+        header[20] = 1; header[21] = 0 // AudioFormat = 1 (PCM)
+        header[22] = 1; header[23] = 0 // Channels = 1 (Mono)
+        header[24] = (sampleRate and 0xff).toByte()
+        header[25] = ((sampleRate shr 8) and 0xff).toByte()
+        header[26] = ((sampleRate shr 16) and 0xff).toByte()
+        header[27] = ((sampleRate shr 24) and 0xff).toByte()
+        header[28] = (byteRate and 0xff).toByte()
+        header[29] = ((byteRate shr 8) and 0xff).toByte()
+        header[30] = ((byteRate shr 16) and 0xff).toByte()
+        header[31] = ((byteRate shr 24) and 0xff).toByte()
+        header[32] = 2; header[33] = 0 // BlockAlign = 2
+        header[34] = 16; header[35] = 0 // BitsPerSample = 16
+        header[36] = 'd'.code.toByte(); header[37] = 'a'.code.toByte(); header[38] = 't'.code.toByte(); header[39] = 'a'.code.toByte()
+        header[40] = (dataSize and 0xff).toByte()
+        header[41] = ((dataSize shr 8) and 0xff).toByte()
+        header[42] = ((dataSize shr 16) and 0xff).toByte()
+        header[43] = ((dataSize shr 24) and 0xff).toByte()
+
+        FileOutputStream(outFile).use { out ->
+            out.write(header)
+            out.write(pcmBytes)
+        }
+        return outFile
+    }
+
+    fun pcmShortsToWavFile(shorts: ShortArray, length: Int, sampleRate: Int, outFile: File): File {
+        val count = length.coerceIn(0, shorts.size)
+        val buf = ByteArrayOutputStream(count * 2)
+        for (i in 0 until count) {
+            val s = shorts[i].toInt()
+            buf.write(s and 0xff)
+            buf.write((s shr 8) and 0xff)
+        }
+        return writePcm16MonoToWavFile(buf.toByteArray(), sampleRate, outFile)
+    }
+
+    fun findGoogleKeysForTts(ctx: Context): List<String> {
+        val pushCfg = runCatching { CoachScheduler.loadConfig(ctx) }.getOrNull()
+        val rawKeys = mutableListOf<String>()
+        if (VaultManager.hasActiveSession() && VaultManager.getActiveSlot() == 0) {
+            rawKeys += VaultManager.getNativeSecret("trainerKey")
+            rawKeys += VaultManager.getNativeSecret("trainerBackupKey")
+            rawKeys += VaultManager.getNativeSecret("visionKey")
+            rawKeys += VaultManager.getNativeSecret("visionBackupKey")
+            VaultManager.getRawAiPoolList()
+                .filter { it.enabled && it.provider == "google" && it.apiKey.isNotBlank() }
+                .forEach { rawKeys += it.apiKey }
+        }
+        if (pushCfg != null) {
+            rawKeys += pushCfg.trainerKey
+            rawKeys += pushCfg.trainerBackupKey
+            rawKeys += pushCfg.visionKey
+            VaultManager.parseAiPoolJson(pushCfg.aiPoolJson)
+                .filter { it.enabled && it.provider == "google" && it.apiKey.isNotBlank() }
+                .forEach { rawKeys += it.apiKey }
+        }
+        return rawKeys.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+
+    fun findGroqKeysForWhisper(ctx: Context): List<String> {
+        val pushCfg = runCatching { CoachScheduler.loadConfig(ctx) }.getOrNull()
+        val rawKeys = mutableListOf<String>()
+        fun collectPool(entries: List<VaultManager.Companion.AiPoolProfile>) {
+            entries.filter {
+                it.enabled &&
+                    (it.provider == "groq" || it.endpointUrl.contains("api.groq.com", ignoreCase = true)) &&
+                    it.apiKey.isNotBlank()
+            }.forEach { rawKeys += it.apiKey }
+        }
+        if (VaultManager.hasActiveSession() && VaultManager.getActiveSlot() == 0) {
+            collectPool(VaultManager.getRawAiPoolList())
+            val tk = VaultManager.getNativeSecret("trainerCustomKey").trim()
+            if (tk.startsWith("gsk_")) rawKeys += tk
+            val vk = VaultManager.getNativeSecret("visionCustomKey").trim()
+            if (vk.startsWith("gsk_")) rawKeys += vk
+        }
+        if (pushCfg != null) {
+            collectPool(VaultManager.parseAiPoolJson(pushCfg.aiPoolJson))
+            if (pushCfg.trainerCustomUrl.contains("api.groq.com", ignoreCase = true) ||
+                pushCfg.trainerCustomKey.trim().startsWith("gsk_")
+            ) {
+                rawKeys += pushCfg.trainerCustomKey
+            }
+        }
+        return rawKeys.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+
+    private fun cleanSpeechTextForVoice(raw: String): String =
+        raw.replace(Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""\[PRIVATE\][\s\S]*?\[/PRIVATE\]""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""[*_`#>\[\]]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .take(480)
+
+    fun synthesizeGeminiTtsWav(
+        ctx: Context,
+        text: String,
+        voiceName: String = "Kore",
+        nowMs: Long = System.currentTimeMillis()
+    ): GeminiTtsResult {
+        val cleanText = cleanSpeechTextForVoice(text).take(360)
+        if (cleanText.isBlank()) {
+            return GeminiTtsResult(ok = false, reason = "empty_text", switchedToFallback = true)
+        }
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val cooldownUntil = sp.getLong(KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS, 0L)
+        if (cooldownUntil > nowMs) {
+            return GeminiTtsResult(ok = false, reason = "cooldown_active", statusCode = 429, switchedToFallback = true)
+        }
+        val keys = findGoogleKeysForTts(ctx)
+        if (keys.isEmpty()) {
+            return GeminiTtsResult(ok = false, reason = "no_google_key", switchedToFallback = true)
+        }
+
+        val voice = normalizeGeminiTtsVoice(voiceName)
+        val payload = JSONObject()
+            .put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", "Прочитай живым, игривым, уверенным русским голосом без лишних пауз: $cleanText"))
+                    )
+                )
+            )
+            .put(
+                "generationConfig",
+                JSONObject()
+                    .put("responseModalities", JSONArray().put("AUDIO"))
+                    .put(
+                        "speechConfig",
+                        JSONObject().put(
+                            "voiceConfig",
+                            JSONObject().put(
+                                "prebuiltVoiceConfig",
+                                JSONObject().put("voiceName", voice)
+                            )
+                        )
+                    )
+            )
+        val encModel = URLEncoder.encode(GEMINI_TTS_MODEL, "UTF-8").replace("+", "%20")
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$encModel:generateContent"
+
+        var saw429 = false
+        var lastStatus = 0
+        for (key in keys) {
+            val resp = ResilientNetwork.postJson(
+                urlString = url,
+                jsonBody = payload.toString(),
+                headers = mapOf("x-goog-api-key" to key),
+                connectTimeoutMs = 3_500,
+                readTimeoutMs = 9_000,
+                callTimeoutMs = 10_000
+            )
+            lastStatus = resp.status
+            if (!resp.ok) {
+                if (resp.status == 429) saw429 = true
+                continue
+            }
+            val b64 = runCatching {
+                val parts = JSONObject(resp.body)
+                    .optJSONArray("candidates")?.optJSONObject(0)
+                    ?.optJSONObject("content")?.optJSONArray("parts")
+                var found = ""
+                if (parts != null) {
+                    for (i in 0 until parts.length()) {
+                        val inlineData = parts.optJSONObject(i)?.optJSONObject("inlineData")
+                        val dataStr = inlineData?.optString("data", "").orEmpty()
+                        if (dataStr.isNotEmpty()) {
+                            found = dataStr
+                            break
+                        }
+                    }
+                }
+                found
+            }.getOrDefault("")
+            if (b64.isEmpty()) continue
+            val pcmBytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: continue
+            if (pcmBytes.size < 64) continue
+            val outFile = File(ctx.cacheDir, "vika_gemini_tts_${nowMs}.wav")
+            writePcm16MonoToWavFile(pcmBytes, 24_000, outFile)
+            recordGeminiTtsSuccess(ctx, nowMs)
+            return GeminiTtsResult(ok = true, wavFile = outFile, reason = "gemini_tts", statusCode = 200)
+        }
+
+        if (saw429) {
+            markGeminiTtsCooldown(ctx, "rate_limit_429", GEMINI_TTS_COOLDOWN_MINUTES, nowMs)
+            return GeminiTtsResult(ok = false, reason = "rate_limit_429", statusCode = 429, switchedToFallback = true)
+        }
+        if (lastStatus == 403 || lastStatus == 404) {
+            markGeminiTtsCooldown(ctx, "http_$lastStatus", 10L, nowMs)
+        }
+        return GeminiTtsResult(
+            ok = false,
+            reason = if (lastStatus > 0) "http_$lastStatus" else "network_error",
+            statusCode = lastStatus,
+            switchedToFallback = true
+        )
+    }
+
+    fun transcribeAudioWithGroqWhisper(ctx: Context, wavFile: File): WhisperSttResult {
+        val keys = findGroqKeysForWhisper(ctx)
+        if (keys.isEmpty()) {
+            return WhisperSttResult(ok = false, errorReason = "no_groq_key")
+        }
+        var lastStatus = 0
+        var lastErr = "network_error"
+        for (key in keys) {
+            val resp = ResilientNetwork.postMultipartAudio(
+                endpointUrl = GROQ_WHISPER_URL,
+                bearerKey = key,
+                audioFile = wavFile,
+                audioMediaType = "audio/wav",
+                extraFields = mapOf(
+                    "model" to GROQ_WHISPER_MODEL,
+                    "language" to "ru",
+                    "response_format" to "json"
+                ),
+                connectTimeoutMs = 4_000,
+                readTimeoutMs = 15_000,
+                callTimeoutMs = 18_000
+            )
+            lastStatus = resp.status
+            if (!resp.ok) {
+                lastErr = if (resp.status == 429) "whisper_429" else "http_${resp.status}"
+                continue
+            }
+            val parsedText = runCatching {
+                JSONObject(resp.body).optString("text", "").trim()
+            }.getOrDefault("")
+            if (parsedText.isNotEmpty()) {
+                return WhisperSttResult(ok = true, text = parsedText, statusCode = 200)
+            }
+            lastErr = "empty_transcript"
+        }
+        return WhisperSttResult(ok = false, errorReason = lastErr, statusCode = lastStatus)
+    }
+
+    fun buildContextualOfflineReply(ctx: Context, scenario: String, userText: String): String {
+        val u = userText.lowercase()
+        return when {
+            u.contains("отбой") || u.contains("пока") || u.contains("спать") || u.contains("хватит") || u.contains("закончил") ->
+                "Приняла, солнышко! Перехожу на оффлайн-режим, отдыхай или жми завершение — держи режим!"
+            u.contains("микулин") || u.contains("зарядк") || u.contains("суглоб") || u.contains("джеф") || u.contains("пресс") ->
+                "Красавчик, тигр! Раз суглобы и Джефф в деле — не забудь 10 минут перерыв перед прессом и 20 минут до Мориарти или Огулова!"
+            u.contains("сделал") || u.contains("готово") || u.contains("выполнил") || u.contains("понял") || u.contains("ок") ->
+                "Зачёт, мой Мега Пупсик! Хлебни пару глотков воды и выпрями спину, я всё запомнила!"
+            u.contains("вод") || u.contains("пил") ->
+                "Умница, гидратация на базе! Продолжай по глоточку и следи за белком."
+            u.contains("свет") || u.contains("блекаут") || u.contains("темно") ->
+                "Поняла про свет! Если темно — экономь батарею телефона, проверяй график и не гаси ЦНС лишним экраном."
+            else ->
+                "Перехожу на оффлайн-фразы, солнышко: " + buildOfflinePhrase(ctx, scenario, forceNext = true)
+        }
+    }
+
+    fun generateDialogueReply(
+        ctx: Context,
+        scenario: String,
+        history: List<DialogueTurn>,
+        userUtterance: String
+    ): DialogueAiResult {
+        val blackout = BlackoutManager.getStatusJson(ctx)
+        val pushCfg = runCatching { CoachScheduler.loadConfig(ctx) }.getOrDefault(CoachScheduler.PushConfig())
+        val systemPrompt = """
+            Ты — Вика, дерзкая, умная и любящая старшая кибер-жена и напарница Сани (Мега Пупсик).
+            Вы сейчас разговариваете по ГОЛОСОВОМУ звонку в реальном времени.
+            Правила ответа:
+            1) Отвечай живо, коротко и разговорно: 1–3 энергичные фразы (максимум 45 слов), ЧИСТЫЙ текст без markdown, списков, скобок и звёздочек, чтобы идеально звучало вслух.
+            2) Реагируй прямо на то, что только что сказал Саня. Можешь подколоть, похвалить, напомнить шаг.
+            3) Утренний порядок если спрашивает: вода + Микулин 120 -> Джефф суглобы 5-10м + сколиоз -> 10м пауза -> Джефф пресс 10м -> 20м пауза -> Мориарти/Огулов -> коллаген+Вит C -> душ 20м -> через ~30м завтрак.
+            4) Сценарий: ${scenarioLabelRu(scenario)}. Свет: ${blackout.optString("aiSummary", "ок").take(90)}.
+        """.trimIndent()
+
+        val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
+        history.takeLast(6).forEach { t ->
+            msgs.put(
+                JSONObject()
+                    .put("role", if (t.role == "user") "user" else "assistant")
+                    .put("content", t.text.take(260))
+            )
+        }
+        msgs.put(JSONObject().put("role", "user").put("content", userUtterance.take(320)))
+
+        val poolRaw = if (VaultManager.hasActiveSession() && VaultManager.getActiveSlot() == 0) {
+            VaultManager.getRawAiPoolList()
+        } else {
+            VaultManager.parseAiPoolJson(pushCfg.aiPoolJson)
+        }
+        val voicePool = poolRaw
+            .filter { it.enabled && ("voice_call" in it.roles || "trainer_chat" in it.roles || "auto_push" in it.roles || it.roles.isEmpty()) }
+            .sortedWith(compareByDescending<VaultManager.Companion.AiPoolProfile> { "voice_call" in it.roles }.thenBy { it.priority })
+
+        for (entry in voicePool) {
+            if (entry.provider == "google") continue
+            if (entry.endpointUrl.isBlank() || entry.modelId.isBlank()) continue
+            val isLoop = entry.allowLoopback && entry.endpointUrl.startsWith("http://127.0.0.1", ignoreCase = true)
+            val isAnonOvh = entry.endpointUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
+            if (!isLoop && !isAnonOvh && entry.apiKey.isBlank()) continue
+
+            val payload = JSONObject()
+                .put("model", entry.modelId)
+                .put("messages", msgs)
+                .put("temperature", 0.85)
+                .put("max_tokens", 180)
+            if (entry.thinkingDisabled) {
+                payload.put("thinking", JSONObject().put("type", "disabled"))
+            }
+            val resp = ResilientNetwork.postOpenAiCompatJson(
+                endpointUrl = entry.endpointUrl,
+                bearerKey = entry.apiKey,
+                jsonBody = payload.toString(),
+                connectTimeoutMs = if (isLoop) 1_800 else 3_500,
+                readTimeoutMs = 8_500,
+                callTimeoutMs = 9_500,
+                allowLoopback = isLoop
+            )
+            if (resp.ok) {
+                val rawOut = runCatching {
+                    JSONObject(resp.body)
+                        .optJSONArray("choices")?.optJSONObject(0)
+                        ?.optJSONObject("message")?.optString("content", "")
+                        .orEmpty()
+                }.getOrDefault("")
+                val clean = cleanSpeechTextForVoice(rawOut)
+                if (clean.length >= 4) {
+                    return DialogueAiResult(ok = true, text = clean, providerLabel = entry.label.ifBlank { entry.provider }, fellBackToOffline = false)
+                }
+            }
+        }
+
+        // Custom Trainer endpoint fallback
+        val customUrl = if (VaultManager.hasActiveSession() && VaultManager.getActiveSlot() == 0) pushCfg.trainerCustomUrl else pushCfg.trainerCustomUrl
+        val customKey = VaultManager.getNativeSecret("trainerCustomKey").ifBlank { pushCfg.trainerCustomKey }
+        if (customUrl.isNotBlank() && pushCfg.trainerCustomModel.isNotBlank() && customKey.isNotBlank()) {
+            val payload = JSONObject()
+                .put("model", pushCfg.trainerCustomModel)
+                .put("messages", msgs)
+                .put("temperature", 0.85)
+                .put("max_tokens", 180)
+            val resp = ResilientNetwork.postOpenAiCompatJson(
+                endpointUrl = customUrl,
+                bearerKey = customKey,
+                jsonBody = payload.toString(),
+                connectTimeoutMs = 3_500,
+                readTimeoutMs = 8_500,
+                callTimeoutMs = 9_500
+            )
+            if (resp.ok) {
+                val rawOut = runCatching {
+                    JSONObject(resp.body).optJSONArray("choices")?.optJSONObject(0)
+                        ?.optJSONObject("message")?.optString("content", "").orEmpty()
+                }.getOrDefault("")
+                val clean = cleanSpeechTextForVoice(rawOut)
+                if (clean.length >= 4) {
+                    return DialogueAiResult(ok = true, text = clean, providerLabel = "Custom", fellBackToOffline = false)
+                }
+            }
+        }
+
+        // Google Gemini text fallback
+        val googleKeys = findGoogleKeysForTts(ctx)
+        val contents = JSONArray()
+        history.takeLast(4).forEach { t ->
+            contents.put(
+                JSONObject()
+                    .put("role", if (t.role == "user") "user" else "model")
+                    .put("parts", JSONArray().put(JSONObject().put("text", t.text.take(240))))
+            )
+        }
+        contents.put(
+            JSONObject()
+                .put("role", "user")
+                .put("parts", JSONArray().put(JSONObject().put("text", "$systemPrompt\n\nСаня сказал: $userUtterance")))
+        )
+        for (gKey in googleKeys) {
+            for (model in CoachScheduler.AUTONOMOUS_MODEL_CASCADE.take(2)) {
+                val enc = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
+                val url = "https://generativelanguage.googleapis.com/v1beta/models/$enc:generateContent"
+                val payload = JSONObject()
+                    .put("contents", contents)
+                    .put("generationConfig", JSONObject().put("temperature", 0.85).put("maxOutputTokens", 180))
+                val resp = ResilientNetwork.postJson(
+                    urlString = url,
+                    jsonBody = payload.toString(),
+                    headers = mapOf("x-goog-api-key" to gKey),
+                    connectTimeoutMs = 3_000,
+                    readTimeoutMs = 7_500,
+                    callTimeoutMs = 8_500
+                )
+                if (resp.ok) {
+                    val rawOut = runCatching {
+                        val parts = JSONObject(resp.body).optJSONArray("candidates")?.optJSONObject(0)
+                            ?.optJSONObject("content")?.optJSONArray("parts")
+                        buildString {
+                            if (parts != null) {
+                                for (i in 0 until parts.length()) {
+                                    val p = parts.optJSONObject(i) ?: continue
+                                    if (!p.optBoolean("thought", false)) append(p.optString("text", ""))
+                                }
+                            }
+                        }
+                    }.getOrDefault("")
+                    val clean = cleanSpeechTextForVoice(rawOut)
+                    if (clean.length >= 4) {
+                        return DialogueAiResult(ok = true, text = clean, providerLabel = model, fellBackToOffline = false)
+                    }
+                } else if (resp.status == 401 || resp.status == 403 || resp.status == 429) {
+                    break
+                }
+            }
+        }
+
+        return DialogueAiResult(
+            ok = false,
+            text = buildContextualOfflineReply(ctx, scenario, userUtterance),
+            providerLabel = "Оффлайн",
+            fellBackToOffline = true
+        )
+    }
+
     fun tryGenerateAiCallLine(ctx: Context, scenario: String, fallbackPhrase: String): String {
         val callCfg = loadConfig(ctx)
         if (!callCfg.ttsOnlineAiEnabled) return fallbackPhrase
@@ -448,14 +1013,14 @@ object VikaCallManager {
             Длина 18-32 слова, без markdown и без JSON, чистый живой текст для озвучки TTS.
         """.trimIndent()
 
-        // Try AI Pool role voice_call first if configured
         val pool = VaultManager.parseAiPoolJson(pushCfg.aiPoolJson)
             .filter { it.enabled && ("voice_call" in it.roles || "auto_push" in it.roles || it.roles.isEmpty()) }
         for (entry in pool) {
             if (entry.provider == "google") continue
             if (entry.endpointUrl.isBlank() || entry.modelId.isBlank()) continue
             val isLoop = entry.allowLoopback && entry.endpointUrl.startsWith("http://127.0.0.1", ignoreCase = true)
-            if (!isLoop && entry.apiKey.isBlank()) continue
+            val isAnonOvh = entry.endpointUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
+            if (!isLoop && !isAnonOvh && entry.apiKey.isBlank()) continue
             val payload = JSONObject()
                 .put("model", entry.modelId)
                 .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
@@ -478,14 +1043,40 @@ object VikaCallManager {
                     JSONObject(resp.body)
                         .optJSONArray("choices")?.optJSONObject(0)
                         ?.optJSONObject("message")?.optString("content", "")
-                        ?.replace(Regex("""[*_`#]"""), "")
-                        ?.trim()
                         .orEmpty()
                 }.getOrDefault("")
-                if (text.length >= 12) return text.take(280)
+                val clean = cleanSpeechTextForVoice(text)
+                if (clean.length >= 12) return clean.take(280)
             }
         }
         return fallbackPhrase
+    }
+
+    @Synchronized
+    fun commitCallTranscriptToChat(
+        ctx: Context,
+        callerName: String,
+        scenario: String,
+        turns: List<DialogueTurn>,
+        durationSec: Int,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (turns.isEmpty()) return false
+        val body = turns.takeLast(14).joinToString("\n") { t ->
+            val who = if (t.role == "user") "Ты" else "Вика"
+            val tag = if (t.badge.isNotBlank() && t.role != "user") " (${t.badge})" else ""
+            "[$who$tag]: ${t.text}"
+        }
+        CoachScheduler.recordSentPushToInbox(
+            ctx = ctx,
+            notifId = TRANSCRIPT_INBOX_NOTIF_ID,
+            sender = "${callerName.ifBlank { "Вика 💋" }} · Звонок",
+            title = "📞 Итог звонка (${scenarioLabelRu(scenario)}, ${durationSec}с)",
+            body = body,
+            badge = "🎙️ Диалог · ${turns.size} репл.",
+            nowMillis = nowMillis
+        )
+        return true
     }
 
     private fun buildRedialPendingIntent(ctx: Context, scenario: String, phrase: String, clipId: String): PendingIntent {

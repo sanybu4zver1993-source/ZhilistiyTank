@@ -1799,5 +1799,307 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(foodJs.contains("борщ"))
     org.junit.Assert.assertTrue(foodJs.contains("котлета свино-говяжья"))
   }
+
+  @Test
+  fun `Part G keeps blackout schedule text across expired intervals and enforces Dec 2026 AI Pool and HTML contract`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    BlackoutManager.clearSchedule(context)
+
+    val cal = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.DECEMBER, 11, 8, 0, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val morningMs = cal.timeInMillis
+    val longScheduleText = buildString {
+      append("Чернігів Обленерго Черга 4.2 графік відключень на 11.12.2026:\n")
+      append("з 09.30 по 13.00 буде темно у районі.\n")
+      append("Коментар для тесту довжини понад 400 символів: ")
+      repeat(12) { append("Резервний блок енергоменеджменту Танка без обрізки тексту. ") }
+    }
+    org.junit.Assert.assertTrue("Test payload must exceed 400 chars", longScheduleText.length > 450)
+
+    val ingested = BlackoutManager.ingestRawText(context, longScheduleText, "manual", morningMs)
+    org.junit.Assert.assertEquals(1, ingested.getInt("parsedCount"))
+    org.junit.Assert.assertEquals(longScheduleText.trim(), ingested.getString("rawText"))
+    org.junit.Assert.assertEquals(morningMs, ingested.getLong("rawSavedAtMs"))
+
+    // 1) Stray outage notification without intervals must NOT wipe manual schedule
+    val preserved = BlackoutManager.ingestRawText(
+      context,
+      "Чернігівобленерго: можливі зміни у мережі",
+      "notification",
+      morningMs + 60_000L,
+      preserveExistingOnEmpty = true
+    )
+    org.junit.Assert.assertTrue(preserved.optBoolean("preservedExisting", false))
+    org.junit.Assert.assertEquals(longScheduleText.trim(), preserved.getString("rawText"))
+
+    // 2) After intervals expire (6 hours later -> CLEAR), rawText MUST STILL remain until explicit clearSchedule()
+    val eveningAfterExpiryMs = morningMs + 8L * 60L * 60L * 1000L
+    val afterExpiry = BlackoutManager.getStatusJson(context, eveningAfterExpiryMs)
+    org.junit.Assert.assertEquals("CLEAR", afterExpiry.getString("status"))
+    org.junit.Assert.assertEquals(longScheduleText.trim(), afterExpiry.getString("rawText"))
+    org.junit.Assert.assertEquals(morningMs, afterExpiry.getLong("rawSavedAtMs"))
+
+    // 3) Explicit clearSchedule wipes rawText
+    BlackoutManager.clearSchedule(context)
+    val cleared = BlackoutManager.getStatusJson(context, eveningAfterExpiryMs)
+    org.junit.Assert.assertEquals("", cleared.optString("rawText", ""))
+    org.junit.Assert.assertEquals(0L, cleared.optLong("rawSavedAtMs", 0L))
+
+    // 4) Non-anonymous generic host rejects empty bearer key
+    val missingKeyRes = ResilientNetwork.postOpenAiCompatJson(
+      endpointUrl = "https://api.example.com/v1/chat/completions",
+      bearerKey = "",
+      jsonBody = """{"model":"x","messages":[]}""",
+      allowLoopback = false
+    )
+    org.junit.Assert.assertEquals(401, missingKeyRes.status)
+
+    // 5) Assets: Dec 2026 presets present, dead deepseek-chat-v3-0324:free removed, ZERO duplicate HTML IDs
+    val indexHtml = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertFalse(indexHtml.contains("deepseek-chat-v3-0324"))
+    org.junit.Assert.assertFalse(indexHtml.contains("openrouter_deepseek"))
+    org.junit.Assert.assertFalse(indexHtml.contains("applyCustomProviderPreset('trainer', 'cerebras')"))
+    listOf(
+      "btnTogglePotConstructor",
+      "aiPoolCloudflareAccountWrap",
+      "aiPoolCloudflareAccountId",
+      "openrouter_dots3",
+      "openrouter_nemotron_ultra",
+      "openrouter_nemotron_fast",
+      "kilo_vision",
+      "sambanova_vision",
+      "nvidia_vision",
+      "axforge",
+      "cohere",
+      "ovhcloud",
+      "toggleActivePotConstructorUI"
+    ).forEach { token ->
+      org.junit.Assert.assertTrue("index.html missing Part G token: $token", indexHtml.contains(token))
+    }
+
+    val idMatches = Regex("""\sid=["']([^"']+)["']""").findAll(indexHtml).map { it.groupValues[1] }.toList()
+    val duplicateIds = idMatches.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate IDs found in index.html: $duplicateIds", duplicateIds.isEmpty())
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertFalse(aiJs.contains("deepseek-chat-v3-0324"))
+    org.junit.Assert.assertTrue(aiJs.contains("kilo-auto/free"))
+    org.junit.Assert.assertTrue(aiJs.contains("dots-studio/dots-3-note-preview:free"))
+    org.junit.Assert.assertTrue(aiJs.contains("GLM-5.3"))
+    org.junit.Assert.assertTrue(aiJs.contains("zai-org/GLM-5.3-Flash"))
+    org.junit.Assert.assertTrue(aiJs.contains("kepler.ai.cloud.ovh.net"))
+    org.junit.Assert.assertTrue(aiJs.contains("onAiPoolCloudflareAccountChanged"))
+    org.junit.Assert.assertTrue(aiJs.contains("st.rawText"))
+
+    val foodJs = context.assets.open("food_pots.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(foodJs.contains("toggleActivePotConstructorUI"))
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("btnTogglePotConstructor"))
+    org.junit.Assert.assertTrue(appJs.contains("aiPoolCloudflareAccountId"))
+  }
+
+  @Test
+  fun `Part D Vika Call Level 2 config wav header quota fallback multipart upload and transcript chat sync work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    VikaCallManager.clearAll(context)
+    CoachScheduler.clearAll(context)
+
+    // 1. CallConfig Level 2 serialization & normalizers
+    val cfgObj = org.json.JSONObject()
+      .put("enabled", true)
+      .put("liveDialogueEnabled", true)
+      .put("sttMode", "whisper")
+      .put("voiceOutputMode", "gemini_first")
+      .put("geminiTtsVoice", "aoede")
+      .put("autoListenAfterReply", false)
+    val parsedCfg = VikaCallManager.CallConfig.fromJson(cfgObj)
+    VikaCallManager.saveConfig(context, parsedCfg)
+    val loadedCfg = VikaCallManager.loadConfig(context)
+    assertEquals(true, loadedCfg.liveDialogueEnabled)
+    assertEquals("whisper", loadedCfg.sttMode)
+    assertEquals("gemini_first", loadedCfg.voiceOutputMode)
+    assertEquals("Aoede", loadedCfg.geminiTtsVoice)
+    assertEquals(false, loadedCfg.autoListenAfterReply)
+    assertEquals("android_tts", VikaCallManager.normalizeVoiceOutputMode("DEVICE"))
+    assertEquals("Kore", VikaCallManager.normalizeGeminiTtsVoice("unknown"))
+
+    // 2. Standard 44-byte RIFF/WAVE headers for Gemini TTS (24kHz) and Mic PCM (16kHz)
+    val pcm24 = ByteArray(480) { (it and 0xff).toByte() }
+    val wav24 = java.io.File(context.cacheDir, "test_24k.wav")
+    VikaCallManager.writePcm16MonoToWavFile(pcm24, 24_000, wav24)
+    val bytes24 = wav24.readBytes()
+    assertEquals(44 + pcm24.size, bytes24.size)
+    assertEquals("RIFF", String(bytes24, 0, 4, Charsets.US_ASCII))
+    assertEquals("WAVE", String(bytes24, 8, 4, Charsets.US_ASCII))
+    assertEquals("fmt ", String(bytes24, 12, 4, Charsets.US_ASCII))
+    assertEquals("data", String(bytes24, 36, 4, Charsets.US_ASCII))
+    val sr24 = (bytes24[24].toInt() and 0xff) or
+      ((bytes24[25].toInt() and 0xff) shl 8) or
+      ((bytes24[26].toInt() and 0xff) shl 16) or
+      ((bytes24[27].toInt() and 0xff) shl 24)
+    assertEquals(24_000, sr24)
+
+    val wav16 = java.io.File(context.cacheDir, "test_16k.wav")
+    VikaCallManager.pcmShortsToWavFile(shortArrayOf(100, -100, 300, -300), 4, 16_000, wav16)
+    val bytes16 = wav16.readBytes()
+    assertEquals(44 + 8, bytes16.size)
+    val sr16 = (bytes16[24].toInt() and 0xff) or
+      ((bytes16[25].toInt() and 0xff) shl 8) or
+      ((bytes16[26].toInt() and 0xff) shl 16) or
+      ((bytes16[27].toInt() and 0xff) shl 24)
+    assertEquals(16_000, sr16)
+
+    // 3. Gemini TTS fallback when no keys exist + quota status reset
+    val noKeyTts = VikaCallManager.synthesizeGeminiTtsWav(context, "Саня, погнали делать Микулина!", "Kore")
+    assertEquals(false, noKeyTts.ok)
+    assertEquals(true, noKeyTts.switchedToFallback)
+    assertEquals("no_google_key", noKeyTts.reason)
+    VikaCallManager.resetGeminiTtsCooldown(context)
+    val quotaJson = VikaCallManager.getGeminiTtsQuotaStatusJson(context)
+    assertEquals(false, quotaJson.getBoolean("isInCooldown"))
+    assertEquals(0, quotaJson.getInt("usedToday"))
+
+    // 4. Multipart audio upload guards missing key (401) and missing file (400)
+    val missingKeyUpload = ResilientNetwork.postMultipartAudio(
+      endpointUrl = VikaCallManager.GROQ_WHISPER_URL,
+      bearerKey = "",
+      audioFile = wav16
+    )
+    assertEquals(401, missingKeyUpload.status)
+    val missingFileUpload = ResilientNetwork.postMultipartAudio(
+      endpointUrl = VikaCallManager.GROQ_WHISPER_URL,
+      bearerKey = "gsk_test_dummy_12345",
+      audioFile = java.io.File(context.cacheDir, "does_not_exist_123.wav")
+    )
+    assertEquals(400, missingFileUpload.status)
+
+    // 5. Contextual offline reply + transcript saved to Trainer Chat inbox
+    val reply = VikaCallManager.buildContextualOfflineReply(context, "morning", "Уже сделал Микулина и Джефа")
+    org.junit.Assert.assertTrue(reply.contains("Мориарти") || reply.contains("Джефф"))
+    val turns = listOf(
+      VikaCallManager.DialogueTurn("assistant", "Подъём, Мега Пупсик! Сделал Микулина?", "Gemini TTS"),
+      VikaCallManager.DialogueTurn("user", "Да, сейчас иду к Джеффу на суглобы", "Mic")
+    )
+    val committed = VikaCallManager.commitCallTranscriptToChat(context, "Викуля ❤️", "morning", turns, durationSec = 42)
+    assertEquals(true, committed)
+    val inbox = CoachScheduler.popPendingChatMessages(context)
+    assertEquals(1, inbox.length())
+    val transcriptMsg = inbox.getJSONObject(0)
+    org.junit.Assert.assertTrue(transcriptMsg.getString("sender").contains("Звонок"))
+    org.junit.Assert.assertTrue(transcriptMsg.getString("badge").contains("Диалог"))
+    org.junit.Assert.assertTrue(transcriptMsg.getString("body").contains("[Ты]: Да, сейчас иду к Джеффу"))
+
+    // 6. Permission & UI contract checks (Manifest + unique DOM IDs + JS tokens)
+    val pkgInfo = context.packageManager.getPackageInfo(
+      context.packageName,
+      android.content.pm.PackageManager.GET_PERMISSIONS
+    )
+    val perms = pkgInfo.requestedPermissions?.toSet().orEmpty()
+    org.junit.Assert.assertTrue("Missing RECORD_AUDIO permission", perms.contains(android.Manifest.permission.RECORD_AUDIO))
+    org.junit.Assert.assertTrue(
+      "Missing FOREGROUND_SERVICE_MICROPHONE permission",
+      perms.contains("android.permission.FOREGROUND_SERVICE_MICROPHONE")
+    )
+
+    val indexHtml = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val idMatches = Regex("""\sid=["']([^"']+)["']""").findAll(indexHtml).map { it.groupValues[1] }.toList()
+    val duplicateIds = idMatches.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate IDs found in index.html: $duplicateIds", duplicateIds.isEmpty())
+
+    listOf(
+      "vikaLiveDialogueToggle",
+      "vikaAutoListenToggle",
+      "vikaVoiceOutputModeSelect",
+      "vikaGeminiVoiceSelect",
+      "vikaSttModeSelect",
+      "vikaVoiceQuotaStatusBox",
+      "resetVikaGeminiCooldownUI",
+      "requestVikaMicPermUI"
+    ).forEach { token ->
+      org.junit.Assert.assertTrue("index.html missing Part D token: $token", indexHtml.contains(token))
+    }
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(aiJs.contains("renderVikaVoiceQuotaStatus"))
+    org.junit.Assert.assertTrue(aiJs.contains("resetVikaGeminiCooldownUI"))
+    org.junit.Assert.assertTrue(aiJs.contains("requestVikaMicPermUI"))
+    org.junit.Assert.assertTrue(aiJs.contains("longMemory.chatHighlights"))
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("vikaLiveDialogueToggle"))
+    org.junit.Assert.assertTrue(appJs.contains("vikaVoiceQuotaStatusBox"))
+    org.junit.Assert.assertTrue(appJs.contains("resetVikaGeminiCooldownUI"))
+
+    wav24.delete()
+    wav16.delete()
+    VikaCallManager.clearAll(context)
+    CoachScheduler.clearAll(context)
+  }
+
+  @Test
+  fun `Part E ApkIntegrityGuard hardening checklist pin baseline and UI security contract pass`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    ApkIntegrityGuard.clearForTest(context)
+
+    // 1. Fingerprint formatting & pin payload determinism
+    val sampleSha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    val shortFp = ApkIntegrityGuard.formatFingerprint(sampleSha)
+    org.junit.Assert.assertEquals("01:23:45:67:89:AB:CD:EF…89ABCDEF", shortFp)
+    assertEquals(
+      "vt_pin_v1|$sampleSha|com.veinytank.app",
+      ApkIntegrityGuard.buildPinPayload(sampleSha, ApkIntegrityGuard.EXPECTED_PACKAGE_NAME)
+    )
+
+    // 2. Empty baseline pinning rejects cleanly without crashing
+    val emptyPinRes = ApkIntegrityGuard.pinCurrentSignatureBaseline(context, overrideCertSha256 = "")
+    assertEquals(false, emptyPinRes.getBoolean("pinUpdated"))
+
+    // 3. Pinning a baseline cert records SHA-256 & reflects in integrity report
+    val pinRes = ApkIntegrityGuard.pinCurrentSignatureBaseline(context, overrideCertSha256 = sampleSha, nowMs = 1_797_000_000_000L)
+    assertEquals(true, pinRes.getBoolean("pinUpdated"))
+    assertEquals(sampleSha, pinRes.getString("pinnedCertSha256"))
+    assertEquals(1_797_000_000_000L, pinRes.getLong("pinnedAtMs"))
+
+    val rep = ApkIntegrityGuard.getIntegrityReportJson(context)
+    assertEquals(true, rep.getBoolean("ok"))
+    assertEquals(true, rep.getBoolean("integrityOk"))
+    assertEquals(ApkIntegrityGuard.EXPECTED_PACKAGE_NAME, rep.getString("packageName"))
+    assertEquals(false, rep.getBoolean("packageMismatch"))
+    assertEquals(false, rep.getBoolean("r8Obfuscated"))
+    val checklist = rep.getJSONObject("hardeningChecklist")
+    assertEquals(true, checklist.getBoolean("allowBackupDisabled"))
+    assertEquals(true, checklist.getBoolean("cleartextDisabledGlobally"))
+    assertEquals(true, checklist.getBoolean("aes256VaultCrypto"))
+    assertEquals(true, checklist.getBoolean("accessibilityNoScreenRead"))
+    assertEquals(true, checklist.getBoolean("receiverHmacOrToken"))
+
+    // 4. HTML & JS security contract (unique DOM IDs, APK integrity controls, no dead/tampered tokens)
+    val indexHtml = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val idMatches = Regex("""\sid=["']([^"']+)["']""").findAll(indexHtml).map { it.groupValues[1] }.toList()
+    val duplicateIds = idMatches.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate IDs found in index.html: $duplicateIds", duplicateIds.isEmpty())
+    listOf(
+      "apkIntegrityStatusBox",
+      "refreshApkIntegrityUI",
+      "pinApkSignatureBaselineUI",
+      "settingFlagSecure",
+      "settingBgAutoLock"
+    ).forEach { token ->
+      org.junit.Assert.assertTrue("index.html missing Part E token: $token", indexHtml.contains(token))
+    }
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("refreshApkIntegrityUI"))
+    org.junit.Assert.assertTrue(appJs.contains("pinApkSignatureBaselineUI"))
+    org.junit.Assert.assertTrue(appJs.contains("getApkIntegrityReportJson"))
+    org.junit.Assert.assertTrue(appJs.contains("apkIntegrityStatusBox"))
+
+    ApkIntegrityGuard.clearForTest(context)
+  }
 }
+
+
 

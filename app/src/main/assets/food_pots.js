@@ -1386,6 +1386,31 @@ window.renderActivePotsQuickBar = () => {
     }).join("");
 };
 
+window.syncPotConstructorToggleBtn = () => {
+    const btn = document.getElementById("btnTogglePotConstructor");
+    const box = document.getElementById("potCalculator");
+    if (!btn || !box) return;
+    const opened = box.style.display !== "none" && box.innerHTML.trim().length > 0;
+    btn.textContent = opened ? "🔼 Свернуть конструктор кастрюли" : "🍲 Конструктор ингредиентов / списать граммы";
+};
+
+window.toggleActivePotConstructorUI = () => {
+    bindPotEvents();
+    const container = document.getElementById("potCalculator");
+    if (!container) return;
+    if (container.style.display === "block" && container.innerHTML.trim().length > 0) {
+        container.style.display = "none";
+        window.syncPotConstructorToggleBtn();
+        return;
+    }
+    const targetType = (AppState.activePots?.green && Number(AppState.activePots.green.remainingWeight) > 0)
+        ? "green"
+        : ((AppState.activePots?.white && Number(AppState.activePots.white.remainingWeight) > 0)
+            ? "white"
+            : (currentPotType || "green"));
+    window.openPotModal(targetType);
+};
+
 window.openPotModal = (type) => {
     bindPotEvents();
     currentPotType = type;
@@ -1396,6 +1421,7 @@ window.openPotModal = (type) => {
     } else {
         window.startNewPot(type);
     }
+    window.syncPotConstructorToggleBtn();
 };
 
 window.renderActivePot = (type) => {

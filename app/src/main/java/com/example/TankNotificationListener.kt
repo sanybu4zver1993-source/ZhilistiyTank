@@ -36,8 +36,10 @@ class TankNotificationListener : NotificationListenerService() {
             )
         if (!looksLikeOutage) return
 
-        val res = BlackoutManager.ingestRawText(ctx, full, "notif_auto")
-        if (res.optInt("parsedCount", 0) > 0 || res.optBoolean("noOutagesParsed", false)) {
+        val res = BlackoutManager.ingestRawText(ctx, full, "notif_auto", preserveExistingOnEmpty = true)
+        if (!res.optBoolean("preservedExisting", false) &&
+            (res.optInt("parsedCount", 0) > 0 || res.optBoolean("noOutagesParsed", false))
+        ) {
             ctx.sendBroadcast(
                 Intent(BlackoutManager.ACTION_BLACKOUT_UPDATED).setPackage(ctx.packageName)
             )

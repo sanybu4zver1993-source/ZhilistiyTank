@@ -259,10 +259,10 @@
                             <h3 style="margin:0; flex:1 1 auto; min-width:0;" data-i18n="blackout_title">⚡ График света (ЧОЕ / ДТЭК / текст)</h3>
                             <button class="btn btn-outline btn-sm" style="width:auto; flex-shrink:0;" onclick="refreshBlackoutUI(true)">🔄</button>
                         </div>
-                        <div id="blackoutDetailBox" class="text-sm text-muted mb-1">График не загружен. Вставь текст от бота/Облэнерго или «Поделиться» из Telegram в «Жилистый Танк» (разбор 0 токенов!).</div>
+                        <div id="blackoutDetailBox" class="text-sm text-muted mb-1">График не загружен. Вставь текст от бота/Облэнерго или «Поделиться» из Telegram в «Жилистый Танк» (разбор 0 токенов, текст хранится до очистки).</div>
                         <div id="blackoutAiWindowHint" class="text-xs text-muted mb-2"></div>
                         <div class="input-group mb-1">
-                            <textarea id="blackoutInputText" rows="3" placeholder="Вставь сообщение: Початок: 07-12-2026 09:30 / Закінчення: 07-12-2026 13:00 или 16:30-20:00..."></textarea>
+                            <textarea id="blackoutInputText" rows="3" placeholder="Вставь сообщение: Початок: 07-12-2026 09:30 / Закінчення: 07-12-2026 13:00 или 16:30-20:00 (текст закрепляется до кнопки «Очистить»)..."></textarea>
                         </div>
                         <div class="grid-2 gap-2">
                             <button type="button" class="btn btn-primary btn-sm" onclick="ingestBlackoutTextUI()">⚡ Загрузить график</button>
@@ -606,10 +606,12 @@
 
                         <hr class="border-gray">
                         <p class="text-sm font-bold text-center">🫕 МЕГА-ВАРКА (Режим Кастрюли)</p>
+                        <p class="text-xs text-muted text-center">Считает КБЖУ всей кастрюли по сырым крупам/мясу и списывает съеденные граммы по факту.</p>
                         <div class="grid-2 gap-2">
                             <button class="btn btn-outline btn-sm" style="border-color:#2ecc71; color:#2ecc71;" onclick="openPotModal('green')">🟢 Зеленая (3л)</button>
                             <button class="btn btn-outline btn-sm" style="border-color:#f1c40f; color:#f1c40f;" onclick="openPotModal('white')">🌼 Белая (2л)</button>
                         </div>
+                        <button type="button" id="btnTogglePotConstructor" class="btn btn-primary btn-sm" onclick="toggleActivePotConstructorUI()">🍲 Конструктор ингредиентов / списать граммы</button>
                         <div id="activePotsQuickBar" class="flex-col gap-2"></div>
                         <div id="potCalculator" class="card" style="display:none; background:#11161d; padding:10px;"></div>
                         <hr class="border-gray">
@@ -1280,16 +1282,17 @@
 
                         <div class="card bg-dark flex-col gap-2" style="padding:10px; border-color:rgba(56,189,248,0.35);">
                             <div class="text-xs font-bold" style="color:#38bdf8;">🛰 Универсальный OpenAI-совместимый резерв (если упал Google)</div>
-                            <p class="text-xs text-muted">Z.AI GLM-4.7, Groq (Qwen 3.8 / GPT-OSS 120B), Cerebras, SambaNova, NVIDIA NIM и OpenRouter Free работают по HTTPS. Локальный Termux (127.0.0.1) — в мульти-пуле ниже.</p>
+                            <p class="text-xs text-muted">База дек. 2026: Groq (Qwen 3.8 / GPT-OSS 120B), OpenRouter Free (Dots-3, Nemotron 550B/VL, Gemma 4), Kilo Free, Z.AI, SambaNova, NVIDIA NIM, AxForge, Runcrate, Cohere и OVHcloud без ключа. Локальный Termux (127.0.0.1) — в мульти-пуле ниже.</p>
 
                             <div class="text-xs font-bold text-primary">💬 Быстрый резерв для Тренера и AI-пушей</div>
                             <div class="preset-chip-row">
                                 <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'groq')">⚡ Groq Qwen 3.8</button>
                                 <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'groq_oss')">🚀 Groq GPT-OSS 120B</button>
-                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'openrouter')">🛰 OpenRouter Free</button>
-                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'openrouter_ds')">🧠 DeepSeek Free</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'openrouter')">🛰 OpenRouter Auto</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'openrouter_dots')">🕵️ Dots-3 No-Train</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'openrouter_ultra')">🧠 Nemotron 550B</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'kilo')">⚙️ Kilo Free</button>
                                 <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'zai')">🟢 Z.AI GLM-4.7</button>
-                                <button type="button" class="preset-chip" onclick="applyCustomProviderPreset('trainer', 'cerebras')">💎 Cerebras</button>
                             </div>
                             <div class="input-group"><label>Endpoint URL (https://.../chat/completions)</label><input type="url" id="trainerCustomUrl" placeholder="https://api.groq.com/openai/v1/chat/completions" onchange="syncApiKeysFromInputs(true)"></div>
                             <div class="grid-2 gap-2">
@@ -1332,26 +1335,33 @@
                         <hr class="border-gray" style="margin:6px 0;">
 
                         <div class="card bg-dark flex-col gap-2" style="padding:10px; border-color:rgba(16,185,129,0.4);">
-                            <div class="text-xs font-bold text-success">🌐 Мульти-пул провайдеров и Termux 127.0.0.1 (Groq / OpenRouter / Z.AI / NVIDIA / SambaNova)</div>
-                            <p class="text-xs text-muted" style="margin:0;">Добавь сколько угодно ключей (+4 Groq, +4 OpenRouter, Z.AI, Cerebras, SambaNova, Kilo, Cloudflare, Runcrate, NVIDIA NIM, локальный Termux). Роутер сам перекидывает на следующий при 429/лимите.</p>
+                            <div class="text-xs font-bold text-success">🌐 Мульти-пул провайдеров дек. 2026 и Termux 127.0.0.1</div>
+                            <p class="text-xs text-muted" style="margin:0;">Добавь сколько угодно ключей (+4 Groq, +4 OpenRouter, Kilo, Z.AI, SambaNova, NVIDIA NIM, Cloudflare, Runcrate, AxForge, Cohere, OVHcloud без ключа, локальный Termux). Роутер сам перекидывает на следующий при 429/лимите.</p>
 
                             <div class="preset-chip-row">
                                 <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('groq_qwen38')">⚡ Groq Qwen 3.8</button>
                                 <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('groq_oss120b')">🚀 Groq OSS-120B</button>
                                 <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('groq_oss20b')">⚡ Groq OSS-20B</button>
                                 <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('groq_vision')">📷 Groq Vision</button>
-                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('openrouter_free')">🛰 OpenRouter Free</button>
-                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('openrouter_deepseek')">🧠 OpenRouter DeepSeek</button>
-                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('openrouter_nemotron_vl')">📷 OpenRouter Nemotron VL</button>
-                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('openrouter_gemma4')">💎 OpenRouter Gemma 4</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('openrouter_free')">🛰 OR Auto Free</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('openrouter_dots3')">🕵️ OR Dots-3</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('openrouter_nemotron_ultra')">🧠 OR Nemotron 550B</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('openrouter_nemotron_fast')">⚡ OR Nemotron Fast</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('openrouter_nemotron_vl')">📷 OR Nemotron VL</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('openrouter_gemma4')">💎 OR Gemma 4</button>
                                 <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('zai_glm47')">🟢 Z.AI GLM-4.7</button>
                                 <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('zai_vision')">📷 Z.AI GLM-4.6V</button>
-                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('cerebras')">🧩 Cerebras</button>
-                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('sambanova')">🔥 SambaNova</button>
-                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('nvidia_nim')">🟩 NVIDIA NIM</button>
-                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('kilo')">⚙️ Kilo</button>
-                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('cloudflare')">☁️ Cloudflare</button>
-                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('runcrate')">📦 Runcrate</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('kilo')">⚙️ Kilo Free</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('kilo_vision')">📷 Kilo VL</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('sambanova')">🔥 SambaNova GLM-5.3</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('sambanova_vision')">📷 SambaNova Vision</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('nvidia_nim')">🟩 NVIDIA DeepSeek V4</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('nvidia_vision')">📷 NVIDIA VL</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('cloudflare')">☁️ Cloudflare Gemma 4</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('runcrate')">📦 Runcrate GLM-5.3</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('axforge')">⚒️ AxForge GLM-5.3</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('cohere')">🟣 Cohere Trial</button>
+                                <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('ovhcloud')">🛡️ OVHcloud (без ключа)</button>
                                 <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('grok')">💸 xAI Grok</button>
                                 <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('termux_ollama')">📟 Termux 127.0.0.1</button>
                                 <button type="button" class="preset-chip" onclick="applyAiPoolPresetUI('google_extra')">🤖 Доп. Google AI</button>
@@ -1368,19 +1378,27 @@
                                     <select id="aiPoolProviderSelect">
                                         <option value="groq">Groq</option>
                                         <option value="openrouter">OpenRouter</option>
+                                        <option value="kilo">Kilo Free</option>
                                         <option value="zai">Z.AI (GLM)</option>
-                                        <option value="cerebras">Cerebras</option>
                                         <option value="sambanova">SambaNova</option>
                                         <option value="nvidia">NVIDIA NIM</option>
-                                        <option value="kilo">Kilo</option>
                                         <option value="cloudflare">Cloudflare Workers AI</option>
                                         <option value="runcrate">Runcrate</option>
-                                        <option value="grok">xAI Grok</option>
+                                        <option value="axforge">AxForge</option>
+                                        <option value="cohere">Cohere</option>
+                                        <option value="ovhcloud">OVHcloud (без ключа)</option>
+                                        <option value="grok">xAI Grok (платный)</option>
                                         <option value="termux_local">Termux Local (127.0.0.1)</option>
                                         <option value="google">Google Gemini AI</option>
+                                        <option value="cerebras">Cerebras (карта/платн.)</option>
                                         <option value="openai_compat">Другой OpenAI-compat</option>
                                     </select>
                                 </div>
+                            </div>
+
+                            <div id="aiPoolCloudflareAccountWrap" class="input-group" style="display:none;">
+                                <label>Cloudflare Account ID (подставится в URL)</label>
+                                <input type="text" id="aiPoolCloudflareAccountId" placeholder="32-значный ID из Workers AI" oninput="onAiPoolCloudflareAccountChanged(this.value)">
                             </div>
 
                             <div class="input-group">
@@ -1550,8 +1568,8 @@
                     </div>
 
                     <div id="vikaCallCard" class="card flex-col gap-2 mb-2" style="border-color:rgba(0,229,255,0.42);">
-                        <h3 style="margin:0; color:#38bdf8;">📞 Локальный звонок от Вики (.ogg + TTS)</h3>
-                        <p class="text-xs text-muted" style="margin:0;">100% оффлайн экран входящего вызова поверх блокировки: сначала крутит твои нарезанные .ogg / аудио-фразы, а если их нет — голос Android TTS. При сбросе «Отклонить» автоматически перезвонит!</p>
+                        <h3 style="margin:0; color:#38bdf8;">📞 Звонок от Вики · Уровень 2 (Диалог + Каскад TTS)</h3>
+                        <p class="text-xs text-muted" style="margin:0;">Входящий вызов поверх блокировки с живым двусторонним разговором и автосохранением в чат тренера. Голосовой каскад: Gemini TTS → мгновенный откат на Android TTS при 429/лимите → .ogg / оффлайн-фразы.</p>
 
                         <label class="flex align-center gap-2 text-sm font-bold" style="cursor:pointer; min-height:48px;">
                             <input type="checkbox" id="vikaCallEnabledToggle" class="checkbox" style="width:20px;height:20px;flex-shrink:0;" onchange="saveVikaCallConfigUI()">
@@ -1582,12 +1600,56 @@
                             </label>
                             <label class="flex align-center gap-2" style="cursor:pointer; min-height:40px;">
                                 <input type="checkbox" id="vikaPreferClipsToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="saveVikaCallConfigUI()">
-                                <span>🎵 Приоритет нарезанных .ogg / голосовых фраз перед TTS</span>
+                                <span>🎵 Приоритет нарезанных .ogg / голосовых фраз на старте звонка</span>
                             </label>
                             <label class="flex align-center gap-2" style="cursor:pointer; min-height:40px;">
                                 <input type="checkbox" id="vikaTtsAiToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" onchange="saveVikaCallConfigUI()">
-                                <span>🧠 Генерировать свежую фразу для TTS из пула (если в сети)</span>
+                                <span>🧠 Генерировать свежую фразу и ответы Вики из ИИ-пула</span>
                             </label>
+                            <label class="flex align-center gap-2 text-primary font-bold" style="cursor:pointer; min-height:40px;">
+                                <input type="checkbox" id="vikaLiveDialogueToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="saveVikaCallConfigUI()">
+                                <span>🎙️ Живой двусторонний диалог (Уровень 2 + запись в чат)</span>
+                            </label>
+                            <label class="flex align-center gap-2" style="cursor:pointer; min-height:40px;">
+                                <input type="checkbox" id="vikaAutoListenToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="saveVikaCallConfigUI()">
+                                <span>🔄 Авто-включать микрофон после каждого ответа Вики</span>
+                            </label>
+                        </div>
+
+                        <div class="card bg-dark flex-col gap-2" style="padding:8px; border-color:rgba(167,139,250,0.4);">
+                            <div class="text-xs font-bold" style="color:#c084fc;">🗣️ Голосовой каскад и распознавание речи (STT → TTS):</div>
+                            <div class="grid-2 gap-2">
+                                <div class="input-group">
+                                    <label>Движок голоса Вики</label>
+                                    <select id="vikaVoiceOutputModeSelect" onchange="saveVikaCallConfigUI()">
+                                        <option value="gemini_first" selected>Gemini TTS → Android TTS → Оффлайн</option>
+                                        <option value="android_tts">Только Android TTS → Оффлайн (0 лимитов)</option>
+                                        <option value="offline_only">Только .ogg клипы / оффлайн-фразы</option>
+                                    </select>
+                                </div>
+                                <div class="input-group">
+                                    <label>Тембр Gemini TTS</label>
+                                    <select id="vikaGeminiVoiceSelect" onchange="saveVikaCallConfigUI()">
+                                        <option value="Kore" selected>Kore (твёрдый дерзкий)</option>
+                                        <option value="Aoede">Aoede (тёплый мягкий)</option>
+                                        <option value="Leda">Leda (игривый молодёжный)</option>
+                                        <option value="Zephyr">Zephyr (бодрый живой)</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="input-group">
+                                <label>Распознавание речи (STT)</label>
+                                <select id="vikaSttModeSelect" onchange="saveVikaCallConfigUI()">
+                                    <option value="auto" selected>Авто: Android STT → Groq Whisper (без цензуры)</option>
+                                    <option value="whisper">Groq Whisper (whisper-large-v3-turbo · 8ч/день бесплатно)</option>
+                                    <option value="android">Только встроенный Android SpeechRecognizer</option>
+                                </select>
+                            </div>
+                            <div id="vikaVoiceQuotaStatusBox" class="text-xs text-muted" style="line-height:1.35;">Загружаю статус квот Gemini TTS, Groq Whisper и микрофона...</div>
+                            <div class="grid-2 gap-1">
+                                <button type="button" class="btn btn-outline btn-sm" onclick="requestVikaMicPermUI()">🎙️ Доступ к микрофону</button>
+                                <button type="button" class="btn btn-outline btn-sm" onclick="resetVikaGeminiCooldownUI()">♻️ Сбросить паузу 429</button>
+                            </div>
                         </div>
 
                         <div class="card bg-dark flex-col gap-2" style="padding:8px;">
@@ -1648,6 +1710,14 @@
                                 <option value="180">3 мин (реком.)</option>
                                 <option value="300">5 минут</option>
                             </select>
+                        </div>
+                        <div class="card bg-dark flex-col gap-2 mt-1" style="padding:10px; border-color:rgba(3,218,198,0.35);">
+                            <div class="text-xs font-bold text-primary">🔐 Контроль целостности APK, подписи и R8 (Анти-подмена):</div>
+                            <div id="apkIntegrityStatusBox" class="text-xs text-muted" style="line-height:1.45;">Нажми «Проверить APK» для аудита подписи и защиты...</div>
+                            <div class="grid-2 gap-1">
+                                <button type="button" class="btn btn-outline btn-sm" onclick="refreshApkIntegrityUI()">🔍 Проверить APK</button>
+                                <button type="button" class="btn btn-outline btn-sm" onclick="pinApkSignatureBaselineUI()">📌 Закрепить подпись</button>
+                            </div>
                         </div>
                     </div>
 

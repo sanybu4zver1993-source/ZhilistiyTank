@@ -1,11 +1,54 @@
-# Preserve JavascriptInterface methods and annotations under R8/ProGuard
+# =========================================================================
+# Veiny Tank ("Жилистый Танк") R8 / ProGuard Hardening Rules (Part E)
+# Note: Internal helper classes (e.g. ApkIntegrityGuard, ResilientNetwork)
+# are intentionally NOT kept by name so R8 obfuscates them in release APKs.
+# =========================================================================
+
+-repackageclasses 'o'
+-allowaccessmodification
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+
+# Preserve JavascriptInterface methods & bridge class for WebView <-> Kotlin
 -keepattributes JavascriptInterface
 -keepattributes *Annotation*
-
 -keepclassmembers class com.example.WebAppInterface {
     @android.webkit.JavascriptInterface <methods>;
 }
--keep class com.example.WebAppInterface { *; }
+-keep class com.example.WebAppInterface {
+    <init>(...);
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# Android Manifest entry points (Activities, Services, Receivers, TileService)
+-keep class com.example.MainActivity { *; }
+-keep class com.example.IncomingCallActivity { *; }
+-keep class com.example.VikaCallService { *; }
+-keep class com.example.WaterTileService { *; }
+-keep class com.example.TankAccessibilityService { *; }
+-keep class com.example.TankNotificationListener { *; }
+-keep class com.example.TankAutomationReceiver { *; }
 -keep class com.example.TankAlarmReceiver { *; }
 -keep class com.example.TankBootReceiver { *; }
--keep class com.example.WaterTileService { *; }
+
+# Keep AndroidX / Compose / Coroutines essentials cleanly
+-keep class kotlin.Metadata { *; }
+-keepclassmembers class kotlinx.coroutines.** { *; }
+-dontwarn kotlinx.coroutines.**
+
+# OkHttp / Okio optional platform & Conscrypt transitive references
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-dontwarn javax.annotation.**
+
+# Google ML Kit (on-device Vision, Barcode, Text, Pose Detection)
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**
+-dontwarn com.google.android.play.core.**
+-dontwarn com.google.errorprone.**
+-dontwarn com.google.j2objc.annotations.**

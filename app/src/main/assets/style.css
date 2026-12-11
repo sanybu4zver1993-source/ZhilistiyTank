@@ -87,9 +87,9 @@ h4 {
     flex-wrap: wrap;
     justify-content: flex-start;
     align-items: center;
-    gap: 6px 10px;
-    font-size: 12px;
-    line-height: 1.35;
+    gap: 4px 8px;
+    font-size: 11.5px;
+    line-height: 1.3;
     color: var(--text-muted);
 }
 
@@ -99,17 +99,27 @@ h4 {
     flex-wrap: wrap;
     gap: 4px;
     max-width: 100%;
-    line-height: 1.35;
+    min-width: 0;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+#airAlertCard h3,
+#blackoutCard h3 {
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 
 .alert-pill {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 5px;
-    padding: 5px 10px;
+    padding: 4px 9px;
     min-height: 32px;
+    max-width: 100%;
     border-radius: 999px;
-    font-size: 12px;
+    font-size: 11.5px;
     line-height: 1.25;
     font-weight: 700;
     white-space: nowrap;

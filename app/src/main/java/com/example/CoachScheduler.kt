@@ -2535,7 +2535,8 @@ object CoachScheduler {
                 entry.endpointUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
                     entry.endpointUrl.startsWith("https://127.0.0.1", ignoreCase = true)
                 )
-            if (!isLoopback && entry.apiKey.isBlank()) continue
+            val isAnonymousOvh = entry.endpointUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
+            if (!isLoopback && !isAnonymousOvh && entry.apiKey.isBlank()) continue
 
             val entryPrompt = if (isLoopback) {
                 localPrompt ?: buildAiPushPrompt(

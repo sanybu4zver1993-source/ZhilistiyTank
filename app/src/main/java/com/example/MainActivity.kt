@@ -98,6 +98,7 @@ class MainActivity : ComponentActivity() {
     private var pendingVikaAudioCallbackName: String? = null
     private var pendingVikaAudioCategory: String = "general"
     private var pendingVikaAudioSessionGen: Long = -1L
+    private var pendingMicCallbackName: String? = null
 
     private var awaitingSystemResult = false
     private var systemResultDeadlineMs = 0L
@@ -120,6 +121,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var tankgalImportLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var vikaAudioImportLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var notifPermissionLauncher: ActivityResultLauncher<String>
+    private lateinit var micPermissionLauncher: ActivityResultLauncher<String>
     private lateinit var automationPermLauncher: ActivityResultLauncher<Array<String>>
     private var blackoutReceiverRegistered = false
 
@@ -436,6 +438,15 @@ class MainActivity : ComponentActivity() {
             clearExternalFlowGrace()
         }
 
+        micPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            clearExternalFlowGrace()
+            val cbName = pendingMicCallbackName
+            pendingMicCallbackName = null
+            if (!cbName.isNullOrBlank()) {
+                invokeJsCallback(cbName, JSONObject().put("ok", true).put("granted", granted).toString())
+            }
+        }
+
         automationPermLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
             clearExternalFlowGrace()
             mainHandler.post {
@@ -517,7 +528,14 @@ class MainActivity : ComponentActivity() {
                                 mediaPlaybackRequiresUserGesture = false
                                 allowFileAccess = false
                                 allowContentAccess = false
+                                @Suppress("DEPRECATION")
+                                allowFileAccessFromFileURLs = false
+                                @Suppress("DEPRECATION")
+                                allowUniversalAccessFromFileURLs = false
                                 saveFormData = false
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    safeBrowsingEnabled = true
+                                }
                             }
 
                             VaultManager.webViewWipeHook = {
@@ -826,6 +844,27 @@ class MainActivity : ComponentActivity() {
             } catch (e: Exception) {
                 clearPendingVikaAudioState()
                 invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", e.message ?: "SAF недоступен").toString())
+            }
+        }
+    }
+
+    fun launchMicPermissionRequest(callbackName: String) {
+        mainHandler.post {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", true).put("granted", true).toString())
+                return@post
+            }
+            pendingMicCallbackName = callbackName
+            try {
+                launchExternalSystemFlow(ttlMs = 120_000L) {
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            } catch (e: Exception) {
+                pendingMicCallbackName = null
+                invokeJsCallback(
+                    callbackName,
+                    JSONObject().put("ok", false).put("granted", false).put("error", e.message ?: "Ошибка запроса микрофона").toString()
+                )
             }
         }
     }
@@ -2507,7 +2546,8 @@ class WebAppInterface(
         if (entry.endpointUrl.isBlank() || entry.modelId.isBlank()) {
             return out.put("ok", false).put("status", 0).put("error", "Не указан URL или Model ID")
         }
-        if (!isLoop && entry.apiKey.isBlank()) {
+        val isAnonymousOvh = entry.endpointUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
+        if (!isLoop && !isAnonymousOvh && entry.apiKey.isBlank()) {
             return out.put("ok", false).put("status", 0).put("error", "Пустой API ключ")
         }
 
@@ -2524,8 +2564,8 @@ class WebAppInterface(
             bearerKey = entry.apiKey,
             jsonBody = probe.toString(),
             connectTimeoutMs = if (isLoop) 2_500 else 6_000,
-            readTimeoutMs = if (isLoop) 8_000 else 10_000,
-            callTimeoutMs = if (isLoop) 9_000 else 11_000,
+            readTimeoutMs = if (isLoop) 8_000 else 14_000,
+            callTimeoutMs = if (isLoop) 9_000 else 15_000,
             allowLoopback = isLoop
         )
         val ms = SystemClock.elapsedRealtime() - tStart
@@ -3302,6 +3342,22 @@ class WebAppInterface(
         }
     }
 
+    @JavascriptInterface
+    fun getApkIntegrityReportJson(): String {
+        if (!requireActiveSession()) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        return ApkIntegrityGuard.getIntegrityReportJson(context).toString()
+    }
+
+    @JavascriptInterface
+    fun pinApkSignatureBaseline(): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        return ApkIntegrityGuard.pinCurrentSignatureBaseline(context).toString()
+    }
+
     // --- Offline Vika Call, Local .ogg Clips & Device TTS ---
     @JavascriptInterface
     fun getVikaCallConfigJson(): String {
@@ -3422,6 +3478,11 @@ class WebAppInterface(
     }
 
     @JavascriptInterface
+    fun triggerVikaCallNow(scenario: String): Boolean {
+        return triggerVikaCallNow(scenario, "", "")
+    }
+
+    @JavascriptInterface
     fun triggerVikaCallNow(scenario: String, phrase: String, clipId: String): Boolean {
         if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
         mainHandler.post {
@@ -3434,6 +3495,29 @@ class WebAppInterface(
             )
         }
         return true
+    }
+
+    @JavascriptInterface
+    fun resetVikaGeminiTtsCooldown(): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        VikaCallManager.resetGeminiTtsCooldown(context)
+        return VikaCallManager.getConfigWithStatusJson(context).put("ok", true).toString()
+    }
+
+    @JavascriptInterface
+    fun hasRecordAudioPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    }
+
+    @JavascriptInterface
+    fun requestMicPermissionAsync(callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        activity.launchMicPermissionRequest(callbackName)
     }
 
     @JavascriptInterface

@@ -23,6 +23,8 @@ object BlackoutManager {
     private const val KEY_UPDATED_AT_MS = "updated_at_ms"
     private const val KEY_SOURCE = "last_source"
     private const val KEY_RAW_PREVIEW = "raw_preview"
+    private const val KEY_RAW_TEXT = "raw_schedule_text"
+    private const val KEY_RAW_SAVED_AT_MS = "raw_saved_at_ms"
     private const val KEY_AUTOMATION_TOKEN = "automation_token"
     private const val KEY_AUTO_NOTIF_CATCH = "auto_notif_catch_enabled"
     private const val KEY_AI_WINDOW_LAST_KEY = "ai_synced_window_key"
@@ -144,15 +146,17 @@ object BlackoutManager {
             }
         }
 
-        // Path C: Generic time ranges (`09:30-13:00`, `с 16:30 до 20:00`, `з 09:30 по 13:00`)
+        // Path C: Generic time ranges (`09:30-13:00`, `09.30-13.00`, `с 16:30 до 20:00`, `з 09:30 по 13:00`)
         if (collected.isEmpty()) {
             val tomorrowMention = Regex("""\b(завтра|tomorrow)\b""", RegexOption.IGNORE_CASE)
                 .find(trimmed)?.range?.first ?: Int.MAX_VALUE
-            val rangeRegex = Regex("""(?:^|[\s,;(\[])(?:[сз]\s+)?(\d{1,2}:\d{2})\s*(?:[-–—]|до|по)\s*(\d{1,2}:\d{2})(?=$|[\s,;.)\]])""")
+            val rangeRegex = Regex("""(?:^|[\s,;(\[:])(?:[сз]\s+)?(\d{1,2}[:.]\d{2})\s*(?:[-–—]|до|по)\s*(\d{1,2}[:.]\d{2})(?=$|[\s,;.)\]])""")
             for (m in rangeRegex.findAll(trimmed)) {
                 val isTomorrow = m.range.first > tomorrowMention
                 val baseMs = if (isTomorrow) refNowMs + 24L * 60L * 60L * 1000L else refNowMs
-                val pair = parseHhMmPair(m.groupValues[1], m.groupValues[2], "", baseMs) ?: continue
+                val t1 = m.groupValues[1].replace('.', ':')
+                val t2 = m.groupValues[2].replace('.', ':')
+                val pair = parseHhMmPair(t1, t2, "", baseMs) ?: continue
                 collected.add(BlackoutInterval(pair.first, pair.second, "GPV"))
             }
         }
@@ -220,17 +224,38 @@ object BlackoutManager {
         return sMs to eMs
     }
 
-    @Synchronized
-    fun ingestRawText(ctx: Context, rawText: String, source: String = "manual", nowMs: Long = System.currentTimeMillis()): JSONObject {
-        val parsed = parseScheduleIntervals(rawText, nowMs)
+    fun hasSavedSchedule(ctx: Context): Boolean {
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = sp.getString(KEY_RAW_TEXT, null) ?: sp.getString(KEY_RAW_PREVIEW, null)
+        return !raw.isNullOrBlank() || sp.getLong(KEY_UPDATED_AT_MS, 0L) > 0L
+    }
+
+    @Synchronized
+    fun ingestRawText(
+        ctx: Context,
+        rawText: String,
+        source: String = "manual",
+        nowMs: Long = System.currentTimeMillis(),
+        preserveExistingOnEmpty: Boolean = false
+    ): JSONObject {
+        val trimmed = rawText.trim()
+        val parsed = parseScheduleIntervals(trimmed, nowMs)
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (preserveExistingOnEmpty && parsed.isEmpty() && hasSavedSchedule(ctx)) {
+            return getStatusJson(ctx, nowMs)
+                .put("parsedCount", 0)
+                .put("warningsArmed", 0)
+                .put("preservedExisting", true)
+        }
         val arr = JSONArray()
         parsed.forEach { arr.put(it.toJson()) }
         sp.edit()
             .putString(KEY_INTERVALS_JSON, arr.toString())
             .putLong(KEY_UPDATED_AT_MS, nowMs)
             .putString(KEY_SOURCE, source.take(40))
-            .putString(KEY_RAW_PREVIEW, rawText.trim().take(400))
+            .putString(KEY_RAW_PREVIEW, trimmed.take(400))
+            .putString(KEY_RAW_TEXT, trimmed.take(6000))
+            .putLong(KEY_RAW_SAVED_AT_MS, nowMs)
             .commit()
 
         val warningsArmed = runCatching {
@@ -240,7 +265,7 @@ object BlackoutManager {
         return getStatusJson(ctx, nowMs)
             .put("parsedCount", parsed.size)
             .put("warningsArmed", warningsArmed)
-            .put("noOutagesParsed", parsed.isEmpty() && rawText.isNotBlank())
+            .put("noOutagesParsed", parsed.isEmpty() && trimmed.isNotEmpty())
     }
 
     @Synchronized
@@ -250,6 +275,8 @@ object BlackoutManager {
             .remove(KEY_UPDATED_AT_MS)
             .remove(KEY_SOURCE)
             .remove(KEY_RAW_PREVIEW)
+            .remove(KEY_RAW_TEXT)
+            .remove(KEY_RAW_SAVED_AT_MS)
             .remove(KEY_AI_WINDOW_LAST_KEY)
             .remove(KEY_AI_WINDOW_LAST_HASH)
             .commit()
@@ -393,6 +420,9 @@ object BlackoutManager {
             outArr.put(it.toJson().put("label", "${fmtDayTime(it.startMs)}–${fmtTime(it.endMs)}"))
         }
 
+        val savedRawText = (sp.getString(KEY_RAW_TEXT, null) ?: sp.getString(KEY_RAW_PREVIEW, "") ?: "").trim()
+        val rawSavedAtMs = sp.getLong(KEY_RAW_SAVED_AT_MS, updatedAtMs)
+
         return JSONObject()
             .put("ok", true)
             .put("status", statusCode)
@@ -405,6 +435,8 @@ object BlackoutManager {
             .put("aiWindowSynced", !windowPendingForAi)
             .put("updatedAtMs", updatedAtMs)
             .put("source", source)
+            .put("rawText", savedRawText)
+            .put("rawSavedAtMs", rawSavedAtMs)
             .put("intervals", outArr)
             .put("autoNotifCatchEnabled", isAutoNotifCatchEnabled(ctx))
             .put("lastMacroNote", sp.getString(KEY_LAST_MACRO_NOTE, "") ?: "")

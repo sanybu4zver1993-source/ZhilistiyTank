@@ -1222,6 +1222,72 @@ window.updateSecurityPrivacySettings = () => {
     showToast("🛡 Настройки защиты экрана обновлены");
 };
 
+window.refreshApkIntegrityUI = () => {
+    const box = document.getElementById("apkIntegrityStatusBox");
+    if (!box) return;
+    if (!window.AndroidBridge?.getApkIntegrityReportJson) {
+        box.innerHTML = `<span class="text-muted">ℹ️ Проверка подписи APK доступна внутри Android-приложения.</span>`;
+        return;
+    }
+    try {
+        const rep = JSON.parse(window.AndroidBridge.getApkIntegrityReportJson() || "{}");
+        if (rep.locked || !rep.ok) {
+            box.innerHTML = `<span class="text-muted">🔒 Разблокируй сейф для проверки целостности APK.</span>`;
+            return;
+        }
+        const esc = window.escapeHtml || (s => String(s ?? ""));
+        let badge = `<span class="text-success font-bold">✅ Подпись и APK чистые (${esc(rep.statusCode || "OK")})</span>`;
+        if (!rep.integrityOk) {
+            badge = `<span class="text-danger font-bold">🚨 ВНИМАНИЕ: НАРУШЕНИЕ ЦЕЛОСТНОСТИ (${esc(rep.statusCode || "TAMPER")})!</span>`;
+        } else if (rep.isDebugBuild) {
+            badge = `<span class="text-warning font-bold">🛠 Debug-сборка (подпись зафиксирована)</span>`;
+        }
+        const macLabel = rep.pinMacStatus === "verified"
+            ? `<span class="text-success">KeyStore HMAC ОК</span>`
+            : rep.pinMacStatus === "tampered"
+                ? `<span class="text-danger">HMAC НЕ СОВПАЛ!</span>`
+                : `<span class="text-muted">${esc(rep.pinMacStatus || "—")}</span>`;
+        const r8Label = rep.r8Obfuscated
+            ? `<span class="text-success">R8 обфускация активна</span>`
+            : `<span class="text-muted">Debug (без R8)</span>`;
+        const dbgLabel = rep.isDebuggerConnected
+            ? `<span class="text-danger">Отладчик подключён!</span>`
+            : `<span class="text-success">Отладчик: нет</span>`;
+
+        box.innerHTML = [
+            badge,
+            `📦 Пакет: <b>${esc(rep.packageName || "")}</b> v${esc(rep.versionName || "1.0")} (${esc(rep.versionCode || 1)})${rep.apkSizeMb ? ` · ${esc(rep.apkSizeMb)} МБ` : ""}`,
+            `🔑 SHA-256 подписи: <code>${esc(rep.signingCertShort || "—")}</code> · ${macLabel}`,
+            `🛡 ${r8Label} · ${dbgLabel} · ${esc(rep.installerPackage || "sideload")}`,
+            `📋 Контур: AES-256 Vault + allowBackup=false + HTTPS-only (кроме 127.0.0.1)`
+        ].join("<br>");
+
+        if (!rep.integrityOk && window.showToast) {
+            showToast("🚨 Проверка APK выявила подмену подписи или отладчик!", true);
+        }
+    } catch (e) {
+        box.innerHTML = `<span class="text-danger">Ошибка аудита APK: ${e.message}</span>`;
+    }
+};
+
+window.pinApkSignatureBaselineUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!window.AndroidBridge?.pinApkSignatureBaseline) {
+        return showToast("Доступно только в Android APK");
+    }
+    try {
+        const res = JSON.parse(window.AndroidBridge.pinApkSignatureBaseline() || "{}");
+        if (res.ok && res.pinUpdated) {
+            window.refreshApkIntegrityUI();
+            showToast("📌 Эталон SHA-256 подписи APK обновлён в KeyStore");
+        } else {
+            showToast("⚠️ Не удалось закрепить подпись: " + (res.error || "нет сертификата"));
+        }
+    } catch (e) {
+        showToast("❌ " + e.message);
+    }
+};
+
 window.wipeRuntimeSensitiveDom = () => {
     lastAirAlertActive = null;
     lastWeatherFetchMs = 0;
@@ -1290,7 +1356,7 @@ window.wipeRuntimeSensitiveDom = () => {
         "blackoutDetailBox", "blackoutAiWindowHint", "automationCapabilitiesBox", "automationTokenDisplay", "macrosListContainer",
         "citySearchResults", "wizCitySearchResults", "activeCityTimezoneHint", "wizActiveCityBadge", "tankgalStatusBox",
         "aiPoolListBox", "vikaClipsListBox", "vikaRedialBanner", "galleryPostureResultBox", "gallerySelectSummary",
-        "photoSessionLogBox", "workoutOverloadHintBox"
+        "photoSessionLogBox", "workoutOverloadHintBox", "apkIntegrityStatusBox"
     ];
     clearHtmlIds.forEach(id => {
         const el = document.getElementById(id);
@@ -1408,6 +1474,7 @@ window.showModule = (id) => {
         if (window.refreshExactAlarmStatus) window.refreshExactAlarmStatus();
         if (window.updateVaultUsageUI) window.updateVaultUsageUI();
         if (window.loadApiKeysUI) window.loadApiKeysUI();
+        if (window.refreshApkIntegrityUI) window.refreshApkIntegrityUI();
     }
 };
 
@@ -3507,7 +3574,11 @@ window.verifyDomContract = () => {
         "aiPoolListBox", "vikaCallCard", "btnPhotoCheckLiteChat", "galleryPostureResultBox",
         "dossierWaist", "dossierChest", "dossierBiceps", "btnAutoCalcWaterNorm", "btnOpenOfflineDigests",
         "photoSessionLogBox", "photoFollowUpInput", "sleepBedTime", "sleepWakeTime", "workoutOverloadHintBox",
-        "cafDrinkType", "cafDrinkCalcPreview", "stegoVaultUsageHint"
+        "cafDrinkType", "cafDrinkCalcPreview", "stegoVaultUsageHint",
+        "aiPoolCloudflareAccountId", "btnTogglePotConstructor",
+        "vikaLiveDialogueToggle", "vikaAutoListenToggle", "vikaSttModeSelect",
+        "vikaVoiceOutputModeSelect", "vikaGeminiVoiceSelect", "vikaVoiceQuotaStatusBox",
+        "apkIntegrityStatusBox"
     ];
     const missing = requiredIds.filter(id => !document.getElementById(id));
     if (missing.length > 0) {
@@ -3519,7 +3590,10 @@ window.verifyDomContract = () => {
         "updateCoachPushSettingsUI", "refreshBlackoutUI", "ingestBlackoutTextUI", "refreshAutomationStatusUI",
         "searchCitiesUI", "openOnboardingWizard", "exportKeylessPresetUI", "exportGalleryTankgalUI",
         "saveAiPoolProfileUI", "loadVikaCallUI", "runPhotoCheckLiteUI", "analyzePhotoPoseOfflineUI",
-        "recalcSleepHoursFromTimes", "addBeverageCaffeineUI", "openSavedWeeklyDigestsModalUI", "askPhotographerFollowUpUI"
+        "recalcSleepHoursFromTimes", "addBeverageCaffeineUI", "openSavedWeeklyDigestsModalUI", "askPhotographerFollowUpUI",
+        "toggleActivePotConstructorUI", "onAiPoolCloudflareAccountChanged",
+        "resetVikaGeminiCooldownUI", "requestVikaMicPermUI",
+        "refreshApkIntegrityUI", "pinApkSignatureBaselineUI"
     ];
     const missingFns = requiredFns.filter(fn => typeof window[fn] !== "function");
     if (missingFns.length > 0) {
