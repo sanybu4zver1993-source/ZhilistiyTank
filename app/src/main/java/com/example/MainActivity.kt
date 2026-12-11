@@ -6,6 +6,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
@@ -23,6 +26,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
@@ -58,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.webkit.WebViewAssetLoader
@@ -102,6 +107,10 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var backgroundAutoLockSec = 180L
     private var backgroundedAtElapsedMs = 0L
+    @Volatile
+    private var pendingOpenModule: String = ""
+    @Volatile
+    private var lastSensitiveClipHash: String = ""
 
     private lateinit var filePickerLauncher: ActivityResultLauncher<String>
     private lateinit var foodPhotoPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>
@@ -614,6 +623,18 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(incoming: Intent?) {
         if (incoming == null) return
+        val deepMod = incoming.getStringExtra("open_module")?.trim().orEmpty()
+        if (deepMod.isNotBlank()) {
+            pendingOpenModule = deepMod
+            incoming.removeExtra("open_module")
+            val quoted = JSONObject.quote(deepMod)
+            mainHandler.post {
+                webViewRef?.evaluateJavascript(
+                    "window.onNativeDeepLinkModule && window.onNativeDeepLinkModule($quoted);",
+                    null
+                )
+            }
+        }
         if (incoming.action == Intent.ACTION_SEND && incoming.type == "text/plain") {
             val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
             if (sharedText.isNotEmpty()) {
@@ -635,6 +656,38 @@ class MainActivity : ComponentActivity() {
             }
             incoming.action = null
         }
+    }
+
+    fun consumePendingOpenModuleInternal(): String {
+        val mod = pendingOpenModule
+        pendingOpenModule = ""
+        return mod
+    }
+
+    private fun hashClipText(raw: String): String {
+        return runCatching {
+            val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+            digest.joinToString("") { "%02x".format(it) }
+        }.getOrDefault("")
+    }
+
+    fun scheduleSensitiveClipClear(rawText: String, autoClearSec: Int) {
+        val expectedHash = hashClipText(rawText)
+        if (expectedHash.isEmpty()) return
+        lastSensitiveClipHash = expectedHash
+        val delayMs = (autoClearSec.coerceIn(10, 300) * 1000L)
+        mainHandler.postDelayed({
+            if (lastSensitiveClipHash == expectedHash && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                runCatching {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val curText = cm.primaryClip?.getItemAt(0)?.text?.toString()
+                    if (curText != null && hashClipText(curText) == expectedHash) {
+                        cm.clearPrimaryClip()
+                    }
+                }
+                lastSensitiveClipHash = ""
+            }
+        }, delayMs)
     }
 
     fun requestAutomationPermissionsInternal() {
@@ -1634,10 +1687,56 @@ class WebAppInterface(
     }
 
     @JavascriptInterface
-    fun copyTextToClipboard(text: String): Boolean {
+    fun consumePendingOpenModule(): String = activity.consumePendingOpenModuleInternal()
+
+    @JavascriptInterface
+    fun notifyTrainerReplyReady(title: String, previewText: String, forceWhenForeground: Boolean): Boolean {
+        if (!requireActiveSession()) return false
+        val safeBody = previewText.replace(Regex("""\s+"""), " ").trim().take(310)
+        if (safeBody.isBlank()) return false
+        val safeTitle = title.trim().ifBlank { "💬 Вика ответила" }.take(54)
         return try {
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("VeinyTank", text))
+            val enabled = runCatching { NotificationManagerCompat.from(context).areNotificationsEnabled() }.getOrDefault(true)
+            if (!enabled) return false
+            val cfg = CoachScheduler.loadConfig(context)
+            CoachScheduler.postCoachNotification(
+                ctx = context,
+                notifId = 4909,
+                title = safeTitle,
+                body = safeBody,
+                lockscreenVisible = cfg.lockscreenVisible,
+                useBlackoutSound = false,
+                inboxSender = "Вика · Тренер",
+                inboxBadge = "💬 Ответ",
+                openModule = "chat",
+                recordToInbox = false
+            )
+            true
+        } catch (e: Exception) {
+            Log.w("VeinyTankNotif", "notifyTrainerReplyReady failed: ${e.message}")
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun copyTextToClipboard(text: String): Boolean {
+        return copySensitiveTextToClipboard(text, 60)
+    }
+
+    @JavascriptInterface
+    fun copySensitiveTextToClipboard(text: String, autoClearSec: Int = 60): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = ClipData.newPlainText("VeinyTank", text)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                clip.description.extras = PersistableBundle().apply {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
+            cm.setPrimaryClip(clip)
+            if (autoClearSec > 0) {
+                activity.scheduleSensitiveClipClear(text, autoClearSec)
+            }
             true
         } catch (_: Exception) {
             false
@@ -2384,6 +2483,7 @@ class WebAppInterface(
             .put("id", entry.id)
             .put("label", entry.label)
             .put("provider", entry.provider)
+            .put("endpointUrl", entry.endpointUrl)
             .put("model", entry.modelId)
             .put("apiKeyMasked", VaultManager.maskSecret(entry.apiKey))
             .put("hasKey", entry.apiKey.isNotEmpty())
@@ -2665,12 +2765,97 @@ class WebAppInterface(
         return res
     }
 
+    private fun probeCustomOpenAiReserve(
+        roleLabel: String,
+        endpointUrl: String,
+        apiKey: String,
+        modelId: String
+    ): JSONObject {
+        val cleanUrl = endpointUrl.trim()
+        val cleanModel = modelId.trim()
+        val isLoop = cleanUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
+            cleanUrl.startsWith("https://127.0.0.1", ignoreCase = true)
+        if (cleanUrl.isEmpty() || cleanModel.isEmpty() || (!isLoop && apiKey.isEmpty())) {
+            return JSONObject().put("configured", false)
+        }
+        val tStart = SystemClock.elapsedRealtime()
+        val out = JSONObject()
+            .put("configured", true)
+            .put("label", roleLabel)
+            .put("url", cleanUrl)
+            .put("model", cleanModel)
+            .put("keyTag", if (apiKey.isNotEmpty()) VaultManager.maskSecret(apiKey) else "127.0.0.1")
+        val secErr = ResilientNetwork.checkCustomAiEndpoint(cleanUrl, allowLoopback = isLoop)
+        if (secErr != null) {
+            return out.put("ok", false).put("status", 0).put("ms", 0).put("error", secErr)
+        }
+        val probe = JSONObject()
+            .put("model", cleanModel)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Ответь словом: ОК")))
+            .put("max_tokens", 16)
+            .put("temperature", 0)
+        if (cleanUrl.contains("bigmodel.cn", ignoreCase = true) ||
+            cleanUrl.contains("z.ai", ignoreCase = true) ||
+            cleanModel.contains("glm", ignoreCase = true)
+        ) {
+            probe.put("thinking", JSONObject().put("type", "disabled"))
+        }
+        val resp = ResilientNetwork.postOpenAiCompatJson(
+            endpointUrl = cleanUrl,
+            bearerKey = apiKey,
+            jsonBody = probe.toString(),
+            connectTimeoutMs = if (isLoop) 2_500 else 6_000,
+            readTimeoutMs = 10_000,
+            callTimeoutMs = 11_000,
+            allowLoopback = isLoop
+        )
+        val ms = SystemClock.elapsedRealtime() - tStart
+        val err = if (resp.ok) {
+            ""
+        } else {
+            val baseErr = extractGeminiErrorMsg(resp.body).ifBlank { resp.error }.ifBlank { "HTTP ${resp.status}" }
+            if (resp.status == 400 || resp.status == 404) "$baseErr [$cleanUrl | $cleanModel]" else baseErr
+        }
+        return out
+            .put("ok", resp.ok)
+            .put("status", resp.status)
+            .put("via", resp.resolvedVia)
+            .put("ms", ms)
+            .put("error", err)
+    }
+
     @JavascriptInterface
     fun runGlobalNetworkDiagnosticsAsync(
         trainerKey: String,
         visionKey: String,
         trainerModelId: String,
         visionModelId: String,
+        callbackName: String
+    ) {
+        val cfg = CoachScheduler.loadConfig(context)
+        runGlobalNetworkDiagnosticsWithCustomAsync(
+            trainerKey = trainerKey,
+            visionKey = visionKey,
+            trainerModelId = trainerModelId,
+            visionModelId = visionModelId,
+            trainerCustomUrl = cfg.trainerCustomUrl,
+            trainerCustomModel = cfg.trainerCustomModel,
+            visionCustomUrl = "",
+            visionCustomModel = "",
+            callbackName = callbackName
+        )
+    }
+
+    @JavascriptInterface
+    fun runGlobalNetworkDiagnosticsWithCustomAsync(
+        trainerKey: String,
+        visionKey: String,
+        trainerModelId: String,
+        visionModelId: String,
+        trainerCustomUrl: String,
+        trainerCustomModel: String,
+        visionCustomUrl: String,
+        visionCustomModel: String,
         callbackName: String
     ) {
         if (!requireActiveSession()) {
@@ -2792,6 +2977,18 @@ class WebAppInterface(
                     out.put("visionBackupKeyTest", JSONObject().put("configured", false))
                 }
 
+                // 4b. OpenAI-Compatible Custom Reserves (Trainer & Vision)
+                val cleanTrainerCustomKey = VaultManager.getNativeSecret("trainerCustomKey")
+                val cleanVisionCustomKey = VaultManager.getNativeSecret("visionCustomKey")
+                out.put(
+                    "trainerCustomTest",
+                    probeCustomOpenAiReserve("OpenAI Резерв Тренера", trainerCustomUrl, cleanTrainerCustomKey, trainerCustomModel)
+                )
+                out.put(
+                    "visionCustomTest",
+                    probeCustomOpenAiReserve("OpenAI Резерв Фотографа", visionCustomUrl, cleanVisionCustomKey, visionCustomModel)
+                )
+
                 // 5. Dynamic AI Pool profiles (Groq, OpenRouter, Z.AI, Termux 127.0.0.1, extra Google keys)
                 val poolTests = JSONArray()
                 VaultManager.getRawAiPoolList().take(12).forEach { entry ->
@@ -2803,6 +3000,7 @@ class WebAppInterface(
                                 .put("id", entry.id)
                                 .put("label", entry.label)
                                 .put("provider", entry.provider)
+                                .put("endpointUrl", entry.endpointUrl)
                                 .put("model", entry.modelId)
                                 .put("apiKeyMasked", VaultManager.maskSecret(entry.apiKey))
                                 .put("hasKey", entry.apiKey.isNotEmpty())

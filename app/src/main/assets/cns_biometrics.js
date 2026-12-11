@@ -372,12 +372,101 @@ window.updateBodyBatteryUI = () => {
     }
 };
 
-// --- Event-Delegated Stress Trigger Chips ---
+// --- Event-Delegated Stress Trigger & Custom Mood Chips ---
+window.__vtCustomChipVoiceTarget = "";
+window.__vtOnCustomChipVoiceResult = (resStr) => {
+    try {
+        const res = JSON.parse(resStr || "{}");
+        if (res.ok && res.text) {
+            const inp = document.getElementById(window.__vtCustomChipVoiceTarget || "customChipTextInput");
+            if (inp) inp.value = String(res.text).trim();
+        } else if (!res.cancelled && res.error) {
+            showToast("❌ " + res.error);
+        }
+    } catch (_) {}
+};
+
+window.startCustomChipVoiceUI = (inputId = "customChipTextInput") => {
+    window.__vtCustomChipVoiceTarget = inputId;
+    if (window.AndroidBridge && window.AndroidBridge.startVoiceInputAsync) {
+        window.AndroidBridge.startVoiceInputAsync("Назови триггер или настроение", "__vtOnCustomChipVoiceResult");
+    } else if (window.AndroidBridge && window.AndroidBridge.startVoiceFoodAsync) {
+        window.AndroidBridge.startVoiceFoodAsync("__vtOnCustomChipVoiceResult");
+    } else {
+        showToast("🎤 Голосовой ввод доступен в Android APK");
+    }
+};
+
+window.openCustomTriggerModal = () => {
+    if (!window.assertVaultUnlocked()) return;
+    window.openAppModal("⚡ Свой триггер стресса", `
+        <div class="flex-col gap-2">
+            <p class="text-xs text-muted">Добавь свой триггер — он появится в быстрых чипах и сразу запишется.</p>
+            <div class="flex gap-1">
+                <input type="text" id="customChipTextInput" placeholder="Напр.: Шум / Спор / Пробка" maxlength="40" style="flex:1;">
+                <button type="button" class="btn btn-outline btn-sm" style="width:auto;min-width:46px;" onclick="startCustomChipVoiceUI('customChipTextInput')">🎤</button>
+            </div>
+            <div class="grid-2 gap-2 mt-1">
+                <button type="button" class="btn btn-primary btn-sm" onclick="saveCustomTriggerModalUI()">💾 Добавить и отметить</button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="closeAppModal()">Отмена</button>
+            </div>
+        </div>
+    `);
+};
+
+window.saveCustomTriggerModalUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const raw = (document.getElementById("customChipTextInput")?.value || "").trim().slice(0, 40);
+    if (!raw) return showToast("Введи название триггера!");
+    if (!Array.isArray(AppState.cnsTriggers)) AppState.cnsTriggers = [];
+    if (!AppState.cnsTriggers.some(t => String(t).toLowerCase() === raw.toLowerCase())) {
+        AppState.cnsTriggers.push(raw);
+    }
+    window.closeAppModal();
+    window.renderTriggerChips();
+    window.logStressTrigger(raw);
+};
+
+window.openCustomMoodModal = () => {
+    if (!window.assertVaultUnlocked()) return;
+    window.openAppModal("🎭 Своё настроение / состояние", `
+        <div class="flex-col gap-2">
+            <p class="text-xs text-muted">Сохрани кастомный чип настроения — будет доступен на Главной и в ЦНС.</p>
+            <div class="flex gap-1">
+                <input type="text" id="customChipTextInput" placeholder="Напр.: Собранный / Драйв / Накачанный" maxlength="48" style="flex:1;">
+                <button type="button" class="btn btn-outline btn-sm" style="width:auto;min-width:46px;" onclick="startCustomChipVoiceUI('customChipTextInput')">🎤</button>
+            </div>
+            <div class="grid-2 gap-2 mt-1">
+                <button type="button" class="btn btn-primary btn-sm" onclick="saveCustomMoodModalUI()">💾 Сохранить и отметить</button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="closeAppModal()">Отмена</button>
+            </div>
+        </div>
+    `);
+};
+
+window.saveCustomMoodModalUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const raw = (document.getElementById("customChipTextInput")?.value || "").trim().slice(0, 48);
+    if (!raw) return showToast("Введи состояние!");
+    if (!Array.isArray(AppState.customMoods)) AppState.customMoods = [];
+    if (!AppState.customMoods.some(m => String(m).toLowerCase() === raw.toLowerCase()) &&
+        !QUICK_MOOD_PRESETS.some(m => m.id.toLowerCase() === raw.toLowerCase())) {
+        AppState.customMoods.push(raw);
+        if (AppState.customMoods.length > 20) AppState.customMoods = AppState.customMoods.slice(-20);
+    }
+    window.closeAppModal();
+    window.logMoodState(raw);
+};
+
 function bindTriggerChipsDelegation() {
     const box = document.getElementById("cnsTriggerChips");
     if (!box || box.dataset.delegated) return;
     box.dataset.delegated = "1";
     box.addEventListener("click", (e) => {
+        if (e.target.closest("[data-add-custom-trigger]")) {
+            window.openCustomTriggerModal();
+            return;
+        }
         const btn = e.target.closest("[data-trigger]");
         if (!btn) return;
         window.logStressTrigger(btn.dataset.trigger);
@@ -391,7 +480,7 @@ window.renderTriggerChips = () => {
     const triggers = AppState.cnsTriggers || ["Дроны", "Тревога", "Новости", "Недосып", "Тяж. тренировка"];
     box.innerHTML = triggers.map(t =>
         `<button class="chip-btn" data-trigger="${escapeHtml(t)}">⚡ ${escapeHtml(t)}</button>`
-    ).join("");
+    ).join("") + `<button type="button" class="chip-btn" data-add-custom-trigger="1" style="border-style:dashed;">➕ Своё</button>`;
 };
 
 window.logStressTrigger = (trigger) => {
@@ -416,6 +505,10 @@ function bindMoodChipsDelegation(el) {
     if (!el || el.dataset.delegated) return;
     el.dataset.delegated = "1";
     el.addEventListener("click", (e) => {
+        if (e.target.closest("[data-add-custom-mood]")) {
+            window.openCustomMoodModal();
+            return;
+        }
         const btn = e.target.closest("[data-mood]");
         if (!btn) return;
         window.logMoodState(btn.dataset.mood);
@@ -428,11 +521,17 @@ window.renderMoodChips = () => {
         e => e && !e.voided && e.type === "mood" && (window.localDayKey ? window.localDayKey(e) : e.day) === today
     );
     const latestMood = todayMoods.length > 0 ? (todayMoods[todayMoods.length - 1].payload?.mood || "") : "";
+    const customList = Array.isArray(AppState.customMoods) ? AppState.customMoods : [];
 
-    const html = QUICK_MOOD_PRESETS.map(m => {
+    const allMoods = [
+        ...QUICK_MOOD_PRESETS,
+        ...customList.map(m => ({ id: m, icon: "✨", label: m }))
+    ];
+
+    const html = allMoods.map(m => {
         const activeCls = latestMood === m.id ? " active-mood" : "";
         return `<button type="button" class="chip-btn${activeCls}" data-mood="${escapeHtml(m.id)}">${m.icon} ${escapeHtml(m.label)}</button>`;
-    }).join("");
+    }).join("") + `<button type="button" class="chip-btn" data-add-custom-mood="1" style="border-style:dashed;">➕ Своё</button>`;
 
     ["dashMoodChips", "cnsMoodChips"].forEach(containerId => {
         const box = document.getElementById(containerId);
@@ -456,18 +555,63 @@ window.logMoodState = (moodLabel) => {
 };
 
 // --- Sleep & Real CNS 14-day Canvas Chart ---
+window.recalcSleepHoursFromTimes = (updateHoursInput = true) => {
+    const bedEl = document.getElementById("sleepBedTime");
+    const wakeEl = document.getElementById("sleepWakeTime");
+    const badgeEl = document.getElementById("sleepAutoDurationBadge");
+    const hrsEl = document.getElementById("sleepHours");
+    const bedStr = (bedEl?.value || "").trim();
+    const wakeStr = (wakeEl?.value || "").trim();
+    if (!/^\d{1,2}:\d{2}$/.test(bedStr) || !/^\d{1,2}:\d{2}$/.test(wakeStr)) {
+        if (badgeEl) badgeEl.innerText = "";
+        return null;
+    }
+    const [bh, bm] = bedStr.split(":").map(Number);
+    const [wh, wm] = wakeStr.split(":").map(Number);
+    const bedMin = bh * 60 + bm;
+    let wakeMin = wh * 60 + wm;
+    if (wakeMin <= bedMin) wakeMin += 24 * 60;
+    const diffMin = wakeMin - bedMin;
+    if (diffMin <= 0 || diffMin > 24 * 60) {
+        if (badgeEl) badgeEl.innerText = "";
+        return null;
+    }
+    const hWhole = Math.floor(diffMin / 60);
+    const mRem = diffMin % 60;
+    if (badgeEl) {
+        badgeEl.innerText = `⏱ ${hWhole}ч ${String(mRem).padStart(2, "0")}м (${bedStr}→${wakeStr})`;
+    }
+    const decimalHrs = Math.round((diffMin / 60) * 100) / 100;
+    const roundedQuarter = Math.max(0.5, Math.min(24, Math.round(decimalHrs * 4) / 4));
+    if (updateHoursInput && hrsEl) {
+        hrsEl.value = String(roundedQuarter);
+    }
+    return roundedQuarter;
+};
+
 window.logSleep = () => {
     if (!window.assertVaultUnlocked()) return;
     if (window.checkDailyReset) window.checkDailyReset();
-    const hrs = parseFloat(document.getElementById("sleepHours").value);
+    let hrs = parseFloat(document.getElementById("sleepHours").value);
+    const bedStr = (document.getElementById("sleepBedTime")?.value || "").trim();
+    const wakeStr = (document.getElementById("sleepWakeTime")?.value || "").trim();
+    if ((isNaN(hrs) || hrs <= 0) && bedStr && wakeStr) {
+        hrs = window.recalcSleepHoursFromTimes(true) || NaN;
+    }
     const quality = safeParseInt(document.getElementById("sleepQuality").value, 4);
-    const note = (document.getElementById("sleepNote").value || "").trim();
+    let note = (document.getElementById("sleepNote").value || "").trim();
     if (isNaN(hrs) || hrs <= 0 || hrs > 24) return showToast("Укажи реальные часы сна (0.5–24)!");
+
+    if (bedStr && wakeStr && !note.includes(bedStr)) {
+        note = note ? `Сон ${bedStr}–${wakeStr} · ${note}` : `Сон ${bedStr}–${wakeStr}`;
+    }
 
     const today = window.todayKey();
     const sleepEntry = { date: today, ts: Date.now(), hrs, quality, note, score: AppState.bodyBattery || 70 };
+    if (bedStr) sleepEntry.bedTime = bedStr;
+    if (wakeStr) sleepEntry.wakeTime = wakeStr;
     AppState.sleepLogs.push(sleepEntry);
-    window.logEvent("sleep", { hrs, quality, note });
+    window.logEvent("sleep", { hrs, quality, note, bedTime: bedStr || undefined, wakeTime: wakeStr || undefined });
     const bb = window.calculateRecoveryScore();
     sleepEntry.score = bb;
     AppState.dailyHistory[today] = Object.assign({}, AppState.dailyHistory[today] || {}, { bb });
@@ -1227,10 +1371,31 @@ window.renderWorkoutPlanUI = () => {
     const wkEl = document.getElementById("weeklyWorkoutTextarea");
     if (wkEl) wkEl.value = wp.weeklyScheduleText || "";
     const targetEl = document.getElementById("squatPacerTargetText");
+    const isDeload = (AppState.bodyBattery ?? 85) <= 20;
+    const t = getSquatTargetForWeek(wp.currentWeek, isDeload);
     if (targetEl) {
-        const isDeload = (AppState.bodyBattery ?? 85) <= 20;
-        const t = getSquatTargetForWeek(wp.currentWeek, isDeload);
         targetEl.innerText = `Цель: ${t.sets} × ${t.reps} (${t.depth}) · Темп 3-3-1-3 · Отдых 2 мин`;
+    }
+
+    const hintBox = document.getElementById("workoutOverloadHintBox");
+    if (hintBox) {
+        const woDays = new Set(Array.isArray(AppState.workoutDays) ? AppState.workoutDays : []);
+        const nowDt = new Date();
+        let last7 = 0, prev7 = 0;
+        for (let i = 0; i < 14; i++) {
+            const d = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate() - i, 12, 0, 0, 0);
+            const k = window.dayKeyFromDate ? window.dayKeyFromDate(d) : "";
+            if (k && woDays.has(k)) {
+                if (i < 7) last7++; else prev7++;
+            }
+        }
+        const overloadMsg = isDeload
+            ? `⚠️ ЦНС ${AppState.bodyBattery}/100 ≤ 20 — сегодня строгий DELOAD (режь подходы вдвое, без рекордов!).`
+            : (last7 >= 3
+                ? `🔥 7д: ${last7} трен. (пред. 7д: ${prev7}) · Темп идёт ровно — добавь +1 повтор или +2.5–5 кг на чистой технике.`
+                : `📈 7д: ${last7} трен. (пред. 7д: ${prev7}) · Цель приседа: ${t.sets}×${t.reps} (нед. ${t.week}). Сначала закрой объём, потом вес.`);
+        hintBox.style.display = "block";
+        hintBox.innerHTML = `<div><b>📊 Прогрессия:</b> ${escapeHtml(overloadMsg)}</div><div class="text-muted mt-1">🦾 <b>Плечи / жим / отжимания:</b> держи локти под <b>~45°</b> к корпусу (не разводи в стороны под 90°).</div>`;
     }
 };
 
@@ -1627,6 +1792,56 @@ window.updateCaffeineUI = () => {
     if (lvl) lvl.innerText = total;
     if (bar) bar.style.width = `${Math.min(100, (total / 400) * 100)}%`;
     if (warn) warn.style.display = total > 200 ? "block" : "none";
+};
+
+const BEVERAGE_CAFFEINE_PRESETS = {
+    instant_coffee: { mg: 60, label: "Растворимый кофе (1 ч.л.)" },
+    ground_coffee: { mg: 95, label: "Молотый кофе / заварной" },
+    black_tea: { mg: 45, label: "Чёрный чай (пакет/кружка)" },
+    green_tea: { mg: 30, label: "Зелёный чай (пакет/кружка)" },
+    cocoa: { mg: 12, label: "Какао (теобромин + 12 мг кофеина)" },
+    custom: { mg: 80, label: "Напиток (база 80 мг)" }
+};
+
+function computeBeverageCaffeineSelection() {
+    const typeKey = document.getElementById("cafDrinkType")?.value || "instant_coffee";
+    const meta = BEVERAGE_CAFFEINE_PRESETS[typeKey] || BEVERAGE_CAFFEINE_PRESETS.instant_coffee;
+    const servings = Math.max(0.5, Math.min(10, parseFloat(document.getElementById("cafDrinkServings")?.value || "1") || 1));
+    const sugarTsp = Math.max(0, Math.min(10, parseFloat(document.getElementById("cafSugarTsp")?.value || "0") || 0));
+    const addSugarToBju = Boolean(document.getElementById("cafSugarToBjuCheck")?.checked);
+    const totalCafMg = Math.max(1, Math.round(meta.mg * servings));
+    const sugarCarbs = Math.round(sugarTsp * 5);
+    const sugarKcal = Math.round(sugarTsp * 20);
+    return { typeKey, meta, servings, sugarTsp, addSugarToBju, totalCafMg, sugarCarbs, sugarKcal };
+}
+
+window.updateCaffeineDrinkPreview = () => {
+    const prevEl = document.getElementById("cafDrinkCalcPreview");
+    if (!prevEl) return;
+    const c = computeBeverageCaffeineSelection();
+    const sugarPart = c.sugarTsp > 0
+        ? ` · сахар: +${c.sugarKcal} ккал (+${c.sugarCarbs}г У${c.addSugarToBju ? " → в КБЖУ" : ""})`
+        : "";
+    const cocoaHint = c.typeKey === "cocoa" ? " (мягкий тонус за счёт теобромина)" : "";
+    prevEl.innerText = `Итого: ~${c.totalCafMg} мг кофеина (${c.servings}×)${sugarPart}${cocoaHint}`;
+};
+
+window.addBeverageCaffeineUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const c = computeBeverageCaffeineSelection();
+    const desc = `${c.meta.label} ×${c.servings}`;
+    window.addCaffeine(c.totalCafMg, desc);
+    if (c.sugarTsp > 0 && c.addSugarToBju && window.commitFoodEntry) {
+        window.commitFoodEntry({
+            name: `Сахар в напиток (${c.sugarTsp} ч.л.)`,
+            b: 0,
+            f: 0,
+            u: c.sugarCarbs,
+            kcal: c.sugarKcal,
+            note: desc
+        });
+    }
+    window.updateCaffeineDrinkPreview();
 };
 
 function parseSuppExpiryDaysLeft(expiresAt) {

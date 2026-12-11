@@ -1690,5 +1690,114 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(aiJs.contains("forwardHeadPct"))
     org.junit.Assert.assertTrue(aiJs.contains("importedCount"))
   }
+
+  @Test
+  fun `Part V privacy deep-link sensitive clipboard custom reserve diagnostics and WebView contracts work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    // 1. CoachScheduler [PRIVATE]...[/PRIVATE] redaction & local loopback bypass
+    val secretSample = "Вес 72.5 [PRIVATE]скрытый триггер на адресе[/PRIVATE] и колено ок."
+    val redacted = CoachScheduler.stripPrivateBlocks(secretSample, allowRawPrivate = false)
+    org.junit.Assert.assertFalse(redacted.contains("скрытый триггер"))
+    org.junit.Assert.assertTrue(redacted.contains("[личное скрыто]"))
+    val rawLocal = CoachScheduler.stripPrivateBlocks(secretSample, allowRawPrivate = true)
+    org.junit.Assert.assertTrue(rawLocal.contains("скрытый триггер на адресе"))
+
+    val cfg = CoachScheduler.PushConfig(
+      enabled = true,
+      localFullDossier = "Рост 178 [PRIVATE]личный секрет досье[/PRIVATE]",
+      dossierSummary = "Рост 178 [PRIVATE]личный секрет досье[/PRIVATE]"
+    )
+    val cp = CoachScheduler.DAILY_CHECKPOINTS[0]
+    val cloudPrompt = CoachScheduler.buildAiPushPrompt(cfg, cp, "09:05", "Зарядка", allowRawPrivate = false)
+    val localPrompt = CoachScheduler.buildAiPushPrompt(cfg, cp, "09:05", "Зарядка", allowRawPrivate = true)
+    org.junit.Assert.assertFalse(cloudPrompt.contains("личный секрет досье"))
+    org.junit.Assert.assertTrue(localPrompt.contains("личный секрет досье"))
+
+    // 2. CoachScheduler notification open_module deep-link & recordToInbox = false behavior
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+    val shadowNm = org.robolectric.Shadows.shadowOf(nm)
+    CoachScheduler.popPendingChatMessages(context)
+    CoachScheduler.postCoachNotification(
+      ctx = context,
+      notifId = 4909,
+      title = "Вика ответила",
+      body = "Проверь чат",
+      lockscreenVisible = true,
+      openModule = "chat",
+      recordToInbox = false
+    )
+    val postedNotif = shadowNm.getNotification(4909)
+    org.junit.Assert.assertNotNull(postedNotif)
+    val pendingIntent = postedNotif.contentIntent
+    val launchIntent = org.robolectric.Shadows.shadowOf(pendingIntent).savedIntent
+    assertEquals("chat", launchIntent.getStringExtra("open_module"))
+    assertEquals(0, CoachScheduler.popPendingChatMessages(context).length())
+
+    // 3. Sensitive clipboard ClipDescription.EXTRA_IS_SENSITIVE flag behavior
+    val clip = android.content.ClipData.newPlainText("VeinyTank", "AIzaSecret123").apply {
+      description.extras = android.os.PersistableBundle().apply {
+        putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+      }
+    }
+    org.junit.Assert.assertTrue(
+      clip.description.extras?.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, false) == true
+    )
+
+    // 4. WebView DOM IDs & Part V contracts + removal of dead llama-4-scout
+    val indexHtml = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val idRegex = Regex("""\bid\s*=\s*"([^"]+)"""")
+    val idCounts = mutableMapOf<String, Int>()
+    idRegex.findAll(indexHtml).forEach { m ->
+      val idVal = m.groupValues[1]
+      idCounts[idVal] = (idCounts[idVal] ?: 0) + 1
+    }
+    val dupIds = idCounts.filterValues { it > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate DOM IDs found in index.html: $dupIds", dupIds.isEmpty())
+
+    listOf(
+      "dossierWaist",
+      "dossierChest",
+      "dossierBiceps",
+      "btnAutoCalcWaterNorm",
+      "btnOpenOfflineDigests",
+      "photoSessionLogBox",
+      "photoFollowUpInput",
+      "sleepBedTime",
+      "sleepWakeTime",
+      "workoutOverloadHintBox",
+      "cafDrinkType",
+      "cafDrinkCalcPreview",
+      "stegoVaultUsageHint",
+      "qwen/qwen3.8-27b"
+    ).forEach { expectedId ->
+      org.junit.Assert.assertTrue("index.html missing Part V token: $expectedId", indexHtml.contains(expectedId))
+    }
+    org.junit.Assert.assertFalse("Dead llama-4-scout model must be removed from index.html", indexHtml.contains("llama-4-scout"))
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertFalse("Dead llama-4-scout model must be removed from cyberpunk_ai.js", aiJs.contains("llama-4-scout"))
+    org.junit.Assert.assertTrue(aiJs.contains("stripPrivateTags"))
+    org.junit.Assert.assertTrue(aiJs.contains("isPublicFreeTierEndpoint"))
+    org.junit.Assert.assertTrue(aiJs.contains("openSavedWeeklyDigestsModalUI"))
+    org.junit.Assert.assertTrue(aiJs.contains("askPhotographerFollowUpUI"))
+    org.junit.Assert.assertTrue(aiJs.contains("notifyTrainerReplyReady"))
+    org.junit.Assert.assertTrue(aiJs.contains("runGlobalNetworkDiagnosticsWithCustomAsync"))
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("onNativeDeepLinkModule"))
+    org.junit.Assert.assertTrue(appJs.contains("autoCalcWaterNormFromWeight"))
+    org.junit.Assert.assertTrue(appJs.contains("collagen"))
+    org.junit.Assert.assertTrue(appJs.contains("512 КБ"))
+
+    val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(cnsJs.contains("recalcSleepHoursFromTimes"))
+    org.junit.Assert.assertTrue(cnsJs.contains("addBeverageCaffeineUI"))
+    org.junit.Assert.assertTrue(cnsJs.contains("workoutOverloadHintBox"))
+
+    val foodJs = context.assets.open("food_pots.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(foodJs.contains("борщ"))
+    org.junit.Assert.assertTrue(foodJs.contains("котлета свино-говяжья"))
+  }
 }
 

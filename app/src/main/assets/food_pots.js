@@ -45,7 +45,7 @@ window.FOOD_CATALOG_BASE = {
     "свинина (мякоть)": { b: 16, f: 20, u: 0, k: 244, pieceGrams: 150, aliases: ["свинина"] },
     "говядина": { b: 19, f: 12, u: 0, k: 187, pieceGrams: 150, aliases: ["телятина", "говяжье мясо"] },
     "индейка": { b: 21, f: 2.5, u: 0, k: 115, pieceGrams: 150, aliases: ["филе индейки", "индюшка"] },
-    "фарш (свино-говяжий)": { b: 16, f: 21, u: 0, k: 260, pieceGrams: 150, aliases: ["фарш", "котлета", "котлеты"] },
+    "фарш (свино-говяжий)": { b: 16, f: 21, u: 0, k: 260, pieceGrams: 150, aliases: ["фарш"] },
     "свиной язык": { b: 16, f: 16, u: 0, k: 208, pieceGrams: 150, aliases: ["язык"] },
     "печень": { b: 19, f: 6, u: 1, k: 140, pieceGrams: 150, aliases: ["жареная печень", "куриная печень", "свиная печень"] },
     "рыба (хек / минтай)": { b: 17, f: 1, u: 0, k: 82, pieceGrams: 150, aliases: ["рыба", "хек", "минтай", "треска", "судак"] },
@@ -89,7 +89,28 @@ window.FOOD_CATALOG_BASE = {
     "компот": { b: 0.2, f: 0, u: 11, k: 45, pieceGrams: 250, alwaysPieces: true, cookedOnly: true, aliases: ["компотик", "узвар", "морс"] },
     "сок": { b: 0.4, f: 0.1, u: 11, k: 46, pieceGrams: 250, alwaysPieces: true, cookedOnly: true, aliases: ["яблочный сок", "апельсиновый сок"] },
     "чай / кофе с сахаром": { b: 0.1, f: 0, u: 6, k: 24, pieceGrams: 250, alwaysPieces: true, cookedOnly: true, aliases: ["чай с сахаром", "сладкий чай", "кофе с сахаром"] },
-    "масло": { b: 0.5, f: 82, u: 0.8, k: 748, pieceGrams: 10, aliases: ["сливочное масло", "масло растительное", "подсолнечное масло", "оливковое масло"] }
+    "масло": { b: 0.5, f: 82, u: 0.8, k: 748, pieceGrams: 10, aliases: ["сливочное масло", "масло растительное", "подсолнечное масло", "оливковое масло"] },
+
+    // Популярные готовые домашние блюда и напитки
+    "борщ": { b: 2.2, f: 3.1, u: 6.2, k: 62, pieceGrams: 350, alwaysPieces: true, cookedOnly: true, aliases: ["борщ красный", "борщик", "тарелка борща"] },
+    "суп куриный": { b: 3.0, f: 1.8, u: 4.5, k: 46, pieceGrams: 350, alwaysPieces: true, cookedOnly: true, aliases: ["куриный суп", "суп с курицей", "бульон с курицей"] },
+    "суп овощной": { b: 1.4, f: 1.2, u: 5.5, k: 38, pieceGrams: 350, alwaysPieces: true, cookedOnly: true, aliases: ["овощной суп", "суп", "супчик"] },
+    "котлета свино-говяжья": { b: 14, f: 17, u: 8, k: 240, pieceGrams: 90, alwaysPieces: true, cookedOnly: true, aliases: ["котлета", "котлеты", "домашняя котлета", "котлета жареная"] },
+    "котлета куриная": { b: 17, f: 8, u: 7, k: 170, pieceGrams: 90, alwaysPieces: true, cookedOnly: true, aliases: ["куриная котлета", "котлета из курицы", "куриные котлеты"] },
+    "пельмени": { b: 11, f: 12, u: 25, k: 250, pieceGrams: 250, cookedOnly: true, aliases: ["пельмени вареные", "порция пельменей"] },
+    "вареники с картошкой": { b: 5.5, f: 4.5, u: 30, k: 185, pieceGrams: 250, cookedOnly: true, aliases: ["вареники", "вареники с картофелем"] },
+    "сырники": { b: 13.5, f: 8.5, u: 16, k: 195, pieceGrams: 60, alwaysPieces: true, cookedOnly: true, aliases: ["сырник", "творожники"] },
+    "блины": { b: 5.8, f: 6.5, u: 28, k: 195, pieceGrams: 50, alwaysPieces: true, cookedOnly: true, aliases: ["блин", "блинчики", "оладьи"] },
+    "драники": { b: 3.2, f: 8.0, u: 18, k: 158, pieceGrams: 50, alwaysPieces: true, cookedOnly: true, aliases: ["деруны", "картофельные оладьи"] },
+    "какао": { b: 3.2, f: 2.8, u: 9.5, k: 76, pieceGrams: 250, alwaysPieces: true, cookedOnly: true, aliases: ["какао на молоке", "кружка какао"] },
+    "кофе с молоком": { b: 1.5, f: 1.3, u: 2.4, k: 27, pieceGrams: 250, alwaysPieces: true, cookedOnly: true, aliases: ["латте", "капучино", "кофе на молоке"] },
+    "тушеная капуста": { b: 2.0, f: 3.5, u: 6.8, k: 66, pieceGrams: 200, cookedOnly: true, aliases: ["капуста тушеная", "бигус"] },
+    "винегрет": { b: 1.5, f: 6.2, u: 8.2, k: 95, pieceGrams: 200, cookedOnly: true, aliases: ["салат винегрет"] },
+    "оливье": { b: 5.5, f: 14, u: 7.5, k: 178, pieceGrams: 200, cookedOnly: true, aliases: ["салат оливье"] },
+    "омлет": { b: 10.5, f: 12.5, u: 2.0, k: 162, pieceGrams: 180, alwaysPieces: true, cookedOnly: true, aliases: ["омлет с молоком"] },
+    "запеканка творожная": { b: 14, f: 6, u: 16, k: 174, pieceGrams: 180, cookedOnly: true, aliases: ["творожная запеканка", "запеканка"] },
+    "мюсли": { b: 9.5, f: 7.0, u: 64, k: 365, pieceGrams: 60, aliases: ["гранола", "хлопья"] },
+    "арахисовая паста": { b: 25, f: 50, u: 16, k: 595, pieceGrams: 20, aliases: ["ореховая паста"] }
 };
 
 const LEGACY_POT_DRY_MAP = {

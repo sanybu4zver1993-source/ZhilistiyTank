@@ -82,7 +82,8 @@ window.DEFAULT_SUPP_META = {
     b2: { id: "b2", label: "💊 Витамин B2", doseMg: 100, doseUnit: "мг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
     c300: { id: "c300", label: "🍊 Витамин C", doseMg: 300, doseUnit: "мг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
     gaviscon: { id: "gaviscon", label: "🧴 Гавискон (жидкость)", doseMg: 15, doseUnit: "мл", dailyDose: 1, unit: "доз", expiresAt: "", lot: "", archived: false },
-    succinic: { id: "succinic", label: "💊 Янтарная кислота", doseMg: 50, doseUnit: "мг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false }
+    succinic: { id: "succinic", label: "💊 Янтарная кислота", doseMg: 50, doseUnit: "мг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
+    collagen: { id: "collagen", label: "🦴 Коллаген (цикл: дом→рыб→тел)", doseMg: 10, doseUnit: "г", dailyDose: 1, unit: "порц", expiresAt: "", lot: "", archived: false }
 };
 
 window.DEFAULT_SQUAT_PLAN_TEXT = `ПРИСЕДАНИЯ: ПЛАН
@@ -147,13 +148,13 @@ function createDefaultState() {
         water: 0,
         supps: {
             mag: false, taurine: false, creatine: false, omega: false, d3: false, k2: false,
-            multi: false, b2: false, c300: false, gaviscon: false, succinic: false
+            multi: false, b2: false, c300: false, gaviscon: false, succinic: false, collagen: false
         },
         suppTakenTimes: {},
         suppTakenCounts: {},
         suppsInventory: {
             mag: 30, taurine: 60, creatine: 60, omega: 30, d3: 30, k2: 30,
-            multi: 30, b2: 30, c300: 30, gaviscon: 20, succinic: 30
+            multi: 30, b2: 30, c300: 30, gaviscon: 20, succinic: 30, collagen: 30
         },
         suppMeta: JSON.parse(JSON.stringify(window.DEFAULT_SUPP_META)),
         caffeineDoses: [],
@@ -215,6 +216,9 @@ function createDefaultState() {
             blood: "",
             height: "",
             weight: "",
+            waist: "",
+            chest: "",
+            biceps: "",
             allergies: "",
             conditions: "",
             goal: "maintenance",
@@ -228,6 +232,9 @@ function createDefaultState() {
             cityAdmin1: "",
             fullText: ""
         },
+        longMemory: { summary: "", updatedAt: 0 },
+        savedWeeklyDigests: { meal: null, physique: null },
+        customMoods: [],
         apiKeys: {
             trainerKey: "",
             hasTrainerKey: false,
@@ -387,6 +394,15 @@ window.mergeStateWithDefaults = (rawObj) => {
     if (!Object.prototype.hasOwnProperty.call(merged.suppsInventory, "k2")) {
         merged.suppsInventory.k2 = 30;
     }
+    if (!mergedMeta.collagen) {
+        mergedMeta.collagen = JSON.parse(JSON.stringify(def.suppMeta.collagen));
+    }
+    if (!Object.prototype.hasOwnProperty.call(merged.supps, "collagen")) {
+        merged.supps.collagen = false;
+    }
+    if (!Object.prototype.hasOwnProperty.call(merged.suppsInventory, "collagen")) {
+        merged.suppsInventory.collagen = 30;
+    }
     if (mergedMeta.gaviscon) {
         const oldLbl = String(mergedMeta.gaviscon.label || "");
         if (oldLbl.includes("💊 Гавискон") || oldLbl === "Гавискон 10ml") {
@@ -399,6 +415,9 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.suppMeta = mergedMeta;
 
     merged.dossier = safePlainAssign(Object.assign({}, def.dossier), merged.dossier);
+    merged.dossier.waist = String(merged.dossier.waist || "").trim().slice(0, 20);
+    merged.dossier.chest = String(merged.dossier.chest || "").trim().slice(0, 20);
+    merged.dossier.biceps = String(merged.dossier.biceps || "").trim().slice(0, 20);
     merged.dossier.waterNorm = Math.max(500, Math.round(finiteOr(merged.dossier.waterNorm, 3000)));
     if (merged.dossier.region === "Чернігівська область") merged.dossier.region = "Чернигов";
     const presetCity = window.TankCities ? window.TankCities.findPresetByKey(merged.dossier.region) : null;
@@ -633,6 +652,26 @@ window.mergeStateWithDefaults = (rawObj) => {
     if (!Array.isArray(merged.pvtHistory)) merged.pvtHistory = [];
     if (!Array.isArray(merged.macros)) merged.macros = [];
     if (!Array.isArray(merged.cnsTriggers)) merged.cnsTriggers = def.cnsTriggers;
+    if (!Array.isArray(merged.customMoods)) merged.customMoods = [];
+    else {
+        merged.customMoods = merged.customMoods
+            .map(m => String(m || "").trim().slice(0, 48))
+            .filter(Boolean)
+            .slice(-20);
+    }
+    const rawLm = (safeRaw.longMemory && typeof safeRaw.longMemory === "object") ? safeRaw.longMemory : {};
+    merged.longMemory = {
+        summary: String(rawLm.summary || "").slice(0, 2400),
+        updatedAt: Math.max(0, finiteOr(rawLm.updatedAt, 0))
+    };
+    const rawSw = (safeRaw.savedWeeklyDigests && typeof safeRaw.savedWeeklyDigests === "object") ? safeRaw.savedWeeklyDigests : {};
+    const normDigest = (d) => (d && typeof d === "object" && String(d.text || "").trim())
+        ? { text: String(d.text).slice(0, 6000), ts: Math.max(0, finiteOr(d.ts, 0)), source: String(d.source || "").slice(0, 80), count: Math.max(0, finiteOr(d.count, 0)) }
+        : null;
+    merged.savedWeeklyDigests = {
+        meal: normDigest(rawSw.meal),
+        physique: normDigest(rawSw.physique)
+    };
     return merged;
 };
 
@@ -831,6 +870,37 @@ window.compactAppState = () => {
             if (day < minDay1100) delete AppState.dailyHistory[day];
         });
     }
+
+    // Anti-amnesia long-term factual memory digest
+    try {
+        const histDays = Object.keys(AppState.dailyHistory || {}).sort();
+        const recentKeys = histDays.slice(-30);
+        let kcalSum = 0, kcalN = 0, slpSum = 0, slpN = 0, woCount = 0;
+        let wFirst = null, wLast = null;
+        recentKeys.forEach(dk => {
+            const r = AppState.dailyHistory[dk];
+            if (!r) return;
+            if (Number(r.kcal) > 0) { kcalSum += Number(r.kcal); kcalN++; }
+            if (Number(r.sleepHrs) > 0) { slpSum += Number(r.sleepHrs); slpN++; }
+            if (r.workout) woCount++;
+            if (Number(r.weight) > 0) {
+                if (wFirst === null) wFirst = Number(r.weight);
+                wLast = Number(r.weight);
+            }
+        });
+        const spanText = histDays.length > 0 ? `${histDays[0]}..${histDays[histDays.length - 1]} (${histDays.length} дн.)` : "нет архива";
+        const parts = [`Архив: ${spanText}`];
+        if (kcalN > 0) parts.push(`ср.ккал(30д): ${Math.round(kcalSum / kcalN)}`);
+        if (slpN > 0) parts.push(`ср.сон(30д): ${(slpSum / slpN).toFixed(1)}ч`);
+        if (woCount > 0) parts.push(`трен.(30д): ${woCount}`);
+        if (wFirst !== null && wLast !== null) parts.push(`вес(30д): ${wFirst}→${wLast}кг`);
+        const prevChatArch = (AppState.longMemory && AppState.longMemory.chatHighlights) ? String(AppState.longMemory.chatHighlights) : "";
+        const mergedSummary = [parts.join(" | "), prevChatArch].filter(Boolean).join("\n").slice(0, 1800);
+        AppState.longMemory = Object.assign({}, AppState.longMemory || {}, {
+            summary: mergedSummary,
+            updatedAt: Date.now()
+        });
+    } catch (_) {}
 };
 
 window.flushVaultNow = (force = false) => {
@@ -869,16 +939,23 @@ window.updateVaultUsageUI = (overrideRes = null) => {
         } catch (_) {}
     }
 
+    const stegoHintEl = document.getElementById("stegoVaultUsageHint");
+
     if (!info || info.unlocked === false || !Number.isFinite(Number(info.usedBytes))) {
         if (txtEl) txtEl.innerText = "Веб-режим / локальный кэш";
         if (barEl) {
             barEl.style.width = "0%";
             barEl.style.background = "var(--success)";
         }
+        if (stegoHintEl) {
+            stegoHintEl.innerText = "Сейф: — · Для PNG-стего лимит 512 КБ; если выше — используй .tank бэкап.";
+            stegoHintEl.className = "text-xs text-muted";
+        }
         return;
     }
 
-    const usedKb = Math.max(1, Math.round(Number(info.usedBytes) / 1024));
+    const usedBytes = Number(info.usedBytes) || 0;
+    const usedKb = Math.max(1, Math.round(usedBytes / 1024));
     const capKb = Math.max(1, Math.round((Number(info.capacityBytes) || (2000 * 1024)) / 1024));
     const pct = Math.max(0, Math.min(100, Math.round(Number(info.usagePct) || 0)));
 
@@ -889,6 +966,15 @@ window.updateVaultUsageUI = (overrideRes = null) => {
     if (barEl) {
         barEl.style.width = `${Math.max(2, pct)}%`;
         barEl.style.background = pct >= 80 ? "var(--danger)" : (pct >= 55 ? "var(--warning)" : "var(--success)");
+    }
+    if (stegoHintEl) {
+        if (usedBytes > 512 * 1024) {
+            stegoHintEl.innerText = `⚠️ Сейф ${usedKb} КБ (> 512 КБ)! Картинка PNG-стего не вместит весь сейф — выбери .tank файл!`;
+            stegoHintEl.className = "text-xs text-warning";
+        } else {
+            stegoHintEl.innerText = `Сейф: ${usedKb} / ${capKb} КБ · PNG-стего лимит: 512 КБ (влезает ✅)`;
+            stegoHintEl.className = "text-xs text-success";
+        }
     }
 };
 
@@ -1043,10 +1129,21 @@ window.hydrateAllUI = () => {
     if (window.refreshAutomationStatusUI) window.refreshAutomationStatusUI();
     if (window.renderQuickMacrosUI) window.renderQuickMacrosUI();
 
+    if (window.renderPhotographerSessionLogUI) window.renderPhotographerSessionLogUI();
+    if (window.updateCaffeineDrinkPreview) window.updateCaffeineDrinkPreview();
+    if (window.recalcSleepHoursFromTimes) window.recalcSleepHoursFromTimes(false);
+
     window.refreshAirAlerts(false);
     window.refreshWeather(false);
     window.refreshGeomagnetic(false);
     if (window.maybeOpenOnboardingWizard) window.maybeOpenOnboardingWizard(false);
+
+    try {
+        const pendingMod = window.AndroidBridge?.consumePendingOpenModule?.();
+        if (pendingMod && String(pendingMod).trim() && window.showModule) {
+            window.showModule(String(pendingMod).trim());
+        }
+    } catch (_) {}
 
     if (!alertPollInterval) {
         alertPollInterval = setInterval(() => {
@@ -1062,6 +1159,14 @@ window.hydrateAllUI = () => {
                 window.refreshGeomagnetic(false);
             }
         }, 45000);
+    }
+};
+
+window.onNativeDeepLinkModule = (mod) => {
+    const clean = String(mod || "").trim();
+    if (!clean) return;
+    if (VaultSession.unlocked && window.showModule) {
+        window.showModule(clean);
     }
 };
 
@@ -1154,12 +1259,17 @@ window.wipeRuntimeSensitiveDom = () => {
         "citySearchInput", "wizCitySearchInput", "wizHeightInput", "wizWeightInput", "wizWaterNormInput", "tankgalPassInput",
         "rewardPhotoNoteInput", "dailyUserCommentInput",
         "aiPoolEditId", "aiPoolLabelInput", "aiPoolUrlInput", "aiPoolKeyInput", "aiPoolModelInput", "aiPoolPriorityInput",
-        "vikaCallerLabelInput", "vikaTestPhraseInput"
+        "vikaCallerLabelInput", "vikaTestPhraseInput",
+        "dossierWaist", "dossierChest", "dossierBiceps", "photoFollowUpInput", "sleepBedTime", "sleepWakeTime"
     ];
     fields.forEach(id => {
         const el = document.getElementById(id);
         if (el) el.value = "";
     });
+    const cafServEl = document.getElementById("cafDrinkServings");
+    if (cafServEl) cafServEl.value = "1";
+    const cafSugarEl = document.getElementById("cafSugarTsp");
+    if (cafSugarEl) cafSugarEl.value = "0";
 
     const clearHtmlIds = [
         "chatHistory", "qrOutput", "hrvResult", "todayFoodList", "todayWaterLog",
@@ -1179,16 +1289,19 @@ window.wipeRuntimeSensitiveDom = () => {
         "suppsDailySummaryBar", "dossierGalleryGrid", "galleryIntegrityStatus", "rewardGalleryGrid", "dailyDoneChips",
         "blackoutDetailBox", "blackoutAiWindowHint", "automationCapabilitiesBox", "automationTokenDisplay", "macrosListContainer",
         "citySearchResults", "wizCitySearchResults", "activeCityTimezoneHint", "wizActiveCityBadge", "tankgalStatusBox",
-        "aiPoolListBox", "vikaClipsListBox", "vikaRedialBanner", "galleryPostureResultBox", "gallerySelectSummary"
+        "aiPoolListBox", "vikaClipsListBox", "vikaRedialBanner", "galleryPostureResultBox", "gallerySelectSummary",
+        "photoSessionLogBox", "workoutOverloadHintBox"
     ];
     clearHtmlIds.forEach(id => {
         const el = document.getElementById(id);
         if (el) el.innerHTML = "";
     });
-    ["gallerySelectionBar", "galleryPostureResultBox", "vikaRedialBanner"].forEach(id => {
+    ["gallerySelectionBar", "galleryPostureResultBox", "vikaRedialBanner", "workoutOverloadHintBox"].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.style.display = "none";
     });
+    const stegoHint = document.getElementById("stegoVaultUsageHint");
+    if (stegoHint) stegoHint.innerText = "Сейф: — · Для PNG-стего лимит 512 КБ; если выше — используй .tank бэкап.";
     if (window.clearGallerySelectionUI) window.clearGallerySelectionUI(true);
     const dcBadge = document.getElementById("dailyCommentStatusBadge");
     if (dcBadge) {
@@ -1400,6 +1513,9 @@ window.saveDossier = () => {
         blood: document.getElementById("dossierBlood").value,
         height: document.getElementById("dossierHeight").value,
         weight: nextWeight,
+        waist: (document.getElementById("dossierWaist")?.value || "").trim().slice(0, 20),
+        chest: (document.getElementById("dossierChest")?.value || "").trim().slice(0, 20),
+        biceps: (document.getElementById("dossierBiceps")?.value || "").trim().slice(0, 20),
         allergies: document.getElementById("dossierAllergies").value,
         conditions: document.getElementById("dossierConditions").value,
         goal: document.getElementById("dossierGoal").value,
@@ -1426,12 +1542,29 @@ window.saveDossier = () => {
     showToast("Досье сохранено!");
 };
 
+window.autoCalcWaterNormFromWeight = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const rawW = (document.getElementById("dossierWeight")?.value || AppState.dossier?.weight || "").replace(",", ".");
+    const w = parseFloat(rawW);
+    if (!Number.isFinite(w) || w < 30 || w > 250) {
+        return showToast("Сначала введи свой реальный вес (кг)!");
+    }
+    const normMl = Math.max(1500, Math.round((w * 30) / 50) * 50);
+    const normEl = document.getElementById("dossierWaterNorm");
+    if (normEl) normEl.value = String(normMl);
+    window.saveDossier();
+    showToast(`💧 Норма воды: ${normMl} мл (${Math.round(w)} кг × 30 мл)`);
+};
+
 window.loadDossierUI = () => {
     const d = AppState.dossier || {};
     document.getElementById("dossierYear").value = d.year || "";
     document.getElementById("dossierBlood").value = d.blood || "";
     document.getElementById("dossierHeight").value = d.height || "";
     document.getElementById("dossierWeight").value = d.weight || "";
+    if (document.getElementById("dossierWaist")) document.getElementById("dossierWaist").value = d.waist || "";
+    if (document.getElementById("dossierChest")) document.getElementById("dossierChest").value = d.chest || "";
+    if (document.getElementById("dossierBiceps")) document.getElementById("dossierBiceps").value = d.biceps || "";
     document.getElementById("dossierAllergies").value = d.allergies || "";
     document.getElementById("dossierConditions").value = d.conditions || "";
     document.getElementById("dossierGoal").value = d.goal || "maintenance";
@@ -2022,7 +2155,8 @@ window.computeMacroTargets = () => {
 window.applyFoodPreset = (name, b, f, u, k) => {
     window.haptic(25);
     window.lastOfflineParsedFoodMeta = null;
-    document.getElementById("foodName").value = name;
+    const nameEl = document.getElementById("foodName");
+    if (nameEl) nameEl.value = name;
     document.getElementById("foodB").value = b;
     document.getElementById("foodF").value = f;
     document.getElementById("foodU").value = u;
@@ -2032,6 +2166,16 @@ window.applyFoodPreset = (name, b, f, u, k) => {
         prevEl.style.display = "none";
         prevEl.innerHTML = "";
     }
+    if (nameEl && nameEl.scrollIntoView) {
+        try { nameEl.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {}
+    }
+    const hostCard = nameEl ? nameEl.closest(".card") : null;
+    if (hostCard) {
+        hostCard.classList.remove("flash-highlight");
+        void hostCard.offsetWidth;
+        hostCard.classList.add("flash-highlight");
+    }
+    showToast(`✅ Подставлено: ${name} (${k} ккал)`);
 };
 
 function bindTodayFoodListDelegation(list) {
@@ -3107,7 +3251,7 @@ window.onGeomagneticLoaded = (wrapperStr) => {
             : "";
 
         const detailHtml = `
-            <div>🧲 <b>Магнитная буря:</b> <span class="text-primary font-bold">${escapeHtml(nowTimeStr)}</span> · <span class="${curInfo.cls} font-bold">${escapeHtml(formatKpBalls(current.kp))} — ${escapeHtml(curInfo.label)}</span> <span class="text-xs text-muted">(NOAA · ${escapeHtml(statusTag)} ${escapeHtml(curTimeStr)}–${escapeHtml(curEndStr)}${viaNote} · обн. раз в 2ч)</span></div>
+            <div>🧲 <b>Магнитная буря:</b> <span class="text-primary font-bold">${escapeHtml(nowTimeStr)}</span> · <span class="${curInfo.cls} font-bold">${escapeHtml(formatKpBalls(current.kp))} — ${escapeHtml(curInfo.label)}</span> <span class="text-xs text-muted">(NOAA · ${escapeHtml(statusTag)} · 3ч окно ${escapeHtml(curTimeStr)}–${escapeHtml(curEndStr)}${viaNote} · обн. раз в 2ч)</span></div>
             <div class="text-xs text-muted mt-1">📅 По дням: ${renderDayPill("Сегодня", today, d0Peak)} · ${renderDayPill("Завтра", tomorrow, d1Peak)} · ${renderDayPill("Послезавтра", dayAfter, d2Peak)}</div>
             ${adviceLine}
         `;
@@ -3360,18 +3504,22 @@ window.verifyDomContract = () => {
         "blackoutStatusBadge", "blackoutCard", "blackoutDetailBox",
         "proIntegrationsDetails", "automationCapabilitiesBox", "macrosListContainer",
         "citySearchInput", "citySearchResults", "onboardingWizardModal", "tankgalPassInput", "presetPasteBtn",
-        "aiPoolListBox", "vikaCallCard", "btnPhotoCheckLiteChat", "galleryPostureResultBox"
+        "aiPoolListBox", "vikaCallCard", "btnPhotoCheckLiteChat", "galleryPostureResultBox",
+        "dossierWaist", "dossierChest", "dossierBiceps", "btnAutoCalcWaterNorm", "btnOpenOfflineDigests",
+        "photoSessionLogBox", "photoFollowUpInput", "sleepBedTime", "sleepWakeTime", "workoutOverloadHintBox",
+        "cafDrinkType", "cafDrinkCalcPreview", "stegoVaultUsageHint"
     ];
     const missing = requiredIds.filter(id => !document.getElementById(id));
     if (missing.length > 0) {
         console.error("DOM contract missing IDs:", missing);
     }
     const requiredFns = [
-        "lockToStealth", "saveDossier", "analyzePhotographerTextNote", "runGlobalNetworkDiagnosticsUI",
+        "lockToStealth", "saveDossier", "autoCalcWaterNormFromWeight", "analyzePhotographerTextNote", "runGlobalNetworkDiagnosticsUI",
         "updateSecurityPrivacySettings", "refreshEnvironmentTelemetry", "saveWorkoutPlan",
         "updateCoachPushSettingsUI", "refreshBlackoutUI", "ingestBlackoutTextUI", "refreshAutomationStatusUI",
         "searchCitiesUI", "openOnboardingWizard", "exportKeylessPresetUI", "exportGalleryTankgalUI",
-        "saveAiPoolProfileUI", "loadVikaCallUI", "runPhotoCheckLiteUI", "analyzePhotoPoseOfflineUI"
+        "saveAiPoolProfileUI", "loadVikaCallUI", "runPhotoCheckLiteUI", "analyzePhotoPoseOfflineUI",
+        "recalcSleepHoursFromTimes", "addBeverageCaffeineUI", "openSavedWeeklyDigestsModalUI", "askPhotographerFollowUpUI"
     ];
     const missingFns = requiredFns.filter(fn => typeof window[fn] !== "function");
     if (missingFns.length > 0) {

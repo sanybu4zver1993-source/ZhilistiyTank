@@ -309,7 +309,7 @@ body:not(.lockscreen-sos-mode) #btnReturnToCalc {
     color: var(--text-main);
 }
 
-textarea, input[type="text"], input[type="number"], input[type="password"], input[type="url"], input[type="date"], select, .input {
+textarea, input[type="text"], input[type="number"], input[type="password"], input[type="url"], input[type="date"], input[type="time"], select, .input {
     background-color: var(--bg-input);
     border: 1px solid var(--border);
     color: var(--text-main);
@@ -332,9 +332,13 @@ select {
 
 .sleep-input-grid {
     display: grid;
-    grid-template-columns: minmax(92px, 0.72fr) minmax(0, 1.28fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     align-items: end;
+}
+
+.sleep-quality-full {
+    grid-column: 1 / -1;
 }
 
 textarea {
@@ -615,13 +619,14 @@ textarea {
     border: 1px solid rgba(187, 134, 252, 0.32);
     border-radius: 12px 12px 2px 12px;
     padding: 10px 12px;
-    max-width: 89%;
+    max-width: 92%;
     flex: 0 1 auto;
     min-width: 0;
     text-align: left;
-    line-height: 1.45;
+    line-height: 1.48;
     word-break: normal;
     overflow-wrap: break-word;
+    hyphens: none;
 }
 
 .chat-msg-ai {
@@ -629,19 +634,25 @@ textarea {
     border: 1px solid var(--border);
     border-radius: 12px 12px 12px 2px;
     padding: 10px 12px;
-    max-width: 89%;
+    max-width: 92%;
     flex: 0 1 auto;
     min-width: 0;
     text-align: left;
-    line-height: 1.45;
+    line-height: 1.48;
     word-break: normal;
     overflow-wrap: break-word;
+    hyphens: none;
 }
 
 .chat-composer {
     display: flex;
     flex-direction: column;
     gap: 8px;
+    width: 100%;
+}
+
+.chat-composer textarea {
+    width: 100%;
 }
 
 .chat-composer-actions {
@@ -963,16 +974,26 @@ textarea {
     gap: 8px;
     width: 100%;
     height: auto;
-    min-height: 54px;
-    padding: 9px 10px;
-    line-height: 1.35;
+    min-height: 58px;
+    padding: 10px 12px;
+    line-height: 1.4;
     overflow: visible;
+    flex-shrink: 0;
     border-radius: 8px;
     border: 1px solid var(--border);
     background: var(--bg-card);
     color: var(--text-main);
     text-align: left;
     cursor: pointer;
+}
+
+@keyframes flashHighlight {
+    0% { box-shadow: 0 0 0 0 rgba(3, 218, 198, 0.75); border-color: var(--success); }
+    100% { box-shadow: 0 0 0 10px rgba(3, 218, 198, 0); border-color: var(--border); }
+}
+
+.flash-highlight {
+    animation: flashHighlight 0.9s ease-out;
 }
 
 .city-result-item:active {

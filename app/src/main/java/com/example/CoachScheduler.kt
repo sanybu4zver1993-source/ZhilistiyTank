@@ -745,12 +745,17 @@ object CoachScheduler {
         inboxSender: String = "Вика · Пуш",
         inboxBadge: String = "🔔 Уведомление",
         bigPictureBitmap: Bitmap? = null,
-        inboxPhotoId: String = ""
+        inboxPhotoId: String = "",
+        openModule: String = "chat",
+        recordToInbox: Boolean = true
     ) {
         ensureCoachChannel(ctx)
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val launchIntent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (openModule.isNotBlank()) {
+                putExtra("open_module", openModule)
+            }
         }
         val contentPi = PendingIntent.getActivity(
             ctx,
@@ -797,9 +802,11 @@ object CoachScheduler {
         }
         nm.notify(notifId, builder.build())
 
-        recordSentPushToInbox(ctx, notifId, inboxSender, title, body, inboxBadge, photoId = inboxPhotoId)
-        runCatching {
-            ctx.sendBroadcast(Intent(ACTION_COACH_PUSH_POSTED).setPackage(ctx.packageName))
+        if (recordToInbox) {
+            recordSentPushToInbox(ctx, notifId, inboxSender, title, body, inboxBadge, photoId = inboxPhotoId)
+            runCatching {
+                ctx.sendBroadcast(Intent(ACTION_COACH_PUSH_POSTED).setPackage(ctx.packageName))
+            }
         }
     }
 
@@ -2122,6 +2129,13 @@ object CoachScheduler {
         return "\n            - ЯЗЫК УВЕДОМЛЕНИЯ (ОБЯЗАТЕЛЬНО): пиши и title, и body строго на языке/диалекте $langName (код $code)."
     }
 
+    private val PRIVATE_BLOCK_REGEX = Regex("""(?is)\[private\].*?\[/private\]""")
+
+    fun stripPrivateBlocks(raw: String, allowRawPrivate: Boolean = false): String {
+        if (allowRawPrivate || raw.isBlank()) return raw
+        return PRIVATE_BLOCK_REGEX.replace(raw, "[личное скрыто]")
+    }
+
     internal fun buildAiPushPrompt(
         cfg: PushConfig,
         cp: Checkpoint,
@@ -2132,7 +2146,8 @@ object CoachScheduler {
         blackoutStatus: String = "",
         minutesUntilChange: Long = -1L,
         blackoutEndTime: String = "",
-        deviceBattery: DeviceBatteryState? = null
+        deviceBattery: DeviceBatteryState? = null,
+        allowRawPrivate: Boolean = false
     ): String {
         val cal = Calendar.getInstance()
         val dow = cal.get(Calendar.DAY_OF_WEEK)
@@ -2163,16 +2178,19 @@ object CoachScheduler {
         )
         val angleIdx = ((cal.timeInMillis / 60_000L) + cp.index * 5L).toInt().and(0x7fffffff) % anglePool.size
         val langLine = pushLanguageDirective(cfg.langCode)
-        val dossierForPrompt = cfg.dossierSummary.ifBlank { cfg.localFullDossier }.take(950)
-        val gearHint = extractDossierGearHint(cfg)
+        val dossierSource = if (allowRawPrivate) cfg.localFullDossier.ifBlank { cfg.dossierSummary } else cfg.dossierSummary.ifBlank { cfg.localFullDossier }
+        val dossierForPrompt = stripPrivateBlocks(dossierSource, allowRawPrivate).take(950)
+        val gearHint = stripPrivateBlocks(extractDossierGearHint(cfg), allowRawPrivate)
         val nextHint = computeNextUpcomingHint(cfg, cal, todayIso)
         val userCommentLine = if (cfg.dailyCommentDay == todayIso && (cfg.dailyCommentText.isNotBlank() || cfg.dailyCommentTags.isNotBlank())) {
             val parts = listOfNotNull(
                 cfg.dailyCommentTags.takeIf { it.isNotBlank() }?.let { "отмечено: $it" },
-                cfg.dailyCommentText.takeIf { it.isNotBlank() }?.take(720)
+                cfg.dailyCommentText.takeIf { it.isNotBlank() }?.let { stripPrivateBlocks(it, allowRawPrivate).take(720) }
             )
             "КОММЕНТАРИЙ САНИ ЗА СЕГОДНЯ ($todayIso): ${parts.joinToString(" | ")}"
         } else ""
+        val workoutSummarySafe = stripPrivateBlocks(cfg.workoutPlanSummary, allowRawPrivate).take(750)
+        val customExSafe = stripPrivateBlocks(cfg.customExercisesSummary, allowRawPrivate).take(400)
         val criticalBlackoutBlock = when (blackoutStatus) {
             "BLACKOUT_NOW" -> {
                 val endPart = if (blackoutEndTime.isNotBlank()) " до $blackoutEndTime" else ""
@@ -2199,14 +2217,14 @@ object CoachScheduler {
             Тренировка СЕГОДНЯ (${dayAbbrev(dow)}): $todayTask.
             План на ЗАВТРА (${dayAbbrev(tomorrowDow)}): $tomorrowTask.
             ${if (gearHint.isNotBlank()) "Снаряды и практики из досье: $gearHint" else ""}
-            ${if (cfg.customExercisesSummary.isNotBlank()) "Свои упражнения: ${cfg.customExercisesSummary.take(400)}" else ""}
+            ${if (customExSafe.isNotBlank()) "Свои упражнения: $customExSafe" else ""}
             ${if (criticalBlackoutBlock.isNotBlank()) criticalBlackoutBlock else ""}
             ${if (blackoutSummary.isNotBlank()) "Электросеть (ГПВ, дома ТОЛЬКО ЭЛЕКТРОПЛИТА): $blackoutSummary" else ""}
             ${if (phoneBatLine.isNotBlank()) phoneBatLine else ""}
             ${if (liveLine.isNotBlank()) liveLine else ""}
             ${if (dossierForPrompt.isNotBlank()) "Досье и режим (обращайся по имени, если указано): $dossierForPrompt" else ""}
             ${if (cfg.suppsSummary.isNotBlank()) "Стек добавок: ${cfg.suppsSummary.take(250)}" else ""}
-            ${if (cfg.workoutPlanSummary.isNotBlank()) "План тренировок: ${cfg.workoutPlanSummary.take(750)}" else ""}
+            ${if (workoutSummarySafe.isNotBlank()) "План тренировок: $workoutSummarySafe" else ""}
             ${if (rewardLookHint.isNotBlank()) "БОНУС-ФОТО К ЭТОМУ ПУШУ: локально к этому уведомлению прикрепляется закрытое фото от тебя (образ: $rewardLookHint). В конце естественно намекни на прикреплённую фотку для мотивации!" else ""}
 
             ТРЕБОВАНИЯ:
@@ -2385,7 +2403,8 @@ object CoachScheduler {
             blackoutStatus = blackoutStatus,
             minutesUntilChange = minutesUntilChange,
             blackoutEndTime = blackoutEndTime,
-            deviceBattery = deviceBattery
+            deviceBattery = deviceBattery,
+            allowRawPrivate = isLoopback
         )
         return executeOpenAiPoolEntryForPush(
             endpointUrl = cfg.trainerCustomUrl,
@@ -2467,7 +2486,7 @@ object CoachScheduler {
             .filter { it.enabled && ("auto_push" in it.roles || it.roles.isEmpty()) }
         if (pool.isEmpty()) return AiPushAttemptResult()
 
-        val prompt = buildAiPushPrompt(
+        val cloudPrompt = buildAiPushPrompt(
             cfg = cfg,
             cp = cp,
             nowHhMm = nowHhMm,
@@ -2477,8 +2496,10 @@ object CoachScheduler {
             blackoutStatus = blackoutStatus,
             minutesUntilChange = minutesUntilChange,
             blackoutEndTime = blackoutEndTime,
-            deviceBattery = deviceBattery
+            deviceBattery = deviceBattery,
+            allowRawPrivate = false
         )
+        var localPrompt: String? = null
         val hardDeadline = SystemClock.elapsedRealtime() + 26_000L
         var sawQuota = false
 
@@ -2516,12 +2537,30 @@ object CoachScheduler {
                 )
             if (!isLoopback && entry.apiKey.isBlank()) continue
 
+            val entryPrompt = if (isLoopback) {
+                localPrompt ?: buildAiPushPrompt(
+                    cfg = cfg,
+                    cp = cp,
+                    nowHhMm = nowHhMm,
+                    todayTask = todayTask,
+                    blackoutSummary = blackoutSummary,
+                    rewardLookHint = rewardLookHint,
+                    blackoutStatus = blackoutStatus,
+                    minutesUntilChange = minutesUntilChange,
+                    blackoutEndTime = blackoutEndTime,
+                    deviceBattery = deviceBattery,
+                    allowRawPrivate = true
+                ).also { localPrompt = it }
+            } else {
+                cloudPrompt
+            }
+
             val oaiRes = executeOpenAiPoolEntryForPush(
                 endpointUrl = entry.endpointUrl,
                 bearerKey = entry.apiKey,
                 modelId = entry.modelId,
                 tagLabel = "${entry.modelId} (${entry.label})",
-                prompt = prompt,
+                prompt = entryPrompt,
                 fallbackTitle = cp.defaultTitle,
                 allowLoopback = isLoopback,
                 thinkingDisabled = entry.thinkingDisabled
