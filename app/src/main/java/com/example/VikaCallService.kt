@@ -218,19 +218,17 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     private fun ensureCallChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (nm.getNotificationChannel(CHANNEL_CALL_ID) == null) {
-            val ch = NotificationChannel(
-                CHANNEL_CALL_ID,
-                "📞 Звонки от Вики",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Полноэкранный входящий вызов и живые голосовые диалоги"
-                setSound(null, null)
-                enableVibration(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            }
-            nm.createNotificationChannel(ch)
+        val ch = NotificationChannel(
+            CHANNEL_CALL_ID,
+            "Голосовые вызовы",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Входящие голосовые уведомления и диалоги"
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
+        nm.createNotificationChannel(ch)
     }
 
     private fun handleStartIncoming(intent: Intent) {
@@ -333,7 +331,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         )
 
         val callerPerson = Person.Builder().setName(callerName).setImportant(true).build()
-        val subtitle = if (isRedial) "🔁 Повторный вызов" else "📞 Входящий звонок от Вики"
+        val subtitle = if (isRedial) "Повторный вызов" else "Входящий голосовой вызов"
 
         return NotificationCompat.Builder(this, CHANNEL_CALL_ID)
             .setSmallIcon(android.R.drawable.sym_call_incoming)
@@ -429,7 +427,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             CoachScheduler.postCoachNotification(
                 ctx = this,
                 notifId = MISSED_NOTIF_ID,
-                title = "📞 Сбросил? Перезвоню через ${currentConfig.redialOnDeclineMinutes} мин 😈",
+                title = "📞 Перезвон через ${currentConfig.redialOnDeclineMinutes} мин",
                 body = "Я не отстану, пока не закроешь шаг! Повторный звонок уже заряжен на таймер.",
                 lockscreenVisible = true,
                 inboxSender = "Вика · Звонок",
@@ -451,7 +449,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             CoachScheduler.postCoachNotification(
                 ctx = this,
                 notifId = MISSED_NOTIF_ID,
-                title = "📞 Пропущенный от ${st.callerName}",
+                title = CoachScheduler.compactNotificationTitle("📞 Пропущенный: ${st.callerName}", 30),
                 body = "Не дождалась ответа — перезвоню через ${currentConfig.redialOnDeclineMinutes} минут!",
                 lockscreenVisible = true,
                 inboxSender = "Вика · Звонок",

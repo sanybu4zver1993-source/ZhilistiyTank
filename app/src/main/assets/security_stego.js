@@ -1,9 +1,109 @@
 "use strict";
 
-// --- Safe Recursive-Descent Math Evaluator (No eval / No new Function) ---
+// --- Exact Decimal Recursive-Descent Math Evaluator (BigInt rational, No eval / No float drift) ---
+const CALC_DIV_SCALE = 16;
+
+function decNormalize(n, s) {
+    if (n === 0n) return { n: 0n, s: 0 };
+    let num = n;
+    let scale = s;
+    while (scale > 0 && num % 10n === 0n) {
+        num /= 10n;
+        scale -= 1;
+    }
+    return { n: num, s: scale };
+}
+
+function decFromToken(tok) {
+    const clean = String(tok || "").replace(/,/g, ".");
+    const parts = clean.split(".");
+    if (parts.length > 2) throw new Error("Num");
+    const intPart = parts[0] || "0";
+    const fracPart = parts[1] || "";
+    const digits = (intPart + fracPart).replace(/^0+(?=\d)/, "") || "0";
+    return decNormalize(BigInt(digits), fracPart.length);
+}
+
+function decPow10(exp) {
+    return 10n ** BigInt(Math.max(0, exp));
+}
+
+function decAdd(a, b) {
+    const ms = Math.max(a.s, b.s);
+    const an = a.n * decPow10(ms - a.s);
+    const bn = b.n * decPow10(ms - b.s);
+    return decNormalize(an + bn, ms);
+}
+
+function decSub(a, b) {
+    return decAdd(a, { n: -b.n, s: b.s });
+}
+
+function decRoundHalfUp(n, currentScale, targetScale) {
+    if (currentScale <= targetScale) return decNormalize(n, currentScale);
+    const diff = currentScale - targetScale;
+    const neg = n < 0n;
+    const absN = neg ? -n : n;
+    const divBy = decPow10(diff - 1);
+    const shifted = absN / divBy;
+    const guard = shifted % 10n;
+    let q = shifted / 10n;
+    if (guard >= 5n) q += 1n;
+    return decNormalize(neg ? -q : q, targetScale);
+}
+
+function decMul(a, b) {
+    const res = decNormalize(a.n * b.n, a.s + b.s);
+    return res.s > 24 ? decRoundHalfUp(res.n, res.s, CALC_DIV_SCALE) : res;
+}
+
+function decDiv(a, b) {
+    if (b.n === 0n) throw new Error("Div0");
+    const neg = (a.n < 0n) !== (b.n < 0n);
+    const aAbs = a.n < 0n ? -a.n : a.n;
+    const bAbs = b.n < 0n ? -b.n : b.n;
+    const shift = CALC_DIV_SCALE + 1 + b.s - a.s;
+    const num = shift >= 0 ? aAbs * decPow10(shift) : aAbs;
+    const den = shift < 0 ? bAbs * decPow10(-shift) : bAbs;
+    const qGuard = num / den;
+    const guard = qGuard % 10n;
+    let q = qGuard / 10n;
+    if (guard >= 5n) q += 1n;
+    return decNormalize(neg ? -q : q, CALC_DIV_SCALE);
+}
+
+function decToString(d) {
+    const norm = decNormalize(d.n, d.s);
+    if (norm.n === 0n) return "0";
+    const neg = norm.n < 0n;
+    const absStr = (neg ? -norm.n : norm.n).toString();
+    let intStr = absStr;
+    let fracStr = "";
+    if (norm.s > 0) {
+        if (absStr.length <= norm.s) {
+            intStr = "0";
+            fracStr = absStr.padStart(norm.s, "0");
+        } else {
+            const cut = absStr.length - norm.s;
+            intStr = absStr.slice(0, cut);
+            fracStr = absStr.slice(cut);
+        }
+        fracStr = fracStr.replace(/0+$/, "");
+    }
+    if (intStr.length > 18) throw new Error("Overflow");
+    return (neg ? "-" : "") + intStr + (fracStr ? `.${fracStr}` : "");
+}
+
 function evaluateSafeMath(expr) {
-    const tokens = expr.replace(/\s+/g, "").match(/\d+(\.\d+)?|[+\-*/()]/g);
-    if (!tokens || tokens.join("") !== expr.replace(/\s+/g, "")) {
+    const normalized = String(expr || "")
+        .replace(/\s+/g, "")
+        .replace(/×/g, "*")
+        .replace(/÷/g, "/")
+        .replace(/−/g, "-")
+        .replace(/,/g, ".");
+    if (!normalized) throw new Error("Empty");
+    const tokens = normalized.match(/\d+(?:\.\d+)?|\.\d+|[+\-*/()%]/g);
+    if (!tokens || tokens.join("") !== normalized) {
         throw new Error("Invalid expression");
     }
     let pos = 0;
@@ -13,26 +113,40 @@ function evaluateSafeMath(expr) {
         while (pos < tokens.length && (tokens[pos] === "+" || tokens[pos] === "-")) {
             const op = tokens[pos++];
             const right = parseTerm();
-            left = op === "+" ? left + right : left - right;
+            left = op === "+" ? decAdd(left, right) : decSub(left, right);
         }
         return left;
     }
 
     function parseTerm() {
-        let left = parseFactor();
+        let left = parseUnary();
         while (pos < tokens.length && (tokens[pos] === "*" || tokens[pos] === "/")) {
             const op = tokens[pos++];
-            const right = parseFactor();
-            if (op === "/" && right === 0) throw new Error("Div0");
-            left = op === "*" ? left * right : left / right;
+            const right = parseUnary();
+            left = op === "*" ? decMul(left, right) : decDiv(left, right);
         }
         return left;
     }
 
-    function parseFactor() {
+    function parseUnary() {
         const tok = tokens[pos];
-        if (tok === "-") { pos++; return -parseFactor(); }
-        if (tok === "+") { pos++; return parseFactor(); }
+        if (tok === "-") { pos++; return decSub({ n: 0n, s: 0 }, parseUnary()); }
+        if (tok === "+") { pos++; return parseUnary(); }
+        return parsePostfix();
+    }
+
+    function parsePostfix() {
+        let val = parsePrimary();
+        while (pos < tokens.length && tokens[pos] === "%") {
+            pos++;
+            val = decDiv(val, { n: 100n, s: 0 });
+        }
+        return val;
+    }
+
+    function parsePrimary() {
+        if (pos >= tokens.length) throw new Error("Syntax");
+        const tok = tokens[pos];
         if (tok === "(") {
             pos++;
             const val = parseExpr();
@@ -40,24 +154,61 @@ function evaluateSafeMath(expr) {
             return val;
         }
         pos++;
-        const num = parseFloat(tok);
-        if (isNaN(num)) throw new Error("NaN");
-        return num;
+        return decFromToken(tok);
     }
 
     const res = parseExpr();
-    if (pos !== tokens.length || !Number.isFinite(res)) throw new Error("Syntax");
-    return Math.round(res * 1e8) / 1e8;
+    if (pos !== tokens.length) throw new Error("Syntax");
+    return decToString(res);
+}
+
+function evaluateStealthCalc(expr) {
+    if (window.AndroidBridge && window.AndroidBridge.evaluateCalculatorExpression) {
+        const nativeRes = String(window.AndroidBridge.evaluateCalculatorExpression(String(expr || "")) || "");
+        if (!nativeRes || nativeRes === "Err") {
+            throw new Error("Err");
+        }
+        return nativeRes;
+    }
+    return evaluateSafeMath(expr);
 }
 
 // --- Stealth Calculator, Single-PIN Onboarding & RAM-only Vault Gate ---
 let currentCalc = "";
+let calcJustEvaluated = false;
 let eqHoldTimer = null;
 let eqLongPressTriggered = false;
 let isUnlockingVault = false;
 let unlockWatchdogTimer = null;
 let versionTapCount = 0;
 let versionTapTimer = null;
+
+function formatCalcForDisplay(expr) {
+    if (!expr) return "0";
+    return String(expr)
+        .replace(/\*/g, "×")
+        .replace(/\//g, "÷")
+        .replace(/-/g, "−");
+}
+
+window.isStealthFacadeUiEnabled = () => {
+    const stored = localStorage.getItem("vt_stealth_facade_ui");
+    if (stored === "0") return false;
+    if (stored === "1") return true;
+    if (window.AndroidBridge && window.AndroidBridge.isStealthFacadeDefault) {
+        try { return Boolean(window.AndroidBridge.isStealthFacadeDefault()); } catch (_) {}
+    }
+    return true;
+};
+
+window.applyStealthFacadeAppearance = () => {
+    const overlay = document.getElementById("loginOverlay");
+    if (!overlay) return;
+    const calcBox = document.getElementById("calcModeContainer");
+    const isCalcVisible = Boolean(calcBox && calcBox.style.display !== "none");
+    const useCleanFacade = isCalcVisible && window.isStealthFacadeUiEnabled();
+    overlay.classList.toggle("stealth-clean-facade", useCleanFacade);
+};
 
 async function hashBrowserPinWithSalt(pin, saltHex) {
     if (!window.crypto || !crypto.subtle) {
@@ -133,6 +284,7 @@ window.exitLockscreenSOS = () => {
     const appBox = document.getElementById("appContainer");
     if (appBox) appBox.style.display = "none";
     document.getElementById("loginOverlay").style.display = "flex";
+    window.applyStealthFacadeAppearance();
 };
 
 window.initStealthGate = () => {
@@ -154,6 +306,7 @@ window.initStealthGate = () => {
         setupBox.style.display = "none";
         calcBox.style.display = "flex";
     }
+    window.applyStealthFacadeAppearance();
 
     const eqBtn = document.getElementById("calcEqBtn");
     if (eqBtn && !eqBtn.dataset.holdBound) {
@@ -222,6 +375,7 @@ window.onVaultSetupDone = (resStr) => {
         VaultSession.unlocked = true;
         VaultSession.slot = 0;
         VaultSession.gen = res.sessionGen || ((VaultSession.gen || 0) + 1);
+        localStorage.setItem("vt_stealth_facade_ui", AppState.privacy?.stealthFacadeEnabled !== false ? "1" : "0");
         if (window.AndroidBridge && window.AndroidBridge.getSecretsStatus && AppState.apiKeys) {
             try {
                 const st = JSON.parse(window.AndroidBridge.getSecretsStatus() || "{}");
@@ -253,15 +407,125 @@ window.onVaultSetupDone = (resStr) => {
     }
 };
 
+function updateCalcDisplayDom() {
+    const disp = document.getElementById("calcDisplay");
+    if (disp) disp.innerText = formatCalcForDisplay(currentCalc);
+}
+
 window.calcInput = (char) => {
     window.haptic(20);
+    const exprSub = document.getElementById("calcExprSub");
     if (char === "C") {
         currentCalc = "";
-    } else {
-        currentCalc += char;
+        calcJustEvaluated = false;
+        if (exprSub) exprSub.innerText = "";
+        updateCalcDisplayDom();
+        return;
     }
-    document.getElementById("calcDisplay").innerText = currentCalc || "0";
+
+    const isBinaryOp = char === "+" || char === "-" || char === "*" || char === "/";
+    if (calcJustEvaluated) {
+        calcJustEvaluated = false;
+        if (exprSub) exprSub.innerText = "";
+        if (!isBinaryOp && char !== "%") {
+            currentCalc = char === "." ? "0." : char;
+            updateCalcDisplayDom();
+            return;
+        }
+        if (!currentCalc) currentCalc = "0";
+    }
+
+    if (char === ".") {
+        const lastSeg = currentCalc.split(/[+\-*/%()]/).pop() || "";
+        if (lastSeg.includes(".")) {
+            updateCalcDisplayDom();
+            return;
+        }
+        if (!currentCalc || /[+\-*/(]$/.test(currentCalc)) {
+            currentCalc += "0.";
+            updateCalcDisplayDom();
+            return;
+        }
+    }
+
+    if (isBinaryOp) {
+        if (!currentCalc) {
+            if (char === "-") currentCalc = "-";
+            updateCalcDisplayDom();
+            return;
+        }
+        if (/[+\-*/]$/.test(currentCalc)) {
+            if (currentCalc.length === 1 && currentCalc === "-" && char !== "-") {
+                updateCalcDisplayDom();
+                return;
+            }
+            currentCalc = currentCalc.slice(0, -1) + char;
+            updateCalcDisplayDom();
+            return;
+        }
+    }
+
+    if (char === "%" && (!currentCalc || /[+\-*/(]$/.test(currentCalc))) {
+        updateCalcDisplayDom();
+        return;
+    }
+
+    currentCalc += char;
+    updateCalcDisplayDom();
 };
+
+window.calcBackspace = () => {
+    window.haptic(15);
+    const exprSub = document.getElementById("calcExprSub");
+    if (calcJustEvaluated) {
+        currentCalc = "";
+        calcJustEvaluated = false;
+        if (exprSub) exprSub.innerText = "";
+    } else if (currentCalc.length > 0) {
+        currentCalc = currentCalc.slice(0, -1);
+    }
+    updateCalcDisplayDom();
+};
+
+window.calcToggleSign = () => {
+    window.haptic(15);
+    calcJustEvaluated = false;
+    if (!currentCalc) {
+        currentCalc = "-";
+        updateCalcDisplayDom();
+        return;
+    }
+    const match = currentCalc.match(/(.*?)(-?\d+(?:\.\d+)?)$/);
+    if (match) {
+        const prefix = match[1];
+        const numPart = match[2];
+        if (numPart.startsWith("-")) {
+            currentCalc = prefix + numPart.slice(1);
+        } else {
+            currentCalc = prefix + "-" + numPart;
+        }
+    } else if (currentCalc === "-") {
+        currentCalc = "";
+    }
+    updateCalcDisplayDom();
+};
+
+function renderMathEvaluationResult(expr) {
+    const exprSub = document.getElementById("calcExprSub");
+    try {
+        const resultStr = String(evaluateStealthCalc(expr));
+        if (exprSub) exprSub.innerText = `${formatCalcForDisplay(expr)} =`;
+        currentCalc = resultStr;
+        calcJustEvaluated = true;
+        updateCalcDisplayDom();
+    } catch (_) {
+        if (exprSub) exprSub.innerText = "";
+        const disp = document.getElementById("calcDisplay");
+        if (disp) disp.innerText = "Err";
+        currentCalc = "";
+        calcJustEvaluated = false;
+    }
+}
 
 window.calcEq = () => {
     if (eqLongPressTriggered) {
@@ -271,15 +535,9 @@ window.calcEq = () => {
     if (!currentCalc || isUnlockingVault) return;
     const candidate = currentCalc;
 
-    // Fast path (0.1ms): short inputs (< 4 chars) cannot be a PIN -> evaluate math immediately in JS
+    // Fast path: short inputs (< 4 chars) cannot be a PIN -> evaluate math immediately
     if (candidate.length < 4) {
-        try {
-            currentCalc = String(evaluateSafeMath(candidate));
-            document.getElementById("calcDisplay").innerText = currentCalc;
-        } catch (_) {
-            document.getElementById("calcDisplay").innerText = "Err";
-            currentCalc = "";
-        }
+        renderMathEvaluationResult(candidate);
         return;
     }
 
@@ -288,10 +546,7 @@ window.calcEq = () => {
         clearTimeout(unlockWatchdogTimer);
         unlockWatchdogTimer = setTimeout(() => {
             isUnlockingVault = false;
-            const disp = document.getElementById("calcDisplay");
-            if (disp && disp.innerText === "...") disp.innerText = "0";
         }, 15000);
-        document.getElementById("calcDisplay").innerText = "...";
         window.AndroidBridge.unlockVaultAsync(candidate, "onVaultUnlockResult");
     } else {
         isUnlockingVault = true;
@@ -325,7 +580,10 @@ window.onVaultUnlockResult = (resStr) => {
         const res = JSON.parse(resStr);
         if (res.status === "THROTTLED") {
             currentCalc = "";
-            document.getElementById("calcDisplay").innerText = "0";
+            calcJustEvaluated = false;
+            const exprSub = document.getElementById("calcExprSub");
+            if (exprSub) exprSub.innerText = "";
+            updateCalcDisplayDom();
             showToast(`⏳ Слишком много попыток. Подожди ${res.waitSeconds || 5} сек.`);
             return;
         }
@@ -336,6 +594,7 @@ window.onVaultUnlockResult = (resStr) => {
 
             const parsedState = res.stateJson ? JSON.parse(res.stateJson) : {};
             window.AppState = window.mergeStateWithDefaults(parsedState);
+            localStorage.setItem("vt_stealth_facade_ui", window.AppState.privacy?.stealthFacadeEnabled !== false ? "1" : "0");
             if (window.markVaultSynced) {
                 window.markVaultSynced(JSON.stringify(window.AppState));
             }
@@ -347,7 +606,10 @@ window.onVaultUnlockResult = (resStr) => {
             }
 
             currentCalc = "";
-            document.getElementById("calcDisplay").innerText = "0";
+            calcJustEvaluated = false;
+            const exprSub = document.getElementById("calcExprSub");
+            if (exprSub) exprSub.innerText = "";
+            updateCalcDisplayDom();
             document.body.classList.remove("lockscreen-sos-mode");
             document.getElementById("loginOverlay").style.display = "none";
             if (window.wipeRuntimeSensitiveDom) window.wipeRuntimeSensitiveDom();
@@ -370,14 +632,8 @@ window.onVaultUnlockResult = (resStr) => {
         }
     } catch (_) {}
 
-    // Not a valid PIN — evaluate safely as math expression
-    try {
-        currentCalc = String(evaluateSafeMath(currentCalc));
-        document.getElementById("calcDisplay").innerText = currentCalc;
-    } catch (_) {
-        document.getElementById("calcDisplay").innerText = "Err";
-        currentCalc = "";
-    }
+    // Not a valid PIN — evaluate cleanly as exact decimal math expression
+    renderMathEvaluationResult(currentCalc);
 };
 
 // --- Slot-Neutral PIN Change (Works identically in Slot 0 & Slot 1 for Plausible Deniability) ---

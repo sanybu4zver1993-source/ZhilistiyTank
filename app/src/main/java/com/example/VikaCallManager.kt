@@ -616,13 +616,7 @@ object VikaCallManager {
         val pushCfg = runCatching { CoachScheduler.loadConfig(ctx) }.getOrNull()
         val rawKeys = mutableListOf<String>()
         if (VaultManager.hasActiveSession() && VaultManager.getActiveSlot() == 0) {
-            rawKeys += VaultManager.getNativeSecret("trainerKey")
-            rawKeys += VaultManager.getNativeSecret("trainerBackupKey")
-            rawKeys += VaultManager.getNativeSecret("visionKey")
-            rawKeys += VaultManager.getNativeSecret("visionBackupKey")
-            VaultManager.getRawAiPoolList()
-                .filter { it.enabled && it.provider == "google" && it.apiKey.isNotBlank() }
-                .forEach { rawKeys += it.apiKey }
+            rawKeys += VaultKeyRing.collectGoogleKeys()
         }
         if (pushCfg != null) {
             rawKeys += pushCfg.trainerKey
@@ -646,11 +640,7 @@ object VikaCallManager {
             }.forEach { rawKeys += it.apiKey }
         }
         if (VaultManager.hasActiveSession() && VaultManager.getActiveSlot() == 0) {
-            collectPool(VaultManager.getRawAiPoolList())
-            val tk = VaultManager.getNativeSecret("trainerCustomKey").trim()
-            if (tk.startsWith("gsk_")) rawKeys += tk
-            val vk = VaultManager.getNativeSecret("visionCustomKey").trim()
-            if (vk.startsWith("gsk_")) rawKeys += vk
+            rawKeys += VaultKeyRing.collectGroqKeys()
         }
         if (pushCfg != null) {
             collectPool(VaultManager.parseAiPoolJson(pushCfg.aiPoolJson))

@@ -286,6 +286,7 @@ function createDefaultState() {
         privacy: {
             hideDossierPrivateFromAi: false,
             flagSecureEnabled: true,
+            stealthFacadeEnabled: true,
             backgroundAutoLockSec: 180
         },
         macros: [],
@@ -628,6 +629,7 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.privacy = safePlainAssign(Object.assign({}, def.privacy), merged.privacy);
     merged.privacy.hideDossierPrivateFromAi = Boolean(merged.privacy.hideDossierPrivateFromAi);
     merged.privacy.flagSecureEnabled = merged.privacy.flagSecureEnabled !== false;
+    merged.privacy.stealthFacadeEnabled = merged.privacy.stealthFacadeEnabled !== false;
     const rawAutoSec = Number(merged.privacy.backgroundAutoLockSec);
     merged.privacy.backgroundAutoLockSec = Number.isFinite(rawAutoSec)
         ? Math.max(0, Math.min(3600, Math.round(rawAutoSec)))
@@ -1202,6 +1204,11 @@ window.loadSecurityPrivacyUI = () => {
     const p = AppState.privacy || {};
     const flagEl = document.getElementById("settingFlagSecure");
     if (flagEl) flagEl.checked = p.flagSecureEnabled !== false;
+    const facadeOn = p.stealthFacadeEnabled !== false;
+    const facadeEl = document.getElementById("settingStealthFacade");
+    if (facadeEl) facadeEl.checked = facadeOn;
+    localStorage.setItem("vt_stealth_facade_ui", facadeOn ? "1" : "0");
+    if (window.applyStealthFacadeAppearance) window.applyStealthFacadeAppearance();
     const autoEl = document.getElementById("settingBgAutoLock");
     if (autoEl) autoEl.value = String(Number.isFinite(Number(p.backgroundAutoLockSec)) ? Number(p.backgroundAutoLockSec) : 180);
     window.applySecurityPrivacyToNative();
@@ -1214,8 +1221,14 @@ window.updateSecurityPrivacySettings = () => {
     }
     if (!AppState.privacy) AppState.privacy = {};
     const flagEl = document.getElementById("settingFlagSecure");
+    const facadeEl = document.getElementById("settingStealthFacade");
     const autoEl = document.getElementById("settingBgAutoLock");
     if (flagEl) AppState.privacy.flagSecureEnabled = Boolean(flagEl.checked);
+    if (facadeEl) {
+        AppState.privacy.stealthFacadeEnabled = Boolean(facadeEl.checked);
+        localStorage.setItem("vt_stealth_facade_ui", facadeEl.checked ? "1" : "0");
+        if (window.applyStealthFacadeAppearance) window.applyStealthFacadeAppearance();
+    }
     if (autoEl) AppState.privacy.backgroundAutoLockSec = Math.max(0, safeParseInt(autoEl.value, 180));
     window.applySecurityPrivacyToNative();
     saveUIState();
@@ -1356,7 +1369,7 @@ window.wipeRuntimeSensitiveDom = () => {
         "blackoutDetailBox", "blackoutAiWindowHint", "automationCapabilitiesBox", "automationTokenDisplay", "macrosListContainer",
         "citySearchResults", "wizCitySearchResults", "activeCityTimezoneHint", "wizActiveCityBadge", "tankgalStatusBox",
         "aiPoolListBox", "vikaClipsListBox", "vikaRedialBanner", "galleryPostureResultBox", "gallerySelectSummary",
-        "photoSessionLogBox", "workoutOverloadHintBox", "apkIntegrityStatusBox"
+        "photoSessionLogBox", "workoutOverloadHintBox", "apkIntegrityStatusBox", "keyRingRamBadge"
     ];
     clearHtmlIds.forEach(id => {
         const el = document.getElementById(id);
@@ -1415,6 +1428,8 @@ window.wipeRuntimeSensitiveDom = () => {
     if (privCb) privCb.checked = false;
     const secFlagCb = document.getElementById("settingFlagSecure");
     if (secFlagCb) secFlagCb.checked = true;
+    const stealthCb = document.getElementById("settingStealthFacade");
+    if (stealthCb) stealthCb.checked = window.isStealthFacadeUiEnabled ? window.isStealthFacadeUiEnabled() : true;
     const bgAutoEl = document.getElementById("settingBgAutoLock");
     if (bgAutoEl) bgAutoEl.value = "180";
     ["galleryAutoArchiveMealsToggle", "galleryWeeklyPhysiqueToggle", "galleryWeeklyMealToggle", "galleryNeverCloudToggle"].forEach(id => {
@@ -1460,8 +1475,9 @@ window.showModule = (id) => {
     if (id === "workout" && window.updateWorkoutUI) {
         window.updateWorkoutUI();
     }
-    if (id === "biometrics" && window.updatePvtBaselineUI) {
-        window.updatePvtBaselineUI();
+    if (id === "biometrics") {
+        if (window.bindPvtButton) window.bindPvtButton();
+        if (window.updatePvtBaselineUI) window.updatePvtBaselineUI();
     }
     if (id === "dossier") {
         if (window.renderDossierGalleryUI) window.renderDossierGalleryUI();
@@ -3563,7 +3579,8 @@ window.verifyDomContract = () => {
         "dashMoodChips", "cnsMoodChips", "hidePrivateDossierFromAi",
         "photoPreviewImg", "photoResultCard", "photoManualNoteInput", "dossierFullText",
         "trainerModelSelect", "visionModelSelect", "appVersionBadge",
-        "settingFlagSecure", "settingBgAutoLock", "meteoDetailBox", "geomagDetailBox", "kpStatusBadge",
+        "settingFlagSecure", "settingStealthFacade", "settingBgAutoLock", "meteoDetailBox", "geomagDetailBox", "kpStatusBadge",
+        "calcExprSub", "keyRingRamBadge",
         "visionStyleSelect", "trainerStyleSelect", "settingsAiStyleSelect", "settingsLangSelect",
         "squatPlanTextarea", "weeklyWorkoutTextarea", "coachPushEnabledToggle",
         "coachScheduleModeSelect", "chatPhotoAttachBar", "btnPhotoChat",
@@ -3585,7 +3602,8 @@ window.verifyDomContract = () => {
         console.error("DOM contract missing IDs:", missing);
     }
     const requiredFns = [
-        "lockToStealth", "saveDossier", "autoCalcWaterNormFromWeight", "analyzePhotographerTextNote", "runGlobalNetworkDiagnosticsUI",
+        "lockToStealth", "calcBackspace", "calcToggleSign", "applyStealthFacadeAppearance",
+        "saveDossier", "autoCalcWaterNormFromWeight", "analyzePhotographerTextNote", "runGlobalNetworkDiagnosticsUI",
         "updateSecurityPrivacySettings", "refreshEnvironmentTelemetry", "saveWorkoutPlan",
         "updateCoachPushSettingsUI", "refreshBlackoutUI", "ingestBlackoutTextUI", "refreshAutomationStatusUI",
         "searchCitiesUI", "openOnboardingWizard", "exportKeylessPresetUI", "exportGalleryTankgalUI",

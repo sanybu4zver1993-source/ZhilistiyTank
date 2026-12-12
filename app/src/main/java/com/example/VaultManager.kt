@@ -54,16 +54,6 @@ class VaultManager(private val context: Context) {
         private var sessionUsedBytes: Int = 0
         private var sessionCapacityBytes: Int = 0
 
-        // Secrets kept strictly in native Kotlin RAM while Vault is unlocked
-        private var secretTrainerKey: String = ""
-        private var secretTrainerBackupKey: String = ""
-        private var secretTrainerCustomKey: String = ""
-        private var secretVisionKey: String = ""
-        private var secretVisionBackupKey: String = ""
-        private var secretVisionCustomKey: String = ""
-        private var secretAlertsInUaToken: String = ""
-        private var secretAiPoolJson: String = "[]"
-
         data class AiPoolProfile(
             val id: String,
             val label: String,
@@ -117,17 +107,6 @@ class VaultManager(private val context: Context) {
             }
         }
 
-        data class NativeSecretsBundle(
-            val trainerKey: String = "",
-            val trainerBackupKey: String = "",
-            val trainerCustomKey: String = "",
-            val visionKey: String = "",
-            val visionBackupKey: String = "",
-            val visionCustomKey: String = "",
-            val alertsInUaToken: String = "",
-            val aiPoolJson: String = "[]"
-        )
-
         @Volatile
         var webViewWipeHook: (() -> Unit)? = null
 
@@ -161,32 +140,25 @@ class VaultManager(private val context: Context) {
 
         fun getNativeSecret(field: String): String = synchronized(sessionLock) {
             if (activeSlot !in 0..1 || sessionKeyBytes == null) return ""
-            when (field) {
-                "trainerKey" -> secretTrainerKey
-                "trainerBackupKey" -> secretTrainerBackupKey
-                "trainerCustomKey" -> secretTrainerCustomKey
-                "visionKey" -> secretVisionKey
-                "visionBackupKey" -> secretVisionBackupKey
-                "visionCustomKey" -> secretVisionCustomKey
-                "alertsInUaToken" -> secretAlertsInUaToken
-                else -> ""
-            }
+            VaultKeyRing.getSecret(field)
         }
 
         fun setNativeSecret(field: String, value: String): Boolean = synchronized(sessionLock) {
             if (activeSlot !in 0..1 || sessionKeyBytes == null) return false
-            val clean = value.trim()
-            when (field) {
-                "trainerKey" -> secretTrainerKey = clean
-                "trainerBackupKey" -> secretTrainerBackupKey = clean
-                "trainerCustomKey" -> secretTrainerCustomKey = clean
-                "visionKey" -> secretVisionKey = clean
-                "visionBackupKey" -> secretVisionBackupKey = clean
-                "visionCustomKey" -> secretVisionCustomKey = clean
-                "alertsInUaToken" -> secretAlertsInUaToken = clean
-                else -> return false
+            VaultKeyRing.setSecret(field, value)
+        }
+
+        fun resolveSecretRole(keyOrRole: String): String = synchronized(sessionLock) {
+            if (activeSlot !in 0..1 || sessionKeyBytes == null) {
+                val t = keyOrRole.trim()
+                return@synchronized if (t.startsWith("__") && t.endsWith("__")) "" else t
             }
-            true
+            VaultKeyRing.resolveRoleAlias(keyOrRole)
+        }
+
+        fun getKeyRingSummaryJson(): JSONObject = synchronized(sessionLock) {
+            val active = activeSlot in 0..1 && sessionKeyBytes != null
+            VaultKeyRing.getSummaryJson(active, activeSlot, sessionGeneration)
         }
 
         fun parseAiPoolJson(rawJson: String?): List<AiPoolProfile> {
@@ -237,158 +209,46 @@ class VaultManager(private val context: Context) {
 
         fun getRawAiPoolList(): List<AiPoolProfile> = synchronized(sessionLock) {
             if (activeSlot !in 0..1 || sessionKeyBytes == null) return@synchronized emptyList()
-            parseAiPoolJson(secretAiPoolJson)
+            VaultKeyRing.getRawPoolList()
         }
 
         fun getRawAiPoolJson(): String = synchronized(sessionLock) {
             if (activeSlot !in 0..1 || sessionKeyBytes == null) return@synchronized "[]"
-            val arr = JSONArray()
-            parseAiPoolJson(secretAiPoolJson).forEach { arr.put(it.toRawJson()) }
-            arr.toString()
+            VaultKeyRing.getRawPoolJson()
         }
 
         fun getAiPoolSanitizedJson(): String = synchronized(sessionLock) {
             if (activeSlot !in 0..1 || sessionKeyBytes == null) return@synchronized "[]"
-            val arr = JSONArray()
-            parseAiPoolJson(secretAiPoolJson).forEach { arr.put(it.toSanitizedJson()) }
-            arr.toString()
+            VaultKeyRing.getSanitizedPoolJson()
         }
 
         fun getAiPoolProfileById(profileId: String): AiPoolProfile? = synchronized(sessionLock) {
             if (activeSlot !in 0..1 || sessionKeyBytes == null) return@synchronized null
-            parseAiPoolJson(secretAiPoolJson).firstOrNull { it.id == profileId.trim() }
+            VaultKeyRing.getPoolProfileById(profileId)
         }
 
         fun upsertAiPoolProfile(profileJson: String): Boolean = synchronized(sessionLock) {
             if (activeSlot !in 0..1 || sessionKeyBytes == null) return@synchronized false
-            val incoming = runCatching { JSONObject(profileJson) }.getOrNull() ?: return@synchronized false
-            val current = parseAiPoolJson(secretAiPoolJson).toMutableList()
-            val id = incoming.optString("id", "").trim().take(64).ifEmpty {
-                "pool_${System.currentTimeMillis()}_${current.size + 1}"
-            }
-            val existing = current.firstOrNull { it.id == id }
-            val suppliedKey = incoming.optString("apiKey", "").trim().take(512)
-            val preserveExistingKey = incoming.optBoolean("keepExistingKey", true)
-            val finalKey = when {
-                suppliedKey.isNotEmpty() -> suppliedKey
-                preserveExistingKey && existing != null -> existing.apiKey
-                else -> ""
-            }
-            val provider = incoming.optString("provider", existing?.provider ?: "custom").trim().lowercase().take(32).ifEmpty { "custom" }
-            val endpoint = incoming.optString("endpointUrl", existing?.endpointUrl ?: "").trim().take(320)
-            val model = incoming.optString("modelId", existing?.modelId ?: "").trim().take(160)
-            val label = incoming.optString("label", existing?.label ?: "").trim().take(64).ifEmpty { "$provider · $model".take(64) }
-            val enabled = if (incoming.has("enabled")) incoming.optBoolean("enabled", true) else (existing?.enabled ?: true)
-            val priority = if (incoming.has("priority")) incoming.optInt("priority", 50).coerceIn(1, 999) else (existing?.priority ?: ((current.size + 1) * 10))
-            val rolesList = mutableListOf<String>()
-            val rArr = incoming.optJSONArray("roles")
-            if (rArr != null) {
-                for (i in 0 until minOf(rArr.length(), 8)) {
-                    val r = rArr.optString(i, "").trim()
-                    if (r.isNotEmpty() && r !in rolesList) rolesList.add(r)
-                }
-            } else if (existing != null) {
-                rolesList.addAll(existing.roles)
-            }
-            if (rolesList.isEmpty()) rolesList.addAll(listOf("trainer_chat", "auto_push"))
-            val isLoopbackHost = endpoint.startsWith("http://127.0.0.1", ignoreCase = true) ||
-                endpoint.startsWith("https://127.0.0.1", ignoreCase = true)
-            val thinkingDisabled = if (incoming.has("thinkingDisabled")) incoming.optBoolean("thinkingDisabled", false) else (existing?.thinkingDisabled ?: (provider == "zai"))
-            val allowLoopback = (if (incoming.has("allowLoopback")) incoming.optBoolean("allowLoopback", false) else (existing?.allowLoopback ?: (provider == "termux" || isLoopbackHost))) && (provider == "termux" || isLoopbackHost)
-            val supportsVision = if (incoming.has("supportsVision")) incoming.optBoolean("supportsVision", false) else (existing?.supportsVision ?: false)
-
-            val updated = AiPoolProfile(
-                id = id,
-                label = label,
-                provider = provider,
-                endpointUrl = endpoint,
-                apiKey = finalKey,
-                modelId = model,
-                enabled = enabled,
-                priority = priority,
-                roles = rolesList,
-                thinkingDisabled = thinkingDisabled,
-                allowLoopback = allowLoopback,
-                supportsVision = supportsVision
-            )
-            current.removeAll { it.id == id }
-            if (current.size >= 24) return@synchronized false
-            current.add(updated)
-            val nextArr = JSONArray()
-            current.sortedWith(compareBy<AiPoolProfile> { it.priority }.thenBy { it.label }).forEach {
-                nextArr.put(it.toRawJson())
-            }
-            secretAiPoolJson = nextArr.toString()
-            true
+            VaultKeyRing.upsertPoolProfile(profileJson)
         }
 
         fun deleteAiPoolProfile(profileId: String): Boolean = synchronized(sessionLock) {
             if (activeSlot !in 0..1 || sessionKeyBytes == null) return@synchronized false
-            val targetId = profileId.trim()
-            val current = parseAiPoolJson(secretAiPoolJson).toMutableList()
-            val removed = current.removeAll { it.id == targetId }
-            if (!removed) return@synchronized false
-            val nextArr = JSONArray()
-            current.forEach { nextArr.put(it.toRawJson()) }
-            secretAiPoolJson = nextArr.toString()
-            true
+            VaultKeyRing.deletePoolProfile(profileId)
         }
 
         fun getSecretsStatusJson(): JSONObject = synchronized(sessionLock) {
-            val pool = parseAiPoolJson(secretAiPoolJson)
-            val poolArr = JSONArray()
-            pool.forEach { poolArr.put(it.toSanitizedJson()) }
-            JSONObject()
-                .put("hasTrainerKey", secretTrainerKey.isNotEmpty())
-                .put("trainerKeyMasked", maskSecret(secretTrainerKey))
-                .put("hasTrainerBackupKey", secretTrainerBackupKey.isNotEmpty())
-                .put("trainerBackupKeyMasked", maskSecret(secretTrainerBackupKey))
-                .put("hasTrainerCustomKey", secretTrainerCustomKey.isNotEmpty())
-                .put("trainerCustomKeyMasked", maskSecret(secretTrainerCustomKey))
-                .put("hasVisionKey", secretVisionKey.isNotEmpty())
-                .put("visionKeyMasked", maskSecret(secretVisionKey))
-                .put("hasVisionBackupKey", secretVisionBackupKey.isNotEmpty())
-                .put("visionBackupKeyMasked", maskSecret(secretVisionBackupKey))
-                .put("hasVisionCustomKey", secretVisionCustomKey.isNotEmpty())
-                .put("visionCustomKeyMasked", maskSecret(secretVisionCustomKey))
-                .put("hasAlertsInUaToken", secretAlertsInUaToken.isNotEmpty())
-                .put("alertsInUaTokenMasked", maskSecret(secretAlertsInUaToken))
-                .put("aiPoolCount", pool.size)
-                .put("aiPool", poolArr)
+            VaultKeyRing.getStatusJson()
         }
 
         fun exportNativeSecretsJson(): JSONObject = synchronized(sessionLock) {
             if (activeSlot !in 0..1 || sessionKeyBytes == null) return@synchronized JSONObject()
-            JSONObject()
-                .put("trainerKey", secretTrainerKey)
-                .put("trainerBackupKey", secretTrainerBackupKey)
-                .put("trainerCustomKey", secretTrainerCustomKey)
-                .put("visionKey", secretVisionKey)
-                .put("visionBackupKey", secretVisionBackupKey)
-                .put("visionCustomKey", secretVisionCustomKey)
-                .put("alertsInUaToken", secretAlertsInUaToken)
-                .put("aiPool", JSONArray(getRawAiPoolJson()))
+            VaultKeyRing.exportRawJson()
         }
 
         fun restoreNativeSecretsFromJson(obj: JSONObject?) = synchronized(sessionLock) {
             if (activeSlot !in 0..1 || sessionKeyBytes == null || obj == null) return@synchronized
-            if (obj.has("trainerKey")) secretTrainerKey = obj.optString("trainerKey", "").trim()
-            if (obj.has("trainerBackupKey")) secretTrainerBackupKey = obj.optString("trainerBackupKey", "").trim()
-            if (obj.has("trainerCustomKey")) secretTrainerCustomKey = obj.optString("trainerCustomKey", "").trim()
-            if (obj.has("visionKey")) secretVisionKey = obj.optString("visionKey", "").trim()
-            if (obj.has("visionBackupKey")) secretVisionBackupKey = obj.optString("visionBackupKey", "").trim()
-            if (obj.has("visionCustomKey")) secretVisionCustomKey = obj.optString("visionCustomKey", "").trim()
-            if (obj.has("alertsInUaToken")) secretAlertsInUaToken = obj.optString("alertsInUaToken", "").trim()
-            if (obj.has("aiPool")) {
-                val arr = obj.optJSONArray("aiPool")
-                val normalized = JSONArray()
-                parseAiPoolJson(arr?.toString() ?: "[]").forEach { normalized.put(it.toRawJson()) }
-                secretAiPoolJson = normalized.toString()
-            } else if (obj.has("aiPoolJson")) {
-                val normalized = JSONArray()
-                parseAiPoolJson(obj.optString("aiPoolJson", "[]")).forEach { normalized.put(it.toRawJson()) }
-                secretAiPoolJson = normalized.toString()
-            }
+            VaultKeyRing.restoreFromJson(obj)
         }
 
         fun clearSessionInRam() {
@@ -400,14 +260,7 @@ class VaultManager(private val context: Context) {
                 activeSlot = -1
                 sessionUsedBytes = 0
                 sessionCapacityBytes = 0
-                secretTrainerKey = ""
-                secretTrainerBackupKey = ""
-                secretTrainerCustomKey = ""
-                secretVisionKey = ""
-                secretVisionBackupKey = ""
-                secretVisionCustomKey = ""
-                secretAlertsInUaToken = ""
-                secretAiPoolJson = "[]"
+                VaultKeyRing.clearAll()
                 sessionGeneration += 1L
             }
         }
@@ -684,105 +537,7 @@ class VaultManager(private val context: Context) {
         }
     }
 
-    /**
-     * Extracts raw API secrets from decrypted slot JSON into Kotlin RAM and replaces them
-     * with masked indicators before sending state JSON to the WebView.
-     */
-    private fun sanitizeStateForJsAndExtractSecrets(jsonStr: String): Pair<String, NativeSecretsBundle> {
-        return try {
-            val root = JSONObject(jsonStr)
-            val apiKeys = root.optJSONObject("apiKeys")
-            var bundle = NativeSecretsBundle()
-            if (apiKeys != null) {
-                val tKey = apiKeys.optString("trainerKey", "").trim()
-                val tBk = apiKeys.optString("trainerBackupKey", "").trim()
-                val tCust = apiKeys.optString("trainerCustomKey", "").trim()
-                val vKey = apiKeys.optString("visionKey", "").trim()
-                val vBk = apiKeys.optString("visionBackupKey", "").trim()
-                val vCust = apiKeys.optString("visionCustomKey", "").trim()
-                val aTok = apiKeys.optString("alertsInUaToken", "").trim()
-                bundle = NativeSecretsBundle(tKey, tBk, tCust, vKey, vBk, vCust, aTok)
-
-                apiKeys.put("trainerKey", "")
-                apiKeys.put("trainerBackupKey", "")
-                apiKeys.put("trainerCustomKey", "")
-                apiKeys.put("visionKey", "")
-                apiKeys.put("visionBackupKey", "")
-                apiKeys.put("visionCustomKey", "")
-                apiKeys.put("alertsInUaToken", "")
-
-                apiKeys.put("hasTrainerKey", tKey.isNotEmpty())
-                apiKeys.put("trainerKeyMasked", maskSecret(tKey))
-                apiKeys.put("hasTrainerBackupKey", tBk.isNotEmpty())
-                apiKeys.put("trainerBackupKeyMasked", maskSecret(tBk))
-                apiKeys.put("hasTrainerCustomKey", tCust.isNotEmpty())
-                apiKeys.put("trainerCustomKeyMasked", maskSecret(tCust))
-
-                apiKeys.put("hasVisionKey", vKey.isNotEmpty())
-                apiKeys.put("visionKeyMasked", maskSecret(vKey))
-                apiKeys.put("hasVisionBackupKey", vBk.isNotEmpty())
-                apiKeys.put("visionBackupKeyMasked", maskSecret(vBk))
-                apiKeys.put("hasVisionCustomKey", vCust.isNotEmpty())
-                apiKeys.put("visionCustomKeyMasked", maskSecret(vCust))
-
-                apiKeys.put("hasAlertsInUaToken", aTok.isNotEmpty())
-                apiKeys.put("alertsInUaTokenMasked", maskSecret(aTok))
-
-                val poolRawArr = apiKeys.optJSONArray("aiPool")
-                val poolList = parseAiPoolJson(poolRawArr?.toString() ?: "[]")
-                val rawPoolNorm = JSONArray()
-                val sanitizedPoolArr = JSONArray()
-                poolList.forEach { prof ->
-                    rawPoolNorm.put(prof.toRawJson())
-                    sanitizedPoolArr.put(prof.toSanitizedJson())
-                }
-                apiKeys.put("aiPool", sanitizedPoolArr)
-                bundle = bundle.copy(aiPoolJson = rawPoolNorm.toString())
-            }
-            root.toString() to bundle
-        } catch (_: Exception) {
-            jsonStr to NativeSecretsBundle()
-        }
-    }
-
-    /**
-     * Re-attaches native RAM secrets into the JS JSON payload right before compressing & encrypting to disk.
-     */
-    private fun injectNativeSecretsForStorage(
-        jsPayloadBytes: ByteArray,
-        secrets: NativeSecretsBundle
-    ): ByteArray {
-        return try {
-            val root = JSONObject(String(jsPayloadBytes, Charsets.UTF_8))
-            val apiKeys = root.optJSONObject("apiKeys") ?: JSONObject().also { root.put("apiKeys", it) }
-            apiKeys.put("trainerKey", secrets.trainerKey)
-            apiKeys.put("trainerBackupKey", secrets.trainerBackupKey)
-            apiKeys.put("trainerCustomKey", secrets.trainerCustomKey)
-            apiKeys.put("visionKey", secrets.visionKey)
-            apiKeys.put("visionBackupKey", secrets.visionBackupKey)
-            apiKeys.put("visionCustomKey", secrets.visionCustomKey)
-            apiKeys.put("alertsInUaToken", secrets.alertsInUaToken)
-
-            val nativePool = parseAiPoolJson(secrets.aiPoolJson)
-            val nativeArr = JSONArray()
-            nativePool.forEach { nativeArr.put(it.toRawJson()) }
-            apiKeys.put("aiPool", nativeArr)
-
-            listOf(
-                "hasTrainerKey", "trainerKeyMasked",
-                "hasTrainerBackupKey", "trainerBackupKeyMasked",
-                "hasTrainerCustomKey", "trainerCustomKeyMasked",
-                "hasVisionKey", "visionKeyMasked",
-                "hasVisionBackupKey", "visionBackupKeyMasked",
-                "hasVisionCustomKey", "visionCustomKeyMasked",
-                "hasAlertsInUaToken", "alertsInUaTokenMasked"
-            ).forEach { apiKeys.remove(it) }
-
-            root.toString().toByteArray(Charsets.UTF_8)
-        } catch (_: Exception) {
-            jsPayloadBytes
-        }
-    }
+    // Key extraction/injection delegated to VaultKeyRing
 
     private fun writeRandomDummySlot1() {
         val sr = SecureRandom()
@@ -822,14 +577,7 @@ class VaultManager(private val context: Context) {
             sessionSalt = realSalt
             sessionUsedBytes = usedBytes
             sessionCapacityBytes = maxBytes
-            secretTrainerKey = ""
-            secretTrainerBackupKey = ""
-            secretTrainerCustomKey = ""
-            secretVisionKey = ""
-            secretVisionBackupKey = ""
-            secretVisionCustomKey = ""
-            secretAlertsInUaToken = ""
-            secretAiPoolJson = "[]"
+            VaultKeyRing.clearAll()
             sessionGeneration += 1L
         }
         return true
@@ -879,12 +627,11 @@ class VaultManager(private val context: Context) {
         for (slot in 0..1) {
             val result = readAndDecryptSlot(slot, pin)
             if (result != null) {
-                val (sanitizedForJs, secrets) = sanitizeStateForJsAndExtractSecrets(result.jsonStr)
                 metaPrefs.edit()
                     .putInt("failed_attempts", 0)
                     .putLong("lockout_until_ms", 0L)
                     .commit()
-                val newGen = synchronized(sessionLock) {
+                val (newGen, sanitizedForJs) = synchronized(sessionLock) {
                     sessionKeyBytes?.fill(0)
                     sessionSalt?.fill(0)
                     activeSlot = slot
@@ -892,16 +639,9 @@ class VaultManager(private val context: Context) {
                     sessionSalt = result.salt
                     sessionUsedBytes = result.compressedBytes
                     sessionCapacityBytes = result.maxBytes
-                    secretTrainerKey = secrets.trainerKey
-                    secretTrainerBackupKey = secrets.trainerBackupKey
-                    secretTrainerCustomKey = secrets.trainerCustomKey
-                    secretVisionKey = secrets.visionKey
-                    secretVisionBackupKey = secrets.visionBackupKey
-                    secretVisionCustomKey = secrets.visionCustomKey
-                    secretAlertsInUaToken = secrets.alertsInUaToken
-                    secretAiPoolJson = secrets.aiPoolJson
+                    val sanitized = VaultKeyRing.loadFromDecryptedSlotJsonAndSanitize(result.jsonStr)
                     sessionGeneration += 1L
-                    sessionGeneration
+                    sessionGeneration to sanitized
                 }
                 padMinimumElapsed(startedAtMs)
                 out.put("status", "OK")
@@ -938,24 +678,13 @@ class VaultManager(private val context: Context) {
             val k = sessionKeyBytes ?: return out.put("status", "LOCKED")
             val s = sessionSalt ?: return out.put("status", "LOCKED")
             if (activeSlot !in 0..1) return out.put("status", "LOCKED")
-            Triple(activeSlot, k.copyOf(), s.copyOf()) to NativeSecretsBundle(
-                trainerKey = secretTrainerKey,
-                trainerBackupKey = secretTrainerBackupKey,
-                trainerCustomKey = secretTrainerCustomKey,
-                visionKey = secretVisionKey,
-                visionBackupKey = secretVisionBackupKey,
-                visionCustomKey = secretVisionCustomKey,
-                alertsInUaToken = secretAlertsInUaToken,
-                aiPoolJson = secretAiPoolJson
-            )
+            Triple(activeSlot, k.copyOf(), s.copyOf()) to VaultKeyRing.snapshotForStorage()
         }
-        val (slotTriple, secretsBundle) = snapshot
+        val (slotTriple, ringSnapshot) = snapshot
         val (slot, keyCopy, saltCopy) = slotTriple
+        var fullPayload: ByteArray? = null
         return try {
-            val fullPayload = injectNativeSecretsForStorage(
-                jsonPayload,
-                secretsBundle
-            )
+            fullPayload = VaultKeyRing.injectSnapshotForStorage(jsonPayload, ringSnapshot)
             val (usedBytes, maxBytes) = writeFullFixedSlot(slot, saltCopy, keyCopy, fullPayload)
             synchronized(sessionLock) {
                 if (activeSlot == slot) {
@@ -977,6 +706,8 @@ class VaultManager(private val context: Context) {
         } catch (_: Exception) {
             out.put("status", "ERROR")
         } finally {
+            fullPayload?.fill(0)
+            ringSnapshot.wipe()
             keyCopy.fill(0)
             saltCopy.fill(0)
         }

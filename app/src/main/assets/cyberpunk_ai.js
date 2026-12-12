@@ -418,6 +418,30 @@ window.refreshAiBadgesOnly = () => {
     }
     window.syncAiStyleControlsUI();
     updateSecretStatusHints();
+    const krBadge = document.getElementById("keyRingRamBadge");
+    if (krBadge) {
+        if (window.AndroidBridge && window.AndroidBridge.getKeyRingSummaryJson) {
+            try {
+                const kr = JSON.parse(window.AndroidBridge.getKeyRingSummaryJson() || "{}");
+                if (kr.unlocked) {
+                    const total = Number(kr.totalConfiguredCount || 0);
+                    const scalar = Number(kr.scalarActiveCount || 0);
+                    const poolAct = Number(kr.poolActiveCount || 0);
+                    const eng = escapeHtml(kr.storageEngine || "CharArray+Wipe");
+                    krBadge.className = total > 0 ? "text-xs text-success" : "text-xs text-muted";
+                    krBadge.innerHTML = `🔑 <b>KeyRing RAM</b> (${eng}): активных ключей <b>${total}</b> (база: ${scalar} · пул: ${poolAct}) · авто-зануление при блокировке`;
+                } else {
+                    krBadge.className = "text-xs text-muted";
+                    krBadge.innerText = "🔒 KeyRing RAM очищен и занулён";
+                }
+            } catch (_) {
+                krBadge.innerText = "🔑 KeyRing RAM: CharArray+Wipe";
+            }
+        } else {
+            krBadge.className = "text-xs text-muted";
+            krBadge.innerText = "🌐 Браузерный режим (KeyRing RAM активен в Android APK)";
+        }
+    }
 };
 
 function nativeCallGemini(keyOrRole, modelId, payloadObj, deadlineMs = 38000) {
@@ -3847,10 +3871,9 @@ window.analyzeFoodImageBase64 = async (base64data, mimeType = "image/jpeg", extr
 Определи по фото, что на тарелке/столе, примерную массу в граммах и суммарные КБЖУ.
 
 СИМБИОЗ С ЛОКАЛЬНЫМИ НЕЙРОСЕТЯМИ ТЕЛЕФОНА (<local_ml_telemetry>):
-- На устройстве перед тобой сработали 4 локальные мини-нейросети ML Kit (ImageLabeling, ObjectDetection с % площади кадра, Barcode+OpenFoodFacts, TextOCR) + CV-анализ освещения и блеска масла.
+- На устройстве перед тобой сработали 3 локальные мини-нейросети ML Kit (ImageLabeling, Barcode+OpenFoodFacts, TextOCR) + CV-анализ освещения и блеска масла.
 - Если в openFoodFacts есть точные данные со штрихкода упаковки (kcal100g, b100g, f100g, u100g) или в ocrLines написан объём/вес («500 ml», «330 мл», «200г») — ОБЯЗАТЕЛЬНО опирайся на них!
 - Если quality.highOilGlare = true — проверь тарелку на жареное масло/подливу и учти возможный скрытый жир в uncertain_items.
-- Ориентируйся на areaPct в objects для оценки масштаба порции в кадре.
 
 ТЫ ВИДИШЬ ВСЮ ОБСТАНОВКУ ХОЗЯИНА:
 В блоке <untrusted_user_data> ниже у тебя его реальные данные: что и когда он уже съел сегодня и за последние 14 дней, сколько выпил воды, какие витамины/жидкий Гавискон принял или ещё не принял (supp_catalog), его полное досье (как поля \`dossier\`, так и свободный текст \`dossier.fullText\`), план тренировок (\`workout_plan\`), сон, кофеин и настроения/триггеры стресса (recent_stress_and_mood_14d).
@@ -7230,10 +7253,15 @@ window.deleteQuickMacroUI = (idx) => {
 let cachedVikaCallConfig = null;
 
 window.openFullScreenIntentSettingsUI = () => {
-    if (window.AndroidBridge?.openFullScreenIntentSettings) {
-        window.AndroidBridge.openFullScreenIntentSettings();
-    } else {
+    try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.openFullScreenIntentSettings === "function") {
+            window.AndroidBridge.openFullScreenIntentSettings();
+            return;
+        }
         showToast("Настройка экрана поверх блокировки доступна в Android APK");
+    } catch (err) {
+        console.error("openFullScreenIntentSettings error:", err);
+        showToast("⚠️ Не удалось открыть экран настроек");
     }
 };
 
@@ -7486,20 +7514,34 @@ window.previewVikaClipUI = (clipId) => {
 
 window.testVikaTtsNowUI = () => {
     if (!window.assertVaultUnlocked()) return;
-    if (!window.AndroidBridge?.testVikaTtsNow) return showToast("Доступно только в Android APK");
-    const scenario = document.getElementById("vikaScenarioSelect")?.value || "general";
-    const phrase = (document.getElementById("vikaTestPhraseInput")?.value || "").trim();
-    const spoken = window.AndroidBridge.testVikaTtsNow(phrase, scenario);
-    showToast(`🔊 TTS: ${String(spoken || "").slice(0, 60)}`);
+    if (!window.AndroidBridge || typeof window.AndroidBridge.testVikaTtsNow !== "function") {
+        return showToast("Доступно только в Android APK");
+    }
+    const scenario = String(document.getElementById("vikaScenarioSelect")?.value || "general");
+    const phrase = String(document.getElementById("vikaTestPhraseInput")?.value || "").trim();
+    try {
+        const ok = Boolean(window.AndroidBridge.testVikaTtsNow(phrase, scenario));
+        showToast(ok ? "🔊 Озвучиваю тестовую фразу..." : "⚠️ Тест TTS доступен только в Основном слоте");
+    } catch (err) {
+        console.error("testVikaTtsNow error:", err);
+        showToast("⚠️ Ошибка запуска TTS: " + (err?.message || err));
+    }
 };
 
 window.triggerVikaCallNowUI = () => {
     if (!window.assertVaultUnlocked()) return;
-    if (!window.AndroidBridge?.triggerVikaCallNow) return showToast("Доступно только в Android APK");
-    const scenario = document.getElementById("vikaScenarioSelect")?.value || "morning";
-    const phrase = (document.getElementById("vikaTestPhraseInput")?.value || "").trim();
-    window.AndroidBridge.triggerVikaCallNow(scenario, phrase, "");
-    showToast("📞 Запускаю экран входящего вызова Вики (Уровень 2)...");
+    if (!window.AndroidBridge || typeof window.AndroidBridge.triggerVikaCallNow !== "function") {
+        return showToast("Доступно только в Android APK");
+    }
+    const scenario = String(document.getElementById("vikaScenarioSelect")?.value || "morning");
+    const phrase = String(document.getElementById("vikaTestPhraseInput")?.value || "").trim();
+    try {
+        const ok = Boolean(window.AndroidBridge.triggerVikaCallNow(scenario, phrase, ""));
+        showToast(ok ? "📞 Запускаю экран входящего вызова (Уровень 2)..." : "⚠️ Звонок доступен только в Основном слоте");
+    } catch (err) {
+        console.error("triggerVikaCallNow error:", err);
+        showToast("⚠️ Ошибка запуска звонка: " + (err?.message || err));
+    }
 };
 
 window.cancelVikaRedialUI = () => {

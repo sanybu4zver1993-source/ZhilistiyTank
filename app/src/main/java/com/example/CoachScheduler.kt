@@ -81,13 +81,26 @@ object CoachScheduler {
         val focusPrompt: String
     )
 
+    fun compactNotificationTitle(rawTitle: String, maxChars: Int = 30): String {
+        val clean = rawTitle.replace(Regex("""\s+"""), " ").trim()
+        if (clean.length <= maxChars) return clean
+        val slice = clean.substring(0, maxChars)
+        val lastSpace = slice.lastIndexOf(' ')
+        var cut = if (lastSpace >= maxChars / 2) slice.substring(0, lastSpace).trimEnd() else slice.trimEnd()
+        // Avoid leaving a dangling high surrogate if truncation landed mid-emoji
+        if (cut.isNotEmpty() && Character.isHighSurrogate(cut.last())) {
+            cut = cut.dropLast(1)
+        }
+        return cut.trimEnd(',', '.', ':', '-', '·').ifBlank { clean.take(maxChars) }
+    }
+
     val DAILY_CHECKPOINTS = listOf(
-        Checkpoint(0, 9, 0, "wake", "⏰ Подъём + 120 Микулина (09:00)", "09:00 ПОДЪЁМ: вставай, открой шторы, выпей тёплой воды и сразу сделай обычную зарядку со 120 ударами Микулина"),
-        Checkpoint(1, 9, 20, "warmup", "🦴 Джефф: суглобы, сколиоз → 10м → пресс (09:20)", "09:20 БЛОК С ДЖЕФОМ: 5–10 мин суглобы с Джефом + ~10 мин против сколиоза с Джефом -> 10 мин перерыв -> 10 мин пресс с Джефом"),
-        Checkpoint(2, 9, 50, "breath_shower", "🌬️ 20м → Мориарти/Огулов + Коллаген + Душ (09:50)", "09:50 ДЫХАНИЕ И КОЛЛАГЕН: сделай 20 мин перерыв после пресса -> дыхание и медитация (Мориарти / проф. Огулов) -> сразу коллаген натощак + Вит C -> душ 20 мин"),
-        Checkpoint(3, 10, 20, "breakfast", "🍳 Завтрак (окно 30м от коллагена) (10:20)", "10:20 ЗАВТРАК: ~30 минут после коллагена + Вит C прошли (душ 20 мин позади) — плотный белковый завтрак + утренние витамины и вода"),
-        Checkpoint(4, 13, 0, "lunch_walk", "🍗 Обед и разминка (13:00)", "13:00 ОБЕД И ДВИЖЕНИЕ: сбалансированный обед и 10–15 минут ходьбы для разгона крови"),
-        Checkpoint(5, 15, 0, "workout", "🏋️ Тренировка дня по досье (15:00)", "15:00 ТРЕНИРОВКА ДНЯ: конкретно назови снаряд и работу по дню недели и досье (эспандер+гиробол / приседания 3-3-1-3 / штанга/гантели/отжимания)"),
+        Checkpoint(0, 9, 0, "wake", "⏰ Подъём 09:00 · Микулин", "09:00 ПОДЪЁМ: вставай, открой шторы, выпей тёплой воды и сразу сделай обычную зарядку со 120 ударами Микулина"),
+        Checkpoint(1, 9, 20, "warmup", "🦴 Суглобы и пресс (09:20)", "09:20 БЛОК С ДЖЕФОМ: 5–10 мин суглобы с Джефом + ~10 мин против сколиоза с Джефом -> 10 мин перерыв -> 10 мин пресс с Джефом"),
+        Checkpoint(2, 9, 50, "breath_shower", "🌬️ Дыхание и душ (09:50)", "09:50 ДЫХАНИЕ И КОЛЛАГЕН: сделай 20 мин перерыв после пресса -> дыхание и медитация (Мориарти / проф. Огулов) -> сразу коллаген натощак + Вит C -> душ 20 мин"),
+        Checkpoint(3, 10, 20, "breakfast", "🍳 Завтрак · 10:20", "10:20 ЗАВТРАК: ~30 минут после коллагена + Вит C прошли (душ 20 мин позади) — плотный белковый завтрак + утренние витамины и вода"),
+        Checkpoint(4, 13, 0, "lunch_walk", "🍗 Обед и ходьба (13:00)", "13:00 ОБЕД И ДВИЖЕНИЕ: сбалансированный обед и 10–15 минут ходьбы для разгона крови"),
+        Checkpoint(5, 15, 0, "workout", "🏋️ Тренировка · 15:00", "15:00 ТРЕНИРОВКА ДНЯ: конкретно назови снаряд и работу по дню недели и досье (эспандер+гиробол / приседания 3-3-1-3 / штанга/гантели/отжимания)"),
         Checkpoint(6, 19, 30, "dinner", "🥗 Ужин (19:30)", "19:30 УЖИН: лёгкий ужин за 3 часа до сна без тяжёлого жира и лишнего сахара"),
         Checkpoint(7, 21, 0, "evening_care", "💆 Вечерний режим (21:00)", "21:00 ВЕЧЕРНИЙ РЕЖИМ: вечерний уход, расслабление ЦНС и вечерние добавки"),
         Checkpoint(8, 23, 0, "sleep", "🛌 Отбой (23:00)", "23:00 ОТБОЙ: выключай экраны, гигиена и глубокий сон для восстановления ЦНС")
@@ -571,9 +584,9 @@ object CoachScheduler {
             "через $offsetMinutes мин (в $startStr)"
         }
         val title = when {
-            offsetMinutes <= 35 -> "🚨 Через $offsetMinutes мин ОТКЛЮЧЕНИЕ СВЕТА!"
-            offsetMinutes in 55..65 -> "⚡ Через час отключение света ($startStr–$endStr)"
-            else -> "⚡ Через $offsetMinutes мин отключение света ($startStr–$endStr)"
+            offsetMinutes <= 35 -> "🚨 Свет через $offsetMinutes мин!"
+            offsetMinutes in 55..65 -> "⚡ Через час отключение"
+            else -> "⚡ Через $offsetMinutes мин свет"
         }
         val stoveTip = "У тебя электроплита — если нужно сварить кашу, подогреть еду, зарядить Redmi/Chromebook и павербанки, делай это ПРЯМО СЕЙЧАС! Не забудь налить воды."
         val planPart = "По режиму на ${dayAbbrev(dow)}: $todayTask" + (if (gearHint.isNotBlank()) " · Снаряды: $gearHint" else "")
@@ -614,33 +627,29 @@ object CoachScheduler {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
 
-        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-            val soundUri = Uri.parse("android.resource://${ctx.packageName}/raw/tank_chime")
-            val ch = NotificationChannel(CHANNEL_ID, "💕 Викуля на связи · Пуши", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Приятные звонкие напоминания от Вики: режим, упражнения, коллаген и ЦНС"
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 90L, 70L, 120L)
-                enableLights(true)
-                lightColor = Color.parseColor("#03DAC6")
-                setSound(soundUri, audioAttrs)
-                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-            }
-            nm.createNotificationChannel(ch)
+        val soundUri = Uri.parse("android.resource://${ctx.packageName}/raw/tank_chime")
+        val ch = NotificationChannel(CHANNEL_ID, "Системные напоминания", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Напоминания по дневному режиму, воде и восстановлению"
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 90L, 70L, 120L)
+            enableLights(true)
+            lightColor = Color.parseColor("#03DAC6")
+            setSound(soundUri, audioAttrs)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
         }
+        nm.createNotificationChannel(ch)
 
-        if (nm.getNotificationChannel(CHANNEL_BLACKOUT_ID) == null) {
-            val blackoutSoundUri = Uri.parse("android.resource://${ctx.packageName}/raw/tank_blackout_alert")
-            val bch = NotificationChannel(CHANNEL_BLACKOUT_ID, "⚡ График света · Отключения", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Предупреждения заранее и за 60/30 минут до отключения электричества с мягким звонким сигналом"
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 120L, 80L, 150L, 80L, 200L)
-                enableLights(true)
-                lightColor = Color.parseColor("#FFB300")
-                setSound(blackoutSoundUri, audioAttrs)
-                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-            }
-            nm.createNotificationChannel(bch)
+        val blackoutSoundUri = Uri.parse("android.resource://${ctx.packageName}/raw/tank_blackout_alert")
+        val bch = NotificationChannel(CHANNEL_BLACKOUT_ID, "График отключений", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Уведомления о плановых и текущих отключениях электроэнергии"
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 120L, 80L, 150L, 80L, 200L)
+            enableLights(true)
+            lightColor = Color.parseColor("#FFB300")
+            setSound(blackoutSoundUri, audioAttrs)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
         }
+        nm.createNotificationChannel(bch)
     }
 
     internal fun createCircularBitmap(src: Bitmap, targetSizePx: Int = 192): Bitmap {
@@ -776,10 +785,11 @@ object CoachScheduler {
         } else {
             longArrayOf(0L, 90L, 70L, 120L)
         }
+        val safeTitle = compactNotificationTitle(title, 30)
         val builder = NotificationCompat.Builder(ctx, channelId)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setSubText(if (useBlackoutSound) "⚡ Вика · Отключение света" else "💕 Викуля на связи")
-            .setContentTitle(title)
+            .setSubText(if (useBlackoutSound) "⚡ График света" else "Режим дня")
+            .setContentTitle(safeTitle)
             .setContentText(body)
             .setContentIntent(contentPi)
             .setSound(soundUri)
@@ -792,18 +802,22 @@ object CoachScheduler {
             builder.setStyle(
                 NotificationCompat.BigPictureStyle()
                     .bigPicture(bigPictureBitmap)
-                    .setBigContentTitle(title)
+                    .setBigContentTitle(safeTitle)
                     .setSummaryText(body.take(180))
             )
             builder.setLargeIcon(coachAvatar ?: bigPictureBitmap)
         } else {
-            builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            builder.setStyle(
+                NotificationCompat.BigTextStyle()
+                    .setBigContentTitle(safeTitle)
+                    .bigText(body)
+            )
             coachAvatar?.let { builder.setLargeIcon(it) }
         }
         nm.notify(notifId, builder.build())
 
         if (recordToInbox) {
-            recordSentPushToInbox(ctx, notifId, inboxSender, title, body, inboxBadge, photoId = inboxPhotoId)
+            recordSentPushToInbox(ctx, notifId, inboxSender, safeTitle, body, inboxBadge, photoId = inboxPhotoId)
             runCatching {
                 ctx.sendBroadcast(Intent(ACTION_COACH_PUSH_POSTED).setPackage(ctx.packageName))
             }
@@ -1054,15 +1068,15 @@ object CoachScheduler {
 
         val titlePool = if (isPhotog) {
             listOf(
-                "📸 Привет от Фотографа · Бонус",
+                "📸 Привет от Фотографа",
                 "🔥 Сюрприз в объективе!",
-                "💋 Фотограф прислала кадр"
+                "💋 Кадр от Фотографа"
             )
         } else {
             listOf(
-                "🍑 Бонус от Вики · Мотивация",
-                "😈 Держи обещанную фотку, тигр!",
-                "💋 Викуля довольна режимом"
+                "🍑 Бонус от Вики",
+                "😈 Обещанный кадр, тигр!",
+                "💋 Награда за режим"
             )
         }
         val bodyPool = if (cfg.style == "calm_med") {
@@ -1712,9 +1726,9 @@ object CoachScheduler {
         }
 
         val finalTitle = if (limitHit) {
-            "⚡ Лимит ИИ · ${cp.defaultTitle}".take(48)
+            compactNotificationTitle("⚡ Лимит ИИ · ${cp.defaultTitle}", 30)
         } else {
-            baseTitle
+            compactNotificationTitle(baseTitle, 30)
         }
         return finalTitle to parts.joinToString("\n")
     }
@@ -2234,7 +2248,7 @@ object CoachScheduler {
             - НЕ ПУТАЙ внутреннее состояние тела и заряд смартфона: про ресурс ЦНС/самочувствие пиши СТРОГО «энергия тела» или «ресурс ЦНС», а слово «батарея/АКБ» используй ТОЛЬКО про реальный % заряда телефона!
             - ЖЁСТКИЙ ЗАПРЕТ НА ОБОБЩЕНИЯ: называй ТОЧНО из плана и досье: «120 ударов Микулина», «5–10 мин суглобы с Джефом + сколиоз -> 10 мин перерыв -> 10 мин пресс с Джефом -> 20 мин перерыв -> дыхание и медитация (Мориарти / проф. Огулов) -> коллаген + Вит C -> душ 20 мин -> через ~30 мин завтрак», «кистевой эспандер и гиробол на сухожилия», «штанга/гантели/приседания 3-3-1-3».
             - Длина body: 22–46 слов (макс 310 символов), разнообразно и живо.$langLine
-            - Верни ТОЛЬКО валидный JSON: {"title":"заголовок с эмодзи до 42 симв","body":"живой конкретный текст до 310 симв"}
+            - Верни ТОЛЬКО валидный JSON: {"title":"короткий заголовок с эмодзи до 28 симв","body":"живой конкретный текст до 310 симв"}
         """.trimIndent()
     }
 
@@ -2615,7 +2629,8 @@ object CoachScheduler {
             val end = clean.lastIndexOf('}')
             if (start >= 0 && end > start) {
                 val obj = JSONObject(clean.substring(start, end + 1))
-                val t = sanitizeText(obj.optString("title", fallbackTitle), 48).ifBlank { fallbackTitle }
+                val t = compactNotificationTitle(sanitizeText(obj.optString("title", fallbackTitle), 48), 30)
+                    .ifBlank { compactNotificationTitle(fallbackTitle, 30) }
                 val b = sanitizeText(obj.optString("body", ""), 340)
                 if (isReadablePushBody(b)) return t to b
             }
@@ -2632,9 +2647,9 @@ object CoachScheduler {
             )
             val extractedTitle = titleMatch?.groupValues?.getOrNull(1)
                 ?.replace("\\\"", "\"")
-                ?.let { sanitizeText(it, 48) }
-                ?.ifBlank { fallbackTitle }
-                ?: fallbackTitle
+                ?.let { compactNotificationTitle(sanitizeText(it, 48), 30) }
+                ?.ifBlank { compactNotificationTitle(fallbackTitle, 30) }
+                ?: compactNotificationTitle(fallbackTitle, 30)
             if (isReadablePushBody(extractedBody)) {
                 return extractedTitle to extractedBody
             }
@@ -2644,9 +2659,9 @@ object CoachScheduler {
         if (!clean.contains("{") && !clean.contains("}") && !clean.contains("\"title", ignoreCase = true) && !clean.contains("\"body", ignoreCase = true)) {
             val plain = sanitizeText(clean, 320)
             if (isReadablePushBody(plain)) {
-                return fallbackTitle to plain
+                return compactNotificationTitle(fallbackTitle, 30) to plain
             }
         }
-        return fallbackTitle to ""
+        return compactNotificationTitle(fallbackTitle, 30) to ""
     }
 }

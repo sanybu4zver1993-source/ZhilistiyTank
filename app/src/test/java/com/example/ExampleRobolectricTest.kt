@@ -2099,7 +2099,184 @@ class ExampleRobolectricTest {
 
     ApkIntegrityGuard.clearForTest(context)
   }
+
+  @Test
+  fun `Part A bridge overload elimination PVT binding telemetry cleanup neutral channels and manifest hardening`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    // 1. Verify WebAppInterface has zero overloaded @JavascriptInterface methods (prevents R8 / GinJavaBridge Method not found)
+    val jsInterfaceNames = WebAppInterface::class.java.declaredMethods
+      .filter { it.isAnnotationPresent(android.webkit.JavascriptInterface::class.java) }
+      .map { it.name }
+    val duplicates = jsInterfaceNames.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+    org.junit.Assert.assertTrue("Overloaded @JavascriptInterface methods break WebView dispatch: $duplicates", duplicates.isEmpty())
+    org.junit.Assert.assertTrue(jsInterfaceNames.contains("triggerVikaCallNow"))
+    org.junit.Assert.assertTrue(jsInterfaceNames.contains("testVikaTtsNow"))
+    org.junit.Assert.assertTrue(jsInterfaceNames.contains("openFullScreenIntentSettings"))
+    org.junit.Assert.assertTrue(jsInterfaceNames.contains("callGeminiAsync"))
+
+    // 2. Verify Notification titles <=30 chars & neutral channel names
+    CoachScheduler.DAILY_CHECKPOINTS.forEach { cp ->
+      org.junit.Assert.assertTrue(
+        "Checkpoint ${cp.index} title too long (${cp.defaultTitle.length}): ${cp.defaultTitle}",
+        cp.defaultTitle.length <= 30
+      )
+    }
+    val compacted = CoachScheduler.compactNotificationTitle("⚡ Очень длинный заголовок про отключение света прямо сейчас", 30)
+    org.junit.Assert.assertTrue("Compacted title exceeds 30 chars: $compacted", compacted.length <= 30)
+    org.junit.Assert.assertFalse("Unexpected ellipsis", compacted.contains("..."))
+
+    CoachScheduler.ensureCoachChannel(context)
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+      val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+      val chMain = nm.getNotificationChannel(CoachScheduler.CHANNEL_ID)
+      val chBlackout = nm.getNotificationChannel(CoachScheduler.CHANNEL_BLACKOUT_ID)
+      assertEquals("Системные напоминания", chMain?.name?.toString())
+      assertEquals("График отключений", chBlackout?.name?.toString())
+    }
+
+    // 3. Verify Manifest removed ACTION_SEND share target while keeping TankNotificationListener
+    val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+      type = "text/plain"
+      setPackage(context.packageName)
+    }
+    val sendHandlers = context.packageManager.queryIntentActivities(sendIntent, 0)
+    org.junit.Assert.assertTrue("ACTION_SEND should not be exposed on stealth launcher", sendHandlers.isEmpty())
+
+    val notifListenerComp = android.content.ComponentName(context, TankNotificationListener::class.java)
+    val svcInfo = context.packageManager.getServiceInfo(notifListenerComp, 0)
+    assertEquals(TankNotificationListener::class.java.name, svcInfo.name)
+
+    // 4. Verify PVT button multi-event dedup + FoodPreAnalyzer without ObjectDetection
+    val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(cnsJs.contains("window.bindPvtButton"))
+    org.junit.Assert.assertTrue(cnsJs.contains("lastPvtPointerTs"))
+    org.junit.Assert.assertTrue(cnsJs.contains("pointerdown"))
+    org.junit.Assert.assertTrue(cnsJs.contains("click"))
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("window.bindPvtButton"))
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertFalse("AI prompt should no longer reference ObjectDetection", aiJs.contains("ObjectDetection"))
+
+    // 5. FoodPreAnalyzer minimal 2x2 JPEG smoke check without ObjectDetection
+    val bmp = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888)
+    val baos = java.io.ByteArrayOutputStream()
+    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, baos)
+    bmp.recycle()
+    val b64 = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
+    val scanRes = FoodPreAnalyzer.analyzeBase64(b64)
+    assertEquals("FoodPreAnalyzer error: ${scanRes.optString("error")}", true, scanRes.getBoolean("ok"))
+    assertEquals(0, scanRes.getJSONArray("objects").length())
+    val modelsStr = scanRes.getJSONArray("modelsUsed").toString()
+    org.junit.Assert.assertFalse("modelsUsed must not contain ObjectDetection", modelsStr.contains("ObjectDetection"))
+  }
+
+  @Test
+  fun `stealthCalculatorEngine evaluates exact BigDecimal expressions and guards invalid input`() {
+    assertEquals("0.3", StealthCalculatorEngine.evaluate("0.1+0.2"))
+    assertEquals("100.5", StealthCalculatorEngine.evaluate("1.005*100"))
+    val third = StealthCalculatorEngine.evaluate("10/3")
+    org.junit.Assert.assertTrue("Expected repeating 3s, got $third", third.startsWith("3.33333333333333"))
+    assertEquals("0.4", StealthCalculatorEngine.evaluate("(12.5+7.5)*2%"))
+    assertEquals("0.5", StealthCalculatorEngine.evaluate("50%"))
+    assertEquals("6.5", StealthCalculatorEngine.evaluate("2×3+8÷4−1,5"))
+    assertEquals("0", StealthCalculatorEngine.evaluate("-5+5"))
+    assertEquals("Err", StealthCalculatorEngine.evaluate("10/0"))
+    assertEquals("Err", StealthCalculatorEngine.evaluate(""))
+    assertEquals("Err", StealthCalculatorEngine.evaluate("(5+2"))
+    assertEquals("Err", StealthCalculatorEngine.evaluate("99999999999999999999*2"))
+  }
+
+  @Test
+  fun `vaultKeyRing isolates CharArray secrets resolves roles collects pool keys and zeroes on wipe`() {
+    VaultKeyRing.clearAll()
+    try {
+      org.junit.Assert.assertTrue(VaultKeyRing.setSecret("trainerKey", "AIzaTrainerMain1234"))
+      org.junit.Assert.assertTrue(VaultKeyRing.setSecret("trainerBackupKey", "AIzaTrainerBackup5678"))
+      org.junit.Assert.assertTrue(VaultKeyRing.setSecret("trainerCustomKey", "gsk_custom_primary_99"))
+      org.junit.Assert.assertTrue(VaultKeyRing.setSecret("visionKey", "AIzaVisionMain4321"))
+      org.junit.Assert.assertFalse(VaultKeyRing.setSecret("unknownField", "secret"))
+
+      val poolGoogleAdded = VaultKeyRing.upsertPoolProfile(
+        """{"id":"g_extra","label":"Google Extra","provider":"google","apiKey":"AIzaPoolExtra0000","modelId":"gemini-3-flash","enabled":true,"priority":5,"roles":["trainer_chat"]}"""
+      )
+      val poolGroqAdded = VaultKeyRing.upsertPoolProfile(
+        """{"id":"groq_1","label":"Groq Qwen","provider":"groq","endpointUrl":"https://api.groq.com/openai/v1/chat/completions","apiKey":"gsk_pool_groq_88","modelId":"qwen/qwen3.8-27b","enabled":true,"priority":10,"roles":["trainer_chat"]}"""
+      )
+      org.junit.Assert.assertTrue(poolGoogleAdded && poolGroqAdded)
+
+      assertEquals("AIzaTrainerMain1234", VaultKeyRing.resolveRoleAlias("__NATIVE_TRAINER__"))
+      assertEquals("AIzaTrainerBackup5678", VaultKeyRing.resolveRoleAlias("__BACKUP_TRAINER__"))
+      assertEquals("AIzaVisionMain4321", VaultKeyRing.resolveRoleAlias("__NATIVE_VISION__"))
+
+      val googleKeys = VaultKeyRing.collectGoogleKeys()
+      org.junit.Assert.assertTrue(googleKeys.containsAll(listOf("AIzaTrainerMain1234", "AIzaTrainerBackup5678", "AIzaVisionMain4321", "AIzaPoolExtra0000")))
+
+      val groqKeys = VaultKeyRing.collectGroqKeys()
+      org.junit.Assert.assertTrue(groqKeys.containsAll(listOf("gsk_pool_groq_88", "gsk_custom_primary_99")))
+
+      val summaryUnlocked = VaultKeyRing.getSummaryJson(hasActiveSession = true, activeSlot = 0, sessionGen = 7L)
+      assertEquals(true, summaryUnlocked.getBoolean("unlocked"))
+      assertEquals("CharArray+Wipe", summaryUnlocked.getString("storageEngine"))
+      assertEquals(6, summaryUnlocked.getInt("totalConfiguredCount"))
+
+      val snap = VaultKeyRing.snapshotForStorage()
+      val mergedBytes = VaultKeyRing.injectSnapshotForStorage("""{"apiKeys":{"trainerModel":"gemini-4-hydrogen"}}""".toByteArray(), snap)
+      val mergedObj = org.json.JSONObject(String(mergedBytes))
+      assertEquals("AIzaTrainerMain1234", mergedObj.getJSONObject("apiKeys").getString("trainerKey"))
+      snap.wipe()
+      assertEquals("", snap.getScalar("trainerKey"))
+
+      VaultKeyRing.clearAll()
+      assertEquals("", VaultKeyRing.getSecret("trainerKey"))
+      assertEquals("", VaultKeyRing.getSecret("trainerCustomKey"))
+      org.junit.Assert.assertTrue(VaultKeyRing.collectGoogleKeys().isEmpty())
+      org.junit.Assert.assertTrue(VaultKeyRing.collectGroqKeys().isEmpty())
+      val summaryLocked = VaultKeyRing.getSummaryJson(hasActiveSession = false, activeSlot = -1, sessionGen = 0L)
+      assertEquals(false, summaryLocked.getBoolean("unlocked"))
+      assertEquals(0, summaryLocked.getInt("totalConfiguredCount"))
+    } finally {
+      VaultKeyRing.clearAll()
+    }
+  }
+
+  @Test
+  fun `partB unlockedOnlyFlagSecure stealthFlavorDefaults and cleanCalculatorWebAssets`() {
+    assertEquals(false, MainActivity.shouldEnableFlagSecure(hasActiveSession = false, userPrefFlagSecure = true))
+    assertEquals(false, MainActivity.shouldEnableFlagSecure(hasActiveSession = false, userPrefFlagSecure = false))
+    assertEquals(true, MainActivity.shouldEnableFlagSecure(hasActiveSession = true, userPrefFlagSecure = true))
+    assertEquals(false, MainActivity.shouldEnableFlagSecure(hasActiveSession = true, userPrefFlagSecure = false))
+
+    assertEquals(true, BuildConfig.STEALTH_FACADE_DEFAULT)
+    assertEquals("stealth_calc", BuildConfig.APP_FLAVOR_MODE)
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    assertEquals("Калькулятор", context.getString(R.string.stealth_calc_recents_label))
+
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(html.contains("id=\"calcExprSub\""))
+    org.junit.Assert.assertTrue(html.contains("id=\"settingStealthFacade\""))
+    org.junit.Assert.assertTrue(html.contains("id=\"keyRingRamBadge\""))
+    org.junit.Assert.assertTrue(html.contains("calcBackspace()"))
+    org.junit.Assert.assertTrue(html.contains("calcToggleSign()"))
+
+    val css = context.assets.open("style.css").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(css.contains("#loginOverlay.stealth-clean-facade"))
+    org.junit.Assert.assertTrue(css.contains(".calc-clean-shell"))
+
+    val secJs = context.assets.open("security_stego.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(secJs.contains("evaluateCalculatorExpression"))
+    org.junit.Assert.assertTrue(secJs.contains("applyStealthFacadeAppearance"))
+    org.junit.Assert.assertTrue(secJs.contains("decAdd"))
+    org.junit.Assert.assertFalse("calcEq should not flash '...' during unlock", secJs.contains("disp.innerText === \"...\"") || secJs.contains(".innerText = \"...\""))
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(aiJs.contains("getKeyRingSummaryJson"))
+  }
 }
+
 
 
 

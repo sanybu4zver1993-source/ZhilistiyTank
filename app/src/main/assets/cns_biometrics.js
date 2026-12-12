@@ -1629,14 +1629,32 @@ let pvtTimeout = null;
 let pvtStartPerf = 0;
 let pvtTrials = [];
 
+let lastPvtPointerTs = 0;
+
 function bindPvtButton() {
     const btn = document.getElementById("pvtButton");
     if (!btn || btn.dataset.bound) return;
     btn.dataset.bound = "1";
-    btn.addEventListener("pointerdown", (e) => {
+    const dispatchOnce = (e, fromPointer) => {
+        const now = performance.now ? performance.now() : Date.now();
+        if (fromPointer) {
+            lastPvtPointerTs = now;
+        } else if (now - lastPvtPointerTs < 350) {
+            return;
+        }
         window.handlePvtPress(e);
+    };
+    btn.addEventListener("pointerdown", (e) => {
+        dispatchOnce(e, true);
     }, { passive: true });
+    btn.addEventListener("touchstart", (e) => {
+        dispatchOnce(e, true);
+    }, { passive: true });
+    btn.addEventListener("click", (e) => {
+        dispatchOnce(e, false);
+    });
 }
+window.bindPvtButton = bindPvtButton;
 
 window.handlePvtPress = (event) => {
     if (!window.assertVaultUnlocked()) return;
@@ -1726,11 +1744,19 @@ function startNextPvtTrial(btn, prog) {
         pvtState = "arming";
         btn.innerText = "ЖМИ!!!";
         btn.className = "btn btn-danger";
-        requestAnimationFrame((frameTimestamp) => {
+        const armNow = (frameTimestamp) => {
             if (pvtState !== "arming") return;
             pvtStartPerf = (typeof frameTimestamp === "number" && frameTimestamp > 0) ? frameTimestamp : performance.now();
             pvtState = "ready";
-        });
+        };
+        if (typeof requestAnimationFrame === "function") {
+            requestAnimationFrame(armNow);
+            setTimeout(() => {
+                if (pvtState === "arming") armNow(performance.now());
+            }, 45);
+        } else {
+            armNow(performance.now());
+        }
     }, delay);
 }
 
@@ -2677,4 +2703,8 @@ document.addEventListener("visibilitychange", () => {
     }
 });
 
-document.addEventListener("DOMContentLoaded", bindPvtButton);
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bindPvtButton);
+} else {
+    bindPvtButton();
+}

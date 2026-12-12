@@ -10,8 +10,10 @@
 -renamesourcefileattribute SourceFile
 
 # Preserve JavascriptInterface methods & bridge class for WebView <-> Kotlin
--keepattributes JavascriptInterface
--keepattributes *Annotation*
+-keepattributes JavascriptInterface,*Annotation*,Signature,SourceFile,LineNumberTable
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
 -keepclassmembers class com.example.WebAppInterface {
     @android.webkit.JavascriptInterface <methods>;
 }

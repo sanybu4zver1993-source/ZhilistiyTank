@@ -18,6 +18,8 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    buildConfigField("boolean", "STEALTH_FACADE_DEFAULT", "true")
+    buildConfigField("String", "APP_FLAVOR_MODE", "\"stealth_calc\"")
   }
 
   signingConfigs {
@@ -101,7 +103,7 @@ dependencies {
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   implementation(libs.mlkit.image.labeling)
-  implementation(libs.mlkit.obj.detection)
+  // implementation(libs.mlkit.obj.detection)
   implementation(libs.mlkit.barcode.scanning)
   implementation(libs.mlkit.text.recognition)
   implementation(libs.mlkit.pose.detection)

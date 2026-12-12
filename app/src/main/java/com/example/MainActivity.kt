@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -183,6 +184,8 @@ class MainActivity : ComponentActivity() {
 
         ResilientNetwork.init(applicationContext)
         vaultManager = VaultManager(applicationContext)
+        setFlagSecureInternal(false)
+        updateStealthTaskDescription(VaultManager.hasActiveSession())
 
         filePickerLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             clearExternalFlowGrace()
@@ -534,7 +537,7 @@ class MainActivity : ComponentActivity() {
                                 allowUniversalAccessFromFileURLs = false
                                 saveFormData = false
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                    safeBrowsingEnabled = true
+                                    safeBrowsingEnabled = false
                                 }
                             }
 
@@ -577,8 +580,10 @@ class MainActivity : ComponentActivity() {
                                 override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
                                     if (consoleMessage != null) {
                                         val lvl = consoleMessage.messageLevel()
-                                        if (lvl == ConsoleMessage.MessageLevel.ERROR || lvl == ConsoleMessage.MessageLevel.WARNING) {
-                                            Log.w("VeinyTankWV", "[${lvl.name}] ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})")
+                                        if (lvl == ConsoleMessage.MessageLevel.ERROR) {
+                                            Log.e("VeinyTankWV", "[ERROR] ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})")
+                                        } else if (lvl == ConsoleMessage.MessageLevel.WARNING) {
+                                            Log.w("VeinyTankWV", "[WARNING] ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})")
                                         }
                                     }
                                     return super.onConsoleMessage(consoleMessage)
@@ -986,10 +991,40 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
+    fun updateStealthTaskDescription(unlocked: Boolean) {
+        mainHandler.post {
+            runCatching {
+                val label = if (unlocked) {
+                    getString(R.string.app_name)
+                } else {
+                    getString(R.string.stealth_calc_recents_label)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    setTaskDescription(
+                        ActivityManager.TaskDescription.Builder()
+                            .setLabel(label)
+                            .build()
+                    )
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    setTaskDescription(ActivityManager.TaskDescription(label))
+                } else {
+                    setTaskDescription(ActivityManager.TaskDescription(label))
+                }
+            }
+        }
+    }
+
+    fun syncWindowPrivacyForSession() {
+        val unlocked = VaultManager.hasActiveSession()
+        setFlagSecureInternal(shouldEnableFlagSecure(unlocked, flagSecureEnabled))
+        updateStealthTaskDescription(unlocked)
+    }
+
     fun applyPrivacySecurityPolicy(flagSecure: Boolean, autoLockSec: Long) {
         flagSecureEnabled = flagSecure
         backgroundAutoLockSec = autoLockSec.coerceIn(0L, 3600L)
-        setFlagSecureInternal(VaultManager.hasActiveSession() && flagSecureEnabled)
+        syncWindowPrivacyForSession()
     }
 
     override fun onPause() {
@@ -1024,6 +1059,7 @@ class MainActivity : ComponentActivity() {
             )
         ) {
             setFlagSecureInternal(false)
+            updateStealthTaskDescription(false)
             bridgeRef?.lockVaultSessionNow() ?: VaultManager.clearSessionInRam()
             webViewRef?.evaluateJavascript(
                 "if (window.lockToStealth) { window.lockToStealth(true); } if (window.showToast) { window.showToast('🔒 Сейф заблокирован по таймеру'); }",
@@ -1031,6 +1067,7 @@ class MainActivity : ComponentActivity() {
             )
             return
         }
+        syncWindowPrivacyForSession()
         webViewRef?.evaluateJavascript(
             "window.syncWaterFromNative && window.syncWaterFromNative();",
             null
@@ -1038,6 +1075,11 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        fun shouldEnableFlagSecure(
+            hasActiveSession: Boolean,
+            userPrefFlagSecure: Boolean
+        ): Boolean = hasActiveSession && userPrefFlagSecure
+
         fun shouldAutoLockOnResume(
             hasActiveSession: Boolean,
             wasAwaitingSystemResult: Boolean,
@@ -1110,50 +1152,8 @@ class WebAppInterface(
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    private fun resolveGeminiSecret(keyOrRole: String): String {
-        val trimmed = keyOrRole.trim()
-        return when (trimmed) {
-            "__NATIVE_TRAINER__" -> {
-                VaultManager.getNativeSecret("trainerKey").ifEmpty { VaultManager.getNativeSecret("visionKey") }
-            }
-            "__NATIVE_TRAINER_BACKUP__" -> {
-                VaultManager.getNativeSecret("trainerBackupKey")
-            }
-            "__NATIVE_TRAINER_CUSTOM__" -> {
-                VaultManager.getNativeSecret("trainerCustomKey")
-            }
-            "__NATIVE_VISION__" -> {
-                VaultManager.getNativeSecret("visionKey").ifEmpty { VaultManager.getNativeSecret("trainerKey") }
-            }
-            "__NATIVE_VISION_BACKUP__" -> {
-                VaultManager.getNativeSecret("visionBackupKey")
-            }
-            "__NATIVE_VISION_CUSTOM__" -> {
-                VaultManager.getNativeSecret("visionCustomKey")
-            }
-            "__BACKUP_TRAINER__" -> {
-                val t = VaultManager.getNativeSecret("trainerKey")
-                val b = VaultManager.getNativeSecret("trainerBackupKey")
-                val v = VaultManager.getNativeSecret("visionKey")
-                when {
-                    b.isNotEmpty() && b != t -> b
-                    v.isNotEmpty() && v != t -> v
-                    else -> ""
-                }
-            }
-            "__BACKUP_VISION__" -> {
-                val t = VaultManager.getNativeSecret("trainerKey")
-                val v = VaultManager.getNativeSecret("visionKey")
-                val b = VaultManager.getNativeSecret("visionBackupKey")
-                when {
-                    b.isNotEmpty() && b != v -> b
-                    t.isNotEmpty() && t != v -> t
-                    else -> ""
-                }
-            }
-            else -> trimmed
-        }
-    }
+    private fun resolveGeminiSecret(keyOrRole: String): String =
+        VaultManager.resolveSecretRole(keyOrRole)
 
     private fun invokeJsCallback(callbackName: String, argJsonLiteral: String) {
         val safeName = callbackName.replace(Regex("[^a-zA-Z0-9_$.]"), "")
@@ -1174,10 +1174,24 @@ class WebAppInterface(
     fun setPrivacySecurityPolicy(flagSecure: Boolean, autoLockSec: Long) {
         if (!requireActiveSession()) {
             activity.setFlagSecureInternal(false)
+            activity.updateStealthTaskDescription(false)
             return
         }
         activity.applyPrivacySecurityPolicy(flagSecure, autoLockSec)
     }
+
+    @JavascriptInterface
+    fun evaluateCalculatorExpression(expr: String): String =
+        StealthCalculatorEngine.evaluate(expr)
+
+    @JavascriptInterface
+    fun isStealthFacadeDefault(): Boolean = BuildConfig.STEALTH_FACADE_DEFAULT
+
+    @JavascriptInterface
+    fun getAppFlavorMode(): String = BuildConfig.APP_FLAVOR_MODE
+
+    @JavascriptInterface
+    fun getKeyRingSummaryJson(): String = VaultManager.getKeyRingSummaryJson().toString()
 
     @JavascriptInterface
     fun openEmergencyDialer(number: String) {
@@ -1252,6 +1266,7 @@ class WebAppInterface(
     fun lockVaultSessionNow() {
         activity.setKeepScreenOnInternal(false)
         activity.setFlagSecureInternal(false)
+        activity.updateStealthTaskDescription(false)
         activity.clearPendingTankgalState()
         activity.clearPendingVikaAudioState()
         aqEndpointCache.clear()
@@ -1296,6 +1311,7 @@ class WebAppInterface(
             } catch (_: Exception) {
                 false
             }
+            activity.syncWindowPrivacyForSession()
             invokeJsCallback(
                 callbackName,
                 JSONObject()
@@ -1314,6 +1330,7 @@ class WebAppInterface(
             } catch (e: Exception) {
                 JSONObject().put("status", "ERROR").put("message", e.message ?: "Crypto error").toString()
             }
+            activity.syncWindowPrivacyForSession()
             invokeJsCallback(callbackName, res)
         }
     }
@@ -1733,7 +1750,7 @@ class WebAppInterface(
         if (!requireActiveSession()) return false
         val safeBody = previewText.replace(Regex("""\s+"""), " ").trim().take(310)
         if (safeBody.isBlank()) return false
-        val safeTitle = title.trim().ifBlank { "💬 Вика ответила" }.take(54)
+        val safeTitle = CoachScheduler.compactNotificationTitle(title.trim().ifBlank { "💬 Новое сообщение" }, 30)
         return try {
             val enabled = runCatching { NotificationManagerCompat.from(context).areNotificationsEnabled() }.getOrDefault(true)
             if (!enabled) return false
@@ -2226,11 +2243,6 @@ class WebAppInterface(
                     .toString()
             )
         }
-    }
-
-    @JavascriptInterface
-    fun callGeminiAsync(apiKey: String, modelId: String, payloadJson: String, callbackName: String) {
-        callGeminiAsync(apiKey, modelId, payloadJson, 38_000L, callbackName)
     }
 
     @JavascriptInterface
@@ -3335,7 +3347,19 @@ class WebAppInterface(
                         activity.startActivity(intent)
                     }
                     return@post
-                } catch (_: Exception) {
+                } catch (_: Throwable) {
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try {
+                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    }
+                    activity.launchExternalSystemFlow {
+                        activity.startActivity(intent)
+                    }
+                    return@post
+                } catch (_: Throwable) {
                 }
             }
             openAppDetailsSettings()
@@ -3475,11 +3499,6 @@ class WebAppInterface(
             previewTts = engine
         }
         return true
-    }
-
-    @JavascriptInterface
-    fun triggerVikaCallNow(scenario: String): Boolean {
-        return triggerVikaCallNow(scenario, "", "")
     }
 
     @JavascriptInterface

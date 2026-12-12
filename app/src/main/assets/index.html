@@ -42,6 +42,11 @@
             if (appBox) appBox.style.display = 'none';
             const overlay = document.getElementById('loginOverlay');
             if (overlay) overlay.style.display = 'flex';
+            const exprSub = document.getElementById('calcExprSub');
+            if (exprSub) exprSub.innerText = '';
+            const calcDisp = document.getElementById('calcDisplay');
+            if (calcDisp) calcDisp.innerText = '0';
+            if (window.applyStealthFacadeAppearance) window.applyStealthFacadeAppearance();
         };
 
         window.onAppBackgrounded = function () {
@@ -81,31 +86,37 @@
             <button id="btnInitVault" class="btn btn-success mt-1" data-i18n="vault_create_btn" onclick="completeVaultSetup()">Создать и войти</button>
         </div>
 
-        <!-- Cyberpunk Stealth Calculator -->
-        <div id="calcModeContainer" style="display:flex; flex-direction:column; align-items:center; width:100%; max-width:320px;">
-            <div id="calcDisplay" style="width:100%; background:#11161d; border:1px solid var(--border); padding:18px; border-radius:10px; text-align:right; font-size:36px; margin-bottom:16px; min-height:76px; overflow:hidden; font-family:monospace; color:#fff;">0</div>
-            <div style="display:grid; grid-template-columns: repeat(4, 1fr); gap:10px; width:100%;">
-                <button class="btn btn-danger" style="font-size:20px;" onclick="calcInput('C')">C</button>
-                <button class="btn btn-outline" style="font-size:20px;" onclick="calcInput('/')">/</button>
-                <button class="btn btn-outline" style="font-size:20px;" onclick="calcInput('*')">×</button>
-                <button class="btn btn-outline" style="font-size:20px; color:var(--danger);" onclick="calcInput('-')">-</button>
+        <!-- Everyday Stealth Calculator -->
+        <div id="calcModeContainer" class="calc-clean-shell">
+            <div class="calc-screen-wrap">
+                <div id="calcExprSub" class="calc-expr-sub" aria-live="polite"></div>
+                <div id="calcDisplay" class="calc-display" aria-live="polite">0</div>
+            </div>
+            <div class="calc-grid">
+                <button type="button" class="calc-btn calc-btn-clear" onclick="calcInput('C')" aria-label="Clear">C</button>
+                <button type="button" class="calc-btn calc-btn-fn" onclick="calcBackspace()" aria-label="Backspace">⌫</button>
+                <button type="button" class="calc-btn calc-btn-fn" onclick="calcInput('%')" aria-label="Percent">%</button>
+                <button type="button" class="calc-btn calc-btn-op" onclick="calcInput('/')" aria-label="Divide">÷</button>
 
-                <button class="btn btn-outline" style="font-size:20px;" onclick="calcInput('7')">7</button>
-                <button class="btn btn-outline" style="font-size:20px;" onclick="calcInput('8')">8</button>
-                <button class="btn btn-outline" style="font-size:20px;" onclick="calcInput('9')">9</button>
-                <button class="btn btn-outline" style="font-size:20px; color:var(--success);" onclick="calcInput('+')">+</button>
+                <button type="button" class="calc-btn" onclick="calcInput('7')">7</button>
+                <button type="button" class="calc-btn" onclick="calcInput('8')">8</button>
+                <button type="button" class="calc-btn" onclick="calcInput('9')">9</button>
+                <button type="button" class="calc-btn calc-btn-op" onclick="calcInput('*')" aria-label="Multiply">×</button>
 
-                <button class="btn btn-outline" style="font-size:20px;" onclick="calcInput('4')">4</button>
-                <button class="btn btn-outline" style="font-size:20px;" onclick="calcInput('5')">5</button>
-                <button class="btn btn-outline" style="font-size:20px;" onclick="calcInput('6')">6</button>
-                <button id="calcEqBtn" class="btn btn-primary" style="font-size:22px; grid-row:span 2; height:100%;" onclick="calcEq()">=</button>
+                <button type="button" class="calc-btn" onclick="calcInput('4')">4</button>
+                <button type="button" class="calc-btn" onclick="calcInput('5')">5</button>
+                <button type="button" class="calc-btn" onclick="calcInput('6')">6</button>
+                <button type="button" class="calc-btn calc-btn-op" onclick="calcInput('-')" aria-label="Minus">−</button>
 
-                <button class="btn btn-outline" style="font-size:20px;" onclick="calcInput('1')">1</button>
-                <button class="btn btn-outline" style="font-size:20px;" onclick="calcInput('2')">2</button>
-                <button class="btn btn-outline" style="font-size:20px;" onclick="calcInput('3')">3</button>
+                <button type="button" class="calc-btn" onclick="calcInput('1')">1</button>
+                <button type="button" class="calc-btn" onclick="calcInput('2')">2</button>
+                <button type="button" class="calc-btn" onclick="calcInput('3')">3</button>
+                <button type="button" class="calc-btn calc-btn-op" onclick="calcInput('+')" aria-label="Plus">+</button>
 
-                <button class="btn btn-outline" style="font-size:20px; grid-column:span 2;" onclick="calcInput('0')">0</button>
-                <button class="btn btn-outline" style="font-size:20px;" onclick="calcInput('.')">.</button>
+                <button type="button" class="calc-btn calc-btn-fn" onclick="calcToggleSign()" aria-label="Toggle Sign">±</button>
+                <button type="button" class="calc-btn" onclick="calcInput('0')">0</button>
+                <button type="button" class="calc-btn" onclick="calcInput('.')">.</button>
+                <button type="button" id="calcEqBtn" class="calc-btn calc-btn-eq" onclick="calcEq()" aria-label="Equals">=</button>
             </div>
             <p id="calcHintText" class="text-muted text-xs mt-2 text-center" data-i18n="calc_hold_sos">Удерживай '=' для оффлайн SOS-протокола</p>
         </div>
@@ -1001,7 +1012,7 @@
                             5 замеров с калибровкой по кадру (<code>rAF</code> + <code>pointerdown</code>). Жми мгновенно, когда кнопка станет красной.
                         </p>
                         <div id="pvtProgress" class="text-xs text-primary font-bold">Готов к серии (0 / 5)</div>
-                        <button id="pvtButton" class="btn btn-primary" style="min-height:110px; font-size:20px;">⚡ Старт PVT Теста</button>
+                        <button id="pvtButton" type="button" class="btn btn-primary" style="min-height:110px; font-size:20px; touch-action:manipulation; user-select:none;">⚡ Старт PVT Теста</button>
                         <div id="hrvResult" class="card bg-dark text-sm" style="display:none;"></div>
                         <div id="pvtBaselineInfo" class="text-xs text-muted">Личный baseline появится после 3+ серий.</div>
                     </div>
@@ -1205,6 +1216,7 @@
                     <div class="card flex-col gap-2 mb-2">
                         <h3>🤖 Google Gemini (Ключи и Модели)</h3>
                         <p class="text-xs text-muted">Ключи хранятся ТОЛЬКО в нативной RAM и зашифрованном Vault (ничего не вшито в APK).</p>
+                        <div id="keyRingRamBadge" class="text-xs text-success" style="opacity:0.92;">🔑 KeyRing RAM: проверка...</div>
 
                         <div class="input-group">
                             <label>API ключ ИИ-Тренера (чат и анализ ЦНС)</label>
@@ -1697,11 +1709,15 @@
                         <h3 style="margin:0;" data-i18n="privacy_title">🛡 Приватность и блокировка</h3>
                         <label class="toggle-card flex align-center gap-2 text-xs text-main" style="cursor:pointer;">
                             <input type="checkbox" id="settingFlagSecure" class="checkbox" style="width:20px;height:20px; flex-shrink:0;" onchange="updateSecurityPrivacySettings()">
-                            <span>Запрет скриншотов и превью в недавних (FLAG_SECURE)</span>
+                            <span>Запрет скриншотов внутри сейфа (FLAG_SECURE только при входе)</span>
                         </label>
-                        <div class="text-xs text-muted" style="opacity:0.82;">
-                            ℹ️ Когда включено — на скриншотах, в списке недавних и при системной записи экрана отображается чёрный экран (защита от подглядывания). Выключи здесь на время, если нужно снять видео/скрин.
+                        <div class="text-xs text-muted" style="opacity:0.84;">
+                            ℹ️ Скриншоты, запись экрана и превью в списке недавних блокируются <b>только пока открыт сейф</b>. На экране калькулятора экран всегда открыт — в недавних показывается обычный рабочий калькулятор без подозрительного чёрного прямоугольника.
                         </div>
+                        <label class="toggle-card flex align-center gap-2 text-xs text-main" style="cursor:pointer;">
+                            <input type="checkbox" id="settingStealthFacade" class="checkbox" style="width:20px;height:20px; flex-shrink:0;" onchange="updateSecurityPrivacySettings()">
+                            <span>Чистый стелс-фасад калькулятора (нейтральная маска «Калькулятор» в недавних, скрыть подсказку SOS и выбор языка на калькуляторе)</span>
+                        </label>
                         <div class="input-group">
                             <label>Авто-блокировка сейфа в фоне</label>
                             <select id="settingBgAutoLock" onchange="updateSecurityPrivacySettings()">

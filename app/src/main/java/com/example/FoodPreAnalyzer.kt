@@ -12,8 +12,6 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
-import com.google.mlkit.vision.objects.ObjectDetection
-import com.google.mlkit.vision.objects.defaults.ObjectDetectorOptions
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import org.json.JSONArray
@@ -32,16 +30,6 @@ object FoodPreAnalyzer {
         ImageLabeling.getClient(
             ImageLabelerOptions.Builder()
                 .setConfidenceThreshold(0.45f)
-                .build()
-        )
-    }
-
-    private val objectDetector by lazy {
-        ObjectDetection.getClient(
-            ObjectDetectorOptions.Builder()
-                .setDetectorMode(ObjectDetectorOptions.SINGLE_IMAGE_MODE)
-                .enableMultipleObjects()
-                .enableClassification()
                 .build()
         )
     }
@@ -83,99 +71,99 @@ object FoodPreAnalyzer {
         return try {
             val width = max(1, bitmap.width)
             val height = max(1, bitmap.height)
-            val totalArea = (width * height).toDouble()
 
             val qualityObj = computeQualityAndOilHeuristics(bitmap)
-            val inputImage = InputImage.fromBitmap(bitmap, 0)
+            val inputImage = runCatching { InputImage.fromBitmap(bitmap, 0) }
+                .onFailure { Log.w(TAG, "InputImage creation skipped: ${it.message}") }
+                .getOrNull()
 
-            // Launch all 4 on-device ML Kit models simultaneously on the decoded bitmap
-            val labelsTask = imageLabeler.process(inputImage)
-            val objectsTask = objectDetector.process(inputImage)
-            val barcodesTask = barcodeScanner.process(inputImage)
-            val textTask = textRecognizer.process(inputImage)
+            // Launch 3 on-device ML Kit models simultaneously (ObjectDetection removed to avoid Firebase telemetry)
+            val labelsTask = inputImage?.let { img ->
+                runCatching { imageLabeler.process(img) }
+                    .onFailure { Log.w(TAG, "Labeler init/process skipped: ${it.message}") }
+                    .getOrNull()
+            }
+            val barcodesTask = inputImage?.let { img ->
+                runCatching { barcodeScanner.process(img) }
+                    .onFailure { Log.w(TAG, "Barcode init/process skipped: ${it.message}") }
+                    .getOrNull()
+            }
+            val textTask = inputImage?.let { img ->
+                runCatching { textRecognizer.process(img) }
+                    .onFailure { Log.w(TAG, "OCR init/process skipped: ${it.message}") }
+                    .getOrNull()
+            }
 
             val labelsJson = JSONArray()
             val topLabelsRu = mutableListOf<String>()
-            runCatching { Tasks.await(labelsTask, 3500L, TimeUnit.MILLISECONDS) }
-                .onSuccess { labels ->
-                    labels.sortedByDescending { it.confidence }
-                        .take(8)
-                        .forEach { lbl ->
-                            val pct = (lbl.confidence * 100f).roundToInt()
-                            labelsJson.put(
-                                JSONObject()
-                                    .put("label", lbl.text)
-                                    .put("confidencePct", pct)
-                            )
-                            if (topLabelsRu.size < 5) {
-                                topLabelsRu.add("${lbl.text} ($pct%)")
+            if (labelsTask != null) {
+                runCatching { Tasks.await(labelsTask, 3500L, TimeUnit.MILLISECONDS) }
+                    .onSuccess { labels ->
+                        labels.sortedByDescending { it.confidence }
+                            .take(8)
+                            .forEach { lbl ->
+                                val pct = (lbl.confidence * 100f).roundToInt()
+                                labelsJson.put(
+                                    JSONObject()
+                                        .put("label", lbl.text)
+                                        .put("confidencePct", pct)
+                                )
+                                if (topLabelsRu.size < 5) {
+                                    topLabelsRu.add("${lbl.text} ($pct%)")
+                                }
                             }
-                        }
-                }
-                .onFailure { Log.w(TAG, "Labeling failed: ${it.message}") }
+                    }
+                    .onFailure { Log.w(TAG, "Labeling failed: ${it.message}") }
+            }
 
             val objectsJson = JSONArray()
-            runCatching { Tasks.await(objectsTask, 3500L, TimeUnit.MILLISECONDS) }
-                .onSuccess { objs ->
-                    objs.take(6).forEach { obj ->
-                        val box = obj.boundingBox
-                        val areaPct = (((box.width().toDouble() * box.height().toDouble()) / totalArea) * 100.0)
-                            .coerceIn(0.0, 100.0)
-                        val primaryLabel = obj.labels.maxByOrNull { it.confidence }
-                        val cat = primaryLabel?.text ?: "Object"
-                        val catPct = ((primaryLabel?.confidence ?: 0f) * 100f).roundToInt()
-                        objectsJson.put(
-                            JSONObject()
-                                .put("category", cat)
-                                .put("confidencePct", catPct)
-                                .put("areaPct", (areaPct * 10.0).roundToInt() / 10.0)
-                        )
-                    }
-                }
-                .onFailure { Log.w(TAG, "Object detection failed: ${it.message}") }
 
             val barcodesJson = JSONArray()
             var retailBarcode: String? = null
-            runCatching { Tasks.await(barcodesTask, 2500L, TimeUnit.MILLISECONDS) }
-                .onSuccess { codes ->
-                    codes.take(4).forEach { bc ->
-                        val raw = bc.rawValue?.trim().orEmpty()
-                        if (raw.isNotEmpty()) {
-                            barcodesJson.put(
-                                JSONObject()
-                                    .put("value", raw)
-                                    .put("format", barcodeFormatName(bc.format))
-                            )
-                            if (retailBarcode == null &&
-                                bc.format != Barcode.FORMAT_QR_CODE &&
-                                raw.length in 8..14 &&
-                                raw.all { it.isDigit() }
-                            ) {
-                                retailBarcode = raw
+            if (barcodesTask != null) {
+                runCatching { Tasks.await(barcodesTask, 2500L, TimeUnit.MILLISECONDS) }
+                    .onSuccess { codes ->
+                        codes.take(4).forEach { bc ->
+                            val raw = bc.rawValue?.trim().orEmpty()
+                            if (raw.isNotEmpty()) {
+                                barcodesJson.put(
+                                    JSONObject()
+                                        .put("value", raw)
+                                        .put("format", barcodeFormatName(bc.format))
+                                )
+                                if (retailBarcode == null &&
+                                    bc.format != Barcode.FORMAT_QR_CODE &&
+                                    raw.length in 8..14 &&
+                                    raw.all { it.isDigit() }
+                                ) {
+                                    retailBarcode = raw
+                                }
                             }
                         }
                     }
-                }
-                .onFailure { Log.w(TAG, "Barcode scan failed: ${it.message}") }
+                    .onFailure { Log.w(TAG, "Barcode scan failed: ${it.message}") }
+            }
 
             val ocrLinesJson = JSONArray()
             val cleanOcrLines = mutableListOf<String>()
-            runCatching { Tasks.await(textTask, 3500L, TimeUnit.MILLISECONDS) }
-                .onSuccess { visionText ->
-                    val seen = LinkedHashSet<String>()
-                    for (block in visionText.textBlocks) {
-                        for (line in block.lines) {
-                            val txt = line.text.replace(Regex("\\s+"), " ").trim()
-                            if (txt.length >= 2 && txt.length <= 80 && seen.add(txt)) {
-                                cleanOcrLines.add(txt)
-                                ocrLinesJson.put(txt)
-                                if (cleanOcrLines.size >= 8) break
+            if (textTask != null) {
+                runCatching { Tasks.await(textTask, 3500L, TimeUnit.MILLISECONDS) }
+                    .onSuccess { visionText ->
+                        val seen = LinkedHashSet<String>()
+                        for (block in visionText.textBlocks) {
+                            for (line in block.lines) {
+                                val txt = line.text.replace(Regex("\\s+"), " ").trim()
+                                if (txt.length >= 2 && txt.length <= 80 && seen.add(txt)) {
+                                    cleanOcrLines.add(txt)
+                                    ocrLinesJson.put(txt)
+                                    if (cleanOcrLines.size >= 8) break
+                                }
                             }
+                            if (cleanOcrLines.size >= 8) break
                         }
-                        if (cleanOcrLines.size >= 8) break
                     }
-                }
-                .onFailure { Log.w(TAG, "OCR failed: ${it.message}") }
+                    .onFailure { Log.w(TAG, "OCR failed: ${it.message}") }
+            }
 
             // If an EAN/UPC product barcode was found on packaging/bottle, query OpenFoodFacts within remaining budget
             val preElapsed = SystemClock.elapsedRealtime() - startedAt
@@ -189,7 +177,6 @@ object FoodPreAnalyzer {
             val modelsUsed = JSONArray(
                 listOf(
                     "MLKit ImageLabeling",
-                    "MLKit ObjectDetection",
                     "MLKit Barcode",
                     "MLKit TextOCR",
                     "CV Oil/Light Check"
@@ -199,13 +186,6 @@ object FoodPreAnalyzer {
             val summaryParts = mutableListOf<String>()
             if (topLabelsRu.isNotEmpty()) {
                 summaryParts.add("🏷️ Теги: ${topLabelsRu.joinToString(", ")}")
-            }
-            if (objectsJson.length() > 0) {
-                val objDesc = (0 until objectsJson.length()).joinToString(", ") { i ->
-                    val o = objectsJson.getJSONObject(i)
-                    "${o.optString("category")} (${o.optDouble("areaPct")}% кадра)"
-                }
-                summaryParts.add("📦 Объекты: $objDesc")
             }
             if (offProduct != null) {
                 val pName = offProduct.optString("name", "Товар")
@@ -260,7 +240,9 @@ object FoodPreAnalyzer {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         val rawW = bounds.outWidth
         val rawH = bounds.outHeight
-        if (rawW <= 0 || rawH <= 0) return null
+        if (rawW <= 0 || rawH <= 0) {
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }
 
         var sample = 1
         while (rawW / sample > maxDim * 2 || rawH / sample > maxDim * 2) {
@@ -270,7 +252,9 @@ object FoodPreAnalyzer {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            ?: BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: return null
         return if (decoded.config != Bitmap.Config.ARGB_8888) {
             val copy = decoded.copy(Bitmap.Config.ARGB_8888, false)
             decoded.recycle()
