@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.Log
@@ -34,18 +35,21 @@ object VikaCallManager {
     private const val KEY_GEMINI_TTS_COUNT = "gemini_tts_count"
     private const val KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS = "gemini_tts_cooldown_until_ms"
     private const val KEY_GEMINI_TTS_LAST_REASON = "gemini_tts_last_reason"
+    private const val KEY_VIDEO_LOOP_META_JSON = "vika_video_loop_meta_json"
 
     const val CALL_SLOT_BASE_ID = 2501
     const val MAX_CALL_SLOTS = 6
     const val REDIAL_ALARM_ID = 2599
     const val TRANSCRIPT_INBOX_NOTIF_ID = 2560
     const val CLIPS_DIR_NAME = "vika_voice_clips"
+    const val VIDEO_LOOP_DIR_NAME = "vika_video_loop"
     const val MAX_CLIPS_CAP = 64
     const val MAX_SINGLE_CLIP_BYTES = 15L * 1024L * 1024L
-    const val GEMINI_TTS_MODEL = "gemini-3.8-flash-tts"
+    const val MAX_VIDEO_LOOP_BYTES = 25L * 1024L * 1024L
+    const val GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
     val GEMINI_TTS_CASCADE = listOf(
-        "gemini-3.8-flash-tts",
         "gemini-3.8-flash-lite-tts",
+        "gemini-3.8-flash-tts",
         "gemini-2.5-flash-preview-tts"
     )
     const val GROQ_WHISPER_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
@@ -80,10 +84,12 @@ object VikaCallManager {
         }
     }
 
+    const val DEFAULT_CALLER_LABEL = "Вика-тренер 🔥"
+
     data class CallConfig(
         val enabled: Boolean = false,
         val stealthCallerName: Boolean = false,
-        val callerLabel: String = "Вика 💋",
+        val callerLabel: String = DEFAULT_CALLER_LABEL,
         val stealthLabel: String = "Входящий таймер",
         val redialOnDeclineMinutes: Int = 5,
         val ringTimeoutSeconds: Int = 35,
@@ -100,7 +106,7 @@ object VikaCallManager {
     ) {
         fun effectiveCallerName(): String =
             if (stealthCallerName) stealthLabel.ifBlank { "Входящий таймер" }
-            else callerLabel.ifBlank { "Вика 💋" }
+            else callerLabel.ifBlank { DEFAULT_CALLER_LABEL }
 
         fun toJson(): JSONObject {
             val sArr = JSONArray()
@@ -141,10 +147,18 @@ object VikaCallManager {
                         CallSlot.fromJson(slotsArr.optJSONObject(i))?.let { parsedSlots.add(it) }
                     }
                 }
+                val rawCaller = obj.optString("callerLabel", DEFAULT_CALLER_LABEL).trim().take(48)
+                val normalizedCaller = when {
+                    rawCaller.isEmpty() ||
+                        rawCaller == "Вика 💋" ||
+                        rawCaller == "Викуля ❤️" ||
+                        rawCaller.equals("Жилистый Танк", ignoreCase = true) -> DEFAULT_CALLER_LABEL
+                    else -> rawCaller
+                }
                 return CallConfig(
                     enabled = obj.optBoolean("enabled", false),
                     stealthCallerName = obj.optBoolean("stealthCallerName", false),
-                    callerLabel = obj.optString("callerLabel", "Вика 💋").trim().take(48).ifEmpty { "Вика 💋" },
+                    callerLabel = normalizedCaller,
                     stealthLabel = obj.optString("stealthLabel", "Входящий таймер").trim().take(48).ifEmpty { "Входящий таймер" },
                     redialOnDeclineMinutes = obj.optInt("redialOnDeclineMinutes", 5).coerceIn(0, 60),
                     ringTimeoutSeconds = obj.optInt("ringTimeoutSeconds", 35).coerceIn(15, 90),
@@ -161,6 +175,23 @@ object VikaCallManager {
                 )
             }
         }
+    }
+
+    fun prettifyClipTitle(raw: String): String {
+        val noExt = raw.trim()
+            .replace(Regex("""\.(ogg|oga|opus|mp3|wav|m4a|aac)$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+        if (noExt.isEmpty()) return "Голосовая запись"
+        if (noExt.matches(Regex("""^\d+[_\-]\d+.*""")) || noExt.matches(Regex("""^vc_[a-f0-9]+$""", RegexOption.IGNORE_CASE))) {
+            return "Голосовая запись"
+        }
+        return noExt
+            .replace(Regex("""^\d+[_\s-]+"""), "")
+            .replace('_', ' ')
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .ifEmpty { "Голосовая запись" }
+            .take(40)
     }
 
     data class VoiceClip(
@@ -319,6 +350,172 @@ object VikaCallManager {
             .put("redialScheduledAtMs", activeRedialAt)
             .put("redialScenario", sp.getString(KEY_REDIAL_SCENARIO, "") ?: "")
             .put("quotaStatus", getGeminiTtsQuotaStatusJson(ctx))
+            .put("videoLoop", getVideoLoopStatusJson(ctx))
+    }
+
+    data class VideoLoopInfo(
+        val exists: Boolean,
+        val fileName: String = "",
+        val displayName: String = "",
+        val mimeType: String = "",
+        val isVideo: Boolean = false,
+        val sizeBytes: Long = 0L
+    )
+
+    fun videoLoopDir(ctx: Context): File =
+        File(ctx.noBackupFilesDir, VIDEO_LOOP_DIR_NAME).apply {
+            if (!exists()) mkdirs()
+            val nm = File(this, ".nomedia")
+            if (!nm.exists()) runCatching { nm.createNewFile() }
+        }
+
+    @Synchronized
+    fun getVideoLoopInfo(ctx: Context): VideoLoopInfo {
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = sp.getString(KEY_VIDEO_LOOP_META_JSON, null) ?: return VideoLoopInfo(exists = false)
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return VideoLoopInfo(exists = false)
+        val fn = obj.optString("fileName", "").trim()
+        if (fn.isEmpty()) return VideoLoopInfo(exists = false)
+        val f = File(videoLoopDir(ctx), fn)
+        if (!f.exists() || !f.isFile || f.length() <= 0L) return VideoLoopInfo(exists = false)
+        val mime = obj.optString("mimeType", "video/mp4").lowercase()
+        val isVid = mime.startsWith("video/")
+        return VideoLoopInfo(
+            exists = true,
+            fileName = fn,
+            displayName = obj.optString("displayName", fn).trim().ifEmpty { fn },
+            mimeType = mime,
+            isVideo = isVid,
+            sizeBytes = f.length()
+        )
+    }
+
+    fun getVideoLoopStatusJson(ctx: Context): JSONObject {
+        val info = getVideoLoopInfo(ctx)
+        return JSONObject()
+            .put("exists", info.exists)
+            .put("fileName", info.fileName)
+            .put("displayName", info.displayName)
+            .put("mimeType", info.mimeType)
+            .put("isVideo", info.isVideo)
+            .put("sizeBytes", info.sizeBytes)
+    }
+
+    fun resolveVideoLoopFile(ctx: Context): Pair<File, VideoLoopInfo>? {
+        val info = getVideoLoopInfo(ctx)
+        if (!info.exists) return null
+        val f = File(videoLoopDir(ctx), info.fileName)
+        return if (f.exists() && f.isFile && f.length() > 0L) f to info else null
+    }
+
+    @Synchronized
+    fun clearVideoLoop(ctx: Context): Boolean {
+        runCatching { videoLoopDir(ctx).listFiles()?.forEach { if (it.name != ".nomedia") it.delete() } }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_VIDEO_LOOP_META_JSON).commit()
+        return true
+    }
+
+    @Synchronized
+    fun importVideoLoopBytesForTestOrInternal(
+        ctx: Context,
+        displayName: String,
+        bytes: ByteArray,
+        mimeType: String = "video/mp4"
+    ): JSONObject {
+        if (bytes.isEmpty() || bytes.size > MAX_VIDEO_LOOP_BYTES) {
+            return JSONObject().put("ok", false).put("error", "Файл пуст или больше 25 МБ")
+        }
+        val cleanMime = mimeType.lowercase().trim().ifEmpty { "video/mp4" }
+        val ext = when {
+            cleanMime.contains("webm") -> "webm"
+            cleanMime.contains("webp") -> "webp"
+            cleanMime.contains("gif") -> "gif"
+            else -> "mp4"
+        }
+        val dir = videoLoopDir(ctx)
+        dir.listFiles()?.forEach { if (it.name != ".nomedia") it.delete() }
+        val fileName = "vika_loop_${System.currentTimeMillis()}.$ext"
+        val dest = File(dir, fileName)
+        FileOutputStream(dest).use { it.write(bytes) }
+        val cleanName = displayName.trim().take(80).ifEmpty { fileName }
+        val meta = JSONObject()
+            .put("fileName", fileName)
+            .put("displayName", cleanName)
+            .put("mimeType", cleanMime)
+            .put("sizeBytes", dest.length())
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_VIDEO_LOOP_META_JSON, meta.toString())
+            .commit()
+        return JSONObject().put("ok", true).put("videoLoop", getVideoLoopStatusJson(ctx))
+    }
+
+    @Synchronized
+    fun importVideoLoopFromUri(ctx: Context, uri: Uri): JSONObject {
+        val origName = queryDisplayName(ctx, uri)
+        val rawMime = ctx.contentResolver.getType(uri)?.lowercase()?.trim().orEmpty()
+        val extRaw = origName.substringAfterLast('.', "").lowercase()
+        val mime = when {
+            rawMime.startsWith("video/") -> rawMime
+            rawMime.contains("webp") -> "image/webp"
+            rawMime.contains("gif") -> "image/gif"
+            extRaw == "webm" -> "video/webm"
+            extRaw == "webp" -> "image/webp"
+            extRaw == "gif" -> "image/gif"
+            extRaw in setOf("mp4", "m4v", "mov", "3gp") -> "video/mp4"
+            else -> ""
+        }
+        if (mime.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "Выбери MP4, WebM, анимированный WebP или GIF")
+        }
+        val ext = when {
+            mime.contains("webm") -> "webm"
+            mime.contains("webp") -> "webp"
+            mime.contains("gif") -> "gif"
+            else -> "mp4"
+        }
+        val dir = videoLoopDir(ctx)
+        val tmpFile = File(dir, "tmp_loop_${System.currentTimeMillis()}.$ext")
+        val copied = runCatching {
+            ctx.contentResolver.openInputStream(uri)?.use { input ->
+                var total = 0L
+                val buf = ByteArray(16384)
+                FileOutputStream(tmpFile).use { out ->
+                    while (true) {
+                        val r = input.read(buf)
+                        if (r <= 0) break
+                        total += r
+                        if (total > MAX_VIDEO_LOOP_BYTES) {
+                            throw IllegalStateException("Видео длиннее/тяжелее 25 МБ — обрежь до 5–10 сек")
+                        }
+                        out.write(buf, 0, r)
+                    }
+                }
+                total
+            } ?: 0L
+        }.getOrElse { err ->
+            runCatching { tmpFile.delete() }
+            return JSONObject().put("ok", false).put("error", err.message ?: "Ошибка чтения видео")
+        }
+        if (copied <= 0L) {
+            runCatching { tmpFile.delete() }
+            return JSONObject().put("ok", false).put("error", "Не удалось прочитать файл")
+        }
+        dir.listFiles()?.forEach { if (it.name != ".nomedia" && it.name != tmpFile.name) it.delete() }
+        val finalName = "vika_loop_${System.currentTimeMillis()}.$ext"
+        val finalFile = File(dir, finalName)
+        if (!tmpFile.renameTo(finalFile)) {
+            tmpFile.copyTo(finalFile, overwrite = true)
+            tmpFile.delete()
+        }
+        val meta = JSONObject()
+            .put("fileName", finalName)
+            .put("displayName", origName.take(80))
+            .put("mimeType", mime)
+            .put("sizeBytes", finalFile.length())
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_VIDEO_LOOP_META_JSON, meta.toString())
+            .commit()
+        return JSONObject().put("ok", true).put("videoLoop", getVideoLoopStatusJson(ctx))
     }
 
     @Synchronized
@@ -397,11 +594,25 @@ object VikaCallManager {
         return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "voice_clip.ogg" } ?: "voice_clip.ogg"
     }
 
+    fun inferClipCategoryFromName(origName: String, requestedCategory: String): String {
+        val req = requestedCategory.trim().lowercase()
+        if (req != "auto" && req.isNotEmpty()) return normalizeScenario(req)
+        val low = origName.lowercase()
+        return when {
+            low.contains("utro") || low.contains("podem") || low.contains("mikulin") || low.contains("morning") -> "morning"
+            low.contains("trenya") || low.contains("prised") || low.contains("girobol") ||
+                low.contains("kovrik") || low.contains("moriarti") || low.contains("kollagen") || low.contains("jeff") -> "workout"
+            low.contains("sbros") || low.contains("naezd") || low.contains("pinki") || low.contains("pohvala") || low.contains("tease") -> "tease"
+            low.contains("blackout") || low.contains("plita") || low.contains("fonarik") || low.contains("care") -> "care"
+            else -> "general"
+        }
+    }
+
     @Synchronized
-    fun importClipsFromUris(ctx: Context, uris: List<Uri>, category: String = "general"): JSONObject {
+    fun importClipsFromUris(ctx: Context, uris: List<Uri>, category: String = "auto"): JSONObject {
         val existing = listClips(ctx).toMutableList()
+        val existingNames = existing.map { it.displayName.lowercase() }.toMutableSet()
         val dir = clipsDir(ctx)
-        val normCategory = normalizeScenario(category)
         var imported = 0
         var skipped = 0
 
@@ -413,6 +624,10 @@ object VikaCallManager {
             val origName = queryDisplayName(ctx, uri)
             val extRaw = origName.substringAfterLast('.', "ogg").lowercase()
             val safeExt = if (extRaw in setOf("ogg", "oga", "opus", "mp3", "m4a", "wav", "aac")) extRaw else "ogg"
+            if (origName.lowercase() in existingNames) {
+                skipped++
+                continue
+            }
             val id = "vc_" + UUID.randomUUID().toString().replace("-", "").take(12)
             val fileName = "$id.$safeExt"
             val dest = File(dir, fileName)
@@ -444,12 +659,14 @@ object VikaCallManager {
                 skipped++
                 continue
             }
+            val clipCategory = inferClipCategoryFromName(origName, category)
+            existingNames.add(origName.lowercase())
             existing.add(
                 VoiceClip(
                     id = id,
                     fileName = fileName,
                     displayName = origName.take(80),
-                    category = normCategory,
+                    category = clipCategory,
                     sizeBytes = copiedBytes,
                     addedAtMs = System.currentTimeMillis()
                 )
@@ -464,6 +681,47 @@ object VikaCallManager {
             .put("skippedCount", skipped)
             .put("totalCount", existing.size)
             .put("clips", listClipsJson(ctx))
+    }
+
+    @Synchronized
+    fun importClipsFromTreeUri(ctx: Context, treeUri: Uri, category: String = "auto"): JSONObject {
+        val allowedExts = setOf("ogg", "oga", "opus", "mp3", "m4a", "wav", "aac")
+        val collectedUris = mutableListOf<Uri>()
+        runCatching {
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+            ctx.contentResolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                ),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    val childId = if (idIdx >= 0) cursor.getString(idIdx) else continue
+                    val name = (if (nameIdx >= 0) cursor.getString(nameIdx) else "") ?: ""
+                    val mime = (if (mimeIdx >= 0) cursor.getString(mimeIdx) else "") ?: ""
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
+                    val ext = name.substringAfterLast('.', "").lowercase()
+                    if (ext in allowedExts || mime.startsWith("audio/") || mime == "application/ogg") {
+                        collectedUris.add(DocumentsContract.buildDocumentUriUsingTree(treeUri, childId))
+                    }
+                }
+            }
+        }
+        if (collectedUris.isEmpty()) {
+            return JSONObject()
+                .put("ok", false)
+                .put("error", "В выбранной папке не найдено аудиофайлов (.ogg / mp3 / wav)")
+        }
+        return importClipsFromUris(ctx, collectedUris, category)
     }
 
     @Synchronized
@@ -877,7 +1135,13 @@ object VikaCallManager {
                     !AiModelPolicy.isHiddenLegacyProvider(it.provider) &&
                     ("voice_call" in it.roles || "trainer_chat" in it.roles || "auto_push" in it.roles || it.roles.isEmpty())
             }
-            .sortedWith(compareByDescending<VaultManager.Companion.AiPoolProfile> { "voice_call" in it.roles }.thenBy { it.priority })
+            .sortedWith(
+                compareByDescending<VaultManager.Companion.AiPoolProfile> { "voice_call" in it.roles }
+                    .thenByDescending {
+                        it.provider == "cloudflare" || it.modelId.contains("phonellm", ignoreCase = true)
+                    }
+                    .thenBy { it.priority }
+            )
 
         fun executeOpenAiVoiceEntry(
             endpointUrl: String,
@@ -1137,7 +1401,7 @@ object VikaCallManager {
         CoachScheduler.recordSentPushToInbox(
             ctx = ctx,
             notifId = TRANSCRIPT_INBOX_NOTIF_ID,
-            sender = "${callerName.ifBlank { "Вика 💋" }} · Звонок",
+            sender = "${callerName.ifBlank { DEFAULT_CALLER_LABEL }} · Звонок",
             title = "📞 Итог звонка (${scenarioLabelRu(scenario)}, ${durationSec}с)",
             body = body,
             badge = "🎙️ Диалог · ${turns.size} репл.",
@@ -1309,6 +1573,7 @@ object VikaCallManager {
         runCatching { cancelAutoCallSlots(ctx) }
         runCatching { cancelRedial(ctx) }
         runCatching { clipsDir(ctx).deleteRecursively() }
+        runCatching { videoLoopDir(ctx).deleteRecursively() }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
     }
 }

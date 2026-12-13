@@ -2074,7 +2074,7 @@ class ExampleRobolectricTest {
 
     // VikaCallManager Part G cascades & <think> voice sanitizer
     assertEquals(
-      listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"),
+      listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"),
       VikaCallManager.GEMINI_TTS_CASCADE
     )
     assertEquals(
@@ -3025,6 +3025,137 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(appJs.contains("btnRun4GbStressTest"))
     org.junit.Assert.assertTrue(appJs.contains("launchNativePvtUI"))
     org.junit.Assert.assertTrue(appJs.contains("run4GbStressTestUI"))
+  }
+
+  @Test
+  fun `VikaTrainer branding clip title sanitizer quiet foreground notification and video mode state work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    VikaCallManager.clearAll(context)
+
+    // 1. Default caller branding & legacy migration
+    val defaultCfg = VikaCallManager.CallConfig()
+    assertEquals("Вика-тренер 🔥", defaultCfg.callerLabel)
+    assertEquals("Вика-тренер 🔥", defaultCfg.effectiveCallerName())
+    assertEquals("Вика-тренер 🔥", VikaCallService.CallUiState().callerName)
+    assertEquals(false, VikaCallService.CallUiState().isVideoMode)
+
+    listOf("Вика 💋", "Викуля ❤️", "Жилистый Танк", "").forEach { legacy ->
+      val migrated = VikaCallManager.CallConfig.fromJson(org.json.JSONObject().put("callerLabel", legacy))
+      assertEquals("Вика-тренер 🔥", migrated.callerLabel)
+    }
+
+    // 2. Raw Telegram .ogg filenames are prettified cleanly
+    assertEquals("Голосовая запись", VikaCallManager.prettifyClipTitle("2_5246937923756012575.ogg"))
+    assertEquals("Utro Podem Mikulin", VikaCallManager.prettifyClipTitle("01_Utro_Podem_Mikulin.ogg"))
+
+    // 3. Quiet notification suppresses duplicate CallStyle banner when call screen is visible
+    val svcController = org.robolectric.Robolectric.buildService(VikaCallService::class.java).create()
+    val svc = svcController.get()
+    VikaCallService.setCallScreenVisible(context, true)
+    val quietNotif = svc.buildActiveServiceNotification("Вика-тренер 🔥", isRinging = true, isRedial = false)
+    assertEquals(VikaCallService.CHANNEL_CALL_QUIET_ID, quietNotif.channelId)
+    org.junit.Assert.assertNull(quietNotif.fullScreenIntent)
+    org.junit.Assert.assertTrue(quietNotif.extras.getString(android.app.Notification.EXTRA_TITLE) == "Вика-тренер 🔥")
+
+    VikaCallService.setCallScreenVisible(context, false)
+    val headsUpNotif = svc.buildActiveServiceNotification("Вика-тренер 🔥", isRinging = true, isRedial = false)
+    assertEquals(VikaCallService.CHANNEL_CALL_ID, headsUpNotif.channelId)
+    org.junit.Assert.assertNotNull(headsUpNotif.fullScreenIntent)
+
+    // 4. Web assets also reflect Вика-тренер 🔥
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(html.contains("Вика-тренер 🔥"))
+    org.junit.Assert.assertTrue(aiJs.contains("Вика-тренер 🔥"))
+
+    svcController.destroy()
+    VikaCallManager.clearAll(context)
+  }
+
+  @Test
+  fun `VideoCall upgrade free voice cascade CameraX permission selfCam state videoLoop and folder import pass`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    VikaCallManager.clearAll(context)
+
+    // 1. $0 Verified model cascades for ROLE_TTS & ROLE_CALL
+    assertEquals("gemini-3.8-flash-lite-tts", VikaCallManager.GEMINI_TTS_MODEL)
+    assertEquals(
+      listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"),
+      AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_TTS)
+    )
+    assertEquals(
+      "gemini-3.5-flash",
+      AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL).first()
+    )
+    assertEquals(
+      "@cf/daily-co/phonellm-mini-alpha-2",
+      AiModelPolicy.getCascadeForProvider("cloudflare", AiModelPolicy.ROLE_CALL).first()
+    )
+
+    // 2. Auto category inference for Vika_Golos split filenames
+    assertEquals("morning", VikaCallManager.inferClipCategoryFromName("01_Utro_Podem_Mikulin.ogg", "auto"))
+    assertEquals("workout", VikaCallManager.inferClipCategoryFromName("06_Trenya_Prised_Girobol.ogg", "auto"))
+    assertEquals("tease", VikaCallManager.inferClipCategoryFromName("03_Sbros_Trubki_Naezd.ogg", "auto"))
+    assertEquals("care", VikaCallManager.inferClipCategoryFromName("07_Blackout_Plita_Zaryadka.ogg", "auto"))
+    assertEquals("workout", VikaCallManager.inferClipCategoryFromName("01_Utro_Podem_Mikulin.ogg", "workout"))
+
+    // 3. Video Loop storage lifecycle + cleanup
+    assertEquals(false, VikaCallManager.getVideoLoopInfo(context).exists)
+    val mp4Stub = byteArrayOf(0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6D, 0x70, 0x34, 0x32)
+    val impRes = VikaCallManager.importVideoLoopBytesForTestOrInternal(context, "vika_loop_5s.mp4", mp4Stub, "video/mp4")
+    assertEquals(true, impRes.getBoolean("ok"))
+    val info = VikaCallManager.getVideoLoopInfo(context)
+    assertEquals(true, info.exists)
+    assertEquals(true, info.isVideo)
+    assertEquals("vika_loop_5s.mp4", info.displayName)
+    org.junit.Assert.assertNotNull(VikaCallManager.resolveVideoLoopFile(context))
+    val cfgStatus = VikaCallManager.getConfigWithStatusJson(context)
+    assertEquals(true, cfgStatus.getJSONObject("videoLoop").getBoolean("exists"))
+
+    assertEquals(true, VikaCallManager.clearVideoLoop(context))
+    assertEquals(false, VikaCallManager.getVideoLoopInfo(context).exists)
+
+    // 4. VikaCallService CallUiState & actions for Self-Cam PiP
+    assertEquals(true, VikaCallService.CallUiState().isSelfCamEnabled)
+    org.junit.Assert.assertNotEquals(VikaCallService.ACTION_TOGGLE_SELF_CAM, VikaCallService.ACTION_ENABLE_SELF_CAM)
+
+    // 5. Manifest CAMERA permission & WebView UI/bridge contract
+    val pkgInfo = context.packageManager.getPackageInfo(
+      context.packageName,
+      android.content.pm.PackageManager.GET_PERMISSIONS
+    )
+    val perms = pkgInfo.requestedPermissions?.toSet().orEmpty()
+    org.junit.Assert.assertTrue("Missing CAMERA permission", perms.contains(android.Manifest.permission.CAMERA))
+
+    val bridgeClass = WebAppInterface::class.java
+    org.junit.Assert.assertNotNull(
+      bridgeClass.getMethod("importVikaFolderClipsAsync", String::class.java, String::class.java)
+        .getAnnotation(android.webkit.JavascriptInterface::class.java)
+    )
+    org.junit.Assert.assertNotNull(
+      bridgeClass.getMethod("importVikaVideoLoopAsync", String::class.java)
+        .getAnnotation(android.webkit.JavascriptInterface::class.java)
+    )
+    org.junit.Assert.assertNotNull(
+      bridgeClass.getMethod("clearVikaVideoLoop")
+        .getAnnotation(android.webkit.JavascriptInterface::class.java)
+    )
+
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val idMatches = Regex("""\sid\s*=\s*"([^"]+)"""").findAll(html).map { it.groupValues[1] }.toList()
+    val dupIds = idMatches.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate IDs found in index.html: $dupIds", dupIds.isEmpty())
+    org.junit.Assert.assertTrue(html.contains("vikaVideoLoopStatusBox"))
+    org.junit.Assert.assertTrue(html.contains("importVikaFolderClipsUI"))
+    org.junit.Assert.assertTrue(html.contains("importVikaVideoLoopUI"))
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(aiJs.contains("renderVikaVideoLoopStatus"))
+    org.junit.Assert.assertTrue(aiJs.contains("importVikaFolderClipsAsync"))
+    org.junit.Assert.assertTrue(aiJs.contains("importVikaVideoLoopAsync"))
+    org.junit.Assert.assertTrue(aiJs.contains("clearVikaVideoLoop"))
+
+    VikaCallManager.clearAll(context)
   }
 }
 

@@ -161,14 +161,14 @@ object AiModelPolicy {
         val normRole = role.trim().lowercase()
         val list = when (prov) {
             "google" -> when (normRole) {
-                ROLE_TTS -> listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts")
+                ROLE_TTS -> listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts")
                 ROLE_STT -> listOf("gemini-3.5-transcribe", "gemini-transcribe-1")
                 ROLE_CALL, ROLE_PUSH -> listOf(
+                    "gemini-3.5-flash",
                     "gemini-3.5-flash-lite",
                     "gemini-3.1-flash-lite-preview",
                     "gemini-flash-lite-latest",
                     "gemma-4-26b-a4b-it",
-                    "gemini-3.5-flash",
                     "gemini-3.6-flash"
                 )
                 else -> listOf(

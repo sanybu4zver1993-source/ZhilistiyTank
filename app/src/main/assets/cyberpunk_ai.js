@@ -7573,10 +7573,24 @@ window.renderVikaVoiceQuotaStatus = (cfg) => {
     box.innerHTML = `${geminiBadge}<br>${whisperBadge}<br>${micBadge}`;
 };
 
+window.renderVikaVideoLoopStatus = (cfgOrLoop) => {
+    const box = document.getElementById("vikaVideoLoopStatusBox");
+    if (!box) return;
+    const vl = cfgOrLoop?.videoLoop ? cfgOrLoop.videoLoop : (cfgOrLoop || {});
+    if (vl && vl.exists) {
+        const kb = Math.max(1, Math.round((Number(vl.sizeBytes) || 0) / 1024));
+        const kind = vl.isVideo ? "Видео MP4/WebM (без звука, нагрузка 0)" : "Анимированный WebP/GIF";
+        box.innerHTML = `<span class="text-success">🟢 Активен видео-луп: <b>${escapeHtml(vl.displayName || vl.fileName || "vika_loop")}</b> (${kb} КБ)</span><br><span class="text-muted">${kind}</span>`;
+    } else {
+        box.innerHTML = `<span class="text-muted">🌀 По умолчанию: живой 2.5D-аватар + селфи PiP + HD AES-256 (можешь выбрать 5–10с MP4/WebM/WebP)</span>`;
+    }
+};
+
 window.loadVikaCallUI = () => {
     if (!window.AndroidBridge?.getVikaCallConfigJson) {
         renderVikaScheduleSlots(null);
         renderVikaClipsUI([]);
+        window.renderVikaVideoLoopStatus(null);
         return;
     }
     try {
@@ -7586,7 +7600,7 @@ window.loadVikaCallUI = () => {
         const setC = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
         const setV = (id, v) => { const el = document.getElementById(id); if (el) el.value = String(v ?? ""); };
         setC("vikaCallEnabledToggle", cfg.enabled);
-        setV("vikaCallerLabelInput", cfg.callerLabel || "Викуля ❤️");
+        setV("vikaCallerLabelInput", cfg.callerLabel || "Вика-тренер 🔥");
         setC("vikaStealthCallerToggle", cfg.stealthCallerName);
         setC("vikaPreferClipsToggle", cfg.preferVoiceClips !== false);
         setV("vikaRedialMinutesSelect", cfg.redialOnDeclineMinutes ?? 5);
@@ -7598,6 +7612,7 @@ window.loadVikaCallUI = () => {
         setV("vikaSttModeSelect", cfg.sttMode || "auto");
         renderVikaScheduleSlots(cfg.scheduleSlots);
         window.renderVikaVoiceQuotaStatus(cfg);
+        window.renderVikaVideoLoopStatus(cfg);
 
         const banner = document.getElementById("vikaRedialBanner");
         if (banner) {
@@ -7640,7 +7655,7 @@ window.saveVikaCallConfigUI = () => {
 
     const payload = {
         enabled: Boolean(document.getElementById("vikaCallEnabledToggle")?.checked),
-        callerLabel: (document.getElementById("vikaCallerLabelInput")?.value || "Викуля ❤️").trim() || "Викуля ❤️",
+        callerLabel: (document.getElementById("vikaCallerLabelInput")?.value || "Вика-тренер 🔥").trim() || "Вика-тренер 🔥",
         stealthCallerName: Boolean(document.getElementById("vikaStealthCallerToggle")?.checked),
         preferVoiceClips: Boolean(document.getElementById("vikaPreferClipsToggle")?.checked),
         redialOnDeclineMinutes: parseInt(document.getElementById("vikaRedialMinutesSelect")?.value || "5", 10) || 0,
@@ -7658,6 +7673,7 @@ window.saveVikaCallConfigUI = () => {
         if (res.ok) {
             cachedVikaCallConfig = res;
             window.renderVikaVoiceQuotaStatus(res);
+            window.renderVikaVideoLoopStatus(res);
             showToast(payload.enabled ? "📞 Настройки звонков и голоса Вики сохранены!" : "🔕 Звонки Вики выключены");
         }
     } catch (e) {
@@ -7699,7 +7715,7 @@ window.importVikaClipsUI = () => {
     if (!window.AndroidBridge?.importVikaVoiceClipsAsync) {
         return showToast("🎵 Импорт .ogg доступен в Android APK");
     }
-    const category = document.getElementById("vikaImportCategorySelect")?.value || "general";
+    const category = document.getElementById("vikaImportCategorySelect")?.value || "auto";
     const cbName = "__vtImportVikaClipsCb_" + (++geminiCbCounter);
     window[cbName] = (resStr) => {
         delete window[cbName];
@@ -7715,6 +7731,65 @@ window.importVikaClipsUI = () => {
         } catch (_) {}
     };
     window.AndroidBridge.importVikaVoiceClipsAsync(category, cbName);
+};
+
+window.importVikaFolderClipsUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!window.AndroidBridge?.importVikaFolderClipsAsync) {
+        return showToast("📁 Импорт папки доступен в Android APK");
+    }
+    const category = document.getElementById("vikaImportCategorySelect")?.value || "auto";
+    const cbName = "__vtImportVikaFolderCb_" + (++geminiCbCounter);
+    window[cbName] = (resStr) => {
+        delete window[cbName];
+        try {
+            const res = JSON.parse(resStr || "{}");
+            if (res.cancelled) return;
+            if (res.ok) {
+                renderVikaClipsUI(res.clips || []);
+                const added = Number(res.importedCount) || 0;
+                const skipped = Number(res.skippedCount) || 0;
+                showToast(`✅ Из папки добавлено: ${added}` + (skipped > 0 ? ` (пропущено: ${skipped})` : ""));
+            } else {
+                showToast("❌ " + (res.error || "Ошибка импорта папки"));
+            }
+        } catch (_) {}
+    };
+    window.AndroidBridge.importVikaFolderClipsAsync(category, cbName);
+};
+
+window.importVikaVideoLoopUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!window.AndroidBridge?.importVikaVideoLoopAsync) {
+        return showToast("🎬 Выбор видео-лупа доступен в Android APK");
+    }
+    const cbName = "__vtImportVikaVideoCb_" + (++geminiCbCounter);
+    window[cbName] = (resStr) => {
+        delete window[cbName];
+        try {
+            const res = JSON.parse(resStr || "{}");
+            if (res.cancelled) return;
+            if (res.ok) {
+                window.renderVikaVideoLoopStatus(res);
+                showToast("🎬 Видео-луп Вики сохранён в зашифрованном виде!");
+            } else {
+                showToast("❌ " + (res.error || "Не удалось загрузить видео"));
+            }
+        } catch (_) {}
+    };
+    window.AndroidBridge.importVikaVideoLoopAsync(cbName);
+};
+
+window.clearVikaVideoLoopUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!window.AndroidBridge?.clearVikaVideoLoop) return;
+    try {
+        const res = JSON.parse(window.AndroidBridge.clearVikaVideoLoop() || "{}");
+        if (res.ok) {
+            window.renderVikaVideoLoopStatus(res);
+            showToast("🌀 Видео-луп сброшен — вернулся 2.5D-аватар");
+        }
+    } catch (_) {}
 };
 
 window.deleteVikaClipUI = (clipId) => {

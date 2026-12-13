@@ -1648,7 +1648,7 @@
                         <div class="grid-2 gap-2">
                             <div class="input-group">
                                 <label>Имя на экране звонка</label>
-                                <input type="text" id="vikaCallerLabelInput" placeholder="Викуля ❤️" onchange="saveVikaCallConfigUI()">
+                                <input type="text" id="vikaCallerLabelInput" placeholder="Вика-тренер 🔥" onchange="saveVikaCallConfigUI()">
                             </div>
                             <div class="input-group">
                                 <label>Автоперезвон при сбросе</label>
@@ -1748,15 +1748,26 @@
                             <div class="text-xs font-bold text-warning">🎵 Банк оффлайн-аудио Вики (.ogg / mp3 / wav):</div>
                             <div class="flex gap-2">
                                 <select id="vikaImportCategorySelect" style="flex:1;">
+                                    <option value="auto" selected>✨ Авто по имени (Vika_Golos)</option>
                                     <option value="general">📲 Общие / Любые</option>
                                     <option value="morning">☀️ Утро / Пробуждение</option>
                                     <option value="workout">💪 Тренировка / Пинок</option>
                                     <option value="tease">😈 Игривые / Подкол</option>
                                     <option value="care">❤️ Забота / Вода / Сон</option>
                                 </select>
-                                <button type="button" class="btn btn-primary btn-sm" style="width:auto;" onclick="importVikaClipsUI()">🎵 Загрузить .ogg</button>
+                                <button type="button" class="btn btn-primary btn-sm" style="width:auto;" onclick="importVikaClipsUI()">🎵 .ogg</button>
+                                <button type="button" class="btn btn-outline btn-sm" style="width:auto;" onclick="importVikaFolderClipsUI()">📁 Папка</button>
                             </div>
                             <div id="vikaClipsListBox" class="flex-col gap-1 mt-1"></div>
+                        </div>
+
+                        <div class="card bg-dark flex-col gap-2" style="padding:8px;">
+                            <div class="text-xs font-bold text-info">🎬 Видео-звонок Вики (5–10с луп MP4 / WebP):</div>
+                            <div id="vikaVideoLoopStatusBox" class="text-xs text-muted">🌀 Используется живой 2.5D-аватар Вики</div>
+                            <div class="flex gap-2">
+                                <button type="button" class="btn btn-outline btn-sm" style="flex:1;" onclick="importVikaVideoLoopUI()">🎬 Выбрать видео-луп</button>
+                                <button type="button" class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" onclick="clearVikaVideoLoopUI()">🗑 Сброс</button>
+                            </div>
                         </div>
                     </div>
 

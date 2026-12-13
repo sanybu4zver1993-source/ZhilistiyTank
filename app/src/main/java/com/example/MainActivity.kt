@@ -100,6 +100,11 @@ class MainActivity : ComponentActivity() {
     private var pendingVikaAudioCallbackName: String? = null
     private var pendingVikaAudioCategory: String = "general"
     private var pendingVikaAudioSessionGen: Long = -1L
+    private var pendingVikaFolderCallbackName: String? = null
+    private var pendingVikaFolderCategory: String = "auto"
+    private var pendingVikaFolderSessionGen: Long = -1L
+    private var pendingVikaVideoCallbackName: String? = null
+    private var pendingVikaVideoSessionGen: Long = -1L
     private var pendingMicCallbackName: String? = null
     private var pendingPvtCallbackName: String? = null
     private var pendingPvtSessionGen: Long = -1L
@@ -124,6 +129,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var tankgalExportLauncher: ActivityResultLauncher<String>
     private lateinit var tankgalImportLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var vikaAudioImportLauncher: ActivityResultLauncher<Array<String>>
+    private lateinit var vikaFolderImportLauncher: ActivityResultLauncher<Uri?>
+    private lateinit var vikaVideoLoopPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>
     private lateinit var nativePvtLauncher: ActivityResultLauncher<Intent>
     private lateinit var notifPermissionLauncher: ActivityResultLauncher<String>
     private lateinit var micPermissionLauncher: ActivityResultLauncher<String>
@@ -438,6 +445,67 @@ class MainActivity : ComponentActivity() {
                     }
                 } catch (t: Throwable) {
                     JSONObject().put("ok", false).put("error", t.message ?: "Ошибка импорта аудио").toString()
+                }
+                invokeJsCallback(cbName, res)
+            }
+        }
+
+        vikaFolderImportLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+            clearExternalFlowGrace()
+            val cbName = pendingVikaFolderCallbackName
+            val category = pendingVikaFolderCategory
+            val capturedGen = pendingVikaFolderSessionGen
+            clearPendingVikaAudioState()
+            if (cbName == null) return@registerForActivityResult
+
+            if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@registerForActivityResult
+            }
+            if (treeUri == null) {
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("cancelled", true).toString())
+                return@registerForActivityResult
+            }
+
+            imageExecutor.execute {
+                val res = try {
+                    if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                        JSONObject().put("ok", false).put("locked", true).toString()
+                    } else {
+                        VikaCallManager.importClipsFromTreeUri(applicationContext, treeUri, category).toString()
+                    }
+                } catch (t: Throwable) {
+                    JSONObject().put("ok", false).put("error", t.message ?: "Ошибка импорта папки").toString()
+                }
+                invokeJsCallback(cbName, res)
+            }
+        }
+
+        vikaVideoLoopPickerLauncher = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            clearExternalFlowGrace()
+            val cbName = pendingVikaVideoCallbackName
+            val capturedGen = pendingVikaVideoVideoSessionGenSafe(pendingVikaVideoSessionGen)
+            clearPendingVikaAudioState()
+            if (cbName == null) return@registerForActivityResult
+
+            if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@registerForActivityResult
+            }
+            if (uri == null) {
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("cancelled", true).toString())
+                return@registerForActivityResult
+            }
+
+            imageExecutor.execute {
+                val res = try {
+                    if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                        JSONObject().put("ok", false).put("locked", true).toString()
+                    } else {
+                        VikaCallManager.importVideoLoopFromUri(applicationContext, uri).toString()
+                    }
+                } catch (t: Throwable) {
+                    JSONObject().put("ok", false).put("error", t.message ?: "Ошибка импорта видео-лупа").toString()
                 }
                 invokeJsCallback(cbName, res)
             }
@@ -855,10 +923,17 @@ class MainActivity : ComponentActivity() {
         pendingTankgalMetaJson = null
     }
 
+    private fun pendingVikaVideoVideoSessionGenSafe(v: Long): Long = v
+
     fun clearPendingVikaAudioState() {
         pendingVikaAudioCallbackName = null
         pendingVikaAudioCategory = "general"
         pendingVikaAudioSessionGen = -1L
+        pendingVikaFolderCallbackName = null
+        pendingVikaFolderCategory = "auto"
+        pendingVikaFolderSessionGen = -1L
+        pendingVikaVideoCallbackName = null
+        pendingVikaVideoSessionGen = -1L
     }
 
     fun clearPendingPvtState() {
@@ -910,6 +985,52 @@ class MainActivity : ComponentActivity() {
             } catch (e: Exception) {
                 clearPendingVikaAudioState()
                 invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", e.message ?: "SAF недоступен").toString())
+            }
+        }
+    }
+
+    fun launchVikaFolderImportPicker(category: String, callbackName: String) {
+        mainHandler.post {
+            if (!VaultManager.hasActiveSession() || VaultManager.getActiveSlot() != 0) {
+                clearPendingVikaAudioState()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@post
+            }
+            pendingVikaFolderCallbackName = callbackName
+            pendingVikaFolderCategory = category.trim().ifBlank { "auto" }
+            pendingVikaFolderSessionGen = VaultManager.getSessionGeneration()
+            val initialUri = runCatching {
+                Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2FVika_Golos")
+            }.getOrNull()
+            try {
+                launchExternalSystemFlow(ttlMs = 120_000L) {
+                    vikaFolderImportLauncher.launch(initialUri)
+                }
+            } catch (e: Exception) {
+                clearPendingVikaAudioState()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", e.message ?: "Выбор папки недоступен").toString())
+            }
+        }
+    }
+
+    fun launchVikaVideoLoopPicker(callbackName: String) {
+        mainHandler.post {
+            if (!VaultManager.hasActiveSession() || VaultManager.getActiveSlot() != 0) {
+                clearPendingVikaAudioState()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@post
+            }
+            pendingVikaVideoCallbackName = callbackName
+            pendingVikaVideoSessionGen = VaultManager.getSessionGeneration()
+            try {
+                launchExternalSystemFlow(ttlMs = 120_000L) {
+                    vikaVideoLoopPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                    )
+                }
+            } catch (e: Exception) {
+                clearPendingVikaAudioState()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", e.message ?: "Photo Picker недоступен").toString())
             }
         }
     }
@@ -3599,6 +3720,44 @@ class WebAppInterface(
             return
         }
         activity.launchVikaAudioImportPicker(category, callbackName)
+    }
+
+    @JavascriptInterface
+    fun importVikaFolderClipsAsync(category: String, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        activity.launchVikaFolderImportPicker(category, callbackName)
+    }
+
+    @JavascriptInterface
+    fun importVikaVideoLoopAsync(callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        activity.launchVikaVideoLoopPicker(callbackName)
+    }
+
+    @JavascriptInterface
+    fun clearVikaVideoLoop(): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        VikaCallManager.clearVideoLoop(context)
+        return JSONObject()
+            .put("ok", true)
+            .put("videoLoop", VikaCallManager.getVideoLoopStatusJson(context))
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun getVikaVideoLoopStatusJson(): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        return VikaCallManager.getVideoLoopStatusJson(context).put("ok", true).toString()
     }
 
     @JavascriptInterface
