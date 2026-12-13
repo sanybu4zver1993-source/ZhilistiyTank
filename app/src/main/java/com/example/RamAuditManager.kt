@@ -56,7 +56,7 @@ object RamAuditManager {
         }
     }
 
-    fun collectAuditJson(ctx: Context): JSONObject {
+    fun collectAuditJson(ctx: Context, vaultTelemetry: JSONObject? = VaultProcessBridge.lastVaultTelemetry): JSONObject {
         val am = runCatching { ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager }.getOrNull()
         val memInfo = ActivityManager.MemoryInfo()
         runCatching { am?.getMemoryInfo(memInfo) }
@@ -75,12 +75,40 @@ object RamAuditManager {
 
         val nativeHeapMb = (Debug.getNativeHeapAllocatedSize() / (1024L * 1024L)).coerceAtLeast(0L)
 
+        val mainPid = Process.myPid()
         var totalPssMb = (usedHeapMb + nativeHeapMb).toInt()
         runCatching {
-            val procInfos = am?.getProcessMemoryInfo(intArrayOf(Process.myPid()))
+            val procInfos = am?.getProcessMemoryInfo(intArrayOf(mainPid))
             val pssKb = procInfos?.firstOrNull()?.totalPss ?: 0
             if (pssKb > 0) totalPssMb = (pssKb / 1024).coerceAtLeast(1)
         }
+
+        // Scan secondary :vault process if running under the same package
+        val vaultProcessName = "${ctx.packageName}:vault"
+        val liveVaultProc = runCatching {
+            am?.runningAppProcesses?.firstOrNull { it.processName == vaultProcessName }
+        }.getOrNull()
+        var liveVaultPssMb = 0
+        if (liveVaultProc != null && liveVaultProc.pid > 0) {
+            runCatching {
+                val vInfos = am?.getProcessMemoryInfo(intArrayOf(liveVaultProc.pid))
+                val vKb = vInfos?.firstOrNull()?.totalPss ?: 0
+                if (vKb > 0) liveVaultPssMb = (vKb / 1024).coerceAtLeast(1)
+            }
+        }
+        val vaultPid = vaultTelemetry?.optInt("pid", 0)?.takeIf { it > 0 } ?: (liveVaultProc?.pid ?: 0)
+        val vaultPssMb = when {
+            liveVaultPssMb > 0 -> liveVaultPssMb
+            vaultTelemetry != null && vaultTelemetry.optInt("pssMb", 0) > 0 -> vaultTelemetry.optInt("pssMb", 0)
+            else -> 0
+        }
+        val vaultHeapMb = vaultTelemetry?.optInt("usedHeapMb", 0) ?: 0
+        val vaultBound = (vaultTelemetry?.optBoolean("bound", false) == true) ||
+            VaultProcessBridge.isBound() ||
+            (liveVaultProc != null)
+        val isolatedPid = (vaultPid > 0 && vaultPid != mainPid) ||
+            (vaultTelemetry?.optBoolean("isolatedPid", false) == true)
+        val combinedPssMb = totalPssMb + vaultPssMb
 
         val cacheDir = ctx.cacheDir
         val totalCacheBytes = computeDirectoryBytes(cacheDir)
@@ -112,6 +140,13 @@ object RamAuditManager {
             .put("heapPct", heapPct)
             .put("nativeHeapMb", nativeHeapMb)
             .put("totalPssMb", totalPssMb)
+            .put("mainPid", mainPid)
+            .put("vaultBound", vaultBound)
+            .put("vaultPid", vaultPid)
+            .put("vaultPssMb", vaultPssMb)
+            .put("vaultHeapMb", vaultHeapMb)
+            .put("combinedPssMb", combinedPssMb)
+            .put("isolatedPid", isolatedPid)
             .put("cacheKb", cacheKb)
             .put("tempMediaKb", tempMediaKb)
             .put("tempFileCount", tempStats.first)
@@ -156,13 +191,14 @@ object RamAuditManager {
 
     fun runCleanupNowJson(
         ctx: Context,
+        vaultTelemetry: JSONObject? = VaultProcessBridge.lastVaultTelemetry,
         onWebViewCleanup: (() -> Unit)? = null
     ): JSONObject {
         val callInProgress = VikaCallService.uiState.value.phase != VikaCallService.CallPhase.IDLE
         val maxAge = if (callInProgress) STALE_MEDIA_AGE_MS else 0L
         val cleanup = purgeStaleTempFiles(ctx, maxAgeMs = maxAge)
         onWebViewCleanup?.invoke()
-        val audit = collectAuditJson(ctx)
+        val audit = collectAuditJson(ctx, vaultTelemetry)
         audit.put("deletedFiles", cleanup.deletedFiles)
         audit.put("freedKb", (cleanup.freedBytes / 1024L).coerceAtLeast(0L))
         return audit

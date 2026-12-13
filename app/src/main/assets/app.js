@@ -3635,6 +3635,7 @@ window.verifyDomContract = () => {
         "secCodesRealPinInput", "secCodesDecoyInput", "secCodesPanicInput", "secCodesSosInput",
         "btnSaveSecurityCodes", "secCodeTestInput", "btnTestSecurityCode",
         "ramAuditCard", "ramAuditStatusBox", "ramAuditPressureBadge", "btnRefreshRamAudit", "btnTrimRamNow",
+        "btnLaunchNativePvt", "btnRun4GbStressTest", "ramStressResultBox",
         "briefingCard", "briefingStatusBadge", "briefingModeSelect", "briefingAutoSpeakToggle",
         "briefingPreviewBox", "btnSpeakOfflineBrief", "btnGenerateAiBrief", "btnCallWithBriefing",
         "btnStopBriefSpeech", "chatAiExclusivesBar"
@@ -3658,6 +3659,7 @@ window.verifyDomContract = () => {
         "testSecurityCodeFromSettingsUI", "startPreInitTankRestoreUI",
         "restoreTankFromWizardUI", "restoreTankgalFromWizardUI",
         "refreshRamAuditUI", "runRamCleanupUI", "onNativeLowMemoryTrim",
+        "launchNativePvtUI", "run4GbStressTestUI",
         "onVikaSpeechStateChanged", "stopVikaSpeechUI", "toggleSpeakTextCascadeUI",
         "renderLastBriefingUI", "generateLocalBriefingUI", "generateAiBriefingUI",
         "triggerBriefingCallUI", "runChatExclusiveFeatureUI"

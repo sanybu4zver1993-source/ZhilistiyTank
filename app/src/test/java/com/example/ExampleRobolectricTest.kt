@@ -2910,6 +2910,122 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(appJs.contains("renderLastBriefingUI"))
     org.junit.Assert.assertTrue(appJs.contains("chatAiExclusivesBar"))
   }
+
+  @Test
+  fun `Part J native VSYNC PVT engine isolated vault Binder IPC 4GB stress probe and WebView contracts work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    // 1. NativePvtEngine nanosecond timing & series statistics
+    val onsetNs = 1_000_000_000L
+    assertEquals(245, NativePvtEngine.computeReactionMs(onsetNs, onsetNs + 245_200_000L))
+    assertEquals(1, NativePvtEngine.computeReactionMs(onsetNs, onsetNs - 500L))
+
+    val sampleTrials = listOf(220, 240, 260, 540, 230)
+    val stats = NativePvtEngine.computeSeriesStats(
+      trialsRaw = sampleTrials,
+      falseStartsCount = 1,
+      frameBudgetMs = 11.1f
+    )
+    assertEquals(240, stats.medianMs)
+    assertEquals(20, stats.madMs)
+    assertEquals(298, stats.meanMs)
+    assertEquals(220, stats.fastest10Ms)
+    assertEquals(540, stats.slowest10Ms)
+    assertEquals(320, stats.jitterMs)
+    assertEquals(1, stats.lapses)
+    assertEquals(1, stats.falseStarts)
+    assertEquals(90, stats.hzEstimate)
+
+    val pvtJson = stats.toResultJson()
+    assertEquals(true, pvtJson.getBoolean("ok"))
+    assertEquals("native_vsync", pvtJson.getString("source"))
+    assertEquals(5, pvtJson.getJSONArray("trials").length())
+
+    // 2. Manifest registration for NativePvtActivity & isolated :vault VaultCryptoService
+    val pm = context.packageManager
+    val pvtComp = android.content.ComponentName(context, NativePvtActivity::class.java)
+    val actInfo = pm.getActivityInfo(pvtComp, 0)
+    assertEquals(false, actInfo.exported)
+
+    val svcComp = android.content.ComponentName(context, VaultCryptoService::class.java)
+    val svcInfo = pm.getServiceInfo(svcComp, 0)
+    assertEquals(false, svcInfo.exported)
+    org.junit.Assert.assertTrue(
+      "VaultCryptoService must run in :vault process, got: ${svcInfo.processName}",
+      svcInfo.processName.endsWith(":vault")
+    )
+
+    // 3. VaultCryptoService.VaultBinder real Parcel IPC + 4 GB stress probe
+    val binder = VaultCryptoService.VaultBinder(testCtx = context)
+    val pingRes = VaultProcessBridge.invokeBinderTransact(binder, VaultCryptoService.TX_PING_TELEMETRY)
+    org.junit.Assert.assertNotNull(pingRes)
+    assertEquals(true, pingRes!!.getBoolean("ok"))
+    assertEquals(":vault", pingRes.getString("processName"))
+
+    val pbkdf2Res = VaultProcessBridge.invokeBinderTransact(binder, VaultCryptoService.TX_RUN_PBKDF2_PROBE)
+    org.junit.Assert.assertNotNull(pbkdf2Res)
+    org.junit.Assert.assertTrue(pbkdf2Res!!.getLong("pbkdf2Ms") >= 1L)
+    org.junit.Assert.assertTrue(pbkdf2Res.getString("probeHashPrefix").length == 12)
+
+    val stressRes = VaultProcessBridge.invokeBinderTransact(binder, VaultCryptoService.TX_RUN_4GB_STRESS_PROBE)
+    org.junit.Assert.assertNotNull(stressRes)
+    assertEquals(3, stressRes!!.getInt("roundsPassed"))
+    assertEquals(3072, stressRes.getInt("maxPayloadKb"))
+    assertEquals(true, stressRes.getBoolean("freedCleanly"))
+    org.junit.Assert.assertTrue(stressRes.getString("verdict").startsWith("PASS"))
+
+    val trimRes = VaultProcessBridge.invokeBinderTransact(binder, VaultCryptoService.TX_TRIM_VAULT)
+    org.junit.Assert.assertNotNull(trimRes)
+    assertEquals(true, trimRes!!.getBoolean("trimmed"))
+
+    // 4. Multi-process RamAuditManager aggregation with synthetic :vault telemetry
+    val synthVault = org.json.JSONObject()
+      .put("pid", 99999)
+      .put("pssMb", 28)
+      .put("usedHeapMb", 9)
+      .put("bound", true)
+      .put("isolatedPid", true)
+    val audit = RamAuditManager.collectAuditJson(context, synthVault)
+    assertEquals(true, audit.getBoolean("ok"))
+    assertEquals(true, audit.getBoolean("vaultBound"))
+    assertEquals(99999, audit.getInt("vaultPid"))
+    assertEquals(28, audit.getInt("vaultPssMb"))
+    assertEquals(audit.getInt("totalPssMb") + 28, audit.getInt("combinedPssMb"))
+
+    // 5. WebAppInterface @JavascriptInterface Part J methods
+    val bridgeClass = WebAppInterface::class.java
+    listOf("launchNativePvtAsync", "getVaultProcessStatusAsync", "run4GbStressTestAsync").forEach { mName ->
+      val m = bridgeClass.getMethod(mName, String::class.java)
+      org.junit.Assert.assertNotNull("Missing @JavascriptInterface on $mName", m.getAnnotation(android.webkit.JavascriptInterface::class.java))
+    }
+
+    // 6. WebView assets: Part J DOM IDs (unique) + cns_biometrics.js & app.js wiring
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val idMatches = Regex("""\sid\s*=\s*"([^"]+)"""").findAll(html).map { it.groupValues[1] }.toList()
+    val dupIds = idMatches.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate IDs found in index.html: $dupIds", dupIds.isEmpty())
+    listOf("btnLaunchNativePvt", "btnRun4GbStressTest", "ramStressResultBox").forEach { id ->
+      org.junit.Assert.assertTrue("Missing Part J DOM id: $id", html.contains("id=\"$id\""))
+    }
+
+    val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+    listOf(
+      "recordCompletedPvtSeries",
+      "window.__vtOnNativePvtResult",
+      "window.launchNativePvtUI",
+      "window.__vtOnVaultProcessStatus",
+      "window.__vtOn4GbStressResult",
+      "window.run4GbStressTestUI"
+    ).forEach { token ->
+      org.junit.Assert.assertTrue("cns_biometrics.js missing Part J token: $token", cnsJs.contains(token))
+    }
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("btnLaunchNativePvt"))
+    org.junit.Assert.assertTrue(appJs.contains("btnRun4GbStressTest"))
+    org.junit.Assert.assertTrue(appJs.contains("launchNativePvtUI"))
+    org.junit.Assert.assertTrue(appJs.contains("run4GbStressTestUI"))
+  }
 }
 
 

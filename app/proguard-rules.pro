@@ -25,7 +25,9 @@
 # Android Manifest entry points (Activities, Services, Receivers, TileService)
 -keep class com.example.MainActivity { *; }
 -keep class com.example.IncomingCallActivity { *; }
+-keep class com.example.NativePvtActivity { *; }
 -keep class com.example.VikaCallService { *; }
+-keep class com.example.VaultCryptoService { *; }
 -keep class com.example.WaterTileService { *; }
 -keep class com.example.TankAccessibilityService { *; }
 -keep class com.example.TankNotificationListener { *; }

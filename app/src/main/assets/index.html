@@ -1058,6 +1058,7 @@
                             5 замеров с калибровкой по кадру (<code>rAF</code> + <code>pointerdown</code>). Жми мгновенно, когда кнопка станет красной.
                         </p>
                         <div id="pvtProgress" class="text-xs text-primary font-bold">Готов к серии (0 / 5)</div>
+                        <button id="btnLaunchNativePvt" type="button" class="btn btn-outline btn-sm" onclick="launchNativePvtUI()" style="border-color:rgba(3,218,198,0.45); color:var(--primary);">⚡ Нативный PVT (VSYNC Compose)</button>
                         <button id="pvtButton" type="button" class="btn btn-primary" style="min-height:110px; font-size:20px; touch-action:manipulation; user-select:none;">⚡ Старт PVT Теста</button>
                         <div id="hrvResult" class="card bg-dark text-sm" style="display:none;"></div>
                         <div id="pvtBaselineInfo" class="text-xs text-muted">Личный baseline появится после 3+ серий.</div>
@@ -1887,6 +1888,8 @@
                             <button type="button" id="btnRefreshRamAudit" class="btn btn-outline btn-sm" onclick="refreshRamAuditUI()">🔄 Обновить</button>
                             <button type="button" id="btnTrimRamNow" class="btn btn-outline btn-sm" onclick="runRamCleanupUI()">🧹 Сбросить кэш</button>
                         </div>
+                        <button type="button" id="btnRun4GbStressTest" class="btn btn-outline btn-sm" style="border-color:rgba(187,134,252,0.45); color:#bb86fc;" onclick="run4GbStressTestUI()">🧪 Стресс 4 ГБ (:vault)</button>
+                        <div id="ramStressResultBox" class="card bg-dark text-xs text-muted" style="display:none; padding:8px; line-height:1.45;"></div>
                     </div>
 
                     <div id="settingSecurityCodesCard" class="card flex-col gap-2 mb-2" style="display:none; border-color:rgba(207,102,121,0.38);">

@@ -1733,6 +1733,124 @@ function bindPvtButton() {
 }
 window.bindPvtButton = bindPvtButton;
 
+function recordCompletedPvtSeries(trialsArr, stats, source = "web_raf") {
+    const cleanTrials = (Array.isArray(trialsArr) ? trialsArr : []).map(x => Math.max(1, Math.round(Number(x) || 0)));
+    if (cleanTrials.length === 0 || !stats) return;
+    const isNativeVsync = source === "native_vsync";
+    AppState.pvtHistory.push({
+        date: window.todayKey(),
+        ts: Date.now(),
+        source: isNativeVsync ? "native_vsync" : "web_raf",
+        medianMs: stats.medianMs,
+        madMs: stats.madMs,
+        meanMs: stats.meanMs,
+        fastest10Ms: stats.fastest10Ms,
+        slowest10Ms: stats.slowest10Ms,
+        jitterMs: stats.jitterMs,
+        lapses: stats.lapses,
+        falseStarts: stats.falseStarts,
+        frameBudgetMs: stats.frameBudgetMs,
+        trials: cleanTrials
+    });
+    window.logEvent("pvt_series", {
+        source: isNativeVsync ? "native_vsync" : "web_raf",
+        medianMs: stats.medianMs,
+        madMs: stats.madMs,
+        meanMs: stats.meanMs,
+        fastest10Ms: stats.fastest10Ms,
+        slowest10Ms: stats.slowest10Ms,
+        jitterMs: stats.jitterMs,
+        lapses: stats.lapses,
+        falseStarts: stats.falseStarts,
+        frameBudgetMs: stats.frameBudgetMs,
+        trials: cleanTrials
+    });
+    window.calculateRecoveryScore();
+    window.updatePvtBaselineUI();
+    saveUIState();
+
+    const btn = document.getElementById("pvtButton");
+    const prog = document.getElementById("pvtProgress");
+    const resEl = document.getElementById("hrvResult");
+    if (btn) {
+        btn.innerText = "⚡ Повторить серию (5 замеров)";
+        btn.className = "btn btn-primary";
+    }
+    const totalSeriesNow = (AppState.pvtHistory || []).length;
+    const modeTag = isNativeVsync ? "Нативный VSYNC" : "WebView rAF";
+    if (prog) {
+        prog.innerText = `Серия ${cleanTrials.length} / 5 (${modeTag}) · ~${stats.hzEstimate} Гц (${stats.frameBudgetMs} мс/кадр) · Всего серий: ${totalSeriesNow < 3 ? `${totalSeriesNow}/3` : totalSeriesNow}`;
+    }
+    if (resEl) {
+        resEl.style.display = "block";
+        resEl.innerHTML = `
+            <div class="font-bold text-primary">Медиана RT: ${stats.medianMs} мс · Среднее: ${stats.meanMs} мс (MAD: ${stats.madMs} мс) <span class="badge-pill">${modeTag}</span></div>
+            <div class="text-xs text-muted mt-1">Лучший: ${stats.fastest10Ms} мс · Худший: ${stats.slowest10Ms} мс · Джиттер: ${stats.jitterMs} мс</div>
+            <div class="text-xs text-muted mt-1">Замеры: ${cleanTrials.join(" / ")} мс</div>
+            <div class="text-xs ${stats.lapses > 0 || stats.falseStarts > 0 ? "text-warning" : "text-success"} mt-1">
+                ${stats.lapses > 0 ? `⚠️ Провалы (>500 мс): ${stats.lapses}` : "✅ Провалов нет"} · Фальстарты: ${stats.falseStarts} · Экран: ~${stats.hzEstimate} Гц
+            </div>
+        `;
+    }
+}
+
+window.__vtOnNativePvtResult = (rawStr) => {
+    const prog = document.getElementById("pvtProgress");
+    let res = {};
+    try {
+        res = JSON.parse(rawStr || "{}");
+    } catch (_) {}
+    if (res.locked) {
+        window.assertVaultUnlocked();
+        return;
+    }
+    if (!res.ok) {
+        if (res.cancelled) {
+            if (prog) prog.innerText = "Нативный PVT отменён (серия не сохранена)";
+        } else {
+            if (prog) prog.innerText = "Ошибка нативного PVT";
+            showToast("❌ " + (res.error || "Не удалось завершить нативный PVT"));
+        }
+        return;
+    }
+    const trials = Array.isArray(res.trials) ? res.trials.map(x => Math.max(1, Math.round(Number(x) || 0))) : [];
+    if (trials.length === 0) {
+        if (prog) prog.innerText = "Нет замеров от нативного PVT";
+        return;
+    }
+    const stats = {
+        medianMs: Math.round(Number(res.medianMs) || CNSAnalytics.median(trials)),
+        madMs: Math.round(Number(res.madMs) || CNSAnalytics.mad(trials)),
+        meanMs: Math.round(Number(res.meanMs) || (trials.reduce((a, b) => a + b, 0) / trials.length)),
+        fastest10Ms: Math.round(Number(res.fastest10Ms) || Math.min(...trials)),
+        slowest10Ms: Math.round(Number(res.slowest10Ms) || Math.max(...trials)),
+        jitterMs: Math.max(0, Math.round(Number(res.jitterMs) || (Math.max(...trials) - Math.min(...trials)))),
+        lapses: Math.max(0, Math.round(Number(res.lapses) || trials.filter(x => x > 500).length)),
+        falseStarts: Math.max(0, Math.round(Number(res.falseStarts) || 0)),
+        frameBudgetMs: Number(res.frameBudgetMs) || 16.7,
+        hzEstimate: Math.round(Number(res.hzEstimate) || 60)
+    };
+    recordCompletedPvtSeries(trials, stats, res.source || "native_vsync");
+    showToast(`⚡ Нативный VSYNC PVT: медиана ${stats.medianMs} мс (${stats.hzEstimate} Гц)`);
+};
+
+window.launchNativePvtUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (pvtState !== "idle") {
+        clearTimeout(pvtTimeout);
+        pvtTimeout = null;
+        pvtState = "idle";
+        setNativeKeepScreenOn(false);
+    }
+    if (window.AndroidBridge && window.AndroidBridge.launchNativePvtAsync) {
+        const prog = document.getElementById("pvtProgress");
+        if (prog) prog.innerText = "⏳ Запуск нативного VSYNC Compose...";
+        window.AndroidBridge.launchNativePvtAsync("__vtOnNativePvtResult");
+    } else {
+        showToast("⚡ Нативный VSYNC PVT доступен в Android APK — используй WebView-тест ниже");
+    }
+};
+
 window.handlePvtPress = (event) => {
     if (!window.assertVaultUnlocked()) return;
     const btn = document.getElementById("pvtButton");
@@ -1786,50 +1904,7 @@ window.handlePvtPress = (event) => {
             pvtState = "idle";
             setNativeKeepScreenOn(false);
             const stats = computePvtSeriesStats(pvtTrials, pvtFalseStarts);
-            AppState.pvtHistory.push({
-                date: window.todayKey(),
-                ts: Date.now(),
-                medianMs: stats.medianMs,
-                madMs: stats.madMs,
-                meanMs: stats.meanMs,
-                fastest10Ms: stats.fastest10Ms,
-                slowest10Ms: stats.slowest10Ms,
-                jitterMs: stats.jitterMs,
-                lapses: stats.lapses,
-                falseStarts: stats.falseStarts,
-                frameBudgetMs: stats.frameBudgetMs,
-                trials: [...pvtTrials]
-            });
-            window.logEvent("pvt_series", {
-                medianMs: stats.medianMs,
-                madMs: stats.madMs,
-                meanMs: stats.meanMs,
-                fastest10Ms: stats.fastest10Ms,
-                slowest10Ms: stats.slowest10Ms,
-                jitterMs: stats.jitterMs,
-                lapses: stats.lapses,
-                falseStarts: stats.falseStarts,
-                frameBudgetMs: stats.frameBudgetMs,
-                trials: [...pvtTrials]
-            });
-            window.calculateRecoveryScore();
-            window.updatePvtBaselineUI();
-            saveUIState();
-
-            btn.innerText = "⚡ Повторить серию (5 замеров)";
-            btn.className = "btn btn-primary";
-            const totalSeriesNow = (AppState.pvtHistory || []).length;
-            prog.innerText = `Серия 5 / 5 завершена · ~${stats.hzEstimate} Гц (${stats.frameBudgetMs} мс/кадр) · Всего серий: ${totalSeriesNow < 3 ? `${totalSeriesNow}/3` : totalSeriesNow}`;
-
-            resEl.style.display = "block";
-            resEl.innerHTML = `
-                <div class="font-bold text-primary">Медиана RT: ${stats.medianMs} мс · Среднее: ${stats.meanMs} мс (MAD: ${stats.madMs} мс)</div>
-                <div class="text-xs text-muted mt-1">Лучший: ${stats.fastest10Ms} мс · Худший: ${stats.slowest10Ms} мс · Джиттер: ${stats.jitterMs} мс</div>
-                <div class="text-xs text-muted mt-1">Замеры: ${pvtTrials.join(" / ")} мс</div>
-                <div class="text-xs ${stats.lapses > 0 || stats.falseStarts > 0 ? "text-warning" : "text-success"} mt-1">
-                    ${stats.lapses > 0 ? `⚠️ Провалы (>500 мс): ${stats.lapses}` : "✅ Провалов нет"} · Фальстарты: ${stats.falseStarts} · Экран: ~${stats.hzEstimate} Гц
-                </div>
-            `;
+            recordCompletedPvtSeries(pvtTrials, stats, "web_raf");
         }
     }
 };
@@ -2819,7 +2894,7 @@ if (document.readyState === "loading") {
     bindPvtButton();
 }
 
-// --- RAM Audit & 4 GB Memory Trim Integration (Part D) ---
+// --- RAM Audit & Isolated `:vault` 4 GB Stress Diagnostics (Part D + Part J) ---
 window.onNativeLowMemoryTrim = (level) => {
     try {
         if (window.wipeGalleryRamCache) window.wipeGalleryRamCache();
@@ -2829,16 +2904,10 @@ window.onNativeLowMemoryTrim = (level) => {
     return Number(level) || 0;
 };
 
-window.refreshRamAuditUI = () => {
+function renderRamAuditInfo(info) {
     const box = document.getElementById("ramAuditStatusBox");
     const badge = document.getElementById("ramAuditPressureBadge");
     if (!box && !badge) return;
-    let info = null;
-    try {
-        if (window.AndroidBridge && window.AndroidBridge.getRamAuditJson) {
-            info = JSON.parse(window.AndroidBridge.getRamAuditJson() || "{}");
-        }
-    } catch (_) {}
 
     if (!info || info.ok === false) {
         if (badge) {
@@ -2859,12 +2928,40 @@ window.refreshRamAuditUI = () => {
     if (box) {
         const tierLabel = info.isLowRamTier ? "Профиль ≤4 ГБ ОЗУ" : "ОЗУ >4 ГБ";
         const jsThumbCount = (typeof window.getGalleryRamCacheCount === "function") ? window.getGalleryRamCacheCount() : 0;
+        const vaultLine = (info.vaultBound || Number(info.vaultPid) > 0)
+            ? `<div><b>Изоляция :vault:</b> PID ${info.vaultPid || "?"} (${info.isolatedPid ? "отдельный процесс" : "in-proc"}) · PSS ${info.vaultPssMb || 0} МБ · Heap ${info.vaultHeapMb || 0} МБ · Итого PSS: <b>${info.combinedPssMb || info.totalPssMb} МБ</b></div>`
+            : `<div><b>Изоляция :vault:</b> ожидание bind IPC... · Итого PSS: <b>${info.totalPssMb} МБ</b></div>`;
         box.innerHTML = [
             `<div><b>Система:</b> свободно ${info.availMemMb} / ${info.totalMemMb} МБ (${info.availPct}%) · ${tierLabel}</div>`,
-            `<div><b>Процесс:</b> PSS ${info.totalPssMb} МБ · JVM ${info.usedHeapMb}/${info.maxHeapMb} МБ (${info.heapPct}%) · Native ${info.nativeHeapMb} МБ</div>`,
+            `<div><b>UI-процесс (${info.mainPid || "?"}):</b> PSS ${info.totalPssMb} МБ · JVM ${info.usedHeapMb}/${info.maxHeapMb} МБ (${info.heapPct}%) · Native ${info.nativeHeapMb} МБ</div>`,
+            vaultLine,
             `<div><b>Кэш / WebView:</b> ${info.cacheKb} КБ (врем. медиа: ${info.tempMediaKb} КБ, файлов: ${info.tempFileCount}) · JS превью: ${jsThumbCount}</div>`,
             `<div class="text-muted mt-1">${window.escapeHtml ? window.escapeHtml(info.hint || "") : (info.hint || "")}</div>`
         ].join("");
+    }
+}
+
+window.__vtOnVaultProcessStatus = (rawStr) => {
+    try {
+        const info = JSON.parse(rawStr || "{}");
+        if (info && info.ok) renderRamAuditInfo(info);
+    } catch (_) {}
+};
+
+window.refreshRamAuditUI = () => {
+    const box = document.getElementById("ramAuditStatusBox");
+    const badge = document.getElementById("ramAuditPressureBadge");
+    if (!box && !badge) return;
+    let info = null;
+    try {
+        if (window.AndroidBridge && window.AndroidBridge.getRamAuditJson) {
+            info = JSON.parse(window.AndroidBridge.getRamAuditJson() || "{}");
+        }
+    } catch (_) {}
+
+    renderRamAuditInfo(info);
+    if (info && info.ok && window.AndroidBridge && window.AndroidBridge.getVaultProcessStatusAsync) {
+        window.AndroidBridge.getVaultProcessStatusAsync("__vtOnVaultProcessStatus");
     }
 };
 
@@ -2885,4 +2982,62 @@ window.runRamCleanupUI = () => {
         showToast("🧹 JS-кэш превью сброшен");
     }
 };
+
+window.__vtOn4GbStressResult = (rawStr) => {
+    const btn = document.getElementById("btnRun4GbStressTest");
+    const outBox = document.getElementById("ramStressResultBox");
+    if (btn) {
+        btn.disabled = false;
+        btn.innerText = "🧪 Стресс 4 ГБ (:vault)";
+    }
+    let res = {};
+    try {
+        res = JSON.parse(rawStr || "{}");
+    } catch (_) {}
+    if (res.locked) {
+        window.assertVaultUnlocked();
+        return;
+    }
+    if (!outBox) return;
+    outBox.style.display = "block";
+    if (!res.ok) {
+        outBox.innerHTML = `<div class="text-danger font-bold">❌ Стресс-тест не завершён: ${window.escapeHtml ? window.escapeHtml(res.error || "ошибка IPC") : (res.error || "ошибка IPC")}</div>`;
+        return;
+    }
+    const pass = String(res.verdict || "").startsWith("PASS");
+    const procTag = res.isolatedPid
+        ? `:vault PID ${res.pid || "?"} (изолирован от UI ${res.mainPid || "?"})`
+        : `in-proc PID ${res.pid || res.mainPid || "?"}`;
+    outBox.innerHTML = [
+        `<div class="font-bold ${pass ? "text-success" : "text-warning"}">${pass ? "✅" : "⚠️"} ${res.verdict || "DONE"} (${res.roundsPassed || 0}/3 раундов · до ${((res.maxPayloadKb || 0) / 1024).toFixed(0)} МБ)</div>`,
+        `<div><b>Процесс:</b> ${procTag} · PBKDF2 40k: ${res.pbkdf2Ms || 0} мс · Всего: ${res.totalMs || 0} мс</div>`,
+        `<div><b>Heap :vault:</b> ${res.beforeHeapMb || 0} → пик ${res.peakHeapMb || 0} → после GC ${res.afterHeapMb || 0} МБ (${res.freedCleanly ? "сброшено чисто" : "удержано"})</div>`,
+        `<div><b>Итого PSS:</b> UI ${res.mainPssMb || 0} + :vault ${res.vaultPssMb || 0} = <b>${res.combinedPssMb || 0} МБ</b> · Свободно: ${res.availMemMb || 0} МБ (${res.pressure || "OK"})</div>`
+    ].join("");
+    window.refreshRamAuditUI();
+    showToast(pass ? `✅ Стресс 4 ГБ (:vault) пройден за ${res.totalMs} мс` : "⚠️ Стресс-тест завершён с предупреждением");
+};
+
+window.run4GbStressTestUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const btn = document.getElementById("btnRun4GbStressTest");
+    const outBox = document.getElementById("ramStressResultBox");
+    if (!window.AndroidBridge || !window.AndroidBridge.run4GbStressTestAsync) {
+        if (outBox) {
+            outBox.style.display = "block";
+            outBox.innerText = "🧪 Изолированный стресс-тест :vault доступен только внутри Android APK.";
+        }
+        return showToast("🧪 Доступно внутри Android APK");
+    }
+    if (btn) {
+        btn.disabled = true;
+        btn.innerText = "⏳ Идёт стресс 1→3 МБ...";
+    }
+    if (outBox) {
+        outBox.style.display = "block";
+        outBox.innerText = "⏳ Прогон PBKDF2 (40k) + GZIP + AES-256-GCM 1→2→3 МБ в :vault...";
+    }
+    window.AndroidBridge.run4GbStressTestAsync("__vtOn4GbStressResult");
+};
+
 

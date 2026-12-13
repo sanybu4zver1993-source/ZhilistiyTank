@@ -101,6 +101,8 @@ class MainActivity : ComponentActivity() {
     private var pendingVikaAudioCategory: String = "general"
     private var pendingVikaAudioSessionGen: Long = -1L
     private var pendingMicCallbackName: String? = null
+    private var pendingPvtCallbackName: String? = null
+    private var pendingPvtSessionGen: Long = -1L
 
     private var awaitingSystemResult = false
     private var systemResultDeadlineMs = 0L
@@ -122,6 +124,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var tankgalExportLauncher: ActivityResultLauncher<String>
     private lateinit var tankgalImportLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var vikaAudioImportLauncher: ActivityResultLauncher<Array<String>>
+    private lateinit var nativePvtLauncher: ActivityResultLauncher<Intent>
     private lateinit var notifPermissionLauncher: ActivityResultLauncher<String>
     private lateinit var micPermissionLauncher: ActivityResultLauncher<String>
     private lateinit var automationPermLauncher: ActivityResultLauncher<Array<String>>
@@ -186,6 +189,7 @@ class MainActivity : ComponentActivity() {
         ResilientNetwork.init(applicationContext)
         vaultManager = VaultManager(applicationContext)
         vaultManager.completePendingWipeIfAny()
+        VaultProcessBridge.ensureBoundAsync(applicationContext)
         setFlagSecureInternal(false)
         updateStealthTaskDescription(VaultManager.hasActiveSession())
 
@@ -460,6 +464,29 @@ class MainActivity : ComponentActivity() {
                     null
                 )
             }
+        }
+
+        nativePvtLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            clearExternalFlowGrace()
+            val cbName = pendingPvtCallbackName
+            val capturedGen = pendingPvtSessionGen
+            clearPendingPvtState()
+            if (cbName == null) return@registerForActivityResult
+
+            if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen) {
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@registerForActivityResult
+            }
+            val rawJson = result.data?.getStringExtra(NativePvtActivity.EXTRA_PVT_RESULT_JSON)
+            val payload = if (result.resultCode == RESULT_OK && !rawJson.isNullOrBlank()) {
+                rawJson
+            } else {
+                JSONObject()
+                    .put("ok", false)
+                    .put("cancelled", result.resultCode == RESULT_CANCELED || rawJson.isNullOrBlank())
+                    .toString()
+            }
+            invokeJsCallback(cbName, payload)
         }
 
         runCatching {
@@ -834,6 +861,38 @@ class MainActivity : ComponentActivity() {
         pendingVikaAudioSessionGen = -1L
     }
 
+    fun clearPendingPvtState() {
+        pendingPvtCallbackName = null
+        pendingPvtSessionGen = -1L
+    }
+
+    fun launchNativePvtScreen(callbackName: String) {
+        mainHandler.post {
+            if (!VaultManager.hasActiveSession()) {
+                clearPendingPvtState()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@post
+            }
+            pendingPvtCallbackName = callbackName
+            pendingPvtSessionGen = VaultManager.getSessionGeneration()
+            try {
+                val intent = Intent(this, NativePvtActivity::class.java).apply {
+                    putExtra(NativePvtActivity.EXTRA_FLAG_SECURE, flagSecureEnabled)
+                }
+                launchExternalSystemFlow(ttlMs = 120_000L) {
+                    nativePvtLauncher.launch(intent)
+                }
+            } catch (e: Exception) {
+                clearExternalFlowGrace()
+                clearPendingPvtState()
+                invokeJsCallback(
+                    callbackName,
+                    JSONObject().put("ok", false).put("error", e.message ?: "Не удалось открыть нативный PVT").toString()
+                )
+            }
+        }
+    }
+
     fun launchVikaAudioImportPicker(category: String, callbackName: String) {
         mainHandler.post {
             if (!VaultManager.hasActiveSession() || VaultManager.getActiveSlot() != 0) {
@@ -1099,6 +1158,9 @@ class MainActivity : ComponentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         RamAuditManager.handleSystemTrimLevel(applicationContext, level) {
+            imageExecutor.execute {
+                VaultProcessBridge.trimVaultProcess(applicationContext, unbindAfter = false)
+            }
             mainHandler.post {
                 webViewRef?.clearCache(false)
                 webViewRef?.evaluateJavascript(
@@ -1112,6 +1174,9 @@ class MainActivity : ComponentActivity() {
     override fun onLowMemory() {
         super.onLowMemory()
         RamAuditManager.handleSystemTrimLevel(applicationContext, ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+            imageExecutor.execute {
+                VaultProcessBridge.trimVaultProcess(applicationContext, unbindAfter = false)
+            }
             mainHandler.post {
                 webViewRef?.clearCache(false)
                 webViewRef?.evaluateJavascript(
@@ -1141,6 +1206,7 @@ class MainActivity : ComponentActivity() {
         } else if (clearSessionOnDestroy) {
             VaultManager.clearSessionInRam()
         }
+        VaultProcessBridge.unbindQuietly(applicationContext)
         bridgeRef = null
         VikaBriefingManager.shutdown()
         imageExecutor.shutdownNow()
@@ -1298,6 +1364,7 @@ class WebAppInterface(
         activity.updateStealthTaskDescription(false)
         activity.clearPendingTankgalState()
         activity.clearPendingVikaAudioState()
+        activity.clearPendingPvtState()
         aqEndpointCache.clear()
         runCatching { previewPlayer?.stop() }
         runCatching { previewPlayer?.release() }
@@ -1305,9 +1372,11 @@ class WebAppInterface(
         try {
             cryptoExecutor.execute {
                 VaultManager.clearSessionInRam()
+                VaultProcessBridge.trimVaultProcess(context, unbindAfter = true)
             }
         } catch (_: Exception) {
             VaultManager.clearSessionInRam()
+            VaultProcessBridge.unbindQuietly(context)
         }
     }
 
@@ -3725,7 +3794,8 @@ class WebAppInterface(
         if (!requireActiveSession()) {
             return JSONObject().put("ok", false).put("locked", true).toString()
         }
-        return RamAuditManager.collectAuditJson(context).toString()
+        VaultProcessBridge.ensureBoundAsync(context)
+        return RamAuditManager.collectAuditJson(context, VaultProcessBridge.lastVaultTelemetry).toString()
     }
 
     @JavascriptInterface
@@ -3733,11 +3803,66 @@ class WebAppInterface(
         if (!requireActiveSession()) {
             return JSONObject().put("ok", false).put("locked", true).toString()
         }
-        return RamAuditManager.runCleanupNowJson(context) {
+        if (VaultProcessBridge.isBound()) {
+            runCatching {
+                cryptoExecutor.execute { VaultProcessBridge.trimVaultProcess(context, unbindAfter = false) }
+            }
+        }
+        return RamAuditManager.runCleanupNowJson(context, VaultProcessBridge.lastVaultTelemetry) {
             mainHandler.post {
                 webView.clearCache(false)
             }
         }.toString()
+    }
+
+    @JavascriptInterface
+    fun launchNativePvtAsync(callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        activity.launchNativePvtScreen(callbackName)
+    }
+
+    @JavascriptInterface
+    fun getVaultProcessStatusAsync(callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        cryptoExecutor.execute {
+            val res = try {
+                val tel = VaultProcessBridge.pingTelemetryBlocking(context, 1200L)
+                RamAuditManager.collectAuditJson(context, tel).toString()
+            } catch (t: Throwable) {
+                JSONObject().put("ok", false).put("error", t.message ?: "Ошибка IPC :vault").toString()
+            }
+            invokeJsCallback(callbackName, res)
+        }
+    }
+
+    @JavascriptInterface
+    fun run4GbStressTestAsync(callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        cryptoExecutor.execute {
+            val res = try {
+                val stress = VaultProcessBridge.run4GbStressTestBlocking(context, 2500L)
+                val audit = RamAuditManager.collectAuditJson(context, stress)
+                stress
+                    .put("mainPssMb", audit.optInt("totalPssMb", 0))
+                    .put("vaultPssMb", audit.optInt("vaultPssMb", 0))
+                    .put("combinedPssMb", audit.optInt("combinedPssMb", 0))
+                    .put("availMemMb", audit.optLong("availMemMb", 0L))
+                    .put("pressure", audit.optString("pressure", "OK"))
+                    .toString()
+            } catch (t: Throwable) {
+                JSONObject().put("ok", false).put("error", t.message ?: "Ошибка стресс-теста 4 ГБ").toString()
+            }
+            invokeJsCallback(callbackName, res)
+        }
     }
 
     @JavascriptInterface

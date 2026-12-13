@@ -83,6 +83,18 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback|microphone" />
 
+        <activity
+            android:name=".NativePvtActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:label="@string/native_pvt_activity_label"
+            android:theme="@style/Theme.MyApplication" />
+
+        <service
+            android:name=".VaultCryptoService"
+            android:exported="false"
+            android:process=":vault" />
+
         <service
             android:name=".TankAccessibilityService"
             android:label="Жилистый Танк: Мост и фон"
