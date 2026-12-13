@@ -14,10 +14,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -66,20 +70,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.ui.theme.MyApplicationTheme
+import kotlin.math.PI
+import kotlin.math.sin
 
 class IncomingCallActivity : ComponentActivity() {
 
@@ -315,57 +328,27 @@ private fun IncomingCallScreen(
                     .weight(1f),
                 verticalArrangement = if (isActive) Arrangement.Top else Arrangement.Center
             ) {
-                val ringBoxSize = if (isActive) 98.dp else 180.dp
-                val avatarSize = if (isActive) 74.dp else 132.dp
+                val ringBoxSize = if (isActive) 114.dp else 196.dp
+                val avatarSize = if (isActive) 84.dp else 142.dp
 
-                Spacer(modifier = Modifier.height(if (isActive) 8.dp else 0.dp))
+                Spacer(modifier = Modifier.height(if (isActive) 6.dp else 0.dp))
 
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(ringBoxSize)
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val baseR = size.minDimension * 0.38f
-                        val pulsing = state.phase == VikaCallService.CallPhase.RINGING || state.isSpeakingOrPlaying || state.isListening
-                        val scale = if (pulsing) ringScale else 1.06f
-                        val tint = if (state.isListening) Color(0xFF10B981) else if (isActive) neonCyan else neonMagenta
-                        drawCircle(
-                            color = tint.copy(alpha = 0.28f),
-                            radius = baseR * scale
-                        )
-                        drawCircle(
-                            color = neonCyan.copy(alpha = 0.14f),
-                            radius = baseR * scale * 1.14f
-                        )
-                    }
-
-                    if (avatarBmp != null) {
-                        Image(
-                            bitmap = avatarBmp.asImageBitmap(),
-                            contentDescription = state.callerName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(avatarSize)
-                                .clip(CircleShape)
-                                .border(
-                                    2.5.dp,
-                                    if (state.isListening) Color(0xFF10B981) else if (isActive) neonCyan else neonMagenta,
-                                    CircleShape
-                                )
-                        )
-                    } else {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(avatarSize)
-                                .clip(CircleShape)
-                                .background(Color(0xFF1A2538))
-                                .border(2.5.dp, neonCyan, CircleShape)
-                        ) {
-                            Text("В", color = neonCyan, fontSize = if (isActive) 28.sp else 46.sp, fontWeight = FontWeight.ExtraBold)
-                        }
-                    }
-                }
+                Vika25DPortraitAvatar(
+                    avatarBmp = avatarBmp,
+                    callerName = state.callerName,
+                    isActive = isActive,
+                    isRinging = state.phase == VikaCallService.CallPhase.RINGING,
+                    isSpeaking = state.isSpeakingOrPlaying,
+                    isListening = state.isListening,
+                    isThinking = state.isThinking,
+                    speechMouthEnergy = state.speechMouthEnergy,
+                    micLevel = state.micLevel,
+                    ringScale = ringScale,
+                    ringBoxSize = ringBoxSize,
+                    avatarSize = avatarSize,
+                    neonCyan = neonCyan,
+                    neonMagenta = neonMagenta
+                )
 
                 Spacer(modifier = Modifier.height(8.dp))
 
@@ -696,3 +679,224 @@ private fun IncomingCallScreen(
         }
     }
 }
+
+@Composable
+private fun Vika25DPortraitAvatar(
+    avatarBmp: android.graphics.Bitmap?,
+    callerName: String,
+    isActive: Boolean,
+    isRinging: Boolean,
+    isSpeaking: Boolean,
+    isListening: Boolean,
+    isThinking: Boolean,
+    speechMouthEnergy: Float,
+    micLevel: Float,
+    ringScale: Float,
+    ringBoxSize: Dp,
+    avatarSize: Dp,
+    neonCyan: Color,
+    neonMagenta: Color
+) {
+    val density = LocalDensity.current.density
+    val anim = rememberInfiniteTransition(label = "vika_25d")
+
+    val swayPhase by anim.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 4800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "sway"
+    )
+    val scanProgress by anim.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "scan"
+    )
+    val smoothSpeech by animateFloatAsState(
+        targetValue = if (isSpeaking) speechMouthEnergy.coerceIn(0f, 1f) else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "smooth_speech"
+    )
+    val smoothMic by animateFloatAsState(
+        targetValue = if (isListening) micLevel.coerceIn(0f, 1f) else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "smooth_mic"
+    )
+
+    val activeEnergy = if (isSpeaking) smoothSpeech else smoothMic
+    val accentTint = when {
+        isListening -> Color(0xFF10B981)
+        isThinking -> Color(0xFFF59E0B)
+        isSpeaking -> neonCyan
+        isActive -> neonCyan
+        else -> neonMagenta
+    }
+    val tiltY = sin(swayPhase) * (if (isSpeaking) 6.8f else 4.2f)
+    val tiltX = sin(swayPhase * 0.7f + 1.1f) * 3.0f
+    val floatY = sin(swayPhase * 1.2f) * 3.2f * density
+    val speakBump = 1f + activeEnergy * 0.045f
+    val blinkCycle = scanProgress > 0.94f
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(ringBoxSize)
+            .testTag("vika_25d_avatar")
+    ) {
+        // Outer holographic aura + rotating segmented radar arc
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val baseR = size.minDimension * 0.37f
+            val pulsing = isRinging || isSpeaking || isListening
+            val voicePulse = 1f + activeEnergy * 0.22f
+            val effectiveScale = (if (pulsing) ringScale else 1.04f) * voicePulse
+
+            drawCircle(
+                color = accentTint.copy(alpha = (0.20f + activeEnergy * 0.24f).coerceIn(0f, 0.52f)),
+                radius = baseR * effectiveScale
+            )
+            drawCircle(
+                color = neonMagenta.copy(alpha = 0.12f + activeEnergy * 0.12f),
+                radius = baseR * effectiveScale * 1.14f
+            )
+
+            val arcDiameter = size.minDimension * 0.86f
+            val arcTopLeft = Offset((size.width - arcDiameter) / 2f, (size.height - arcDiameter) / 2f)
+            val sweepAngle = scanProgress * 360f
+            drawArc(
+                color = accentTint.copy(alpha = 0.65f),
+                startAngle = sweepAngle,
+                sweepAngle = 74f,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = Size(arcDiameter, arcDiameter),
+                style = Stroke(width = 2.2f * density, cap = StrokeCap.Round)
+            )
+            drawArc(
+                color = neonMagenta.copy(alpha = 0.45f),
+                startAngle = sweepAngle + 180f,
+                sweepAngle = 48f,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = Size(arcDiameter, arcDiameter),
+                style = Stroke(width = 1.6f * density, cap = StrokeCap.Round)
+            )
+        }
+
+        // 2.5D tilted portrait capsule
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(avatarSize)
+                .graphicsLayer {
+                    cameraDistance = 14f * density
+                    rotationY = tiltY
+                    rotationX = tiltX
+                    translationY = floatY
+                    scaleX = speakBump
+                    scaleY = speakBump
+                }
+                .clip(CircleShape)
+                .border(
+                    width = (2.2f + activeEnergy * 1.8f).dp,
+                    color = accentTint,
+                    shape = CircleShape
+                )
+        ) {
+            if (avatarBmp != null) {
+                Image(
+                    bitmap = avatarBmp.asImageBitmap(),
+                    contentDescription = callerName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(Color(0xFF1F2D45), Color(0xFF0E1624))
+                            )
+                        )
+                ) {
+                    Text(
+                        "В",
+                        color = accentTint,
+                        fontSize = if (isActive) 30.sp else 48.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+
+            // Cyber visor shimmer + periodic micro-blink + scanline + reactive lower mouth-bar overlay
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val scanY = size.height * scanProgress
+                drawLine(
+                    color = accentTint.copy(alpha = 0.22f),
+                    start = Offset(0f, scanY),
+                    end = Offset(size.width, scanY),
+                    strokeWidth = 1.4f * density
+                )
+
+                // Soft cyber specular highlight at top-left edge for 2.5D glass depth
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                        center = Offset(size.width * 0.28f, size.height * 0.24f),
+                        radius = size.width * 0.45f
+                    )
+                )
+
+                if (blinkCycle) {
+                    val eyeY = size.height * 0.41f
+                    drawLine(
+                        color = accentTint.copy(alpha = 0.55f),
+                        start = Offset(size.width * 0.24f, eyeY),
+                        end = Offset(size.width * 0.76f, eyeY),
+                        strokeWidth = 2.0f * density,
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                // Bottom lip-sync / voice energy equalizer inside frame
+                if (isSpeaking || isListening || isThinking) {
+                    val bars = 7
+                    val pillW = size.width * 0.52f
+                    val pillH = size.height * 0.14f
+                    val pillX = (size.width - pillW) / 2f
+                    val pillY = size.height * 0.77f
+                    drawRoundRect(
+                        color = Color(0xAA070B12),
+                        topLeft = Offset(pillX, pillY),
+                        size = Size(pillW, pillH),
+                        cornerRadius = CornerRadius(pillH / 2f, pillH / 2f)
+                    )
+                    val barStep = pillW / (bars + 1)
+                    val barW = (barStep * 0.52f).coerceAtLeast(2.2f * density)
+                    for (b in 0 until bars) {
+                        val centerWeight = 1f - kotlin.math.abs(b - (bars - 1) / 2f) / 3.5f
+                        val harmonic = 0.55f + 0.45f * sin(swayPhase * 4f + b * 0.9f)
+                        val amp = (0.18f + activeEnergy * centerWeight * harmonic).coerceIn(0.15f, 0.95f)
+                        val bh = (pillH * 0.72f) * amp
+                        val bx = pillX + barStep * (b + 1) - barW / 2f
+                        val by = pillY + (pillH - bh) / 2f
+                        drawRoundRect(
+                            color = accentTint,
+                            topLeft = Offset(bx, by),
+                            size = Size(barW, bh),
+                            cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

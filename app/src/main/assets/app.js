@@ -134,10 +134,12 @@ window.DEFAULT_GEMINI_CASCADE = [
     "gemini-3.7-flash",
     "gemini-3.6-flash",
     "gemini-3.5-flash",
+    "gemini-3-flash-preview",
+    "gemma-4-31b-it",
+    "gemma-4-26b-a4b-it",
+    "gemini-3.1-flash-lite-preview",
     "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-    "gemini-flash-lite-latest",
-    "gemma-4-26b-a4b-it"
+    "gemini-flash-lite-latest"
 ];
 
 function createDefaultState() {
@@ -185,7 +187,7 @@ function createDefaultState() {
             trainerCustom: "",
             trainerDesc: "Кибер-жена Вика: брюнетка с высоким хвостом, неоновый визор у уха и стильная тёмно-фиолетовая техно-куртка",
             visionCustom: "",
-            visionDesc: "Фотограф: платиновая блондинка с каре в бело-циановом кибер-бомбере с голографической камерой",
+            visionDesc: "Вика (сервис разбора еды): кибер-ассистент с голографическим сканером КБЖУ и порций",
             userCustom: "",
             userDesc: "Атлет: тренируется по плану, следит за ЦНС, режимом и суставами",
             shareAvatarWithAi: true
@@ -294,6 +296,8 @@ function createDefaultState() {
         customPotIngredients: {},
         potTare: { green: 0, white: 0 },
         potRecipes: { green: null, white: null },
+        blackoutBackup: { rawText: "", rawSavedAtMs: 0, source: "", clearedExplicitly: false },
+        lastBriefing: null,
         foodEditErrors: 0
     };
 }
@@ -674,6 +678,22 @@ window.mergeStateWithDefaults = (rawObj) => {
         meal: normDigest(rawSw.meal),
         physique: normDigest(rawSw.physique)
     };
+    const rawBo = (safeRaw.blackoutBackup && typeof safeRaw.blackoutBackup === "object") ? safeRaw.blackoutBackup : {};
+    merged.blackoutBackup = {
+        rawText: String(rawBo.rawText || "").slice(0, 6000),
+        rawSavedAtMs: Math.max(0, finiteOr(rawBo.rawSavedAtMs, 0)),
+        source: String(rawBo.source || "").slice(0, 40),
+        clearedExplicitly: Boolean(rawBo.clearedExplicitly)
+    };
+    const rawBr = (safeRaw.lastBriefing && typeof safeRaw.lastBriefing === "object" && !Array.isArray(safeRaw.lastBriefing)) ? safeRaw.lastBriefing : null;
+    merged.lastBriefing = (rawBr && String(rawBr.text || "").trim())
+        ? {
+            mode: ["morning", "workout", "blackout", "evening"].includes(String(rawBr.mode || "")) ? String(rawBr.mode) : "morning",
+            text: String(rawBr.text).slice(0, 1200),
+            ts: Math.max(0, finiteOr(rawBr.ts, 0)),
+            source: String(rawBr.source || "").slice(0, 80)
+        }
+        : null;
     return merged;
 };
 
@@ -1124,9 +1144,21 @@ window.hydrateAllUI = () => {
     if (window.updatePvtBaselineUI) window.updatePvtBaselineUI();
     if (window.renderDailyStatsLog) window.renderDailyStatsLog();
     if (window.updateVaultUsageUI) window.updateVaultUsageUI();
+    if (window.refreshRamAuditUI) window.refreshRamAuditUI();
     if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     if (window.maybeRunWeeklyGalleryDigests) window.maybeRunWeeklyGalleryDigests();
+    try {
+        if (window.AndroidBridge?.getBlackoutStateJson && window.AndroidBridge?.ingestBlackoutText) {
+            const boNative = JSON.parse(window.AndroidBridge.getBlackoutStateJson() || "{}");
+            const boBk = AppState.blackoutBackup;
+            if ((!boNative.rawText || !String(boNative.rawText).trim()) &&
+                boBk && boBk.rawText && !boBk.clearedExplicitly) {
+                window.AndroidBridge.ingestBlackoutText(boBk.rawText, boBk.source || "vault_restore");
+            }
+        }
+    } catch (_) {}
     if (window.refreshBlackoutUI) window.refreshBlackoutUI(false);
+    if (window.renderLastBriefingUI) window.renderLastBriefingUI();
     if (window.renderDailyCommentUI) window.renderDailyCommentUI();
     if (window.refreshAutomationStatusUI) window.refreshAutomationStatusUI();
     if (window.renderQuickMacrosUI) window.renderQuickMacrosUI();
@@ -1212,6 +1244,7 @@ window.loadSecurityPrivacyUI = () => {
     const autoEl = document.getElementById("settingBgAutoLock");
     if (autoEl) autoEl.value = String(Number.isFinite(Number(p.backgroundAutoLockSec)) ? Number(p.backgroundAutoLockSec) : 180);
     window.applySecurityPrivacyToNative();
+    if (window.loadSecurityCodesSettingsUI) window.loadSecurityCodesSettingsUI();
 };
 
 window.updateSecurityPrivacySettings = () => {
@@ -1339,7 +1372,8 @@ window.wipeRuntimeSensitiveDom = () => {
         "rewardPhotoNoteInput", "dailyUserCommentInput",
         "aiPoolEditId", "aiPoolLabelInput", "aiPoolUrlInput", "aiPoolKeyInput", "aiPoolModelInput", "aiPoolPriorityInput",
         "vikaCallerLabelInput", "vikaTestPhraseInput",
-        "dossierWaist", "dossierChest", "dossierBiceps", "photoFollowUpInput", "sleepBedTime", "sleepWakeTime"
+        "dossierWaist", "dossierChest", "dossierBiceps", "photoFollowUpInput", "sleepBedTime", "sleepWakeTime",
+        "setupRealPinConfirm", "secCodesRealPinInput", "secCodesDecoyInput", "secCodesPanicInput", "secCodesSosInput", "secCodeTestInput"
     ];
     fields.forEach(id => {
         const el = document.getElementById(id);
@@ -1369,7 +1403,7 @@ window.wipeRuntimeSensitiveDom = () => {
         "blackoutDetailBox", "blackoutAiWindowHint", "automationCapabilitiesBox", "automationTokenDisplay", "macrosListContainer",
         "citySearchResults", "wizCitySearchResults", "activeCityTimezoneHint", "wizActiveCityBadge", "tankgalStatusBox",
         "aiPoolListBox", "vikaClipsListBox", "vikaRedialBanner", "galleryPostureResultBox", "gallerySelectSummary",
-        "photoSessionLogBox", "workoutOverloadHintBox", "apkIntegrityStatusBox", "keyRingRamBadge"
+        "photoSessionLogBox", "workoutOverloadHintBox", "apkIntegrityStatusBox", "keyRingRamBadge", "secCodeTestResultBox"
     ];
     clearHtmlIds.forEach(id => {
         const el = document.getElementById(id);
@@ -1489,6 +1523,7 @@ window.showModule = (id) => {
     if (id === "settings") {
         if (window.refreshExactAlarmStatus) window.refreshExactAlarmStatus();
         if (window.updateVaultUsageUI) window.updateVaultUsageUI();
+        if (window.refreshRamAuditUI) window.refreshRamAuditUI();
         if (window.loadApiKeysUI) window.loadApiKeysUI();
         if (window.refreshApkIntegrityUI) window.refreshApkIntegrityUI();
     }
@@ -3595,7 +3630,14 @@ window.verifyDomContract = () => {
         "aiPoolCloudflareAccountId", "btnTogglePotConstructor",
         "vikaLiveDialogueToggle", "vikaAutoListenToggle", "vikaSttModeSelect",
         "vikaVoiceOutputModeSelect", "vikaGeminiVoiceSelect", "vikaVoiceQuotaStatusBox",
-        "apkIntegrityStatusBox"
+        "apkIntegrityStatusBox", "setupRealPinConfirm", "btnPreInitRestoreTank",
+        "btnWizRestoreTank", "btnWizRestoreTankgal", "settingSecurityCodesCard",
+        "secCodesRealPinInput", "secCodesDecoyInput", "secCodesPanicInput", "secCodesSosInput",
+        "btnSaveSecurityCodes", "secCodeTestInput", "btnTestSecurityCode",
+        "ramAuditCard", "ramAuditStatusBox", "ramAuditPressureBadge", "btnRefreshRamAudit", "btnTrimRamNow",
+        "briefingCard", "briefingStatusBadge", "briefingModeSelect", "briefingAutoSpeakToggle",
+        "briefingPreviewBox", "btnSpeakOfflineBrief", "btnGenerateAiBrief", "btnCallWithBriefing",
+        "btnStopBriefSpeech", "chatAiExclusivesBar"
     ];
     const missing = requiredIds.filter(id => !document.getElementById(id));
     if (missing.length > 0) {
@@ -3611,7 +3653,14 @@ window.verifyDomContract = () => {
         "recalcSleepHoursFromTimes", "addBeverageCaffeineUI", "openSavedWeeklyDigestsModalUI", "askPhotographerFollowUpUI",
         "toggleActivePotConstructorUI", "onAiPoolCloudflareAccountChanged",
         "resetVikaGeminiCooldownUI", "requestVikaMicPermUI",
-        "refreshApkIntegrityUI", "pinApkSignatureBaselineUI"
+        "refreshApkIntegrityUI", "pinApkSignatureBaselineUI",
+        "clearCalcKeyRing", "loadSecurityCodesSettingsUI", "saveSecurityCodesFromSettingsUI",
+        "testSecurityCodeFromSettingsUI", "startPreInitTankRestoreUI",
+        "restoreTankFromWizardUI", "restoreTankgalFromWizardUI",
+        "refreshRamAuditUI", "runRamCleanupUI", "onNativeLowMemoryTrim",
+        "onVikaSpeechStateChanged", "stopVikaSpeechUI", "toggleSpeakTextCascadeUI",
+        "renderLastBriefingUI", "generateLocalBriefingUI", "generateAiBriefingUI",
+        "triggerBriefingCallUI", "runChatExclusiveFeatureUI"
     ];
     const missingFns = requiredFns.filter(fn => typeof window[fn] !== "function");
     if (missingFns.length > 0) {

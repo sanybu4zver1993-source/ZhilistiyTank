@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -27,6 +28,7 @@ import java.io.RandomAccessFile
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.UUID
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -41,13 +43,16 @@ import javax.crypto.spec.SecretKeySpec
 
 object VaultGalleryManager {
     private const val DIR_NAME = "vault_gallery"
+    private const val STAGING_DIR_NAME = "vault_gallery_staging"
     private const val KEYSTORE_ALIAS = "veiny_tank_gallery_aes_v1"
     private const val COACH_AVATAR_ID = "__coach_avatar__"
     private const val COACH_AVATAR_FILE = "coach_avatar.enc"
     private const val TEST_PREFS = "TankGalleryTestKeyPrefs"
     private const val TEST_KEY_PREF = "robolectric_aes_key"
-    private val TANKGAL_MAGIC = "VTGAL1".toByteArray(Charsets.US_ASCII)
-    private const val TANKGAL_KDF_ITER = 150_000
+    private val TANKGAL_MAGIC_V1 = "VTGAL1".toByteArray(Charsets.US_ASCII)
+    private val TANKGAL_MAGIC_V2 = "VTGAL2".toByteArray(Charsets.US_ASCII)
+    private const val TANKGAL_KDF_ITER_V1 = 150_000
+    private const val TANKGAL_KDF_ITER_V2 = 600_000
     private const val TANKGAL_CHUNK_BYTES = 65_536
 
     private val SAFE_ID_REGEX = Regex("^[a-zA-Z0-9_-]{3,64}$")
@@ -63,6 +68,23 @@ object VaultGalleryManager {
             runCatching { nomedia.createNewFile() }
         }
         return dir
+    }
+
+    private fun createStagingDir(ctx: Context): File {
+        val root = File(ctx.noBackupFilesDir, STAGING_DIR_NAME)
+        if (!root.exists()) root.mkdirs()
+        val sub = File(root, UUID.randomUUID().toString())
+        sub.mkdirs()
+        return sub
+    }
+
+    private fun hasEnoughFreeSpace(ctx: Context, requiredBytes: Long): Boolean {
+        if (requiredBytes <= 0L) return true
+        return runCatching {
+            val stat = StatFs(ctx.noBackupFilesDir.absolutePath)
+            val avail = stat.availableBytes
+            if (avail <= 0L && isRobolectricRuntime()) true else avail >= requiredBytes
+        }.getOrDefault(true)
     }
 
     private fun validateId(photoId: String): String {
@@ -216,15 +238,14 @@ object VaultGalleryManager {
         return payload to toHex(actualSha)
     }
 
-    @Synchronized
-    fun saveEncryptedPhotoFromRawBytes(
+    private fun saveEncryptedPhotoFromRawBytesToDir(
         ctx: Context,
+        dir: File,
         photoId: String,
         rawImageBytes: ByteArray,
         maxSide: Int = 1024
     ): JSONObject {
         val safeId = validateId(photoId)
-        val dir = galleryDir(ctx)
         val fullPair = stripExifAndEncodeJpeg(rawImageBytes, maxSide.coerceIn(256, 1280), 82)
             ?: return JSONObject().put("ok", false).put("error", "Не удалось декодировать изображение")
         val thumbPair = stripExifAndEncodeJpeg(fullPair.first, 220, 74)
@@ -235,13 +256,25 @@ object VaultGalleryManager {
 
         val fullShaHex = writeEncryptedRecord(ctx, fullFile, "$safeId|full", fullPair.first)
         writeEncryptedRecord(ctx, thumbFile, "$safeId|thumb", thumbPair.first)
+        fullPair.first.fill(0)
+        thumbPair.first.fill(0)
 
         return JSONObject()
             .put("ok", true)
             .put("id", safeId)
             .put("sha256", fullShaHex)
-            .put("bytes", fullPair.first.size)
-            .put("thumbBytes", thumbPair.first.size)
+            .put("bytes", fullFile.length().toInt())
+            .put("thumbBytes", thumbFile.length().toInt())
+    }
+
+    @Synchronized
+    fun saveEncryptedPhotoFromRawBytes(
+        ctx: Context,
+        photoId: String,
+        rawImageBytes: ByteArray,
+        maxSide: Int = 1024
+    ): JSONObject {
+        return saveEncryptedPhotoFromRawBytesToDir(ctx, galleryDir(ctx), photoId, rawImageBytes, maxSide)
     }
 
     @Synchronized
@@ -400,9 +433,27 @@ object VaultGalleryManager {
         if (!source.exists()) return null
         return runCatching {
             val res = readAndVerifyEncryptedRecord(ctx, source, COACH_AVATAR_ID) ?: return null
-            val bmp = BitmapFactory.decodeByteArray(res.first, 0, res.first.size)
-            res.first.fill(0)
-            bmp
+            val raw = res.first
+            try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+                var sample = 1
+                val maxSide = 384
+                if (bounds.outWidth > maxSide || bounds.outHeight > maxSide) {
+                    var halfW = bounds.outWidth / 2
+                    var halfH = bounds.outHeight / 2
+                    while ((halfW / sample) >= maxSide && (halfH / sample) >= maxSide) {
+                        sample *= 2
+                    }
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = sample.coerceAtLeast(1)
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                BitmapFactory.decodeByteArray(raw, 0, raw.size, decodeOpts)
+            } finally {
+                raw.fill(0)
+            }
         }.getOrNull()
     }
 
@@ -418,7 +469,8 @@ object VaultGalleryManager {
 
     private class ChunkedGcmOutputStream(
         private val sink: OutputStream,
-        private val key: SecretKey
+        private val key: SecretKey,
+        private val aadPrefix: String
     ) : OutputStream() {
         private val dos = DataOutputStream(sink)
         private val buf = ByteArray(TANKGAL_CHUNK_BYTES)
@@ -453,7 +505,7 @@ object VaultGalleryManager {
             sr.nextBytes(iv)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
-            val aad = "VTGAL1|$chunkIdx|${if (isFinal) 1 else 0}".toByteArray(Charsets.US_ASCII)
+            val aad = "$aadPrefix|$chunkIdx|${if (isFinal) 1 else 0}".toByteArray(Charsets.US_ASCII)
             cipher.updateAAD(aad)
             val ct = cipher.doFinal(buf, 0, pos)
             dos.write(iv)
@@ -482,7 +534,8 @@ object VaultGalleryManager {
 
     private class ChunkedGcmInputStream(
         source: InputStream,
-        private val key: SecretKey
+        private val key: SecretKey,
+        private val aadPrefix: String
     ) : InputStream() {
         private val dis = DataInputStream(source)
         private var currentPlain = ByteArray(0)
@@ -512,7 +565,7 @@ object VaultGalleryManager {
 
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
-            val aad = "VTGAL1|$chunkIdx|${if (isFinal) 1 else 0}".toByteArray(Charsets.US_ASCII)
+            val aad = "$aadPrefix|$chunkIdx|${if (isFinal) 1 else 0}".toByteArray(Charsets.US_ASCII)
             cipher.updateAAD(aad)
             val plain = try {
                 cipher.doFinal(ct)
@@ -605,21 +658,12 @@ object VaultGalleryManager {
             }
         }
 
-        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val exportKey = deriveTankgalKey(cleanPass, salt, TANKGAL_KDF_ITER)
-
-        var exportedCount = 0
+        // Pass 1: verify integrity & build manifest WITHOUT holding all decrypted bitmaps in RAM
+        val manifestItems = JSONArray()
+        val readyIds = mutableListOf<String>()
         var skippedCount = 0
         var totalPhotoBytes = 0L
 
-        val dos = DataOutputStream(outStream)
-        dos.write(TANKGAL_MAGIC)
-        dos.write(salt)
-        dos.writeInt(TANKGAL_KDF_ITER)
-        dos.flush()
-
-        val manifestItems = JSONArray()
-        val readyPhotos = mutableListOf<Pair<String, ByteArray>>()
         for ((safeId, itemObj) in metaById) {
             val fullFile = File(dir, "$safeId.full.enc")
             if (!fullFile.exists()) {
@@ -631,34 +675,64 @@ object VaultGalleryManager {
                 skippedCount++
                 continue
             }
+            val byteLen = dec.first.size
+            dec.first.fill(0)
             manifestItems.put(JSONObject(itemObj.toString()).put("id", safeId).put("sha256", dec.second))
-            totalPhotoBytes += dec.first.size
-            readyPhotos.add(safeId to dec.first)
-            exportedCount++
+            totalPhotoBytes += byteLen
+            readyIds.add(safeId)
         }
 
+        val requiredFree = ((totalPhotoBytes + 65_536L) * 13L) / 10L
+        if (!hasEnoughFreeSpace(ctx, requiredFree)) {
+            return JSONObject().put("ok", false).put("error", "Недостаточно памяти для безопасного экспорта .tankgal")
+        }
+
+        val sr = SecureRandom()
+        val salt = ByteArray(16).also { sr.nextBytes(it) }
+        val archiveId = ByteArray(16).also { sr.nextBytes(it) }
+        val exportKey = deriveTankgalKey(cleanPass, salt, TANKGAL_KDF_ITER_V2)
+
+        val headerBaos = ByteArrayOutputStream(42)
+        DataOutputStream(headerBaos).use { hdos ->
+            hdos.write(TANKGAL_MAGIC_V2)
+            hdos.write(salt)
+            hdos.writeInt(TANKGAL_KDF_ITER_V2)
+            hdos.write(archiveId)
+        }
+        val headerBytes = headerBaos.toByteArray()
+        val headerHashHex = toHex(sha256Raw(headerBytes))
+
+        val dos = DataOutputStream(outStream)
+        dos.write(headerBytes)
+        dos.flush()
+
         val manifestBytes = JSONObject()
-            .put("format", "vtgal-1")
+            .put("format", "vtgal-2")
+            .put("archiveId", toHex(archiveId))
             .put("createdAt", System.currentTimeMillis())
-            .put("count", exportedCount)
+            .put("count", readyIds.size)
             .put("items", manifestItems)
             .toString()
             .toByteArray(Charsets.UTF_8)
 
-        ChunkedGcmOutputStream(outStream, exportKey).use { gcmOut ->
+        // Pass 2: stream each photo 1-by-1 directly into encrypted ZIP stream and zero immediately
+        ChunkedGcmOutputStream(outStream, exportKey, "VTGAL2|$headerHashHex").use { gcmOut ->
             ZipOutputStream(BufferedOutputStream(gcmOut)).use { zos ->
                 zos.setLevel(Deflater.NO_COMPRESSION)
                 zos.putNextEntry(ZipEntry("manifest.json"))
                 zos.write(manifestBytes)
                 zos.closeEntry()
+                manifestBytes.fill(0)
 
-                for ((safeId, jpegBytes) in readyPhotos) {
+                for (safeId in readyIds) {
+                    val fullFile = File(dir, "$safeId.full.enc")
+                    val dec = readAndVerifyEncryptedRecord(ctx, fullFile, "$safeId|full") ?: continue
                     try {
                         zos.putNextEntry(ZipEntry("photos/$safeId.jpg"))
-                        zos.write(jpegBytes)
+                        zos.write(dec.first)
                         zos.closeEntry()
                     } finally {
-                        jpegBytes.fill(0)
+                        dec.first.fill(0)
                     }
                 }
             }
@@ -666,7 +740,8 @@ object VaultGalleryManager {
 
         return JSONObject()
             .put("ok", true)
-            .put("exportedCount", exportedCount)
+            .put("format", "vtgal-2")
+            .put("exportedCount", readyIds.size)
             .put("skippedCount", skippedCount)
             .put("totalKb", (totalPhotoBytes / 1024L).toInt())
     }
@@ -682,13 +757,17 @@ object VaultGalleryManager {
             return JSONObject().put("ok", false).put("error", "Введи пароль .tankgal (мин. 4 символа)")
         }
         val dis = DataInputStream(inStream)
-        val magic = ByteArray(TANKGAL_MAGIC.size)
+        val magic = ByteArray(TANKGAL_MAGIC_V2.size)
         runCatching { dis.readFully(magic) }.onFailure {
             return JSONObject().put("ok", false).put("error", "Файл не является архивом .tankgal")
         }
-        if (!magic.contentEquals(TANKGAL_MAGIC)) {
-            return JSONObject().put("ok", false).put("error", "Неверный формат .tankgal (ожидался VTGAL1)")
+
+        val isV2 = magic.contentEquals(TANKGAL_MAGIC_V2)
+        val isV1 = magic.contentEquals(TANKGAL_MAGIC_V1)
+        if (!isV1 && !isV2) {
+            return JSONObject().put("ok", false).put("error", "Неверный формат .tankgal (ожидался VTGAL2 или VTGAL1)")
         }
+
         val salt = ByteArray(16)
         dis.readFully(salt)
         val iterations = dis.readInt()
@@ -696,14 +775,36 @@ object VaultGalleryManager {
             return JSONObject().put("ok", false).put("error", "Некорректные параметры KDF в .tankgal")
         }
 
+        val aadPrefix = if (isV2) {
+            val archiveId = ByteArray(16)
+            dis.readFully(archiveId)
+            val headerBaos = ByteArrayOutputStream(42)
+            DataOutputStream(headerBaos).use { hdos ->
+                hdos.write(magic)
+                hdos.write(salt)
+                hdos.writeInt(iterations)
+                hdos.write(archiveId)
+            }
+            "VTGAL2|${toHex(sha256Raw(headerBaos.toByteArray()))}"
+        } else {
+            "VTGAL1"
+        }
+
+        if (!hasEnoughFreeSpace(ctx, 2L * 1024L * 1024L)) {
+            return JSONObject().put("ok", false).put("error", "Недостаточно памяти для импорта .tankgal")
+        }
+
         val importKey = deriveTankgalKey(cleanPass, salt, iterations)
         val manifestMetaById = LinkedHashMap<String, JSONObject>()
         val importedItems = JSONArray()
         var importedCount = 0
         var skippedCount = 0
+        val stagingDir = createStagingDir(ctx)
+        val stagedIds = mutableListOf<String>()
+        val liveDir = galleryDir(ctx)
 
         try {
-            ChunkedGcmInputStream(dis, importKey).use { gcmIn ->
+            ChunkedGcmInputStream(dis, importKey, aadPrefix).use { gcmIn ->
                 ZipInputStream(gcmIn).use { zis ->
                     var entriesProcessed = 0
                     val copyBuf = ByteArray(8192)
@@ -751,8 +852,9 @@ object VaultGalleryManager {
                                     }
                                     val jpgBytes = baos.toByteArray()
                                     try {
-                                        val saved = saveEncryptedPhotoFromRawBytes(ctx, safeId, jpgBytes, 1280)
+                                        val saved = saveEncryptedPhotoFromRawBytesToDir(ctx, stagingDir, safeId, jpgBytes, 1280)
                                         if (saved.optBoolean("ok", false)) {
+                                            stagedIds.add(safeId)
                                             importedCount++
                                             val merged = manifestMetaById[safeId]?.let { JSONObject(it.toString()) } ?: JSONObject()
                                             merged.put("id", safeId)
@@ -782,13 +884,34 @@ object VaultGalleryManager {
                         }
                         zis.closeEntry()
                     }
+                    // Crucial: verify all remaining GCM chunks & EOF BEFORE committing staging files
                     gcmIn.verifyRemainingAndFinal()
+                }
+            }
+
+            // Commit staged files atomically after full cryptographic verification succeeds
+            for (safeId in stagedIds) {
+                listOf("$safeId.full.enc", "$safeId.thumb.enc").forEach { fname ->
+                    val src = File(stagingDir, fname)
+                    val dst = File(liveDir, fname)
+                    if (src.exists()) {
+                        if (dst.exists()) dst.delete()
+                        if (!src.renameTo(dst)) {
+                            src.copyTo(dst, overwrite = true)
+                            shredFile(src)
+                        }
+                    }
                 }
             }
         } catch (t: Throwable) {
             return JSONObject()
                 .put("ok", false)
                 .put("error", t.message ?: "Ошибка расшифровки .tankgal")
+        } finally {
+            runCatching {
+                stagingDir.listFiles()?.forEach { shredFile(it) }
+                stagingDir.deleteRecursively()
+            }
         }
 
         // Backfill manifest fields if manifest came after photos
@@ -821,9 +944,38 @@ object VaultGalleryManager {
 
         return JSONObject()
             .put("ok", true)
+            .put("format", if (isV2) "vtgal-2" else "vtgal-1")
             .put("importedCount", importedCount)
             .put("skippedCount", skippedCount)
             .put("items", enriched)
+    }
+
+    @Synchronized
+    fun wipeSlot0KeepingIds(ctx: Context, decoyIds: Set<String>): Int {
+        val dir = galleryDir(ctx)
+        var removed = 0
+        dir.listFiles()?.forEach { f ->
+            if (f.name == ".nomedia") return@forEach
+            if (f.name == COACH_AVATAR_FILE) {
+                shredFile(f)
+                removed++
+                return@forEach
+            }
+            val baseId = f.name
+                .removeSuffix(".full.enc")
+                .removeSuffix(".thumb.enc")
+                .removeSuffix(".tmp")
+            if (baseId !in decoyIds) {
+                shredFile(f)
+                removed++
+            }
+        }
+        val stagingRoot = File(ctx.noBackupFilesDir, STAGING_DIR_NAME)
+        if (stagingRoot.exists()) {
+            stagingRoot.walkBottomUp().forEach { if (it.isFile) shredFile(it) }
+            stagingRoot.deleteRecursively()
+        }
+        return removed
     }
 
     @Synchronized
@@ -832,6 +984,11 @@ object VaultGalleryManager {
         if (dir.exists()) {
             dir.listFiles()?.forEach { shredFile(it) }
             dir.deleteRecursively()
+        }
+        val stagingRoot = File(ctx.noBackupFilesDir, STAGING_DIR_NAME)
+        if (stagingRoot.exists()) {
+            stagingRoot.walkBottomUp().forEach { if (it.isFile) shredFile(it) }
+            stagingRoot.deleteRecursively()
         }
         if (!isRobolectricRuntime()) {
             runCatching {

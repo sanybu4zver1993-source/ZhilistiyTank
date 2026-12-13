@@ -1,0 +1,385 @@
+package com.example
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Log
+import org.json.JSONObject
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * In-app TTS Briefing & Chat Voice Synthesis engine (Part E).
+ * Uses the exact same multi-tier cascade as VikaCallService:
+ * 1) Gemini TTS (if mode == gemini_first, Google key available & not in 429 cooldown)
+ * 2) Built-in Android TextToSpeech (ru-RU, unlimited offline)
+ * 3) Graceful text/chime fallback if TTS engine is unavailable.
+ */
+object VikaBriefingManager {
+    private const val TAG = "VeinyTankBriefing"
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val synthExecutor = Executors.newSingleThreadExecutor()
+    private val seqGen = AtomicInteger(0)
+
+    @Volatile
+    var isSpeaking: Boolean = false
+        private set
+    @Volatile
+    var activeEngine: String = "IDLE" // GEMINI_TTS | ANDROID_TTS | IDLE
+        private set
+    @Volatile
+    var activeLabel: String = "Готов"
+        private set
+
+    private var player: MediaPlayer? = null
+    private var currentWavFile: File? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var ttsFailed = false
+    private var pendingTtsText: String? = null
+    private var pendingCallback: ((JSONObject) -> Unit)? = null
+    private var stateBroadcastHook: ((JSONObject) -> Unit)? = null
+
+    fun formatModeLabelRu(mode: String): String = when (mode.trim().lowercase()) {
+        "morning" -> "☀️ Старт утра"
+        "workout" -> "🏋️ Перед треней"
+        "blackout" -> "⚡ Режим блэкаут"
+        "evening" -> "🌙 Вечерний чек"
+        else -> "🎙️ Сводка Вики"
+    }
+
+    /**
+     * Builds a crisp, natural speech-ready briefing script (<= 360 chars for snappy Gemini/Android TTS)
+     * using real telemetry JSON passed from JS/Native without hallucinated figures.
+     */
+    fun buildBriefingSpeechScript(mode: String, telemetryJson: String): String {
+        val obj = runCatching { JSONObject(telemetryJson) }.getOrNull() ?: JSONObject()
+        val waterMl = obj.optInt("waterMl", 0)
+        val waterNorm = obj.optInt("waterNorm", 3000).coerceAtLeast(500)
+        val proteinG = obj.optInt("proteinG", 0)
+        val kcal = obj.optInt("kcal", 0)
+        val cns = obj.optInt("cns", 80)
+        val blackoutHint = obj.optString("blackoutHint", "").trim()
+        val workoutHint = obj.optString("workoutHint", "").trim()
+        val kpVal = obj.optDouble("kp", -1.0)
+
+        val parts = mutableListOf<String>()
+        when (mode.trim().lowercase()) {
+            "morning" -> {
+                parts += "Саня, доброе утро! Ресурс ЦНС $cns из 100."
+                if (workoutHint.isNotBlank()) parts += workoutHint
+                parts += "Вода сейчас $waterMl из $waterNorm миллилитров. Старт: вода, зарядка, сто двадцать ударов Микулина и Джефф."
+            }
+            "workout" -> {
+                parts += "Саня, готовимся к работе! Ресурс ЦНС $cns."
+                if (cns <= 20) {
+                    parts += "ЦНС просела, включай щадящий де-лоад без отказа."
+                } else if (workoutHint.isNotBlank()) {
+                    parts += "План дня: $workoutHint."
+                }
+                if (kpVal >= 5.0) parts += "Геомагнитная буря Кей-пи %.1f — следи за давлением и водой.".format(Locale.US, kpVal)
+            }
+            "blackout" -> {
+                if (blackoutHint.isNotBlank()) {
+                    parts += blackoutHint
+                } else {
+                    parts += "Проверь график отключений и заряди павербанки."
+                }
+                parts += "Электроплита требует запаса: разогрей еду заранее. Вода $waterMl из $waterNorm, белок $proteinG грамм."
+            }
+            "evening" -> {
+                parts += "Вечерний итог дня, солнышко! Калории $kcal, белок $proteinG грамм, вода $waterMl из $waterNorm миллилитров."
+                parts += "Ресурс ЦНС $cns. Добирай вечерние добавки, гаси синий свет и береги сон."
+            }
+            else -> {
+                parts += "Оперативная сводка, Саня! ЦНС $cns, вода $waterMl из $waterNorm, белок $proteinG грамм, калории $kcal."
+                if (blackoutHint.isNotBlank()) parts += blackoutHint
+            }
+        }
+        return VikaCallManager.cleanSpeechTextForVoice(parts.joinToString(" ")).take(360)
+    }
+
+    fun getStateJson(): JSONObject = JSONObject()
+        .put("ok", true)
+        .put("speaking", isSpeaking)
+        .put("engine", activeEngine)
+        .put("label", activeLabel)
+
+    private fun emitState(hook: ((JSONObject) -> Unit)? = stateBroadcastHook) {
+        val payload = getStateJson()
+        mainHandler.post { hook?.invoke(payload) }
+    }
+
+    fun speakViaCascade(
+        ctx: Context,
+        rawText: String,
+        preferLocalOnly: Boolean = false,
+        onStateChanged: ((JSONObject) -> Unit)? = null,
+        onComplete: ((JSONObject) -> Unit)? = null
+    ) {
+        val appCtx = ctx.applicationContext
+        if (onStateChanged != null) stateBroadcastHook = onStateChanged
+
+        val clean = VikaCallManager.cleanSpeechTextForVoice(rawText).take(380)
+        if (clean.isBlank()) {
+            onComplete?.invoke(JSONObject().put("ok", false).put("error", "Пустой текст для озвучки"))
+            return
+        }
+
+        val mySeq = seqGen.incrementAndGet()
+        stopMediaOnly(deleteFile = true)
+
+        val cfg = VikaCallManager.loadConfig(appCtx)
+        val tryGeminiFirst = !preferLocalOnly &&
+            cfg.voiceOutputMode == "gemini_first" &&
+            VikaCallManager.findGoogleKeysForTts(appCtx).isNotEmpty() &&
+            !VikaCallManager.getGeminiTtsQuotaStatusJson(appCtx).optBoolean("isInCooldown", false)
+
+        if (tryGeminiFirst) {
+            isSpeaking = true
+            activeEngine = "PREPARING"
+            activeLabel = "🧠 Синтез Gemini TTS..."
+            emitState(onStateChanged)
+
+            synthExecutor.execute {
+                val ttsRes = VikaCallManager.synthesizeGeminiTtsWav(appCtx, clean, cfg.geminiTtsVoice)
+                if (seqGen.get() != mySeq) {
+                    ttsRes.wavFile?.delete()
+                    return@execute
+                }
+                if (ttsRes.ok && ttsRes.wavFile != null) {
+                    // Rename into explicit briefing temp prefix so RamAuditManager cleans it safely
+                    val wavFile = File(appCtx.cacheDir, "vika_briefing_${System.currentTimeMillis()}.wav")
+                    if (!ttsRes.wavFile.renameTo(wavFile)) {
+                        ttsRes.wavFile.copyTo(wavFile, overwrite = true)
+                        ttsRes.wavFile.delete()
+                    }
+                    mainHandler.post {
+                        if (seqGen.get() != mySeq) {
+                            runCatching { wavFile.delete() }
+                            return@post
+                        }
+                        playWavFile(appCtx, wavFile, cfg.geminiTtsVoice, clean, mySeq, onComplete)
+                    }
+                } else {
+                    val hint = if (ttsRes.reason == "rate_limit_429" || ttsRes.reason == "cooldown_active") {
+                        "⚡ Лимит Gemini TTS -> Android TTS"
+                    } else {
+                        "🗣️ Android TTS"
+                    }
+                    mainHandler.post {
+                        if (seqGen.get() != mySeq) return@post
+                        speakViaAndroidTts(appCtx, clean, hint, mySeq, cfg, onComplete)
+                    }
+                }
+            }
+            return
+        }
+
+        mainHandler.post {
+            if (seqGen.get() != mySeq) return@post
+            speakViaAndroidTts(appCtx, clean, "🗣️ Android TTS", mySeq, cfg, onComplete)
+        }
+    }
+
+    private fun playWavFile(
+        ctx: Context,
+        wavFile: File,
+        voiceName: String,
+        fallbackText: String,
+        mySeq: Int,
+        onComplete: ((JSONObject) -> Unit)?
+    ) {
+        try {
+            currentWavFile = wavFile
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(wavFile.absolutePath)
+                setOnCompletionListener { p ->
+                    runCatching { p.release() }
+                    if (player === p) player = null
+                    runCatching { wavFile.delete() }
+                    if (currentWavFile === wavFile) currentWavFile = null
+                    if (seqGen.get() == mySeq) {
+                        isSpeaking = false
+                        activeEngine = "IDLE"
+                        activeLabel = "Готов"
+                        emitState()
+                        onComplete?.invoke(JSONObject().put("ok", true).put("engine", "GEMINI_TTS"))
+                    }
+                }
+                setOnErrorListener { p, _, _ ->
+                    runCatching { p.release() }
+                    if (player === p) player = null
+                    runCatching { wavFile.delete() }
+                    if (currentWavFile === wavFile) currentWavFile = null
+                    if (seqGen.get() == mySeq) {
+                        val cfg = VikaCallManager.loadConfig(ctx)
+                        speakViaAndroidTts(ctx, fallbackText, "🗣️ Android TTS", mySeq, cfg, onComplete)
+                    }
+                    true
+                }
+                prepare()
+                start()
+            }
+            player = mp
+            isSpeaking = true
+            activeEngine = "GEMINI_TTS"
+            activeLabel = "🧠 Gemini TTS ($voiceName)"
+            emitState()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Gemini WAV playback failed: ${t.message}")
+            runCatching { wavFile.delete() }
+            currentWavFile = null
+            val cfg = VikaCallManager.loadConfig(ctx)
+            speakViaAndroidTts(ctx, fallbackText, "🗣️ Android TTS", mySeq, cfg, onComplete)
+        }
+    }
+
+    private fun speakViaAndroidTts(
+        ctx: Context,
+        text: String,
+        label: String,
+        mySeq: Int,
+        cfg: VikaCallManager.CallConfig,
+        onComplete: ((JSONObject) -> Unit)?
+    ) {
+        if (ttsFailed) {
+            isSpeaking = false
+            activeEngine = "IDLE"
+            activeLabel = "TTS недоступен"
+            emitState()
+            onComplete?.invoke(JSONObject().put("ok", false).put("error", "TTS движок недоступен на устройстве"))
+            return
+        }
+        isSpeaking = true
+        activeEngine = "ANDROID_TTS"
+        activeLabel = label
+        emitState()
+
+        pendingTtsText = text
+        pendingCallback = onComplete
+
+        if (tts == null) {
+            tts = TextToSpeech(ctx.applicationContext) { status ->
+                val engine = tts ?: return@TextToSpeech
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsFailed = false
+                    val ru = engine.setLanguage(Locale.Builder().setLanguage("ru").setRegion("RU").build())
+                    if (ru == TextToSpeech.LANG_MISSING_DATA || ru == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        engine.setLanguage(Locale.getDefault())
+                    }
+                    engine.setSpeechRate(cfg.ttsRate)
+                    engine.setPitch(cfg.ttsPitch)
+                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {}
+                        override fun onDone(utteranceId: String?) {
+                            mainHandler.post {
+                                isSpeaking = false
+                                activeEngine = "IDLE"
+                                activeLabel = "Готов"
+                                emitState()
+                                val cb = pendingCallback
+                                pendingCallback = null
+                                cb?.invoke(JSONObject().put("ok", true).put("engine", "ANDROID_TTS"))
+                            }
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            mainHandler.post {
+                                isSpeaking = false
+                                activeEngine = "IDLE"
+                                activeLabel = "Готов"
+                                emitState()
+                                val cb = pendingCallback
+                                pendingCallback = null
+                                cb?.invoke(JSONObject().put("ok", false).put("error", "Ошибка Android TTS"))
+                            }
+                        }
+                    })
+                    ttsReady = true
+                    val queued = pendingTtsText
+                    pendingTtsText = null
+                    if (!queued.isNullOrBlank() && seqGen.get() == mySeq) {
+                        engine.speak(queued, TextToSpeech.QUEUE_FLUSH, null, "vt_brief_${mySeq}")
+                    }
+                } else {
+                    ttsFailed = true
+                    isSpeaking = false
+                    activeEngine = "IDLE"
+                    activeLabel = "TTS недоступен"
+                    emitState()
+                    val cb = pendingCallback
+                    pendingCallback = null
+                    cb?.invoke(JSONObject().put("ok", false).put("error", "Android TTS init error ($status)"))
+                }
+            }
+            return
+        }
+
+        if (ttsReady) {
+            val engine = tts
+            pendingTtsText = null
+            if (engine != null) {
+                engine.setSpeechRate(cfg.ttsRate)
+                engine.setPitch(cfg.ttsPitch)
+                val rc = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "vt_brief_${mySeq}")
+                if (rc == TextToSpeech.ERROR) {
+                    isSpeaking = false
+                    activeEngine = "IDLE"
+                    activeLabel = "Готов"
+                    emitState()
+                    pendingCallback = null
+                    onComplete?.invoke(JSONObject().put("ok", false).put("error", "Android TTS queue error"))
+                }
+            }
+        }
+    }
+
+    private fun stopMediaOnly(deleteFile: Boolean) {
+        runCatching {
+            player?.stop()
+            player?.release()
+        }
+        player = null
+        if (deleteFile) {
+            runCatching { currentWavFile?.delete() }
+            currentWavFile = null
+        }
+        runCatching { tts?.stop() }
+    }
+
+    fun stopSpeech(): Boolean {
+        val wasSpeaking = isSpeaking
+        seqGen.incrementAndGet()
+        pendingTtsText = null
+        pendingCallback = null
+        stopMediaOnly(deleteFile = true)
+        isSpeaking = false
+        activeEngine = "IDLE"
+        activeLabel = "Готов"
+        emitState()
+        return wasSpeaking
+    }
+
+    fun shutdown() {
+        stopSpeech()
+        runCatching { tts?.shutdown() }
+        tts = null
+        ttsReady = false
+        stateBroadcastHook = null
+    }
+}

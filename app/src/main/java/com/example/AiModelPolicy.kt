@@ -1,0 +1,535 @@
+package com.example
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Unified AI Model Policy (Dec 2026 audit):
+ * - Censor / moderator / utility / audio / image blacklist
+ * - Per-provider role cascades ("Лесенка Дураков")
+ * - Key-to-Host Pinning validation
+ * - Groq & GitHub Models <= 6000-token context trimmer
+ * - Requesty zero-price model filter
+ * - <think>...</think> & reasoning cleanup + HTTP 400 reasoning_effort cache
+ */
+object AiModelPolicy {
+
+    const val ROLE_CHAT = "trainer_chat"
+    const val ROLE_PUSH = "auto_push"
+    const val ROLE_CALL = "voice_call"
+    const val ROLE_VISION = "vision"
+    const val ROLE_TTS = "tts"
+    const val ROLE_STT = "stt"
+
+    private val BLOCKED_SUBSTRINGS = listOf(
+        "guard",
+        "safeguard",
+        "safety",
+        "shield",
+        "moder",
+        "lyria",
+        "robotics",
+        "nano-banana",
+        "antigravity",
+        "deep-research",
+        "embedding",
+        "imagen",
+        "veo",
+        "aqa",
+        "native-audio",
+        "computer-use",
+        "orpheus",
+        "clef",
+        "clairic",
+        "translate",
+        "-image"
+    )
+
+    private val CLOUDFLARE_DEPRECATED_OR_PAID = setOf(
+        "@cf/meta/llama-3.1-8b-instruct",
+        "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+        "@cf/zai-org/glm-5.3",
+        "@cf/thinkingmachines/inkling-2-small",
+        "@cf/swiss-ai/apertus-v1.5-8b",
+        "@cf/cloudflare/clef",
+        "@cf/cloudflare/clairic",
+        "@cf/meta/llama-guard-3-8b"
+    )
+
+    private val PROVIDER_ALLOWED_HOSTS: Map<String, Set<String>> = mapOf(
+        "google" to setOf("generativelanguage.googleapis.com", "aiplatform.googleapis.com"),
+        "groq" to setOf("api.groq.com"),
+        "openrouter" to setOf("openrouter.ai"),
+        "zai" to setOf("api.z.ai", "open.bigmodel.cn"),
+        "nvidia" to setOf("integrate.api.nvidia.com"),
+        "cloudflare" to setOf("api.cloudflare.com"),
+        "mistral" to setOf("api.mistral.ai"),
+        "github" to setOf("models.github.ai"),
+        "requesty" to setOf("router.requesty.ai"),
+        "cohere" to setOf("api.cohere.ai", "api.cohere.com"),
+        "kilo" to setOf("api.kilo.ai"),
+        "ovhcloud" to setOf("oai.endpoints.kepler.ai.cloud.ovh.net"),
+        "grok" to setOf("api.x.ai")
+    )
+
+    private val unsupportedReasoningEffortPairs = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun isHiddenLegacyProvider(provider: String?): Boolean {
+        val p = provider?.trim()?.lowercase().orEmpty()
+        return p == "cerebras" || p == "sambanova"
+    }
+
+    fun resolveProviderFromUrlOrTag(endpointUrl: String?, providerTag: String? = null): String {
+        val tag = providerTag?.trim()?.lowercase().orEmpty()
+        if (tag.isNotEmpty() && tag != "openai_compat" && tag != "custom") return tag
+        val ep = endpointUrl?.trim()?.lowercase().orEmpty()
+        return when {
+            ep.contains("api.groq.com") -> "groq"
+            ep.contains("openrouter.ai") -> "openrouter"
+            ep.contains("api.z.ai") || ep.contains("open.bigmodel.cn") -> "zai"
+            ep.contains("integrate.api.nvidia.com") -> "nvidia"
+            ep.contains("api.cloudflare.com") -> "cloudflare"
+            ep.contains("api.mistral.ai") -> "mistral"
+            ep.contains("models.github.ai") -> "github"
+            ep.contains("router.requesty.ai") -> "requesty"
+            ep.contains("api.cohere.ai") || ep.contains("api.cohere.com") -> "cohere"
+            ep.contains("api.kilo.ai") -> "kilo"
+            ep.contains("kepler.ai.cloud.ovh.net") -> "ovhcloud"
+            ep.contains("generativelanguage.googleapis.com") || ep.contains("aiplatform.googleapis.com") -> "google"
+            ep.contains("127.0.0.1") -> "termux_local"
+            else -> tag.ifEmpty { "openai_compat" }
+        }
+    }
+
+    fun isBlacklistedModelForRole(modelId: String?, role: String = ROLE_CHAT, providerOrUrl: String = ""): Boolean {
+        val raw = modelId?.trim()?.lowercase().orEmpty()
+        if (raw.isEmpty()) return true
+        val normRole = role.trim().lowercase()
+
+        // Dedicated TTS/STT strict isolation
+        val isTtsModel = raw.endsWith("-tts") || raw.contains("-tts-") || raw.contains("flash-tts") || raw.contains("orpheus")
+        val isSttModel = raw.contains("transcribe") || raw.contains("whisper")
+        if (normRole == ROLE_TTS) {
+            return !isTtsModel
+        }
+        if (normRole == ROLE_STT) {
+            return !isSttModel
+        }
+        if (isTtsModel || isSttModel) {
+            return true
+        }
+
+        if (BLOCKED_SUBSTRINGS.any { raw.contains(it) }) {
+            return true
+        }
+
+        val prov = resolveProviderFromUrlOrTag(providerOrUrl, providerOrUrl)
+        if (prov == "cloudflare" && raw in CLOUDFLARE_DEPRECATED_OR_PAID) {
+            return true
+        }
+        // Direct Z.AI allows only verified free Flash/Vision models (never paid glm-5.x or bare glm-4.7)
+        if (prov == "zai") {
+            val zaiFreeAllowed = setOf("glm-4.7-flash", "glm-4.5-flash", "glm-4.6v-flash")
+            if (raw !in zaiFreeAllowed) return true
+        }
+
+        if (normRole == ROLE_VISION) {
+            // Groq is strictly excluded from Vision
+            if (prov == "groq") return true
+            if (prov == "zai" && raw != "glm-4.6v-flash") return true
+            if (prov == "nvidia") {
+                val allowedNimVision = setOf(
+                    "stepfun-ai/step-5-preview",
+                    "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                    "z-ai/glm-5.3-flash",
+                    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+                )
+                if (raw !in allowedNimVision) return true
+            }
+            if (prov == "cloudflare" && !raw.contains("vision") && !raw.contains("gemma-4")) {
+                return true
+            }
+            if (prov == "cohere" && !raw.contains("vision")) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun getCascadeForProvider(providerOrUrl: String, role: String = ROLE_CHAT, primaryModel: String = ""): List<String> {
+        val prov = resolveProviderFromUrlOrTag(providerOrUrl, providerOrUrl)
+        val normRole = role.trim().lowercase()
+        val list = when (prov) {
+            "google" -> when (normRole) {
+                ROLE_TTS -> listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts")
+                ROLE_STT -> listOf("gemini-3.5-transcribe", "gemini-transcribe-1")
+                ROLE_CALL, ROLE_PUSH -> listOf(
+                    "gemini-3.5-flash-lite",
+                    "gemini-3.1-flash-lite-preview",
+                    "gemini-flash-lite-latest",
+                    "gemma-4-26b-a4b-it",
+                    "gemini-3.5-flash",
+                    "gemini-3.6-flash"
+                )
+                else -> listOf(
+                    "gemini-4-hydrogen",
+                    "gemini-3.8-flash",
+                    "gemini-3.7-flash",
+                    "gemini-3.6-flash",
+                    "gemini-3.5-flash",
+                    "gemini-3-flash-preview",
+                    "gemma-4-31b-it",
+                    "gemma-4-26b-a4b-it",
+                    "gemini-3.1-flash-lite-preview",
+                    "gemini-3.5-flash-lite",
+                    "gemini-flash-lite-latest"
+                )
+            }
+            "nvidia" -> when (normRole) {
+                ROLE_CALL -> listOf(
+                    "nvidia/nemotron-3.5-lightning-30b-a3b",
+                    "z-ai/glm-5.3-flash",
+                    "minimaxai/minimax-m3.1-flash",
+                    "google/gemma-3-12b-it"
+                )
+                ROLE_VISION -> listOf(
+                    "stepfun-ai/step-5-preview",
+                    "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                    "z-ai/glm-5.3-flash",
+                    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+                )
+                else -> listOf(
+                    "nvidia/nemotron-3-ultra-550b-a55b",
+                    "z-ai/glm-5.3-flash",
+                    "stepfun-ai/step-5-preview",
+                    "minimaxai/minimax-m3.1-flash",
+                    "mistralai/mistral-large-4-1t-a52b",
+                    "moonshotai/kimi-k3.1-pro",
+                    "nvidia/nemotron-3.5-lightning-30b-a3b"
+                )
+            }
+            "cloudflare" -> when (normRole) {
+                ROLE_CALL -> listOf(
+                    "@cf/daily-co/phonellm-mini-alpha-2",
+                    "@cf/openai/gpt-oss-20b",
+                    "@cf/meta/llama-3.2-3b-instruct",
+                    "@cf/ibm-granite/granite-4.0-h-micro"
+                )
+                ROLE_VISION -> listOf(
+                    "@cf/meta/llama-3.2-11b-vision-instruct",
+                    "@cf/google/gemma-4-26b-a4b-it"
+                )
+                else -> listOf(
+                    "@cf/openai/gpt-oss-120b",
+                    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                    "@cf/qwen/qwen3.8-27b",
+                    "@cf/mistralai/mistral-small-3.1-24b-instruct",
+                    "@cf/google/gemma-4-26b-a4b-it",
+                    "@cf/zai-org/glm-4.7-flash",
+                    "@cf/meta/llama-4-scout-17b-16e-instruct",
+                    "@cf/qwen/qwen2.5-coder-32b-instruct",
+                    "@cf/openai/gpt-oss-20b"
+                )
+            }
+            "zai" -> when (normRole) {
+                ROLE_VISION -> listOf("glm-4.6v-flash")
+                else -> listOf("glm-4.7-flash", "glm-4.5-flash")
+            }
+            "openrouter" -> when (normRole) {
+                ROLE_VISION -> listOf(
+                    "nvidia/nemotron-3.5-super-vl:free",
+                    "google/gemma-4-31b-it:free",
+                    "google/gemma-4-26b-a4b-it:free",
+                    "meta/muse-ember-1.1:free",
+                    "openrouter/free"
+                )
+                ROLE_CALL -> listOf(
+                    "nvidia/nemotron-3.5-lightning:free",
+                    "meta/muse-ember-1.1:free",
+                    "google/gemma-4-26b-a4b-it:free",
+                    "openrouter/free"
+                )
+                else -> listOf(
+                    "deepseek/deepseek-v4-flash",
+                    "nvidia/nemotron-3-ultra-550b-a55b:free",
+                    "nvidia/nemotron-3.5-super-vl:free",
+                    "nvidia/nemotron-3.5-lightning:free",
+                    "google/gemma-4-31b-it:free",
+                    "google/gemma-4-26b-a4b-it:free",
+                    "meta/muse-ember-1.1:free",
+                    "recursive/flint-v1.1:free",
+                    "openrouter/free"
+                )
+            }
+            "groq" -> when (normRole) {
+                ROLE_STT -> listOf("whisper-large-v3-turbo", "whisper-large-v3")
+                ROLE_VISION -> emptyList()
+                else -> listOf("qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b")
+            }
+            "mistral" -> when (normRole) {
+                ROLE_VISION -> listOf("pixtral-large-latest")
+                ROLE_CALL -> listOf("mistral-small-latest", "mistral-large-latest")
+                else -> listOf("mistral-large-latest", "mistral-small-latest")
+            }
+            "github" -> when (normRole) {
+                ROLE_VISION -> listOf("openai/gpt-4o", "openai/gpt-4.1")
+                ROLE_CALL -> listOf("openai/gpt-4o-mini", "openai/gpt-4o")
+                else -> listOf("openai/gpt-4.1", "openai/gpt-4o", "meta/llama-3.3-70b-instruct")
+            }
+            "requesty" -> when (normRole) {
+                ROLE_VISION -> listOf("google/gemma-4-31b-it", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning")
+                ROLE_CALL -> listOf("nvidia/nemotron-3.5-lightning-30b-a3b", "google/gemma-4-31b-it")
+                else -> listOf(
+                    "nvidia/nemotron-3-ultra-550b-a55b",
+                    "nvidia/nemotron-3.5-lightning-30b-a3b",
+                    "google/gemma-4-31b-it",
+                    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+                )
+            }
+            "cohere" -> when (normRole) {
+                ROLE_VISION -> listOf("command-a-vision-07-2025", "c4ai-aya-vision-32b")
+                ROLE_CALL -> listOf("command-r7b-12-2024", "command-a-03-2025")
+                else -> listOf(
+                    "command-a-plus-05-2026",
+                    "command-a-03-2025",
+                    "command-a-reasoning-08-2025",
+                    "command-r-plus-08-2024",
+                    "command-r-08-2024",
+                    "command-r7b-12-2024"
+                )
+            }
+            else -> emptyList()
+        }
+
+        val cleanPrimary = primaryModel.trim()
+        val combined = LinkedHashSet<String>()
+        if (cleanPrimary.isNotEmpty() && !isBlacklistedModelForRole(cleanPrimary, normRole, prov)) {
+            combined.add(cleanPrimary)
+        }
+        for (m in list) {
+            if (!isBlacklistedModelForRole(m, normRole, prov)) {
+                combined.add(m)
+            }
+        }
+        return combined.toList()
+    }
+
+    /**
+     * Filters Requesty catalog JSON to strictly zero-price chat/vision models
+     * (input_price == 0 && output_price == 0), while stripping blacklisted censor/audio IDs.
+     */
+    fun filterRequestyZeroPriceModels(catalogJson: String, role: String = ROLE_CHAT): List<String> {
+        val data = runCatching {
+            val trimmed = catalogJson.trim()
+            if (trimmed.startsWith("[")) JSONArray(trimmed)
+            else JSONObject(trimmed).optJSONArray("data") ?: JSONArray()
+        }.getOrNull() ?: return emptyList()
+
+        val out = mutableListOf<String>()
+        for (i in 0 until data.length()) {
+            val item = data.optJSONObject(i) ?: continue
+            val id = item.optString("id", "").trim()
+            if (id.isEmpty() || isBlacklistedModelForRole(id, role, "requesty")) continue
+
+            val pricing = item.optJSONObject("pricing")
+            val inPrice = when {
+                item.has("input_price") -> item.optDouble("input_price", Double.NaN)
+                pricing != null && pricing.has("prompt") -> pricing.optString("prompt", "NaN").toDoubleOrNull() ?: pricing.optDouble("prompt", Double.NaN)
+                pricing != null && pricing.has("input_price") -> pricing.optDouble("input_price", Double.NaN)
+                else -> Double.NaN
+            }
+            val outPrice = when {
+                item.has("output_price") -> item.optDouble("output_price", Double.NaN)
+                pricing != null && pricing.has("completion") -> pricing.optString("completion", "NaN").toDoubleOrNull() ?: pricing.optDouble("completion", Double.NaN)
+                pricing != null && pricing.has("output_price") -> pricing.optDouble("output_price", Double.NaN)
+                else -> Double.NaN
+            }
+            if (!inPrice.isNaN() && !outPrice.isNaN() && inPrice == 0.0 && outPrice == 0.0) {
+                out.add(id)
+            }
+        }
+        return out
+    }
+
+    /**
+     * Key-to-Host Pinning: ensures an API key for one provider cannot leave to another host.
+     * Returns null if permitted, or an error string describing the mismatch.
+     */
+    fun validateKeyHostPinning(host: String, apiKey: String, expectedProvider: String = ""): String? {
+        val cleanHost = host.trim().lowercase().trimEnd('.')
+        val cleanKey = apiKey.trim()
+        val expProv = expectedProvider.trim().lowercase()
+
+        fun hostMatches(allowed: Set<String>): Boolean =
+            allowed.any { a -> cleanHost == a || cleanHost.endsWith(".$a") }
+
+        if (expProv.isNotEmpty()) {
+            val allowedForProv = PROVIDER_ALLOWED_HOSTS[expProv]
+            if (allowedForProv != null && !hostMatches(allowedForProv)) {
+                return "Key-to-Host Pinning: профиль '$expProv' заблокирован для постороннего домена $cleanHost"
+            }
+        }
+
+        if (cleanKey.isEmpty()) return null
+
+        return when {
+            cleanKey.startsWith("gsk_") && !hostMatches(setOf("api.groq.com")) ->
+                "Key-to-Host Pinning: ключ Groq (gsk_*) разрешён только для api.groq.com"
+            cleanKey.startsWith("sk-or-") && !hostMatches(setOf("openrouter.ai")) ->
+                "Key-to-Host Pinning: ключ OpenRouter (sk-or-*) разрешён только для openrouter.ai"
+            cleanKey.startsWith("nvapi-") && !hostMatches(setOf("integrate.api.nvidia.com")) ->
+                "Key-to-Host Pinning: ключ NVIDIA NIM (nvapi-*) разрешён только для integrate.api.nvidia.com"
+            cleanKey.startsWith("cfut_") && !hostMatches(setOf("api.cloudflare.com")) ->
+                "Key-to-Host Pinning: токен Cloudflare (cfut_*) разрешён только для api.cloudflare.com"
+            (cleanKey.startsWith("AIza") || cleanKey.startsWith("AQ.")) &&
+                !hostMatches(setOf("generativelanguage.googleapis.com", "aiplatform.googleapis.com")) ->
+                "Key-to-Host Pinning: ключ Google (AIza/AQ.*) разрешён только для googleapis.com"
+            (cleanKey.startsWith("github_pat_") || cleanKey.startsWith("ghp_") || cleanKey.startsWith("gho_")) &&
+                !hostMatches(setOf("models.github.ai")) ->
+                "Key-to-Host Pinning: токен GitHub PAT разрешён только для models.github.ai"
+            else -> null
+        }
+    }
+
+    fun requiresContextTrim6000(endpointUrl: String): Boolean {
+        val low = endpointUrl.trim().lowercase()
+        return low.contains("api.groq.com") || low.contains("models.github.ai")
+    }
+
+    fun estimateTokens(text: String): Int {
+        if (text.isEmpty()) return 0
+        // Cyrillic + JSON tokenizes roughly ~2.8-3.2 chars per token on GPT/Qwen BPE; conservative /3 + 8 overhead
+        return (text.length + 2) / 3 + 8
+    }
+
+    /**
+     * Trims OpenAI messages array in-place/copy so estimated input tokens <= maxTokens (default 6000 for Groq & GitHub Models).
+     */
+    fun trimMessagesToTokenBudget(messages: JSONArray, maxTokens: Int = 6000): JSONArray {
+        fun totalTokens(arr: JSONArray): Int {
+            var sum = 0
+            for (i in 0 until arr.length()) {
+                val m = arr.optJSONObject(i) ?: continue
+                sum += estimateTokens(m.opt("content")?.toString().orEmpty()) + 6
+            }
+            return sum
+        }
+        val copy = JSONArray()
+        for (i in 0 until messages.length()) {
+            copy.put(messages.optJSONObject(i)?.let { JSONObject(it.toString()) } ?: continue)
+        }
+        if (totalTokens(copy) <= maxTokens) return copy
+
+        // 1. Drop oldest non-system history turns (keeping first system + last user turn)
+        val systemTurn = if (copy.length() > 0 && copy.optJSONObject(0)?.optString("role") == "system") copy.optJSONObject(0) else null
+        val startIdx = if (systemTurn != null) 1 else 0
+        val tail = mutableListOf<JSONObject>()
+        for (i in startIdx until copy.length()) {
+            copy.optJSONObject(i)?.let { tail.add(it) }
+        }
+        while (tail.size > 1) {
+            val testArr = JSONArray().apply {
+                if (systemTurn != null) put(systemTurn)
+                tail.forEach { put(it) }
+            }
+            if (totalTokens(testArr) <= maxTokens) return testArr
+            tail.removeAt(0)
+        }
+
+        // 2. If still over budget (e.g., long dossier/recall in system or user prompt), truncate text safely
+        val result = JSONArray()
+        if (systemTurn != null) result.put(systemTurn)
+        tail.forEach { result.put(it) }
+        val maxTotalChars = (maxTokens * 3 - 80).coerceAtLeast(1500)
+        var currentChars = 0
+        for (i in 0 until result.length()) {
+            currentChars += result.optJSONObject(i)?.optString("content", "")?.length ?: 0
+        }
+        if (currentChars > maxTotalChars) {
+            // Trim system first to preserve latest user utterance, cap user too if massive
+            val userObj = if (tail.isNotEmpty()) result.optJSONObject(result.length() - 1) else null
+            val userRaw = userObj?.optString("content", "").orEmpty()
+            val userBudget = minOf(userRaw.length, maxTotalChars / 2)
+            if (userObj != null && userRaw.length > userBudget) {
+                userObj.put("content", userRaw.take(userBudget) + "\n...(обрезано под 6000 ток.)")
+            }
+            val sysBudget = (maxTotalChars - (userObj?.optString("content", "")?.length ?: 0) - 60).coerceAtLeast(600)
+            if (systemTurn != null) {
+                val sysRaw = systemTurn.optString("content", "")
+                if (sysRaw.length > sysBudget) {
+                    systemTurn.put("content", sysRaw.take(sysBudget) + "\n...(обрезано под 6000 ток.)")
+                }
+            }
+        }
+        return result
+    }
+
+    fun isReasoningEffortUnsupported(endpointUrl: String, modelId: String): Boolean {
+        val key = "${endpointUrl.trim().lowercase()}|${modelId.trim().lowercase()}"
+        return key in unsupportedReasoningEffortPairs
+    }
+
+    fun markReasoningEffortUnsupported(endpointUrl: String, modelId: String) {
+        val key = "${endpointUrl.trim().lowercase()}|${modelId.trim().lowercase()}"
+        unsupportedReasoningEffortPairs.add(key)
+    }
+
+    fun clearReasoningEffortUnsupportedCache() {
+        unsupportedReasoningEffortPairs.clear()
+    }
+
+    fun shouldSendReasoningEffort(endpointUrl: String, modelId: String, thinkingDisabled: Boolean = false): String? {
+        if (thinkingDisabled) return null
+        val ep = endpointUrl.trim().lowercase()
+        val m = modelId.trim().lowercase()
+        if (ep.contains("api.z.ai") || ep.contains("open.bigmodel.cn") || ep.contains("127.0.0.1")) return null
+        if (isReasoningEffortUnsupported(ep, m)) return null
+        return "medium"
+    }
+
+    fun isFastLowLatencyModel(modelId: String): Boolean {
+        val m = modelId.trim().lowercase()
+        return m.contains("lightning") || m.contains("phonellm") || m.contains("granite-4.0-h-micro") ||
+            m.contains("llama-3.2-3b") || m.contains("gpt-oss-20b") || m.contains("nano-omni")
+    }
+
+    private val THINK_BLOCK_REGEX = Regex("""(?is)<think>[\s\S]*?</think>""")
+    private val UNCLOSED_THINK_REGEX = Regex("""(?is)<think>[\s\S]*$""")
+
+    /**
+     * Strips `<think>...</think>` blocks cleanly before UI display or JSON/KBJU parsing.
+     */
+    fun stripThinkingBlocks(raw: String?): String {
+        val input = raw?.trim().orEmpty()
+        if (input.isEmpty()) return ""
+        var cleaned = THINK_BLOCK_REGEX.replace(input, "").trim()
+        if (cleaned.contains("<think>", ignoreCase = true)) {
+            cleaned = UNCLOSED_THINK_REGEX.replace(cleaned, "").trim()
+        }
+        return cleaned.replace(Regex("""(?is)</?think>"""), "").trim()
+    }
+
+    /**
+     * Extracts assistant `content` from OpenAI-compat JSON while strictly ignoring `reasoning_content` / `reasoning`,
+     * and strips any inline `<think>...</think>` tags.
+     */
+    fun extractCleanOpenAiContent(rawBody: String): String {
+        return runCatching {
+            val root = JSONObject(rawBody)
+            val msg = root.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message") ?: return ""
+            val content = msg.opt("content")
+            val rawText = when (content) {
+                is String -> content
+                is JSONArray -> buildString {
+                    for (i in 0 until content.length()) {
+                        val part = content.optJSONObject(i) ?: continue
+                        val t = part.optString("text", "")
+                        if (t.isNotBlank()) append(t)
+                    }
+                }
+                else -> ""
+            }
+            stripThinkingBlocks(rawText)
+        }.getOrDefault("")
+    }
+}

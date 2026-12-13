@@ -64,12 +64,15 @@ object CoachScheduler {
     private const val PREF_SHOWN_REWARD_IDS = "shown_reward_ids_json"
     private const val LIMIT_ALERT_COOLDOWN_MS = 10 * 60 * 1000L
 
-    // Verified free-tier fast cascade (heavy/slow Hydrogen excluded to avoid 429 & timeouts)
+    // Verified Dec 2026 free-tier fast-to-smart cascade
     val AUTONOMOUS_MODEL_CASCADE = listOf(
         "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
+        "gemini-3.1-flash-lite-preview",
         "gemini-flash-lite-latest",
-        "gemma-4-26b-a4b-it"
+        "gemma-4-26b-a4b-it",
+        "gemini-3.5-flash",
+        "gemini-3.6-flash",
+        "gemma-4-31b-it"
     )
 
     data class Checkpoint(
@@ -1057,7 +1060,7 @@ object CoachScheduler {
         nowMillis: Long = System.currentTimeMillis()
     ): Pair<String, String> {
         val isPhotog = photo.role == "vision"
-        val whoName = if (isPhotog) "Фотограф 📸" else "Викуля 💋"
+        val whoName = "Викуля 💋"
         val lookDesc = describeRewardPhotoSafely(photo)
         val ctxChunk = if (contextHint.isNotBlank()) {
             " за твой зачёт (${contextHint.trim().take(80)})"
@@ -1068,9 +1071,9 @@ object CoachScheduler {
 
         val titlePool = if (isPhotog) {
             listOf(
-                "📸 Привет от Фотографа",
-                "🔥 Сюрприз в объективе!",
-                "💋 Кадр от Фотографа"
+                "📸 Бонус от Вики · Еда",
+                "🔥 Сюрприз за питание!",
+                "💋 Кадр от Викули"
             )
         } else {
             listOf(
@@ -1107,7 +1110,7 @@ object CoachScheduler {
             .distinct()
         if (!cfg.aiEnabled || keys.isEmpty()) return null
 
-        val whoLabel = if (photo.role == "vision") "ИИ-Фотограф (подруга-блондинка с камерой)" else "дерзкая старшая кибер-жена Вика"
+        val whoLabel = "дерзкая старшая кибер-жена и тренер Вика"
         val lookDesc = describeRewardPhotoSafely(photo)
         val langLine = pushLanguageDirective(cfg.langCode)
         val prompt = """
@@ -1120,7 +1123,9 @@ object CoachScheduler {
 
         val hardDeadline = SystemClock.elapsedRealtime() + 10_000L
         for (apiKey in keys) {
-            for (model in AUTONOMOUS_MODEL_CASCADE.take(3)) {
+            for (model in AUTONOMOUS_MODEL_CASCADE.filterNot {
+                AiModelPolicy.isBlacklistedModelForRole(it, AiModelPolicy.ROLE_PUSH, "google")
+            }.take(3)) {
                 val remaining = hardDeadline - SystemClock.elapsedRealtime()
                 if (remaining < 2_200L) return null
                 val lower = model.lowercase()
@@ -1128,9 +1133,9 @@ object CoachScheduler {
                 val isLatest = lower.contains("-latest")
                 val genCfg = JSONObject()
                     .put("temperature", 0.92)
-                    .put("maxOutputTokens", 384)
+                    .put("maxOutputTokens", 768)
                 if (!isGemma && !isLatest && (lower.contains("gemini-3") || lower.contains("gemini-4"))) {
-                    genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+                    genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MEDIUM"))
                 }
                 if (!isGemma) {
                     genCfg.put("responseMimeType", "application/json")
@@ -1150,7 +1155,8 @@ object CoachScheduler {
                     headers = mapOf("x-goog-api-key" to apiKey),
                     connectTimeoutMs = 2_500,
                     readTimeoutMs = callBudget,
-                    callTimeoutMs = callBudget
+                    callTimeoutMs = callBudget,
+                    expectedProvider = "google"
                 )
                 if (!resp.ok) {
                     if (resp.status == 401 || resp.status == 403 || resp.status == 429) break
@@ -1185,7 +1191,7 @@ object CoachScheduler {
             tryCallGeminiRewardCaption(cfg, chosen, contextHint, offlineTitle)
         } else null
         val (title, body) = onlinePair ?: (offlineTitle to offlineBody)
-        val senderName = if (chosen.role == "vision") "Фотограф · Награда" else "Вика · Награда 💋"
+        val senderName = if (chosen.role == "vision") "Вика · Награда (Еда)" else "Вика · Награда 💋"
         val badge = if (onlinePair != null) "🎁 Бонус-кадр · Онлайн ИИ" else "🎁 Закрытая коллекция (0 токенов)"
 
         postCoachNotification(
@@ -1403,7 +1409,7 @@ object CoachScheduler {
             ),
             3 to listOf(
                 "10:20 Завтрак, тигр! ~30 мин после коллагена + Вит C и душа позади — заправляйся нормальным белком, кашей/яйцами и утренними витаминами! 🔥🍳",
-                "Окно ~30м после коллагена с Вит C и душа прошло — пора завтракать по-человечески, закрывать БАДы и воду! И сфоткай Фотографу тарелку 😈",
+                "Окно ~30м после коллагена с Вит C и душа прошло — пора завтракать по-человечески, закрывать БАДы и воду! И сфоткай мне тарелку в Разбор еды 😈",
                 "Время плотного завтрака после душа и коллагена: белок, вода и утренний стек ждут — хватит ходить голодным! 🍳⚡",
                 "Саня, завтрак не ждёт: белок, яйца/каша и утренние витамины внутрь прямо сейчас, а я за это похвалю 💋🍳"
             ),
@@ -2292,9 +2298,12 @@ object CoachScheduler {
         var attempts = 0
         var sawQuota429 = false
 
-        for (model in AUTONOMOUS_MODEL_CASCADE) {
+        val cascade = AUTONOMOUS_MODEL_CASCADE.filterNot {
+            AiModelPolicy.isBlacklistedModelForRole(it, AiModelPolicy.ROLE_PUSH, "google")
+        }
+        for (model in cascade) {
             val remaining = hardDeadline - SystemClock.elapsedRealtime()
-            if (remaining < 2_200L || attempts >= AUTONOMOUS_MODEL_CASCADE.size) break
+            if (remaining < 2_200L || attempts >= cascade.size) break
             attempts++
 
             val lower = model.lowercase()
@@ -2302,14 +2311,14 @@ object CoachScheduler {
             val isLatest = lower.contains("-latest")
             val genCfg = JSONObject()
                 .put("temperature", 0.95)
-                .put("maxOutputTokens", 1024)
+                .put("maxOutputTokens", 1400)
             if (!isGemma && !isLatest) {
                 when {
                     lower.contains("gemini-3") || lower.contains("gemini-4") || lower.contains("hydrogen") -> {
-                        genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+                        genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MEDIUM"))
                     }
                     lower.contains("gemini-2.5") -> {
-                        genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                        genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 2048))
                     }
                 }
             }
@@ -2333,7 +2342,8 @@ object CoachScheduler {
                 headers = mapOf("x-goog-api-key" to apiKey),
                 connectTimeoutMs = minOf(3_000, callBudget - 500).coerceAtLeast(1_500),
                 readTimeoutMs = callBudget,
-                callTimeoutMs = callBudget
+                callTimeoutMs = callBudget,
+                expectedProvider = "google"
             )
 
             // Fallback once if specific Lite model rejects thinkingConfig, responseMimeType, or safetySettings
@@ -2348,7 +2358,8 @@ object CoachScheduler {
                     headers = mapOf("x-goog-api-key" to apiKey),
                     connectTimeoutMs = minOf(3_000, retryBudget - 500).coerceAtLeast(1_500),
                     readTimeoutMs = retryBudget,
-                    callTimeoutMs = retryBudget
+                    callTimeoutMs = retryBudget,
+                    expectedProvider = "google"
                 )
             }
 
@@ -2420,6 +2431,7 @@ object CoachScheduler {
             deviceBattery = deviceBattery,
             allowRawPrivate = isLoopback
         )
+        val resolvedProv = AiModelPolicy.resolveProviderFromUrlOrTag(cfg.trainerCustomUrl)
         return executeOpenAiPoolEntryForPush(
             endpointUrl = cfg.trainerCustomUrl,
             bearerKey = cfg.trainerCustomKey,
@@ -2428,9 +2440,8 @@ object CoachScheduler {
             prompt = prompt,
             fallbackTitle = cp.defaultTitle,
             allowLoopback = isLoopback,
-            thinkingDisabled = cfg.trainerCustomUrl.contains("bigmodel.cn", ignoreCase = true) ||
-                cfg.trainerCustomUrl.contains("z.ai", ignoreCase = true) ||
-                cfg.trainerCustomModel.contains("glm", ignoreCase = true)
+            thinkingDisabled = false,
+            expectedProvider = resolvedProv
         )
     }
 
@@ -2442,46 +2453,85 @@ object CoachScheduler {
         prompt: String,
         fallbackTitle: String,
         allowLoopback: Boolean,
-        thinkingDisabled: Boolean
+        thinkingDisabled: Boolean,
+        expectedProvider: String = ""
     ): AiPushAttemptResult {
         if (ResilientNetwork.checkCustomAiEndpoint(endpointUrl, allowLoopback = allowLoopback) != null) {
             return AiPushAttemptResult()
         }
-        val payload = JSONObject()
-            .put("model", modelId)
-            .put(
-                "messages",
-                JSONArray().put(
-                    JSONObject()
-                        .put("role", "user")
-                        .put("content", prompt)
-                )
+        val prov = AiModelPolicy.resolveProviderFromUrlOrTag(endpointUrl, expectedProvider)
+        if (AiModelPolicy.isHiddenLegacyProvider(prov)) {
+            return AiPushAttemptResult()
+        }
+        val modelCandidates = AiModelPolicy.getCascadeForProvider(prov, AiModelPolicy.ROLE_PUSH, modelId)
+            .ifEmpty {
+                listOf(modelId.trim()).filter {
+                    it.isNotEmpty() && !AiModelPolicy.isBlacklistedModelForRole(it, AiModelPolicy.ROLE_PUSH, prov)
+                }
+            }
+        var sawQuota = false
+        for (candModel in modelCandidates) {
+            val isZai = prov == "zai" || candModel.contains("glm-4.7-flash", ignoreCase = true)
+            val msgs = JSONArray().put(JSONObject().put("role", "user").put("content", prompt))
+            val trimmedMsgs = if (AiModelPolicy.requiresContextTrim6000(endpointUrl)) {
+                AiModelPolicy.trimMessagesToTokenBudget(msgs, 6000)
+            } else {
+                msgs
+            }
+            val payload = JSONObject()
+                .put("model", candModel)
+                .put("messages", trimmedMsgs)
+                .put("temperature", 0.85)
+                .put("max_tokens", if (isZai && !thinkingDisabled) 2400 else 720)
+            if (isZai && thinkingDisabled) {
+                payload.put("thinking", JSONObject().put("type", "disabled"))
+            }
+            val effort = AiModelPolicy.shouldSendReasoningEffort(endpointUrl, candModel, thinkingDisabled)
+            if (effort != null) {
+                payload.put("reasoning_effort", effort)
+            }
+
+            val isNim = prov == "nvidia"
+            val readMs = if (isNim) 8_000 else 15_000
+            val callMs = if (isNim) 8_000 else 16_000
+            var resp = ResilientNetwork.postOpenAiCompatJson(
+                endpointUrl = endpointUrl,
+                bearerKey = bearerKey,
+                jsonBody = payload.toString(),
+                connectTimeoutMs = if (allowLoopback) 2_500 else 5_000,
+                readTimeoutMs = readMs,
+                callTimeoutMs = callMs,
+                allowLoopback = allowLoopback,
+                expectedProvider = prov
             )
-            .put("temperature", 0.85)
-            .put("max_tokens", 512)
-        if (thinkingDisabled) {
-            payload.put("thinking", JSONObject().put("type", "disabled"))
+            if (!resp.ok && resp.status == 400 && payload.has("reasoning_effort")) {
+                AiModelPolicy.markReasoningEffortUnsupported(endpointUrl, candModel)
+                payload.remove("reasoning_effort")
+                resp = ResilientNetwork.postOpenAiCompatJson(
+                    endpointUrl = endpointUrl,
+                    bearerKey = bearerKey,
+                    jsonBody = payload.toString(),
+                    connectTimeoutMs = if (allowLoopback) 2_500 else 5_000,
+                    readTimeoutMs = readMs,
+                    callTimeoutMs = callMs,
+                    allowLoopback = allowLoopback,
+                    expectedProvider = prov
+                )
+            }
+            if (!resp.ok) {
+                Log.w(TAG, "Push AI pool/custom failed model=$candModel status=${resp.status}: ${resp.error}")
+                if (resp.status == 429) sawQuota = true
+                if (resp.status == 401 || resp.status == 403) break
+                continue
+            }
+            val text = extractOpenAiText(resp.body) ?: continue
+            val pair = parsePushTitleBody(text, fallbackTitle)
+            if (pair.second.isNotBlank()) {
+                val labelOut = if (candModel == modelId.trim()) tagLabel else "$candModel ($prov)"
+                return AiPushAttemptResult(success = Triple(pair.first, pair.second, labelOut), sawQuota429 = sawQuota)
+            }
         }
-        val resp = ResilientNetwork.postOpenAiCompatJson(
-            endpointUrl = endpointUrl,
-            bearerKey = bearerKey,
-            jsonBody = payload.toString(),
-            connectTimeoutMs = if (allowLoopback) 2_500 else 5_000,
-            readTimeoutMs = 15_000,
-            callTimeoutMs = 16_000,
-            allowLoopback = allowLoopback
-        )
-        if (!resp.ok) {
-            Log.w(TAG, "Push AI pool/custom failed status=${resp.status}: ${resp.error}")
-            return AiPushAttemptResult(success = null, sawQuota429 = resp.status == 429)
-        }
-        val text = extractOpenAiText(resp.body) ?: return AiPushAttemptResult()
-        val pair = parsePushTitleBody(text, fallbackTitle)
-        return if (pair.second.isNotBlank()) {
-            AiPushAttemptResult(success = Triple(pair.first, pair.second, tagLabel))
-        } else {
-            AiPushAttemptResult()
-        }
+        return AiPushAttemptResult(success = null, sawQuota429 = sawQuota)
     }
 
     private fun tryCallAiPoolForPushWithStatus(
@@ -2497,7 +2547,11 @@ object CoachScheduler {
         deviceBattery: DeviceBatteryState? = null
     ): AiPushAttemptResult {
         val pool = VaultManager.parseAiPoolJson(cfg.aiPoolJson)
-            .filter { it.enabled && ("auto_push" in it.roles || it.roles.isEmpty()) }
+            .filter {
+                it.enabled &&
+                    !AiModelPolicy.isHiddenLegacyProvider(it.provider) &&
+                    ("auto_push" in it.roles || it.roles.isEmpty())
+            }
         if (pool.isEmpty()) return AiPushAttemptResult()
 
         val cloudPrompt = buildAiPushPrompt(
@@ -2578,7 +2632,8 @@ object CoachScheduler {
                 prompt = entryPrompt,
                 fallbackTitle = cp.defaultTitle,
                 allowLoopback = isLoopback,
-                thinkingDisabled = entry.thinkingDisabled
+                thinkingDisabled = entry.thinkingDisabled,
+                expectedProvider = entry.provider
             )
             if (oaiRes.sawQuota429) sawQuota = true
             if (oaiRes.success != null) {
@@ -2589,30 +2644,12 @@ object CoachScheduler {
     }
 
     private fun extractOpenAiText(rawBody: String): String? {
-        return try {
-            val root = JSONObject(rawBody)
-            val msg = root.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message") ?: return null
-            val content = msg.opt("content")
-            when (content) {
-                is String -> content.trim().ifEmpty { null }
-                is JSONArray -> {
-                    val sb = StringBuilder()
-                    for (i in 0 until content.length()) {
-                        val part = content.optJSONObject(i) ?: continue
-                        val t = part.optString("text", "")
-                        if (t.isNotBlank()) sb.append(t)
-                    }
-                    sb.toString().trim().ifEmpty { null }
-                }
-                else -> null
-            }
-        } catch (_: Exception) {
-            null
-        }
+        return AiModelPolicy.extractCleanOpenAiContent(rawBody).ifEmpty { null }
     }
 
     fun parsePushTitleBody(rawText: String, fallbackTitle: String): Pair<String, String> {
-        val clean = rawText.replace("```json", "", ignoreCase = true).replace("```", "").trim()
+        val noThink = AiModelPolicy.stripThinkingBlocks(rawText)
+        val clean = noThink.replace("```json", "", ignoreCase = true).replace("```", "").trim()
         fun sanitizeText(s: String, maxLen: Int): String =
             s.replace(Regex("""\s+"""), " ").trim().take(maxLen)
 

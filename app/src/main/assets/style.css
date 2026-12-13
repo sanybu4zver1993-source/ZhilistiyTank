@@ -807,6 +807,50 @@ textarea {
     color: var(--primary);
 }
 
+.chat-speak-btn {
+    min-width: 30px;
+    height: 28px;
+    padding: 0 7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    border: 1px solid rgba(187, 134, 252, 0.35);
+    background: rgba(187, 134, 252, 0.10);
+    color: var(--primary);
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.chat-speak-btn.speaking {
+    border-color: var(--success);
+    background: rgba(3, 218, 198, 0.18);
+    color: var(--success);
+}
+
+.chat-exclusives-strip {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 2px 0;
+    scrollbar-width: none;
+}
+
+.chat-exclusives-strip::-webkit-scrollbar {
+    display: none;
+}
+
+.chat-exclusives-strip .btn {
+    width: auto;
+    flex-shrink: 0;
+    white-space: nowrap;
+    min-height: 36px;
+    padding: 4px 10px;
+    font-size: 12px;
+}
+
 .avatar-user-thumb {
     width: 34px;
     height: 34px;

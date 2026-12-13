@@ -40,10 +40,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 class VikaCallService : Service(), TextToSpeech.OnInitListener {
 
@@ -70,6 +74,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         val voiceEngineLabel: String = "Оффлайн",
         val voiceStatusHint: String = "",
         val micLevel: Float = 0f,
+        val speechMouthEnergy: Float = 0f,
         val transcriptTurns: List<VikaCallManager.DialogueTurn> = emptyList(),
         val redialNoticeMin: Int = 5,
         val startedAtMs: Long = 0L,
@@ -114,6 +119,71 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             }
             runCatching { ctx.startService(i) }
         }
+
+        /**
+         * Extracts normalized [0f..1f] mouth-energy frames (default 50 ms each) from a 16-bit PCM WAV file.
+         * Used for real-time 2.5D lip-sync without needing hardware audio visualizer permissions.
+         */
+        fun computeWavSpeechEnvelope(wavFile: File, chunkMs: Int = 50): FloatArray {
+            if (!wavFile.exists() || wavFile.length() < 46L) return FloatArray(0)
+            val safeChunkMs = chunkMs.coerceIn(20, 200)
+            return runCatching {
+                val bytes = wavFile.readBytes()
+                if (bytes.size < 46) return@runCatching FloatArray(0)
+                val riff = String(bytes, 0, 4, Charsets.US_ASCII)
+                val wave = String(bytes, 8, 4, Charsets.US_ASCII)
+                if (riff != "RIFF" || wave != "WAVE") return@runCatching FloatArray(0)
+
+                val sampleRate = ByteBuffer.wrap(bytes, 24, 4).order(ByteOrder.LITTLE_ENDIAN).int.coerceIn(8_000, 48_000)
+                val channels = ByteBuffer.wrap(bytes, 22, 2).order(ByteOrder.LITTLE_ENDIAN).short.toInt().coerceIn(1, 2)
+                val bitsPerSample = ByteBuffer.wrap(bytes, 34, 2).order(ByteOrder.LITTLE_ENDIAN).short.toInt()
+                if (bitsPerSample != 16) return@runCatching FloatArray(0)
+
+                var dataOffset = 44
+                var dataSize = bytes.size - 44
+                var cursor = 12
+                while (cursor + 8 <= bytes.size && cursor < 512) {
+                    val id = String(bytes, cursor, 4, Charsets.US_ASCII)
+                    val sz = ByteBuffer.wrap(bytes, cursor + 4, 4).order(ByteOrder.LITTLE_ENDIAN).int.coerceAtLeast(0)
+                    if (id == "data") {
+                        dataOffset = cursor + 8
+                        dataSize = sz.coerceAtMost((bytes.size - dataOffset).coerceAtLeast(0))
+                        break
+                    }
+                    cursor += 8 + sz
+                }
+
+                val frameBytes = channels * 2
+                val samplesPerChunk = ((sampleRate * safeChunkMs) / 1000).coerceAtLeast(1)
+                val chunkByteLen = samplesPerChunk * frameBytes
+                if (dataSize < frameBytes || chunkByteLen <= 0) return@runCatching FloatArray(0)
+
+                val totalChunks = (dataSize + chunkByteLen - 1) / chunkByteLen
+                val out = FloatArray(totalChunks)
+                var prev = 0f
+                for (c in 0 until totalChunks) {
+                    val start = dataOffset + c * chunkByteLen
+                    val end = (start + chunkByteLen).coerceAtMost(dataOffset + dataSize)
+                    var sumSq = 0.0
+                    var count = 0
+                    var pos = start
+                    while (pos + 1 < end) {
+                        val lo = bytes[pos].toInt() and 0xFF
+                        val hi = bytes[pos + 1].toInt()
+                        val pcm = (hi shl 8) or lo
+                        sumSq += pcm.toDouble() * pcm.toDouble()
+                        count++
+                        pos += frameBytes
+                    }
+                    val rms = if (count > 0) sqrt(sumSq / count).toFloat() else 0f
+                    val rawNorm = (rms / 6200f).coerceIn(0f, 1f)
+                    val smoothed = (prev * 0.25f + rawNorm * 0.75f).coerceIn(0f, 1f)
+                    out[c] = smoothed
+                    prev = smoothed
+                }
+                out
+            }.getOrDefault(FloatArray(0))
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -122,6 +192,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
 
     private var ringPlayer: MediaPlayer? = null
     private var voicePlayer: MediaPlayer? = null
+    private var currentWavEnvelope: FloatArray = FloatArray(0)
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var ttsFailed = false
@@ -152,12 +223,39 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private var syntheticLipPhase = 0.0
+    private val mouthEnvelopeRunnable = object : Runnable {
+        override fun run() {
+            val st = _uiState.value
+            if (!st.isSpeakingOrPlaying || st.isMuted || st.phase == CallPhase.ENDED || st.phase == CallPhase.IDLE) {
+                if (st.speechMouthEnergy != 0f) {
+                    _uiState.value = st.copy(speechMouthEnergy = 0f)
+                }
+                return
+            }
+            val energy = when {
+                voicePlayer != null && currentWavEnvelope.isNotEmpty() -> {
+                    val posMs = runCatching { voicePlayer?.currentPosition ?: 0 }.getOrDefault(0)
+                    val idx = (posMs / 50).coerceIn(0, currentWavEnvelope.lastIndex)
+                    currentWavEnvelope[idx]
+                }
+                else -> {
+                    syntheticLipPhase += 0.48
+                    val wave = 0.50 + 0.34 * sin(syntheticLipPhase) + 0.16 * sin(syntheticLipPhase * 2.3)
+                    wave.toFloat().coerceIn(0.12f, 0.96f)
+                }
+            }
+            _uiState.value = st.copy(speechMouthEnergy = energy)
+            mainHandler.postDelayed(this, 50L)
+        }
+    }
+
     private val callTickerRunnable = object : Runnable {
         override fun run() {
             val st = _uiState.value
             if (st.phase == CallPhase.ACTIVE && st.startedAtMs > 0L) {
                 val sec = ((System.currentTimeMillis() - st.startedAtMs) / 1000L).toInt().coerceAtLeast(0)
-                _uiState.value = st.copy(elapsedSec = sec)
+                _uiState.value = _uiState.value.copy(elapsedSec = sec)
                 mainHandler.postDelayed(this, 1000L)
             }
         }
@@ -1075,7 +1173,9 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun onSpeechOrAudioFinished(autoListenAfter: Boolean) {
-        _uiState.value = _uiState.value.copy(isSpeakingOrPlaying = false)
+        mainHandler.removeCallbacks(mouthEnvelopeRunnable)
+        currentWavEnvelope = FloatArray(0)
+        _uiState.value = _uiState.value.copy(isSpeakingOrPlaying = false, speechMouthEnergy = 0f)
         if (autoListenAfter &&
             _uiState.value.phase == CallPhase.ACTIVE &&
             _uiState.value.liveDialogueEnabled &&
@@ -1153,6 +1253,11 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     private fun playAudioFile(file: File, label: String, deleteWhenDone: Boolean, autoListenAfter: Boolean) {
         stopVoicePlaybackOnly()
         try {
+            currentWavEnvelope = if (file.name.endsWith(".wav", ignoreCase = true)) {
+                computeWavSpeechEnvelope(file, chunkMs = 50)
+            } else {
+                FloatArray(0)
+            }
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
@@ -1184,11 +1289,16 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             voicePlayer = mp
             _uiState.value = _uiState.value.copy(
                 isSpeakingOrPlaying = true,
+                speechMouthEnergy = if (_uiState.value.isMuted) 0f else 0.35f,
                 playbackMode = if (deleteWhenDone) "GEMINI_TTS" else "CLIP",
                 voiceEngineLabel = label
             )
+            syntheticLipPhase = 0.0
+            mainHandler.removeCallbacks(mouthEnvelopeRunnable)
+            mainHandler.post(mouthEnvelopeRunnable)
         } catch (t: Throwable) {
             Log.w(TAG, "Failed playing audio ${file.name}, falling back to TTS: ${t.message}")
+            currentWavEnvelope = FloatArray(0)
             if (deleteWhenDone) runCatching { file.delete() }
             speakViaDeviceTts(_uiState.value.phraseText, autoListenAfter = autoListenAfter)
         }
@@ -1207,7 +1317,14 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     mainHandler.post {
-                        _uiState.value = _uiState.value.copy(isSpeakingOrPlaying = true)
+                        currentWavEnvelope = FloatArray(0)
+                        syntheticLipPhase = 0.0
+                        _uiState.value = _uiState.value.copy(
+                            isSpeakingOrPlaying = true,
+                            speechMouthEnergy = if (_uiState.value.isMuted) 0f else 0.42f
+                        )
+                        mainHandler.removeCallbacks(mouthEnvelopeRunnable)
+                        mainHandler.post(mouthEnvelopeRunnable)
                     }
                 }
 
@@ -1248,19 +1365,22 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
 
     private fun stopVoicePlaybackOnly() {
         mainHandler.removeCallbacks(autoListenRunnable)
+        mainHandler.removeCallbacks(mouthEnvelopeRunnable)
+        currentWavEnvelope = FloatArray(0)
         runCatching {
             voicePlayer?.stop()
             voicePlayer?.release()
         }
         voicePlayer = null
         runCatching { tts?.stop() }
-        _uiState.value = _uiState.value.copy(isSpeakingOrPlaying = false)
+        _uiState.value = _uiState.value.copy(isSpeakingOrPlaying = false, speechMouthEnergy = 0f)
     }
 
     private fun stopAllMediaAndTimers() {
         mainHandler.removeCallbacks(ringTimeoutRunnable)
         mainHandler.removeCallbacks(callTickerRunnable)
         mainHandler.removeCallbacks(autoListenRunnable)
+        mainHandler.removeCallbacks(mouthEnvelopeRunnable)
         stopListeningInternal()
         stopRingtoneAndVibration()
         stopVoicePlaybackOnly()

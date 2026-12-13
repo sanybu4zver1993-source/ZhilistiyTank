@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
@@ -184,6 +185,7 @@ class MainActivity : ComponentActivity() {
 
         ResilientNetwork.init(applicationContext)
         vaultManager = VaultManager(applicationContext)
+        vaultManager.completePendingWipeIfAny()
         setFlagSecureInternal(false)
         updateStealthTaskDescription(VaultManager.hasActiveSession())
 
@@ -1094,6 +1096,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        RamAuditManager.handleSystemTrimLevel(applicationContext, level) {
+            mainHandler.post {
+                webViewRef?.clearCache(false)
+                webViewRef?.evaluateJavascript(
+                    "window.onNativeLowMemoryTrim && window.onNativeLowMemoryTrim($level);",
+                    null
+                )
+            }
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        RamAuditManager.handleSystemTrimLevel(applicationContext, ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+            mainHandler.post {
+                webViewRef?.clearCache(false)
+                webViewRef?.evaluateJavascript(
+                    "window.onNativeLowMemoryTrim && window.onNativeLowMemoryTrim(${ComponentCallbacks2.TRIM_MEMORY_COMPLETE});",
+                    null
+                )
+            }
+        }
+    }
+
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
         if (blackoutReceiverRegistered) {
@@ -1114,6 +1142,7 @@ class MainActivity : ComponentActivity() {
             VaultManager.clearSessionInRam()
         }
         bridgeRef = null
+        VikaBriefingManager.shutdown()
         imageExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -1323,10 +1352,34 @@ class WebAppInterface(
     }
 
     @JavascriptInterface
+    fun isKeystoreRecoveryNeeded(): Boolean = vaultManager.isKeystoreRecoveryNeeded()
+
+    @JavascriptInterface
     fun unlockVaultAsync(pin: String, callbackName: String) {
         cryptoExecutor.execute {
             val res = try {
                 vaultManager.unlockOrWipe(pin)
+            } catch (e: Exception) {
+                JSONObject().put("status", "ERROR").put("message", e.message ?: "Crypto error").toString()
+            }
+            activity.syncWindowPrivacyForSession()
+            invokeJsCallback(callbackName, res)
+        }
+    }
+
+    @JavascriptInterface
+    fun unlockVaultCandidatesAsync(candidatesJson: String, callbackName: String) {
+        cryptoExecutor.execute {
+            val candidates = mutableListOf<String>()
+            val arr = runCatching { JSONArray(candidatesJson.ifBlank { "[]" }) }.getOrNull()
+            if (arr != null) {
+                for (i in 0 until minOf(arr.length(), 48)) {
+                    val item = arr.optString(i, "")
+                    if (item.isNotBlank()) candidates.add(item)
+                }
+            }
+            val res = try {
+                vaultManager.unlockOrWipeCandidates(candidates)
             } catch (e: Exception) {
                 JSONObject().put("status", "ERROR").put("message", e.message ?: "Crypto error").toString()
             }
@@ -1397,6 +1450,62 @@ class WebAppInterface(
             }
             invokeJsCallback(callbackName, JSONObject().put("status", status).toString())
         }
+    }
+
+    @JavascriptInterface
+    fun configureSecurityCodesAsync(
+        realPin: String,
+        decoyPin: String,
+        panicPin: String,
+        sosPin: String,
+        clearDecoy: Boolean,
+        clearPanic: Boolean,
+        clearSos: Boolean,
+        callbackName: String
+    ) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("status", "LOCKED").toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
+        cryptoExecutor.execute {
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("status", "LOCKED").toString())
+                return@execute
+            }
+            val resJson = try {
+                vaultManager.configureSecurityCodes(
+                    realPin = realPin,
+                    decoyPin = decoyPin,
+                    panicPin = panicPin,
+                    sosPin = sosPin,
+                    clearDecoy = clearDecoy,
+                    clearPanic = clearPanic,
+                    clearSos = clearSos
+                )
+            } catch (e: Exception) {
+                JSONObject().put("ok", false).put("status", "ERROR").put("error", e.message ?: "Error").toString()
+            }
+            invokeJsCallback(callbackName, resJson)
+        }
+    }
+
+    @JavascriptInterface
+    fun getSecurityCodesStatusJson(): String {
+        if (!requireActiveSession()) {
+            return JSONObject().put("slot", -1).put("allowed", false).toString()
+        }
+        return runCatching { vaultManager.getSecurityCodesStatusJson() }
+            .getOrDefault("{\"slot\":-1,\"allowed\":false}")
+    }
+
+    @JavascriptInterface
+    fun testSecurityCodeMatch(candidate: String): String {
+        if (!requireActiveSession()) {
+            return "{\"matched\":false,\"role\":\"none\"}"
+        }
+        return runCatching { vaultManager.testSecurityCodeMatch(candidate) }
+            .getOrDefault("{\"matched\":false,\"role\":\"none\"}")
     }
 
     // --- Water & Alarms ---
@@ -2111,22 +2220,7 @@ class WebAppInterface(
                 return@execute
             }
 
-            val fallbackList = JSONArray(
-                listOf(
-                    "gemini-4-hydrogen",
-                    "gemini-3.8-flash",
-                    "gemini-3.7-flash",
-                    "gemini-3.6-flash",
-                    "gemini-3.5-flash",
-                    "gemini-3-flash-preview",
-                    "gemini-2.5-flash",
-                    "gemini-3.5-flash-lite",
-                    "gemini-3.1-flash-lite",
-                    "gemini-flash-lite-latest",
-                    "gemini-2.5-flash-lite",
-                    "gemma-4-26b-a4b-it"
-                )
-            )
+            val fallbackList = JSONArray(AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CHAT))
 
             var apiErrorNote = ""
             try {
@@ -2150,19 +2244,9 @@ class WebAppInterface(
                         val m = arr.getJSONObject(i)
                         val name = m.optString("name", "").removePrefix("models/")
                         val methods = m.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
-                        val lower = name.lowercase()
                         if (name.isNotBlank() &&
                             methods.contains("generateContent") &&
-                            !lower.contains("tts") &&
-                            !lower.contains("embedding") &&
-                            !lower.contains("imagen") &&
-                            !lower.contains("veo") &&
-                            !lower.contains("robotics") &&
-                            !lower.contains("aqa") &&
-                            !lower.contains("native-audio") &&
-                            !lower.contains("computer-use") &&
-                            !lower.contains("transcribe") &&
-                            !lower.contains("nano-banana")
+                            !AiModelPolicy.isBlacklistedModelForRole(name, AiModelPolicy.ROLE_CHAT, "google")
                         ) {
                             rawNames.add(name)
                         }
@@ -2331,15 +2415,18 @@ class WebAppInterface(
             val resultJson = try {
                 val cleanKey = resolveGeminiSecret(keyOrRole)
                 val cleanUrl = endpointUrl.trim()
+                val resolvedProv = AiModelPolicy.resolveProviderFromUrlOrTag(cleanUrl)
                 val startedAt = SystemClock.elapsedRealtime()
-                val budget = deadlineMs.coerceIn(5_000L, 60_000L).toInt()
+                val maxCap = if (resolvedProv == "nvidia") 8_000L else 60_000L
+                val budget = deadlineMs.coerceIn(4_000L, maxCap).toInt()
                 val resp = ResilientNetwork.postOpenAiCompatJson(
                     endpointUrl = cleanUrl,
                     bearerKey = cleanKey,
                     jsonBody = payloadJson,
                     connectTimeoutMs = minOf(10_000, budget - 500).coerceAtLeast(1_500),
                     readTimeoutMs = budget,
-                    callTimeoutMs = budget
+                    callTimeoutMs = budget,
+                    expectedProvider = resolvedProv
                 )
                 val elapsed = SystemClock.elapsedRealtime() - startedAt
                 if (resp.ok) {
@@ -2453,7 +2540,9 @@ class WebAppInterface(
                     }
                 } else {
                     val isLoop = entry.allowLoopback && entry.endpointUrl.startsWith("http://127.0.0.1", ignoreCase = true)
-                    val budget = deadlineMs.coerceIn(4_000L, 65_000L).toInt()
+                    val resolvedProv = AiModelPolicy.resolveProviderFromUrlOrTag(entry.endpointUrl, entry.provider)
+                    val maxCap = if (resolvedProv == "nvidia") 8_000L else 65_000L
+                    val budget = deadlineMs.coerceIn(4_000L, maxCap).toInt()
                     val startedAt = SystemClock.elapsedRealtime()
                     val resp = ResilientNetwork.postOpenAiCompatJson(
                         endpointUrl = entry.endpointUrl,
@@ -2462,7 +2551,8 @@ class WebAppInterface(
                         connectTimeoutMs = if (isLoop) 3_000 else minOf(10_000, budget - 500).coerceAtLeast(1_500),
                         readTimeoutMs = budget,
                         callTimeoutMs = budget,
-                        allowLoopback = isLoop
+                        allowLoopback = isLoop,
+                        expectedProvider = resolvedProv
                     )
                     val elapsed = SystemClock.elapsedRealtime() - startedAt
                     if (resp.ok) {
@@ -2563,10 +2653,13 @@ class WebAppInterface(
             return out.put("ok", false).put("status", 0).put("error", "Пустой API ключ")
         }
 
+        val resolvedProv = AiModelPolicy.resolveProviderFromUrlOrTag(entry.endpointUrl, entry.provider)
+        val isNim = resolvedProv == "nvidia"
+        val isZai = resolvedProv == "zai"
         val probe = JSONObject()
             .put("model", entry.modelId)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Ответь словом: ОК")))
-            .put("max_tokens", 16)
+            .put("max_tokens", if (isZai && !entry.thinkingDisabled) 2400 else 16)
             .put("temperature", 0)
         if (entry.thinkingDisabled) {
             probe.put("thinking", JSONObject().put("type", "disabled"))
@@ -2576,9 +2669,10 @@ class WebAppInterface(
             bearerKey = entry.apiKey,
             jsonBody = probe.toString(),
             connectTimeoutMs = if (isLoop) 2_500 else 6_000,
-            readTimeoutMs = if (isLoop) 8_000 else 14_000,
-            callTimeoutMs = if (isLoop) 9_000 else 15_000,
-            allowLoopback = isLoop
+            readTimeoutMs = if (isLoop || isNim) 8_000 else 14_000,
+            callTimeoutMs = if (isLoop) 9_000 else if (isNim) 8_000 else 15_000,
+            allowLoopback = isLoop,
+            expectedProvider = resolvedProv
         )
         val ms = SystemClock.elapsedRealtime() - tStart
         val err = if (resp.ok) "" else (extractGeminiErrorMsg(resp.body).ifBlank { resp.error }.ifBlank { "HTTP ${resp.status}" })
@@ -2733,7 +2827,8 @@ class WebAppInterface(
             headers = headers,
             connectTimeoutMs = connectTimeout,
             readTimeoutMs = readTimeout,
-            callTimeoutMs = callTimeout
+            callTimeoutMs = callTimeout,
+            expectedProvider = "google"
         )
         return if (resp.ok) {
             JSONObject()
@@ -2841,25 +2936,23 @@ class WebAppInterface(
         if (secErr != null) {
             return out.put("ok", false).put("status", 0).put("ms", 0).put("error", secErr)
         }
+        val resolvedProv = AiModelPolicy.resolveProviderFromUrlOrTag(cleanUrl)
+        val isZai = resolvedProv == "zai"
+        val isNim = resolvedProv == "nvidia"
         val probe = JSONObject()
             .put("model", cleanModel)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Ответь словом: ОК")))
-            .put("max_tokens", 16)
+            .put("max_tokens", if (isZai) 2400 else 16)
             .put("temperature", 0)
-        if (cleanUrl.contains("bigmodel.cn", ignoreCase = true) ||
-            cleanUrl.contains("z.ai", ignoreCase = true) ||
-            cleanModel.contains("glm", ignoreCase = true)
-        ) {
-            probe.put("thinking", JSONObject().put("type", "disabled"))
-        }
         val resp = ResilientNetwork.postOpenAiCompatJson(
             endpointUrl = cleanUrl,
             bearerKey = apiKey,
             jsonBody = probe.toString(),
             connectTimeoutMs = if (isLoop) 2_500 else 6_000,
-            readTimeoutMs = 10_000,
-            callTimeoutMs = 11_000,
-            allowLoopback = isLoop
+            readTimeoutMs = if (isNim) 8_000 else 10_000,
+            callTimeoutMs = if (isNim) 8_000 else 11_000,
+            allowLoopback = isLoop,
+            expectedProvider = resolvedProv
         )
         val ms = SystemClock.elapsedRealtime() - tStart
         val err = if (resp.ok) {
@@ -2923,10 +3016,19 @@ class WebAppInterface(
                 // 1. Device Network / VPN / Private DNS state
                 out.put("network", ResilientNetwork.inspectDeviceNetworkState(context))
 
-                // 2. Fresh System DNS vs DoH resolution probes
+                // 2. Fresh System DNS vs DoH resolution probes (Dec 2026 provider coverage)
                 val hosts = listOf(
                     "generativelanguage.googleapis.com",
                     "aiplatform.googleapis.com",
+                    "integrate.api.nvidia.com",
+                    "api.cloudflare.com",
+                    "api.z.ai",
+                    "openrouter.ai",
+                    "api.groq.com",
+                    "api.mistral.ai",
+                    "models.github.ai",
+                    "router.requesty.ai",
+                    "api.cohere.ai",
                     "siren.pp.ua",
                     "api.open-meteo.com",
                     "services.swpc.noaa.gov"
@@ -3038,7 +3140,7 @@ class WebAppInterface(
                 )
                 out.put(
                     "visionCustomTest",
-                    probeCustomOpenAiReserve("OpenAI Резерв Фотографа", visionCustomUrl, cleanVisionCustomKey, visionCustomModel)
+                    probeCustomOpenAiReserve("OpenAI Резерв Vision", visionCustomUrl, cleanVisionCustomKey, visionCustomModel)
                 )
 
                 // 5. Dynamic AI Pool profiles (Groq, OpenRouter, Z.AI, Termux 127.0.0.1, extra Google keys)
@@ -3616,5 +3718,64 @@ class WebAppInterface(
         } catch (t: Throwable) {
             JSONObject().put("ok", false).put("error", t.message ?: "Ошибка запуска Termux").toString()
         }
+    }
+
+    @JavascriptInterface
+    fun getRamAuditJson(): String {
+        if (!requireActiveSession()) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        return RamAuditManager.collectAuditJson(context).toString()
+    }
+
+    @JavascriptInterface
+    fun runRamCleanupNow(): String {
+        if (!requireActiveSession()) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        return RamAuditManager.runCleanupNowJson(context) {
+            mainHandler.post {
+                webView.clearCache(false)
+            }
+        }.toString()
+    }
+
+    @JavascriptInterface
+    fun speakVikaTextCascadeAsync(text: String, preferLocalOnly: Boolean, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        VikaBriefingManager.speakViaCascade(
+            ctx = context,
+            rawText = text,
+            preferLocalOnly = preferLocalOnly,
+            onStateChanged = { stateObj ->
+                val quoted = JSONObject.quote(stateObj.toString())
+                mainHandler.post {
+                    webView.evaluateJavascript(
+                        "window.onVikaSpeechStateChanged && window.onVikaSpeechStateChanged($quoted);",
+                        null
+                    )
+                }
+            },
+            onComplete = { doneObj ->
+                invokeJsCallback(callbackName, doneObj.toString())
+            }
+        )
+    }
+
+    @JavascriptInterface
+    fun stopVikaSpeechNow(): Boolean {
+        if (!requireActiveSession()) return false
+        return VikaBriefingManager.stopSpeech()
+    }
+
+    @JavascriptInterface
+    fun getVikaSpeechStateJson(): String {
+        if (!requireActiveSession()) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        return VikaBriefingManager.getStateJson().toString()
     }
 }

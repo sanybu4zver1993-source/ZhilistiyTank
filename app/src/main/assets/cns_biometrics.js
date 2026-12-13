@@ -1623,20 +1623,97 @@ window.toggleSquatPacer = () => {
     }, 100);
 };
 
-// --- PVT Reaction Test (rAF Vblank Calibration + event.timeStamp + pointerdown) ---
+// --- PVT Reaction Test (rAF Single-Frame Stimulus Sync + Coalesced Timestamps + Display Calibration) ---
 let pvtState = "idle"; // idle | waiting | arming | ready
 let pvtTimeout = null;
 let pvtStartPerf = 0;
 let pvtTrials = [];
+let pvtFalseStarts = 0;
+let pvtFrameBudgetMs = 16.7;
+let pvtLastRawTs = 0;
 
 let lastPvtPointerTs = 0;
+
+function calibratePvtDisplayFrame(onDone) {
+    if (typeof requestAnimationFrame !== "function") {
+        pvtFrameBudgetMs = 16.7;
+        if (onDone) onDone();
+        return;
+    }
+    const samples = [];
+    let prev = 0;
+    const step = (ts) => {
+        if (prev > 0 && ts > prev) {
+            const dt = ts - prev;
+            if (dt >= 3.5 && dt <= 40) samples.push(dt);
+        }
+        prev = ts;
+        if (samples.length < 3 && (prev === ts)) {
+            requestAnimationFrame(step);
+        } else {
+            if (samples.length > 0) {
+                const avg = samples.reduce((a, b) => a + b, 0) / samples.length;
+                pvtFrameBudgetMs = Math.max(4.0, Math.min(35.0, Math.round(avg * 10) / 10));
+            }
+            if (onDone) onDone();
+        }
+    };
+    requestAnimationFrame(step);
+}
+
+function extractPrecisePointerTimestamp(event) {
+    const nowPerf = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    if (!event) return nowPerf;
+    let rawTs = 0;
+    try {
+        if (typeof event.getCoalescedEvents === "function") {
+            const coalesced = event.getCoalescedEvents();
+            if (coalesced && coalesced.length > 0 && typeof coalesced[0].timeStamp === "number") {
+                rawTs = coalesced[0].timeStamp;
+            }
+        }
+    } catch (_) {}
+    if (!(rawTs > 0) && typeof event.timeStamp === "number") {
+        rawTs = event.timeStamp;
+    }
+    if (rawTs > 0 && Math.abs(nowPerf - rawTs) < 500 && rawTs >= (pvtStartPerf - 5)) {
+        return rawTs;
+    }
+    return nowPerf;
+}
+
+function computePvtSeriesStats(trials, falseStartsCount) {
+    const clean = (Array.isArray(trials) ? trials : []).map(x => Math.max(1, Math.round(Number(x) || 0)));
+    const sorted = [...clean].sort((a, b) => a - b);
+    const n = sorted.length;
+    const medianMs = Math.round(CNSAnalytics.median(clean));
+    const madMs = Math.round(CNSAnalytics.mad(clean));
+    const meanMs = n ? Math.round(clean.reduce((s, v) => s + v, 0) / n) : 0;
+    const fastest10Ms = n ? sorted[0] : 0;
+    const slowest10Ms = n ? sorted[n - 1] : 0;
+    const jitterMs = n ? Math.max(0, slowest10Ms - fastest10Ms) : 0;
+    const lapses = clean.filter(x => x > 500).length;
+    const hzEstimate = pvtFrameBudgetMs > 0 ? Math.round(1000 / pvtFrameBudgetMs) : 60;
+    return {
+        medianMs,
+        madMs,
+        meanMs,
+        fastest10Ms,
+        slowest10Ms,
+        jitterMs,
+        lapses,
+        falseStarts: Math.max(0, Math.round(Number(falseStartsCount) || 0)),
+        frameBudgetMs: pvtFrameBudgetMs,
+        hzEstimate
+    };
+}
 
 function bindPvtButton() {
     const btn = document.getElementById("pvtButton");
     if (!btn || btn.dataset.bound) return;
     btn.dataset.bound = "1";
     const dispatchOnce = (e, fromPointer) => {
-        const now = performance.now ? performance.now() : Date.now();
+        const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
         if (fromPointer) {
             lastPvtPointerTs = now;
         } else if (now - lastPvtPointerTs < 350) {
@@ -1664,7 +1741,9 @@ window.handlePvtPress = (event) => {
 
     if (pvtState === "idle") {
         pvtTrials = [];
+        pvtFalseStarts = 0;
         resEl.style.display = "none";
+        calibratePvtDisplayFrame();
         startNextPvtTrial(btn, prog);
         return;
     }
@@ -1675,26 +1754,27 @@ window.handlePvtPress = (event) => {
         clearTimeout(pvtTimeout);
         pvtTimeout = null;
         pvtState = "idle";
+        pvtFalseStarts += 1;
         setNativeKeepScreenOn(false);
         window.haptic([60, 60]);
         btn.innerText = "ФАЛЬСТАРТ! Жми для повтора";
         btn.className = "btn btn-danger";
-        prog.innerText = "Сброшено (фальстарт)";
+        prog.innerText = `Сброшено (фальстарт · попыток: ${pvtFalseStarts})`;
         return;
     }
 
     if (pvtState === "ready") {
-        const nowPerf = performance.now();
-        const rawTs = event && typeof event.timeStamp === "number" ? event.timeStamp : 0;
-        const pressPerf = (rawTs > 0 && Math.abs(nowPerf - rawTs) < 500) ? rawTs : nowPerf;
+        const pressPerf = extractPrecisePointerTimestamp(event);
+        pvtLastRawTs = pressPerf;
         const rt = Math.max(1, Math.round(pressPerf - pvtStartPerf));
         if (rt < 100) {
             pvtState = "idle";
+            pvtFalseStarts += 1;
             setNativeKeepScreenOn(false);
             window.haptic([60, 60]);
             btn.innerText = "ФАЛЬСТАРТ (<100 мс)! Жми для повтора";
             btn.className = "btn btn-danger";
-            prog.innerText = "Сброшено (упреждение < 100 мс)";
+            prog.innerText = `Сброшено (упреждение < 100 мс · фальстартов: ${pvtFalseStarts})`;
             return;
         }
         pvtTrials.push(rt);
@@ -1705,11 +1785,33 @@ window.handlePvtPress = (event) => {
         } else {
             pvtState = "idle";
             setNativeKeepScreenOn(false);
-            const medianMs = Math.round(CNSAnalytics.median(pvtTrials));
-            const madMs = Math.round(CNSAnalytics.mad(pvtTrials));
-            const lapses = pvtTrials.filter(x => x > 500).length;
-            AppState.pvtHistory.push({ date: window.todayKey(), ts: Date.now(), medianMs, madMs, lapses, trials: pvtTrials });
-            window.logEvent("pvt_series", { medianMs, madMs, lapses, trials: pvtTrials });
+            const stats = computePvtSeriesStats(pvtTrials, pvtFalseStarts);
+            AppState.pvtHistory.push({
+                date: window.todayKey(),
+                ts: Date.now(),
+                medianMs: stats.medianMs,
+                madMs: stats.madMs,
+                meanMs: stats.meanMs,
+                fastest10Ms: stats.fastest10Ms,
+                slowest10Ms: stats.slowest10Ms,
+                jitterMs: stats.jitterMs,
+                lapses: stats.lapses,
+                falseStarts: stats.falseStarts,
+                frameBudgetMs: stats.frameBudgetMs,
+                trials: [...pvtTrials]
+            });
+            window.logEvent("pvt_series", {
+                medianMs: stats.medianMs,
+                madMs: stats.madMs,
+                meanMs: stats.meanMs,
+                fastest10Ms: stats.fastest10Ms,
+                slowest10Ms: stats.slowest10Ms,
+                jitterMs: stats.jitterMs,
+                lapses: stats.lapses,
+                falseStarts: stats.falseStarts,
+                frameBudgetMs: stats.frameBudgetMs,
+                trials: [...pvtTrials]
+            });
             window.calculateRecoveryScore();
             window.updatePvtBaselineUI();
             saveUIState();
@@ -1717,14 +1819,15 @@ window.handlePvtPress = (event) => {
             btn.innerText = "⚡ Повторить серию (5 замеров)";
             btn.className = "btn btn-primary";
             const totalSeriesNow = (AppState.pvtHistory || []).length;
-            prog.innerText = `Серия 5 / 5 завершена · Всего серий: ${totalSeriesNow < 3 ? `${totalSeriesNow}/3` : totalSeriesNow}`;
+            prog.innerText = `Серия 5 / 5 завершена · ~${stats.hzEstimate} Гц (${stats.frameBudgetMs} мс/кадр) · Всего серий: ${totalSeriesNow < 3 ? `${totalSeriesNow}/3` : totalSeriesNow}`;
 
             resEl.style.display = "block";
             resEl.innerHTML = `
-                <div class="font-bold text-primary">Медиана RT: ${medianMs} мс (MAD: ${madMs} мс)</div>
+                <div class="font-bold text-primary">Медиана RT: ${stats.medianMs} мс · Среднее: ${stats.meanMs} мс (MAD: ${stats.madMs} мс)</div>
+                <div class="text-xs text-muted mt-1">Лучший: ${stats.fastest10Ms} мс · Худший: ${stats.slowest10Ms} мс · Джиттер: ${stats.jitterMs} мс</div>
                 <div class="text-xs text-muted mt-1">Замеры: ${pvtTrials.join(" / ")} мс</div>
-                <div class="text-xs ${lapses > 0 ? "text-danger" : "text-success"} mt-1">
-                    ${lapses > 0 ? `⚠️ Провалы внимания (>500 мс): ${lapses}` : "✅ Провалов нет, ЦНС в фокусе"}
+                <div class="text-xs ${stats.lapses > 0 || stats.falseStarts > 0 ? "text-warning" : "text-success"} mt-1">
+                    ${stats.lapses > 0 ? `⚠️ Провалы (>500 мс): ${stats.lapses}` : "✅ Провалов нет"} · Фальстарты: ${stats.falseStarts} · Экран: ~${stats.hzEstimate} Гц
                 </div>
             `;
         }
@@ -1742,20 +1845,27 @@ function startNextPvtTrial(btn, prog) {
     pvtTimeout = setTimeout(() => {
         if (document.hidden || pvtState !== "waiting") return;
         pvtState = "arming";
-        btn.innerText = "ЖМИ!!!";
-        btn.className = "btn btn-danger";
         const armNow = (frameTimestamp) => {
             if (pvtState !== "arming") return;
-            pvtStartPerf = (typeof frameTimestamp === "number" && frameTimestamp > 0) ? frameTimestamp : performance.now();
+            // Paint red stimulus and latch pvtStartPerf inside the exact same rAF frame
+            btn.innerText = "ЖМИ!!!";
+            btn.className = "btn btn-danger";
+            pvtStartPerf = (typeof frameTimestamp === "number" && frameTimestamp > 0)
+                ? frameTimestamp
+                : ((typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now());
             pvtState = "ready";
         };
         if (typeof requestAnimationFrame === "function") {
             requestAnimationFrame(armNow);
             setTimeout(() => {
-                if (pvtState === "arming") armNow(performance.now());
+                if (pvtState === "arming") {
+                    const fallbackNow = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+                    armNow(fallbackNow);
+                }
             }, 45);
         } else {
-            armNow(performance.now());
+            const nowTs = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+            armNow(nowTs);
         }
     }, delay);
 }
@@ -2708,3 +2818,71 @@ if (document.readyState === "loading") {
 } else {
     bindPvtButton();
 }
+
+// --- RAM Audit & 4 GB Memory Trim Integration (Part D) ---
+window.onNativeLowMemoryTrim = (level) => {
+    try {
+        if (window.wipeGalleryRamCache) window.wipeGalleryRamCache();
+        if (window.clearTransientPhotoPayload) window.clearTransientPhotoPayload();
+        if (window.refreshRamAuditUI) window.refreshRamAuditUI();
+    } catch (_) {}
+    return Number(level) || 0;
+};
+
+window.refreshRamAuditUI = () => {
+    const box = document.getElementById("ramAuditStatusBox");
+    const badge = document.getElementById("ramAuditPressureBadge");
+    if (!box && !badge) return;
+    let info = null;
+    try {
+        if (window.AndroidBridge && window.AndroidBridge.getRamAuditJson) {
+            info = JSON.parse(window.AndroidBridge.getRamAuditJson() || "{}");
+        }
+    } catch (_) {}
+
+    if (!info || info.ok === false) {
+        if (badge) {
+            badge.innerText = "Веб-режим";
+            badge.className = "badge text-xs";
+        }
+        if (box) {
+            box.innerText = "Нативный RAM-аудит доступен только внутри Android APK.";
+        }
+        return;
+    }
+
+    const pressure = String(info.pressure || "OK");
+    if (badge) {
+        badge.innerText = pressure === "CRITICAL" ? "⚠️ КРИТ. RAM" : (pressure === "PRESSURE" ? "⚡ НАГРУЗКА" : "✅ НОРМА");
+        badge.className = "badge text-xs " + (pressure === "CRITICAL" ? "text-danger" : (pressure === "PRESSURE" ? "text-warning" : "text-success"));
+    }
+    if (box) {
+        const tierLabel = info.isLowRamTier ? "Профиль ≤4 ГБ ОЗУ" : "ОЗУ >4 ГБ";
+        const jsThumbCount = (typeof window.getGalleryRamCacheCount === "function") ? window.getGalleryRamCacheCount() : 0;
+        box.innerHTML = [
+            `<div><b>Система:</b> свободно ${info.availMemMb} / ${info.totalMemMb} МБ (${info.availPct}%) · ${tierLabel}</div>`,
+            `<div><b>Процесс:</b> PSS ${info.totalPssMb} МБ · JVM ${info.usedHeapMb}/${info.maxHeapMb} МБ (${info.heapPct}%) · Native ${info.nativeHeapMb} МБ</div>`,
+            `<div><b>Кэш / WebView:</b> ${info.cacheKb} КБ (врем. медиа: ${info.tempMediaKb} КБ, файлов: ${info.tempFileCount}) · JS превью: ${jsThumbCount}</div>`,
+            `<div class="text-muted mt-1">${window.escapeHtml ? window.escapeHtml(info.hint || "") : (info.hint || "")}</div>`
+        ].join("");
+    }
+};
+
+window.runRamCleanupUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (window.wipeGalleryRamCache) window.wipeGalleryRamCache();
+    if (window.clearTransientPhotoPayload) window.clearTransientPhotoPayload();
+    let res = null;
+    try {
+        if (window.AndroidBridge && window.AndroidBridge.runRamCleanupNow) {
+            res = JSON.parse(window.AndroidBridge.runRamCleanupNow() || "{}");
+        }
+    } catch (_) {}
+    window.refreshRamAuditUI();
+    if (res && res.ok) {
+        showToast(`🧹 RAM очищен: удалено ${res.deletedFiles || 0} врем. файлов (~${res.freedKb || 0} КБ) + кэш WebView`);
+    } else {
+        showToast("🧹 JS-кэш превью сброшен");
+    }
+};
+

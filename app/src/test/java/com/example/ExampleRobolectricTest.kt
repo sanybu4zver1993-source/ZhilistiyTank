@@ -221,13 +221,16 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `CoachScheduler cascade matches verified 4-model list and schedules 9 checkpoints`() {
+  fun `CoachScheduler cascade matches verified Dec 2026 7-model list and schedules 9 checkpoints`() {
     assertEquals(
       listOf(
         "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
+        "gemini-3.1-flash-lite-preview",
         "gemini-flash-lite-latest",
-        "gemma-4-26b-a4b-it"
+        "gemma-4-26b-a4b-it",
+        "gemini-3.5-flash",
+        "gemini-3.6-flash",
+        "gemma-4-31b-it"
       ),
       CoachScheduler.AUTONOMOUS_MODEL_CASCADE
     )
@@ -951,7 +954,7 @@ class ExampleRobolectricTest {
 
     val forcedAlert = CoachScheduler.dispatchLimitFallbackNotification(
       ctx = context,
-      reason = "HTTP 429 (Фотограф)",
+      reason = "HTTP 429 (Разбор еды)",
       force = true,
       nowMillis = fixedNow + 60_000L
     )
@@ -1856,25 +1859,34 @@ class ExampleRobolectricTest {
     )
     org.junit.Assert.assertEquals(401, missingKeyRes.status)
 
-    // 5) Assets: Dec 2026 presets present, dead deepseek-chat-v3-0324:free removed, ZERO duplicate HTML IDs
+    // 5) Assets: Dec 2026 presets present, removed Cerebras/SambaNova/groq_vision absent, ZERO duplicate HTML IDs
     val indexHtml = context.assets.open("index.html").bufferedReader().use { it.readText() }
     org.junit.Assert.assertFalse(indexHtml.contains("deepseek-chat-v3-0324"))
-    org.junit.Assert.assertFalse(indexHtml.contains("openrouter_deepseek"))
     org.junit.Assert.assertFalse(indexHtml.contains("applyCustomProviderPreset('trainer', 'cerebras')"))
+    org.junit.Assert.assertFalse(indexHtml.contains("applyCustomProviderPreset('trainer', 'sambanova')"))
+    org.junit.Assert.assertFalse(indexHtml.contains("applyAiPoolPresetUI('sambanova"))
+    org.junit.Assert.assertFalse(indexHtml.contains("applyAiPoolPresetUI('cerebras"))
+    org.junit.Assert.assertFalse(indexHtml.contains("applyAiPoolPresetUI('groq_vision')"))
+    org.junit.Assert.assertFalse(indexHtml.contains("Фотограф"))
     listOf(
       "btnTogglePotConstructor",
       "aiPoolCloudflareAccountWrap",
       "aiPoolCloudflareAccountId",
-      "openrouter_dots3",
+      "openrouter_deepseek_v4",
       "openrouter_nemotron_ultra",
       "openrouter_nemotron_fast",
-      "kilo_vision",
-      "sambanova_vision",
+      "openrouter_nemotron_vl",
+      "mistral",
+      "github",
+      "requesty",
       "nvidia_vision",
-      "axforge",
+      "zai_glm47",
+      "zai_vision",
       "cohere",
       "ovhcloud",
-      "toggleActivePotConstructorUI"
+      "termux_ollama",
+      "toggleActivePotConstructorUI",
+      "onAiPoolProviderChanged"
     ).forEach { token ->
       org.junit.Assert.assertTrue("index.html missing Part G token: $token", indexHtml.contains(token))
     }
@@ -1885,12 +1897,16 @@ class ExampleRobolectricTest {
 
     val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
     org.junit.Assert.assertFalse(aiJs.contains("deepseek-chat-v3-0324"))
-    org.junit.Assert.assertTrue(aiJs.contains("kilo-auto/free"))
-    org.junit.Assert.assertTrue(aiJs.contains("dots-studio/dots-3-note-preview:free"))
-    org.junit.Assert.assertTrue(aiJs.contains("GLM-5.3"))
-    org.junit.Assert.assertTrue(aiJs.contains("zai-org/GLM-5.3-Flash"))
+    org.junit.Assert.assertFalse(aiJs.contains("VeinyTank"))
+    org.junit.Assert.assertTrue(aiJs.contains("deepseek/deepseek-v4-flash"))
+    org.junit.Assert.assertTrue(aiJs.contains("isBlacklistedModelForRole"))
+    org.junit.Assert.assertTrue(aiJs.contains("gemini-3.8-flash"))
+    org.junit.Assert.assertTrue(aiJs.contains("stripThinkingBlocks"))
+    org.junit.Assert.assertTrue(aiJs.contains("PROVIDER_ROLE_CASCADES"))
+    org.junit.Assert.assertTrue(aiJs.contains("trimOpenAiMessagesTo6000Tokens"))
     org.junit.Assert.assertTrue(aiJs.contains("kepler.ai.cloud.ovh.net"))
     org.junit.Assert.assertTrue(aiJs.contains("onAiPoolCloudflareAccountChanged"))
+    org.junit.Assert.assertTrue(aiJs.contains("blackoutBackup"))
     org.junit.Assert.assertTrue(aiJs.contains("st.rawText"))
 
     val foodJs = context.assets.open("food_pots.js").bufferedReader().use { it.readText() }
@@ -1899,6 +1915,176 @@ class ExampleRobolectricTest {
     val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
     org.junit.Assert.assertTrue(appJs.contains("btnTogglePotConstructor"))
     org.junit.Assert.assertTrue(appJs.contains("aiPoolCloudflareAccountId"))
+    org.junit.Assert.assertTrue(appJs.contains("blackoutBackup"))
+    org.junit.Assert.assertTrue(appJs.contains("gemini-3.8-flash"))
+  }
+
+  @Test
+  fun `Part G AiModelPolicy blacklist role cascades Requesty filter KeyHostPinning 6000 token trim and think cleanup work`() {
+    // 1. Censor, moderator, audio, image, computer-use models are blacklisted from chat & vision
+    listOf(
+      "meta/llama-guard-4-12b",
+      "openai/gpt-oss-safeguard-20b",
+      "google/lyria-realtime-exp",
+      "google/gemini-robotics-er-1.5-preview",
+      "nano-banana-pro-preview",
+      "deep-research-pro-preview-12-2025",
+      "text-embedding-004",
+      "imagen-4.0-generate-001",
+      "veo-3.0-generate-001",
+      "aqa",
+      "gemini-2.5-flash-native-audio-preview",
+      "computer-use-preview",
+      "canopylabs/orpheus-v1-english",
+      "@cf/cloudflare/clef",
+      "@cf/cloudflare/clairic",
+      "translategemma-12b-it",
+      "gemini-2.5-flash-image"
+    ).forEach { bad ->
+      org.junit.Assert.assertTrue("Model should be blacklisted for chat: $bad",
+        AiModelPolicy.isBlacklistedModelForRole(bad, AiModelPolicy.ROLE_CHAT, "google"))
+      org.junit.Assert.assertTrue("Model should be blacklisted for vision: $bad",
+        AiModelPolicy.isBlacklistedModelForRole(bad, AiModelPolicy.ROLE_VISION, "openrouter"))
+    }
+
+    // 2. Role isolation: Groq excluded from Vision; TTS/STT isolated to their dedicated roles
+    org.junit.Assert.assertTrue(AiModelPolicy.getCascadeForProvider("groq", AiModelPolicy.ROLE_VISION).isEmpty())
+    org.junit.Assert.assertTrue(AiModelPolicy.isBlacklistedModelForRole("qwen/qwen3.8-27b", AiModelPolicy.ROLE_VISION, "groq"))
+    org.junit.Assert.assertFalse(AiModelPolicy.isBlacklistedModelForRole("gemini-3.8-flash-tts", AiModelPolicy.ROLE_TTS, "google"))
+    org.junit.Assert.assertTrue(AiModelPolicy.isBlacklistedModelForRole("gemini-3.8-flash-tts", AiModelPolicy.ROLE_CHAT, "google"))
+    org.junit.Assert.assertFalse(AiModelPolicy.isBlacklistedModelForRole("whisper-large-v3-turbo", AiModelPolicy.ROLE_STT, "groq"))
+    org.junit.Assert.assertTrue(AiModelPolicy.isBlacklistedModelForRole("whisper-large-v3-turbo", AiModelPolicy.ROLE_CHAT, "groq"))
+
+    // 3. Z.AI strict free-only guard (no paid glm-5.x or bare glm-4.7)
+    org.junit.Assert.assertFalse(AiModelPolicy.isBlacklistedModelForRole("glm-4.7-flash", AiModelPolicy.ROLE_CHAT, "zai"))
+    org.junit.Assert.assertFalse(AiModelPolicy.isBlacklistedModelForRole("glm-4.6v-flash", AiModelPolicy.ROLE_VISION, "zai"))
+    org.junit.Assert.assertTrue(AiModelPolicy.isBlacklistedModelForRole("glm-4.7-flash", AiModelPolicy.ROLE_VISION, "zai"))
+    org.junit.Assert.assertTrue(AiModelPolicy.isBlacklistedModelForRole("glm-5.3", AiModelPolicy.ROLE_CHAT, "zai"))
+
+    // 4. OpenRouter includes deepseek-v4-flash in chat cascade
+    val orChat = AiModelPolicy.getCascadeForProvider("openrouter", AiModelPolicy.ROLE_CHAT)
+    org.junit.Assert.assertTrue(orChat.contains("deepseek/deepseek-v4-flash"))
+    org.junit.Assert.assertTrue(orChat.contains("nvidia/nemotron-3-ultra-550b-a55b:free"))
+
+    // 5. Requesty strictly filters zero-price models and strips blacklisted IDs
+    val reqCatalog = """
+      {"data":[
+        {"id":"nvidia/nemotron-3-ultra-550b-a55b","input_price":0,"output_price":0},
+        {"id":"meta/llama-guard-4-12b","input_price":0,"output_price":0},
+        {"id":"anthropic/claude-opus-4","input_price":15.0,"output_price":75.0},
+        {"id":"google/gemma-4-31b-it","pricing":{"prompt":"0","completion":"0"}}
+      ]}
+    """.trimIndent()
+    val zeroPrice = AiModelPolicy.filterRequestyZeroPriceModels(reqCatalog, AiModelPolicy.ROLE_CHAT)
+    assertEquals(listOf("nvidia/nemotron-3-ultra-550b-a55b", "google/gemma-4-31b-it"), zeroPrice)
+
+    // 6. Key-to-Host Pinning blocks mismatched key/provider -> host routing
+    org.junit.Assert.assertNull(AiModelPolicy.validateKeyHostPinning("api.groq.com", "gsk_test123", "groq"))
+    org.junit.Assert.assertNotNull(AiModelPolicy.validateKeyHostPinning("openrouter.ai", "gsk_test123", ""))
+    org.junit.Assert.assertNotNull(AiModelPolicy.validateKeyHostPinning("api.groq.com", "sk-or-v1-abc", ""))
+    org.junit.Assert.assertNotNull(AiModelPolicy.validateKeyHostPinning("api.z.ai", "nvapi-xyz", ""))
+    org.junit.Assert.assertNotNull(AiModelPolicy.validateKeyHostPinning("api.mistral.ai", "github_pat_123", ""))
+    org.junit.Assert.assertNotNull(AiModelPolicy.validateKeyHostPinning("integrate.api.nvidia.com", "AIzaSyTest", ""))
+    org.junit.Assert.assertNotNull(AiModelPolicy.validateKeyHostPinning("evil-proxy.example", "anykey", "groq"))
+
+    // 7. Context Trimmer <= 6000 estimated tokens for Groq & GitHub Models
+    org.junit.Assert.assertTrue(AiModelPolicy.requiresContextTrim6000("https://api.groq.com/openai/v1/chat/completions"))
+    org.junit.Assert.assertTrue(AiModelPolicy.requiresContextTrim6000("https://models.github.ai/inference/chat/completions"))
+    org.junit.Assert.assertFalse(AiModelPolicy.requiresContextTrim6000("https://openrouter.ai/api/v1/chat/completions"))
+    val bigMsgs = org.json.JSONArray()
+      .put(org.json.JSONObject().put("role", "system").put("content", "Система тренера"))
+    for (i in 0 until 20) {
+      bigMsgs.put(org.json.JSONObject().put("role", "user").put("content", "Сообщение #$i " + "данные ".repeat(400)))
+    }
+    bigMsgs.put(org.json.JSONObject().put("role", "user").put("content", "Финальный вопрос про белок"))
+    val trimmed = AiModelPolicy.trimMessagesToTokenBudget(bigMsgs, 6000)
+    var estTotal = 0
+    for (i in 0 until trimmed.length()) {
+      estTotal += AiModelPolicy.estimateTokens(trimmed.getJSONObject(i).optString("content", "")) + 6
+    }
+    org.junit.Assert.assertTrue("Trimmed tokens ($estTotal) must be <= 6000", estTotal <= 6000)
+    assertEquals("Финальный вопрос про белок", trimmed.getJSONObject(trimmed.length() - 1).getString("content"))
+
+    // 8. <think> stripping & reasoning_content exclusion
+    assertEquals(
+      "Отжимайся 4х12, локти под 45°.",
+      AiModelPolicy.stripThinkingBlocks("<think>\nСначала проверю ЦНС...\n</think>\nОтжимайся 4х12, локти под 45°.")
+    )
+    val openAiBody = """{"choices":[{"message":{"role":"assistant","reasoning_content":"secret cot","content":"<think>internal</think>Сделай паузу 20 мин."}}]}"""
+    assertEquals("Сделай паузу 20 мин.", AiModelPolicy.extractCleanOpenAiContent(openAiBody))
+
+    // 9. MEDIUM default reasoning_effort + 400 unsupported cache
+    AiModelPolicy.clearReasoningEffortUnsupportedCache()
+    assertEquals("medium", AiModelPolicy.shouldSendReasoningEffort("https://openrouter.ai/api/v1/chat/completions", "deepseek/deepseek-v4-flash", false))
+    org.junit.Assert.assertNull(AiModelPolicy.shouldSendReasoningEffort("https://api.z.ai/api/paas/v4/chat/completions", "glm-4.7-flash", false))
+    AiModelPolicy.markReasoningEffortUnsupported("https://openrouter.ai/api/v1/chat/completions", "deepseek/deepseek-v4-flash")
+    org.junit.Assert.assertNull(AiModelPolicy.shouldSendReasoningEffort("https://openrouter.ai/api/v1/chat/completions", "deepseek/deepseek-v4-flash", false))
+    AiModelPolicy.clearReasoningEffortUnsupportedCache()
+  }
+
+  @Test
+  fun `Part G ResilientNetwork stealth client disables redirects prevents VeinyTank leaks and enforces host pinning`() {
+    // Redirects disabled on shared OkHttpClient (stealth & key leak prevention)
+    org.junit.Assert.assertFalse(ResilientNetwork.httpClient.followRedirects)
+    org.junit.Assert.assertFalse(ResilientNetwork.httpClient.followSslRedirects)
+
+    // Key-to-Host Pinning blocks mismatched Google/Groq keys before touching network
+    val pinBlockedGoogle = ResilientNetwork.postJson(
+      urlString = "https://integrate.api.nvidia.com/v1/chat/completions",
+      jsonBody = """{"model":"x","messages":[]}""",
+      headers = mapOf("x-goog-api-key" to "AIzaSyFakeKey"),
+      expectedProvider = "nvidia"
+    )
+    assertEquals(false, pinBlockedGoogle.ok)
+    assertEquals(403, pinBlockedGoogle.status)
+    assertEquals("host-pinning-blocked", pinBlockedGoogle.resolvedVia)
+
+    val pinBlockedGroq = ResilientNetwork.postOpenAiCompatJson(
+      endpointUrl = "https://openrouter.ai/api/v1/chat/completions",
+      bearerKey = "gsk_wrong_host_key",
+      jsonBody = """{"model":"x","messages":[]}""",
+      allowLoopback = false,
+      expectedProvider = "openrouter"
+    )
+    assertEquals(false, pinBlockedGroq.ok)
+    assertEquals(403, pinBlockedGroq.status)
+    assertEquals("host-pinning-blocked", pinBlockedGroq.resolvedVia)
+
+    // Verify no VeinyTank User-Agent or brand header in ResilientNetwork.kt source / runtime
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    BlackoutManager.clearSchedule(context)
+    val nowMs = System.currentTimeMillis()
+    val manualLong = "Чернігів Обленерго Черга 4.2 детальний графік відключень на добу:\n" +
+      "з 08:00 по 12:00 світла не буде;\n" +
+      "з 16:00 по 20:00 планове відключення по черзі 4.2."
+    BlackoutManager.ingestRawText(context, manualLong, "manual", nowMs)
+
+    // Same-day short notification must preserve full manual schedule instead of wiping it
+    val afterNotif = BlackoutManager.ingestRawText(
+      context,
+      "Черга 4.2: очікується відключення 16:00 - 19:00",
+      "notif_listener",
+      nowMs + 4L * 60L * 60L * 1000L
+    )
+    val mergedRaw = afterNotif.getString("rawText")
+    org.junit.Assert.assertTrue(mergedRaw.contains("детальний графік відключень"))
+    org.junit.Assert.assertTrue(mergedRaw.contains("[Авто-перехват]"))
+    assertEquals(nowMs, afterNotif.getLong("rawSavedAtMs"))
+    BlackoutManager.clearSchedule(context)
+
+    // VikaCallManager Part G cascades & <think> voice sanitizer
+    assertEquals(
+      listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"),
+      VikaCallManager.GEMINI_TTS_CASCADE
+    )
+    assertEquals(
+      listOf("whisper-large-v3-turbo", "whisper-large-v3"),
+      VikaCallManager.GROQ_WHISPER_CASCADE
+    )
+    assertEquals(
+      "Подъём, тигр! Пей воду.",
+      VikaCallManager.cleanSpeechTextForVoice("<think>думаю...</think>Подъём, тигр! **Пей воду.**")
+    )
   }
 
   @Test
@@ -2274,6 +2460,455 @@ class ExampleRobolectricTest {
 
     val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
     org.junit.Assert.assertTrue(aiJs.contains("getKeyRingSummaryJson"))
+  }
+
+  @Test
+  fun `partV dualPepper trickyFormulaPins sosCode panicToLiveDecoy and DecoyAger work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val vault = VaultManager(context)
+    vault.executeCryptoShredding()
+    VaultGalleryManager.wipeAll(context)
+
+    try {
+      val setupOk = vault.setupVaultSinglePin(
+        "93+93+93+=",
+        """{"water":2100,"dossier":{"goal":"muscle_gain","region":"Чернигов"}}"""
+      )
+      org.junit.Assert.assertTrue("Vault setup with tricky formula PIN should succeed", setupOk)
+      assertEquals(0, VaultManager.getActiveSlot())
+
+      // Seed a Slot 0 private photo to verify selective shred later
+      val bmp = android.graphics.Bitmap.createBitmap(48, 48, android.graphics.Bitmap.Config.ARGB_8888)
+      bmp.eraseColor(android.graphics.Color.CYAN)
+      val baos = java.io.ByteArrayOutputStream()
+      bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, baos)
+      bmp.recycle()
+      val savedRealPhoto = VaultGalleryManager.saveEncryptedPhotoFromRawBytes(context, "gp_real_1", baos.toByteArray(), 256)
+      org.junit.Assert.assertTrue(savedRealPhoto.getBoolean("ok"))
+
+      // Conflict rejection: suffix overlap with real PIN ("93+=" overlaps "93+93+93+=")
+      val conflictRes = org.json.JSONObject(
+        vault.configureSecurityCodes("93+93+93+=", "3+93+=", "", "", false, false, false)
+      )
+      org.junit.Assert.assertFalse(conflictRes.getBoolean("ok"))
+      assertEquals("CODE_CONFLICT", conflictRes.getString("status"))
+
+      // Configure valid Decoy, Panic, SOS with tricky formula sequences
+      val cfgRes = org.json.JSONObject(
+        vault.configureSecurityCodes("93+93+93+=", "//++-+//.3=", "+=+=3=", "9119=", false, false, false)
+      )
+      org.junit.Assert.assertTrue("Security codes setup failed: $cfgRes", cfgRes.getBoolean("ok"))
+      assertEquals(true, cfgRes.getBoolean("hasDecoy"))
+      assertEquals(true, cfgRes.getBoolean("hasPanic"))
+      assertEquals(true, cfgRes.getBoolean("hasSos"))
+
+      val statusS0 = org.json.JSONObject(vault.getSecurityCodesStatusJson())
+      assertEquals(true, statusS0.getBoolean("allowed"))
+      assertEquals(true, statusS0.getBoolean("hasDecoy"))
+      assertEquals(true, statusS0.getBoolean("hasPanic"))
+      assertEquals(true, statusS0.getBoolean("hasSos"))
+
+      assertEquals("real", org.json.JSONObject(vault.testSecurityCodeMatch("93+93+93+=")).getString("role"))
+      assertEquals("decoy", org.json.JSONObject(vault.testSecurityCodeMatch("//++-+//.3=")).getString("role"))
+      assertEquals("panic", org.json.JSONObject(vault.testSecurityCodeMatch("+=+=3=")).getString("role"))
+      assertEquals("sos", org.json.JSONObject(vault.testSecurityCodeMatch("9119=")).getString("role"))
+
+      // Lock & test SOS code via rolling suffix candidates (must NOT unlock Slot 0)
+      VaultManager.clearSessionInRam()
+      val sosUnlock = org.json.JSONObject(vault.unlockOrWipeCandidates(listOf("1+2+9119=", "9119=")))
+      assertEquals("SOS", sosUnlock.getString("status"))
+      assertEquals(false, VaultManager.hasActiveSession())
+
+      // Lock & unlock Slot 1 Decoy via suffix candidate
+      val decoyUnlock = org.json.JSONObject(vault.unlockOrWipeCandidates(listOf("88//++-+//.3=", "//++-+//.3=")))
+      assertEquals("OK", decoyUnlock.getString("status"))
+      assertEquals(1, decoyUnlock.getInt("slot"))
+      val decoyStatusView = org.json.JSONObject(vault.getSecurityCodesStatusJson())
+      assertEquals(false, decoyStatusView.getBoolean("allowed"))
+
+      // Verify DecoyAger fills skipped days cleanly
+      val oldDate = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply {
+        timeZone = java.util.TimeZone.getDefault()
+      }.format(java.util.Date(System.currentTimeMillis() - 3L * 86_400_000L))
+      val rawDecoyInput = """{"lastResetDate":"$oldDate","dailyHistory":{},"water":0}"""
+      val agedJson = DecoyAger.ageDecoySlotJson(rawDecoyInput)
+      org.junit.Assert.assertTrue(agedJson != rawDecoyInput)
+      val agedObj = org.json.JSONObject(agedJson)
+      org.junit.Assert.assertTrue(agedObj.getJSONObject("dailyHistory").length() >= 3)
+
+      // Unlock Slot 0 again with tricky formula real PIN
+      VaultManager.clearSessionInRam()
+      val realUnlock = org.json.JSONObject(vault.unlockOrWipeCandidates(listOf("93+93+93+=")))
+      assertEquals("OK", realUnlock.getString("status"))
+      assertEquals(0, realUnlock.getInt("slot"))
+      assertEquals(2100, org.json.JSONObject(realUnlock.getString("stateJson")).getInt("water"))
+
+      // Panic shredder must destroy Slot 0 & Slot 0 gallery, preserve Decoy photos, and open live Slot 1
+      VaultManager.clearSessionInRam()
+      val panicRes = org.json.JSONObject(vault.unlockOrWipeCandidates(listOf("12=+=+=3=", "+=+=3=")))
+      assertEquals("WIPED", panicRes.getString("status"))
+      assertEquals(true, panicRes.getBoolean("openedDecoy"))
+      assertEquals(1, panicRes.getInt("slot"))
+      org.junit.Assert.assertTrue(VaultManager.hasActiveSession())
+      assertEquals(1, VaultManager.getActiveSlot())
+
+      // Real Slot 0 photo MUST be gone; Decoy seeded photo gd_note_1 MUST survive
+      org.junit.Assert.assertFalse(VaultGalleryManager.loadDecryptedPhotoBase64(context, "gp_real_1", false).getBoolean("ok"))
+      org.junit.Assert.assertTrue(VaultGalleryManager.loadDecryptedPhotoBase64(context, "gd_note_1", false).getBoolean("ok"))
+
+      // Subsequent attempt with wiped real PIN MUST quietly fail, while Decoy PIN still works
+      VaultManager.clearSessionInRam()
+      val retryReal = org.json.JSONObject(vault.unlockOrWipeCandidates(listOf("93+93+93+=")))
+      assertEquals("DENIED", retryReal.getString("status"))
+      val retryDecoy = org.json.JSONObject(vault.unlockOrWipeCandidates(listOf("//++-+//.3=")))
+      assertEquals("OK", retryDecoy.getString("status"))
+      assertEquals(1, retryDecoy.getInt("slot"))
+    } finally {
+      VaultManager.clearSessionInRam()
+      vault.executeCryptoShredding()
+      VaultGalleryManager.wipeAll(context)
+    }
+  }
+
+  @Test
+  fun `partV vtgal2HeaderBinding stagingRollback and WebUiPartVContracts`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    VaultGalleryManager.wipeAll(context)
+
+    try {
+      val bmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+      bmp.eraseColor(android.graphics.Color.GREEN)
+      val baos = java.io.ByteArrayOutputStream()
+      bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, baos)
+      bmp.recycle()
+      val jpg = baos.toByteArray()
+
+      org.junit.Assert.assertTrue(VaultGalleryManager.saveEncryptedPhotoFromRawBytes(context, "gp_v2_a", jpg, 256).getBoolean("ok"))
+      org.junit.Assert.assertTrue(VaultGalleryManager.saveEncryptedPhotoFromRawBytes(context, "rw_v2_b", jpg, 256).getBoolean("ok"))
+
+      val metaJson = org.json.JSONArray()
+        .put(org.json.JSONObject().put("id", "gp_v2_a").put("kind", "physique"))
+        .put(org.json.JSONObject().put("id", "rw_v2_b").put("kind", "reward").put("bucket", "reward"))
+        .toString()
+
+      val archiveOut = java.io.ByteArrayOutputStream()
+      val expRes = VaultGalleryManager.exportEncryptedGalleryArchive(context, metaJson, "PartV_Pass_2026!", archiveOut)
+      org.junit.Assert.assertTrue(expRes.getBoolean("ok"))
+      assertEquals("vtgal-2", expRes.getString("format"))
+      assertEquals(2, expRes.getInt("exportedCount"))
+
+      val archiveBytes = archiveOut.toByteArray()
+      assertEquals("VTGAL2", String(archiveBytes, 0, 6, Charsets.US_ASCII))
+      val iter = java.nio.ByteBuffer.wrap(archiveBytes, 22, 4).int
+      assertEquals(600_000, iter)
+
+      // Tamper archiveId byte in header (index 30) -> AAD mismatch must abort BEFORE committing anything
+      val tamperedHeader = archiveBytes.copyOf()
+      tamperedHeader[30] = (tamperedHeader[30].toInt() xor 0xFF).toByte()
+      VaultGalleryManager.wipeAll(context)
+      val tamperedImp = VaultGalleryManager.importEncryptedGalleryArchive(
+        context, "PartV_Pass_2026!", java.io.ByteArrayInputStream(tamperedHeader)
+      )
+      org.junit.Assert.assertFalse(tamperedImp.getBoolean("ok"))
+      org.junit.Assert.assertFalse(VaultGalleryManager.loadDecryptedPhotoBase64(context, "gp_v2_a", false).getBoolean("ok"))
+
+      // Clean VTGAL2 import restores both photos and formats cleanly
+      val cleanImp = VaultGalleryManager.importEncryptedGalleryArchive(
+        context, "PartV_Pass_2026!", java.io.ByteArrayInputStream(archiveBytes)
+      )
+      org.junit.Assert.assertTrue("Clean VTGAL2 import failed: $cleanImp", cleanImp.getBoolean("ok"))
+      assertEquals("vtgal-2", cleanImp.getString("format"))
+      assertEquals(2, cleanImp.getInt("importedCount"))
+      org.junit.Assert.assertTrue(VaultGalleryManager.loadDecryptedPhotoBase64(context, "rw_v2_b", false).getBoolean("ok"))
+    } finally {
+      VaultGalleryManager.wipeAll(context)
+    }
+
+    // Verify Part V HTML/JS contracts & unique IDs
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val idRegex = Regex("""\bid\s*=\s*"([^"]+)"""")
+    val counts = mutableMapOf<String, Int>()
+    idRegex.findAll(html).forEach { m ->
+      val id = m.groupValues[1]
+      counts[id] = (counts[id] ?: 0) + 1
+    }
+    val dups = counts.filterValues { it > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate DOM IDs in index.html: $dups", dups.isEmpty())
+
+    listOf(
+      "setupRealPinConfirm", "btnPreInitRestoreTank", "keystoreRecoveryBanner",
+      "btnWizRestoreTank", "btnWizRestoreTankgal",
+      "settingSecurityCodesCard", "secCodesRealPinInput", "secCodesDecoyInput",
+      "secCodesPanicInput", "secCodesSosInput", "btnSaveSecurityCodes",
+      "secCodeTestInput", "btnTestSecurityCode"
+    ).forEach { id ->
+      org.junit.Assert.assertTrue("Missing Part V DOM id: $id", html.contains("id=\"$id\""))
+    }
+
+    val secJs = context.assets.open("security_stego.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(secJs.contains("calcKeyRing"))
+    org.junit.Assert.assertTrue(secJs.contains("buildUnlockCandidates"))
+    org.junit.Assert.assertTrue(secJs.contains("unlockVaultCandidatesAsync"))
+    org.junit.Assert.assertTrue(secJs.contains("600000"))
+    org.junit.Assert.assertTrue(secJs.contains("loadSecurityCodesSettingsUI"))
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("loadSecurityCodesSettingsUI"))
+    org.junit.Assert.assertTrue(appJs.contains("settingSecurityCodesCard"))
+  }
+
+  @Test
+  fun `Part D PVT calibration 2_5D lip-sync WAV envelope stealth THROTTLED silence and RamAuditManager work`() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+
+    // 1. Stealth calculator edge inputs & silent THROTTLED handling
+    assertEquals("Err", StealthCalculatorEngine.evaluate("//++-+//.3"))
+    assertEquals("Err", StealthCalculatorEngine.evaluate("/+-.3"))
+    assertEquals("279", StealthCalculatorEngine.evaluate("93+93+93"))
+    assertEquals("0.3", StealthCalculatorEngine.evaluate("0.1+0.2"))
+    val secJs = context.assets.open("security_stego.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(secJs.contains("if (res.status === \"THROTTLED\")"))
+    org.junit.Assert.assertTrue(secJs.contains("isStealthFacadeUiEnabled()) {\n                renderMathEvaluationResult(currentCalc)"))
+
+    // 2. 2.5D WAV speech envelope extraction (silent intro -> active sine -> trailing check)
+    val wavFile = java.io.File(context.cacheDir, "part_d_envelope_test.wav")
+    try {
+      val sampleRate = 24_000
+      val silentSamples = sampleRate / 5 // 200 ms -> 4 chunks of 50 ms
+      val toneSamples = sampleRate / 4   // 250 ms -> 5 chunks of 50 ms
+      val totalSamples = silentSamples + toneSamples
+      val pcm = ByteArray(totalSamples * 2)
+      for (i in 0 until totalSamples) {
+        val sampleVal = if (i < silentSamples) {
+          0
+        } else {
+          (kotlin.math.sin(2.0 * kotlin.math.PI * 440.0 * i / sampleRate) * 9000.0).toInt()
+        }
+        pcm[i * 2] = (sampleVal and 0xFF).toByte()
+        pcm[i * 2 + 1] = ((sampleVal shr 8) and 0xFF).toByte()
+      }
+      val dataLen = pcm.size
+      val header = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+        put("RIFF".toByteArray(Charsets.US_ASCII))
+        putInt(36 + dataLen)
+        put("WAVE".toByteArray(Charsets.US_ASCII))
+        put("fmt ".toByteArray(Charsets.US_ASCII))
+        putInt(16)
+        putShort(1)
+        putShort(1)
+        putInt(sampleRate)
+        putInt(sampleRate * 2)
+        putShort(2)
+        putShort(16)
+        put("data".toByteArray(Charsets.US_ASCII))
+        putInt(dataLen)
+      }.array()
+      wavFile.writeBytes(header + pcm)
+
+      val env = VikaCallService.computeWavSpeechEnvelope(wavFile, chunkMs = 50)
+      org.junit.Assert.assertTrue("Envelope should have >= 9 chunks, got ${env.size}", env.size >= 9)
+      org.junit.Assert.assertTrue("Silent intro should stay near zero", env[1] < 0.05f)
+      val peakTone = env.drop(4).maxOrNull() ?: 0f
+      org.junit.Assert.assertTrue("Active speech chunk should drive mouth energy > 0.5f, got $peakTone", peakTone > 0.5f)
+      assertEquals(0f, VikaCallService.CallUiState().speechMouthEnergy)
+    } finally {
+      wavFile.delete()
+    }
+
+    // 3. RamAuditManager pressure classification & safe stale temp purging
+    assertEquals("OK", RamAuditManager.classifyMemoryPressure(1400, 4096, 250, false, 40))
+    assertEquals("PRESSURE", RamAuditManager.classifyMemoryPressure(580, 4096, 250, false, 55))
+    assertEquals("CRITICAL", RamAuditManager.classifyMemoryPressure(260, 4096, 300, false, 50))
+    assertEquals("CRITICAL", RamAuditManager.classifyMemoryPressure(1100, 4096, 250, true, 90))
+
+    val camDir = java.io.File(context.cacheDir, "camera_temp").apply { mkdirs() }
+    val staleCam = java.io.File(camDir, "stale_test.jpg").apply {
+      writeBytes(ByteArray(2048))
+      setLastModified(System.currentTimeMillis() - 600_000L)
+    }
+    val staleTts = java.io.File(context.cacheDir, "vika_gemini_tts_stale.wav").apply {
+      writeBytes(ByteArray(4096))
+      setLastModified(System.currentTimeMillis() - 600_000L)
+    }
+    val freshTts = java.io.File(context.cacheDir, "vika_gemini_tts_fresh.wav").apply {
+      writeBytes(ByteArray(1024))
+      setLastModified(System.currentTimeMillis())
+    }
+    try {
+      val res = RamAuditManager.purgeStaleTempFiles(context, maxAgeMs = 120_000L)
+      org.junit.Assert.assertTrue(res.deletedFiles >= 2)
+      org.junit.Assert.assertTrue(res.freedBytes >= 6144L)
+      org.junit.Assert.assertFalse(staleCam.exists())
+      org.junit.Assert.assertFalse(staleTts.exists())
+      org.junit.Assert.assertTrue(freshTts.exists())
+
+      val audit = RamAuditManager.collectAuditJson(context)
+      org.junit.Assert.assertTrue(audit.getBoolean("ok"))
+      org.junit.Assert.assertTrue(audit.has("pressure"))
+      org.junit.Assert.assertTrue(audit.has("totalPssMb"))
+      org.junit.Assert.assertTrue(audit.has("usedHeapMb"))
+    } finally {
+      staleCam.delete()
+      staleTts.delete()
+      freshTts.delete()
+    }
+
+    // 4. WebView asset contracts + unique DOM IDs for Part D
+    val bioJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+    listOf(
+      "calibratePvtDisplayFrame",
+      "extractPrecisePointerTimestamp",
+      "computePvtSeriesStats",
+      "getCoalescedEvents",
+      "falseStarts",
+      "jitterMs",
+      "fastest10Ms",
+      "window.onNativeLowMemoryTrim",
+      "window.refreshRamAuditUI",
+      "window.runRamCleanupUI"
+    ).forEach { token ->
+      org.junit.Assert.assertTrue("cns_biometrics.js missing Part D token: $token", bioJs.contains(token))
+    }
+
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val idMatches = Regex("""\sid\s*=\s*"([^"]+)"""").findAll(html).map { it.groupValues[1] }.toList()
+    val dupIds = idMatches.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate IDs found: $dupIds", dupIds.isEmpty())
+    listOf("ramAuditCard", "ramAuditStatusBox", "ramAuditPressureBadge", "btnRefreshRamAudit", "btnTrimRamNow").forEach { id ->
+      org.junit.Assert.assertTrue("Missing Part D DOM id: $id", html.contains("id=\"$id\""))
+    }
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("refreshRamAuditUI"))
+    org.junit.Assert.assertTrue(appJs.contains("runRamCleanupUI"))
+    org.junit.Assert.assertTrue(appJs.contains("onNativeLowMemoryTrim"))
+  }
+
+  @Test
+  fun `Part E VikaBriefingManager scripts WAV cleanup JS bridge and chat exclusives contracts work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    // 1. Offline briefing speech scripts across all 4 modes + deload & geomagnetic storm branches
+    assertEquals("☀️ Старт утра", VikaBriefingManager.formatModeLabelRu("morning"))
+    assertEquals("🏋️ Перед треней", VikaBriefingManager.formatModeLabelRu("workout"))
+    assertEquals("⚡ Режим блэкаут", VikaBriefingManager.formatModeLabelRu("blackout"))
+    assertEquals("🌙 Вечерний чек", VikaBriefingManager.formatModeLabelRu("evening"))
+
+    val morningTel = org.json.JSONObject()
+      .put("cns", 84)
+      .put("waterMl", 900)
+      .put("waterNorm", 3000)
+      .put("workoutHint", "Приседания 3-3-1-3")
+      .toString()
+    val morningScript = VikaBriefingManager.buildBriefingSpeechScript("morning", morningTel)
+    org.junit.Assert.assertTrue(morningScript.isNotBlank() && morningScript.length <= 360)
+    org.junit.Assert.assertTrue(morningScript.contains("84"))
+    org.junit.Assert.assertTrue(morningScript.contains("900 из 3000"))
+    org.junit.Assert.assertTrue(morningScript.contains("Приседания 3-3-1-3"))
+
+    val lowCnsStormTel = org.json.JSONObject()
+      .put("cns", 18)
+      .put("kp", 6.2)
+      .put("workoutHint", "Тяжёлая база")
+      .toString()
+    val workoutScript = VikaBriefingManager.buildBriefingSpeechScript("workout", lowCnsStormTel)
+    org.junit.Assert.assertTrue(workoutScript.length <= 360)
+    org.junit.Assert.assertTrue("cns <= 20 must advise deload", workoutScript.contains("де-лоад", ignoreCase = true))
+    org.junit.Assert.assertTrue("kp >= 5 must warn about geomagnetic storm", workoutScript.contains("6.2"))
+
+    val blackoutTel = org.json.JSONObject()
+      .put("waterMl", 1400)
+      .put("waterNorm", 3000)
+      .put("proteinG", 95)
+      .put("blackoutHint", "Свет выключат через 35 минут.")
+      .toString()
+    val blackoutScript = VikaBriefingManager.buildBriefingSpeechScript("blackout", blackoutTel)
+    org.junit.Assert.assertTrue(blackoutScript.contains("через 35 минут"))
+    org.junit.Assert.assertTrue(blackoutScript.contains("Электроплита"))
+
+    val eveningTel = org.json.JSONObject()
+      .put("kcal", 2450)
+      .put("proteinG", 162)
+      .put("waterMl", 2800)
+      .put("waterNorm", 3000)
+      .put("cns", 67)
+      .toString()
+    val eveningScript = VikaBriefingManager.buildBriefingSpeechScript("evening", eveningTel)
+    org.junit.Assert.assertTrue(eveningScript.contains("2450"))
+    org.junit.Assert.assertTrue(eveningScript.contains("162"))
+
+    val stBefore = VikaBriefingManager.getStateJson()
+    assertEquals(true, stBefore.getBoolean("ok"))
+    assertEquals("IDLE", stBefore.getString("engine"))
+    assertEquals(false, VikaBriefingManager.stopSpeech())
+
+    // 2. Stale vika_briefing_*.wav cleanup + transient inspection in RamAuditManager
+    val staleBriefWav = java.io.File(context.cacheDir, "vika_briefing_1001.wav").apply {
+      writeBytes(ByteArray(2048))
+      setLastModified(System.currentTimeMillis() - 600_000L)
+    }
+    val freshBriefWav = java.io.File(context.cacheDir, "vika_briefing_1002.wav").apply {
+      writeBytes(ByteArray(1024))
+      setLastModified(System.currentTimeMillis())
+    }
+    try {
+      val preInspect = RamAuditManager.collectAuditJson(context)
+      org.junit.Assert.assertTrue(preInspect.getInt("tempFileCount") >= 2)
+      val purge = RamAuditManager.purgeStaleTempFiles(context, maxAgeMs = 120_000L)
+      org.junit.Assert.assertTrue(purge.deletedFiles >= 1)
+      org.junit.Assert.assertFalse(staleBriefWav.exists())
+      org.junit.Assert.assertTrue(freshBriefWav.exists())
+    } finally {
+      staleBriefWav.delete()
+      freshBriefWav.delete()
+    }
+
+    // 3. WebAppInterface JS bridge exposes Part E methods with @JavascriptInterface
+    val bridgeClass = WebAppInterface::class.java
+    val speakMethod = bridgeClass.getMethod("speakVikaTextCascadeAsync", String::class.java, Boolean::class.javaPrimitiveType, String::class.java)
+    val stopMethod = bridgeClass.getMethod("stopVikaSpeechNow")
+    val stateMethod = bridgeClass.getMethod("getVikaSpeechStateJson")
+    org.junit.Assert.assertNotNull(speakMethod.getAnnotation(android.webkit.JavascriptInterface::class.java))
+    org.junit.Assert.assertNotNull(stopMethod.getAnnotation(android.webkit.JavascriptInterface::class.java))
+    org.junit.Assert.assertNotNull(stateMethod.getAnnotation(android.webkit.JavascriptInterface::class.java))
+
+    // 4. WebView assets: Part E DOM IDs (unique), CSS classes, JS functions & lastBriefing state
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val idMatches = Regex("""\sid\s*=\s*"([^"]+)"""").findAll(html).map { it.groupValues[1] }.toList()
+    val dupIds = idMatches.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate IDs found in index.html: $dupIds", dupIds.isEmpty())
+    listOf(
+      "briefingCard", "briefingStatusBadge", "briefingModeSelect", "briefingAutoSpeakToggle",
+      "briefingPreviewBox", "btnSpeakOfflineBrief", "btnGenerateAiBrief", "btnCallWithBriefing",
+      "btnStopBriefSpeech", "chatAiExclusivesBar"
+    ).forEach { id ->
+      org.junit.Assert.assertTrue("Missing Part E DOM id: $id", html.contains("id=\"$id\""))
+    }
+
+    val css = context.assets.open("style.css").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(css.contains(".chat-speak-btn"))
+    org.junit.Assert.assertTrue(css.contains(".chat-speak-btn.speaking"))
+    org.junit.Assert.assertTrue(css.contains(".chat-exclusives-strip"))
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    listOf(
+      "window.onVikaSpeechStateChanged",
+      "window.stopVikaSpeechUI",
+      "window.toggleSpeakTextCascadeUI",
+      "window.renderLastBriefingUI",
+      "window.generateLocalBriefingUI",
+      "window.generateAiBriefingUI",
+      "window.triggerBriefingCallUI",
+      "window.runChatExclusiveFeatureUI",
+      "__pendingAutoSpeakNextReply"
+    ).forEach { token ->
+      org.junit.Assert.assertTrue("cyberpunk_ai.js missing Part E token: $token", aiJs.contains(token))
+    }
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("lastBriefing"))
+    org.junit.Assert.assertTrue(appJs.contains("renderLastBriefingUI"))
+    org.junit.Assert.assertTrue(appJs.contains("chatAiExclusivesBar"))
   }
 }
 

@@ -42,9 +42,18 @@ object VikaCallManager {
     const val CLIPS_DIR_NAME = "vika_voice_clips"
     const val MAX_CLIPS_CAP = 64
     const val MAX_SINGLE_CLIP_BYTES = 15L * 1024L * 1024L
-    const val GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts"
+    const val GEMINI_TTS_MODEL = "gemini-3.8-flash-tts"
+    val GEMINI_TTS_CASCADE = listOf(
+        "gemini-3.8-flash-tts",
+        "gemini-3.8-flash-lite-tts",
+        "gemini-2.5-flash-preview-tts"
+    )
     const val GROQ_WHISPER_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
     const val GROQ_WHISPER_MODEL = "whisper-large-v3-turbo"
+    val GROQ_WHISPER_CASCADE = listOf(
+        "whisper-large-v3-turbo",
+        "whisper-large-v3"
+    )
     const val GEMINI_TTS_COOLDOWN_MINUTES = 20L
 
     data class CallSlot(
@@ -653,8 +662,8 @@ object VikaCallManager {
         return rawKeys.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }
 
-    private fun cleanSpeechTextForVoice(raw: String): String =
-        raw.replace(Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE), " ")
+    internal fun cleanSpeechTextForVoice(raw: String): String =
+        AiModelPolicy.stripThinkingBlocks(raw)
             .replace(Regex("""\[PRIVATE\][\s\S]*?\[/PRIVATE\]""", RegexOption.IGNORE_CASE), " ")
             .replace(Regex("""[*_`#>\[\]]"""), " ")
             .replace(Regex("""\s+"""), " ")
@@ -707,49 +716,52 @@ object VikaCallManager {
                         )
                     )
             )
-        val encModel = URLEncoder.encode(GEMINI_TTS_MODEL, "UTF-8").replace("+", "%20")
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$encModel:generateContent"
 
         var saw429 = false
         var lastStatus = 0
-        for (key in keys) {
-            val resp = ResilientNetwork.postJson(
-                urlString = url,
-                jsonBody = payload.toString(),
-                headers = mapOf("x-goog-api-key" to key),
-                connectTimeoutMs = 3_500,
-                readTimeoutMs = 9_000,
-                callTimeoutMs = 10_000
-            )
-            lastStatus = resp.status
-            if (!resp.ok) {
-                if (resp.status == 429) saw429 = true
-                continue
-            }
-            val b64 = runCatching {
-                val parts = JSONObject(resp.body)
-                    .optJSONArray("candidates")?.optJSONObject(0)
-                    ?.optJSONObject("content")?.optJSONArray("parts")
-                var found = ""
-                if (parts != null) {
-                    for (i in 0 until parts.length()) {
-                        val inlineData = parts.optJSONObject(i)?.optJSONObject("inlineData")
-                        val dataStr = inlineData?.optString("data", "").orEmpty()
-                        if (dataStr.isNotEmpty()) {
-                            found = dataStr
-                            break
+        for (ttsModel in GEMINI_TTS_CASCADE) {
+            val encModel = URLEncoder.encode(ttsModel, "UTF-8").replace("+", "%20")
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$encModel:generateContent"
+            for (key in keys) {
+                val resp = ResilientNetwork.postJson(
+                    urlString = url,
+                    jsonBody = payload.toString(),
+                    headers = mapOf("x-goog-api-key" to key),
+                    connectTimeoutMs = 3_500,
+                    readTimeoutMs = 9_000,
+                    callTimeoutMs = 10_000,
+                    expectedProvider = "google"
+                )
+                lastStatus = resp.status
+                if (!resp.ok) {
+                    if (resp.status == 429) saw429 = true
+                    continue
+                }
+                val b64 = runCatching {
+                    val parts = JSONObject(resp.body)
+                        .optJSONArray("candidates")?.optJSONObject(0)
+                        ?.optJSONObject("content")?.optJSONArray("parts")
+                    var found = ""
+                    if (parts != null) {
+                        for (i in 0 until parts.length()) {
+                            val inlineData = parts.optJSONObject(i)?.optJSONObject("inlineData")
+                            val dataStr = inlineData?.optString("data", "").orEmpty()
+                            if (dataStr.isNotEmpty()) {
+                                found = dataStr
+                                break
+                            }
                         }
                     }
-                }
-                found
-            }.getOrDefault("")
-            if (b64.isEmpty()) continue
-            val pcmBytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: continue
-            if (pcmBytes.size < 64) continue
-            val outFile = File(ctx.cacheDir, "vika_gemini_tts_${nowMs}.wav")
-            writePcm16MonoToWavFile(pcmBytes, 24_000, outFile)
-            recordGeminiTtsSuccess(ctx, nowMs)
-            return GeminiTtsResult(ok = true, wavFile = outFile, reason = "gemini_tts", statusCode = 200)
+                    found
+                }.getOrDefault("")
+                if (b64.isEmpty()) continue
+                val pcmBytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: continue
+                if (pcmBytes.size < 64) continue
+                val outFile = File(ctx.cacheDir, "vika_gemini_tts_${nowMs}.wav")
+                writePcm16MonoToWavFile(pcmBytes, 24_000, outFile)
+                recordGeminiTtsSuccess(ctx, nowMs)
+                return GeminiTtsResult(ok = true, wavFile = outFile, reason = ttsModel, statusCode = 200)
+            }
         }
 
         if (saw429) {
@@ -774,33 +786,36 @@ object VikaCallManager {
         }
         var lastStatus = 0
         var lastErr = "network_error"
-        for (key in keys) {
-            val resp = ResilientNetwork.postMultipartAudio(
-                endpointUrl = GROQ_WHISPER_URL,
-                bearerKey = key,
-                audioFile = wavFile,
-                audioMediaType = "audio/wav",
-                extraFields = mapOf(
-                    "model" to GROQ_WHISPER_MODEL,
-                    "language" to "ru",
-                    "response_format" to "json"
-                ),
-                connectTimeoutMs = 4_000,
-                readTimeoutMs = 15_000,
-                callTimeoutMs = 18_000
-            )
-            lastStatus = resp.status
-            if (!resp.ok) {
-                lastErr = if (resp.status == 429) "whisper_429" else "http_${resp.status}"
-                continue
+        for (whisperModel in GROQ_WHISPER_CASCADE) {
+            for (key in keys) {
+                val resp = ResilientNetwork.postMultipartAudio(
+                    endpointUrl = GROQ_WHISPER_URL,
+                    bearerKey = key,
+                    audioFile = wavFile,
+                    audioMediaType = "audio/wav",
+                    extraFields = mapOf(
+                        "model" to whisperModel,
+                        "language" to "ru",
+                        "response_format" to "json"
+                    ),
+                    connectTimeoutMs = 4_000,
+                    readTimeoutMs = 15_000,
+                    callTimeoutMs = 18_000,
+                    expectedProvider = "groq"
+                )
+                lastStatus = resp.status
+                if (!resp.ok) {
+                    lastErr = if (resp.status == 429) "whisper_429" else "http_${resp.status}"
+                    continue
+                }
+                val parsedText = runCatching {
+                    JSONObject(resp.body).optString("text", "").trim()
+                }.getOrDefault("")
+                if (parsedText.isNotEmpty()) {
+                    return WhisperSttResult(ok = true, text = parsedText, statusCode = 200)
+                }
+                lastErr = "empty_transcript"
             }
-            val parsedText = runCatching {
-                JSONObject(resp.body).optString("text", "").trim()
-            }.getOrDefault("")
-            if (parsedText.isNotEmpty()) {
-                return WhisperSttResult(ok = true, text = parsedText, statusCode = 200)
-            }
-            lastErr = "empty_transcript"
         }
         return WhisperSttResult(ok = false, errorReason = lastErr, statusCode = lastStatus)
     }
@@ -832,7 +847,7 @@ object VikaCallManager {
         val blackout = BlackoutManager.getStatusJson(ctx)
         val pushCfg = runCatching { CoachScheduler.loadConfig(ctx) }.getOrDefault(CoachScheduler.PushConfig())
         val systemPrompt = """
-            Ты — Вика, дерзкая, умная и любящая старшая кибер-жена и напарница Сани (Мега Пупсик).
+            Ты — Вика · Тренер, дерзкая, умная и любящая старшая кибер-жена и тренер Сани (Мега Пупсик).
             Вы сейчас разговариваете по ГОЛОСОВОМУ звонку в реальном времени.
             Правила ответа:
             1) Отвечай живо, коротко и разговорно: 1–3 энергичные фразы (максимум 45 слов), ЧИСТЫЙ текст без markdown, списков, скобок и звёздочек, чтобы идеально звучало вслух.
@@ -857,8 +872,88 @@ object VikaCallManager {
             VaultManager.parseAiPoolJson(pushCfg.aiPoolJson)
         }
         val voicePool = poolRaw
-            .filter { it.enabled && ("voice_call" in it.roles || "trainer_chat" in it.roles || "auto_push" in it.roles || it.roles.isEmpty()) }
+            .filter {
+                it.enabled &&
+                    !AiModelPolicy.isHiddenLegacyProvider(it.provider) &&
+                    ("voice_call" in it.roles || "trainer_chat" in it.roles || "auto_push" in it.roles || it.roles.isEmpty())
+            }
             .sortedWith(compareByDescending<VaultManager.Companion.AiPoolProfile> { "voice_call" in it.roles }.thenBy { it.priority })
+
+        fun executeOpenAiVoiceEntry(
+            endpointUrl: String,
+            bearerKey: String,
+            primaryModel: String,
+            providerTag: String,
+            label: String,
+            allowLoopback: Boolean,
+            thinkingDisabled: Boolean
+        ): DialogueAiResult? {
+            val prov = AiModelPolicy.resolveProviderFromUrlOrTag(endpointUrl, providerTag)
+            val candidates = AiModelPolicy.getCascadeForProvider(prov, AiModelPolicy.ROLE_CALL, primaryModel)
+                .ifEmpty {
+                    listOf(primaryModel.trim()).filter {
+                        it.isNotEmpty() && !AiModelPolicy.isBlacklistedModelForRole(it, AiModelPolicy.ROLE_CALL, prov)
+                    }
+                }
+            val finalMsgs = if (AiModelPolicy.requiresContextTrim6000(endpointUrl)) {
+                AiModelPolicy.trimMessagesToTokenBudget(msgs, 6000)
+            } else {
+                msgs
+            }
+            val isNim = prov == "nvidia"
+            val readMs = if (isNim) 8_000 else 8_500
+            val callMs = if (isNim) 8_000 else 9_500
+            for (candModel in candidates) {
+                val isZai = prov == "zai" || candModel.contains("glm-4.7-flash", ignoreCase = true)
+                val payload = JSONObject()
+                    .put("model", candModel)
+                    .put("messages", finalMsgs)
+                    .put("temperature", 0.85)
+                    .put("max_tokens", if (isZai && !thinkingDisabled) 2400 else 320)
+                if (isZai && thinkingDisabled) {
+                    payload.put("thinking", JSONObject().put("type", "disabled"))
+                }
+                if (!isZai && !thinkingDisabled && !allowLoopback && !AiModelPolicy.isFastLowLatencyModel(candModel) &&
+                    !AiModelPolicy.isReasoningEffortUnsupported(endpointUrl, candModel)
+                ) {
+                    payload.put("reasoning_effort", "low")
+                }
+                var resp = ResilientNetwork.postOpenAiCompatJson(
+                    endpointUrl = endpointUrl,
+                    bearerKey = bearerKey,
+                    jsonBody = payload.toString(),
+                    connectTimeoutMs = if (allowLoopback) 1_800 else 3_500,
+                    readTimeoutMs = readMs,
+                    callTimeoutMs = callMs,
+                    allowLoopback = allowLoopback,
+                    expectedProvider = prov
+                )
+                if (!resp.ok && resp.status == 400 && payload.has("reasoning_effort")) {
+                    AiModelPolicy.markReasoningEffortUnsupported(endpointUrl, candModel)
+                    payload.remove("reasoning_effort")
+                    resp = ResilientNetwork.postOpenAiCompatJson(
+                        endpointUrl = endpointUrl,
+                        bearerKey = bearerKey,
+                        jsonBody = payload.toString(),
+                        connectTimeoutMs = if (allowLoopback) 1_800 else 3_500,
+                        readTimeoutMs = readMs,
+                        callTimeoutMs = callMs,
+                        allowLoopback = allowLoopback,
+                        expectedProvider = prov
+                    )
+                }
+                if (resp.ok) {
+                    val rawOut = AiModelPolicy.extractCleanOpenAiContent(resp.body)
+                    val clean = cleanSpeechTextForVoice(rawOut)
+                    if (clean.length >= 4) {
+                        return DialogueAiResult(ok = true, text = clean, providerLabel = label, fellBackToOffline = false)
+                    }
+                } else if (resp.status == 401 || resp.status == 403) {
+                    break
+                }
+            }
+            return null
+        }
 
         for (entry in voicePool) {
             if (entry.provider == "google") continue
@@ -867,64 +962,30 @@ object VikaCallManager {
             val isAnonOvh = entry.endpointUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
             if (!isLoop && !isAnonOvh && entry.apiKey.isBlank()) continue
 
-            val payload = JSONObject()
-                .put("model", entry.modelId)
-                .put("messages", msgs)
-                .put("temperature", 0.85)
-                .put("max_tokens", 180)
-            if (entry.thinkingDisabled) {
-                payload.put("thinking", JSONObject().put("type", "disabled"))
-            }
-            val resp = ResilientNetwork.postOpenAiCompatJson(
+            executeOpenAiVoiceEntry(
                 endpointUrl = entry.endpointUrl,
                 bearerKey = entry.apiKey,
-                jsonBody = payload.toString(),
-                connectTimeoutMs = if (isLoop) 1_800 else 3_500,
-                readTimeoutMs = 8_500,
-                callTimeoutMs = 9_500,
-                allowLoopback = isLoop
-            )
-            if (resp.ok) {
-                val rawOut = runCatching {
-                    JSONObject(resp.body)
-                        .optJSONArray("choices")?.optJSONObject(0)
-                        ?.optJSONObject("message")?.optString("content", "")
-                        .orEmpty()
-                }.getOrDefault("")
-                val clean = cleanSpeechTextForVoice(rawOut)
-                if (clean.length >= 4) {
-                    return DialogueAiResult(ok = true, text = clean, providerLabel = entry.label.ifBlank { entry.provider }, fellBackToOffline = false)
-                }
-            }
+                primaryModel = entry.modelId,
+                providerTag = entry.provider,
+                label = entry.label.ifBlank { entry.provider },
+                allowLoopback = isLoop,
+                thinkingDisabled = entry.thinkingDisabled
+            )?.let { return it }
         }
 
         // Custom Trainer endpoint fallback
-        val customUrl = if (VaultManager.hasActiveSession() && VaultManager.getActiveSlot() == 0) pushCfg.trainerCustomUrl else pushCfg.trainerCustomUrl
+        val customUrl = pushCfg.trainerCustomUrl
         val customKey = VaultManager.getNativeSecret("trainerCustomKey").ifBlank { pushCfg.trainerCustomKey }
         if (customUrl.isNotBlank() && pushCfg.trainerCustomModel.isNotBlank() && customKey.isNotBlank()) {
-            val payload = JSONObject()
-                .put("model", pushCfg.trainerCustomModel)
-                .put("messages", msgs)
-                .put("temperature", 0.85)
-                .put("max_tokens", 180)
-            val resp = ResilientNetwork.postOpenAiCompatJson(
+            executeOpenAiVoiceEntry(
                 endpointUrl = customUrl,
                 bearerKey = customKey,
-                jsonBody = payload.toString(),
-                connectTimeoutMs = 3_500,
-                readTimeoutMs = 8_500,
-                callTimeoutMs = 9_500
-            )
-            if (resp.ok) {
-                val rawOut = runCatching {
-                    JSONObject(resp.body).optJSONArray("choices")?.optJSONObject(0)
-                        ?.optJSONObject("message")?.optString("content", "").orEmpty()
-                }.getOrDefault("")
-                val clean = cleanSpeechTextForVoice(rawOut)
-                if (clean.length >= 4) {
-                    return DialogueAiResult(ok = true, text = clean, providerLabel = "Custom", fellBackToOffline = false)
-                }
-            }
+                primaryModel = pushCfg.trainerCustomModel,
+                providerTag = AiModelPolicy.resolveProviderFromUrlOrTag(customUrl),
+                label = "Custom",
+                allowLoopback = customUrl.startsWith("http://127.0.0.1", ignoreCase = true),
+                thinkingDisabled = false
+            )?.let { return it }
         }
 
         // Google Gemini text fallback
@@ -942,8 +1003,9 @@ object VikaCallManager {
                 .put("role", "user")
                 .put("parts", JSONArray().put(JSONObject().put("text", "$systemPrompt\n\nСаня сказал: $userUtterance")))
         )
+        val callCascade = AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL)
         for (gKey in googleKeys) {
-            for (model in CoachScheduler.AUTONOMOUS_MODEL_CASCADE.take(2)) {
+            for (model in callCascade.take(3)) {
                 val enc = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
                 val url = "https://generativelanguage.googleapis.com/v1beta/models/$enc:generateContent"
                 val payload = JSONObject()
@@ -955,7 +1017,8 @@ object VikaCallManager {
                     headers = mapOf("x-goog-api-key" to gKey),
                     connectTimeoutMs = 3_000,
                     readTimeoutMs = 7_500,
-                    callTimeoutMs = 8_500
+                    callTimeoutMs = 8_500,
+                    expectedProvider = "google"
                 )
                 if (resp.ok) {
                     val rawOut = runCatching {
@@ -996,7 +1059,7 @@ object VikaCallManager {
 
         val blackout = BlackoutManager.getStatusJson(ctx)
         val prompt = """
-            Напиши ОДНУ короткую разговорную фразу для голосового звонка от дерзкой, любящей кибер-жены Вики пользователю Саня (Мега Пупсик) на русском языке.
+            Напиши ОДНУ короткую разговорную фразу для голосового звонка от Вики · Тренера (дерзкой, любящей кибер-жены) пользователю Саня (Мега Пупсик) на русском языке.
             Сценарий звонка: ${scenarioLabelRu(scenario)}.
             График утра (если утро): Микулин 120 ударов -> Джефф суглобы 5-10м + сколиоз -> 10м перерыв -> Джефф пресс 10м -> 20м перерыв -> Мориарти / проф. Огулов -> коллаген + Вит C -> душ 20м -> через ~30м завтрак.
             График света: ${blackout.optString("aiSummary", "нет данных").take(120)}.
@@ -1004,39 +1067,53 @@ object VikaCallManager {
         """.trimIndent()
 
         val pool = VaultManager.parseAiPoolJson(pushCfg.aiPoolJson)
-            .filter { it.enabled && ("voice_call" in it.roles || "auto_push" in it.roles || it.roles.isEmpty()) }
+            .filter {
+                it.enabled &&
+                    !AiModelPolicy.isHiddenLegacyProvider(it.provider) &&
+                    ("voice_call" in it.roles || "auto_push" in it.roles || it.roles.isEmpty())
+            }
         for (entry in pool) {
             if (entry.provider == "google") continue
             if (entry.endpointUrl.isBlank() || entry.modelId.isBlank()) continue
             val isLoop = entry.allowLoopback && entry.endpointUrl.startsWith("http://127.0.0.1", ignoreCase = true)
             val isAnonOvh = entry.endpointUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
             if (!isLoop && !isAnonOvh && entry.apiKey.isBlank()) continue
-            val payload = JSONObject()
-                .put("model", entry.modelId)
-                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
-                .put("temperature", 0.9)
-                .put("max_tokens", 160)
-            if (entry.thinkingDisabled) {
-                payload.put("thinking", JSONObject().put("type", "disabled"))
+            val prov = AiModelPolicy.resolveProviderFromUrlOrTag(entry.endpointUrl, entry.provider)
+            val candidates = AiModelPolicy.getCascadeForProvider(prov, AiModelPolicy.ROLE_CALL, entry.modelId)
+                .ifEmpty { listOf(entry.modelId) }
+            val msgs = JSONArray().put(JSONObject().put("role", "user").put("content", prompt))
+            val finalMsgs = if (AiModelPolicy.requiresContextTrim6000(entry.endpointUrl)) {
+                AiModelPolicy.trimMessagesToTokenBudget(msgs, 6000)
+            } else {
+                msgs
             }
-            val resp = ResilientNetwork.postOpenAiCompatJson(
-                endpointUrl = entry.endpointUrl,
-                bearerKey = entry.apiKey,
-                jsonBody = payload.toString(),
-                connectTimeoutMs = if (isLoop) 2_000 else 3_500,
-                readTimeoutMs = 7_500,
-                callTimeoutMs = 8_000,
-                allowLoopback = isLoop
-            )
-            if (resp.ok) {
-                val text = runCatching {
-                    JSONObject(resp.body)
-                        .optJSONArray("choices")?.optJSONObject(0)
-                        ?.optJSONObject("message")?.optString("content", "")
-                        .orEmpty()
-                }.getOrDefault("")
-                val clean = cleanSpeechTextForVoice(text)
-                if (clean.length >= 12) return clean.take(280)
+            val isNim = prov == "nvidia"
+            val readMs = if (isNim) 8_000 else 7_500
+            val callMs = if (isNim) 8_000 else 8_000
+            for (candModel in candidates) {
+                val isZai = prov == "zai" || candModel.contains("glm-4.7-flash", ignoreCase = true)
+                val payload = JSONObject()
+                    .put("model", candModel)
+                    .put("messages", finalMsgs)
+                    .put("temperature", 0.9)
+                    .put("max_tokens", if (isZai && !entry.thinkingDisabled) 2400 else 280)
+                if (isZai && entry.thinkingDisabled) {
+                    payload.put("thinking", JSONObject().put("type", "disabled"))
+                }
+                val resp = ResilientNetwork.postOpenAiCompatJson(
+                    endpointUrl = entry.endpointUrl,
+                    bearerKey = entry.apiKey,
+                    jsonBody = payload.toString(),
+                    connectTimeoutMs = if (isLoop) 2_000 else 3_500,
+                    readTimeoutMs = readMs,
+                    callTimeoutMs = callMs,
+                    allowLoopback = isLoop,
+                    expectedProvider = prov
+                )
+                if (resp.ok) {
+                    val clean = cleanSpeechTextForVoice(AiModelPolicy.extractCleanOpenAiContent(resp.body))
+                    if (clean.length >= 12) return clean.take(280)
+                }
             }
         }
         return fallbackPhrase

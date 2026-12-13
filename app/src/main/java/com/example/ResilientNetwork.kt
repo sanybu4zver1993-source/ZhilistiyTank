@@ -20,17 +20,20 @@ import java.io.File
 import java.net.InetAddress
 import java.net.URLEncoder
 import java.net.UnknownHostException
+import java.util.Arrays
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
 object ResilientNetwork {
     private const val TAG = "VeinyTankNet"
-    private const val USER_AGENT = "VeinyTank/4.2 (Android; Mobile)"
+    private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    private val zaiSemaphore = Semaphore(1, true)
     private const val DOH_CACHE_TTL_MS = 10 * 60 * 1000L
     private const val SYSTEM_DNS_TIMEOUT_MS = 2_000L
     private const val DOH_RACE_TIMEOUT_MS = 4_200L
@@ -185,6 +188,8 @@ object ResilientNetwork {
     private val dohBootstrapClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .dns(nextDnsBootstrapDns)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(3, TimeUnit.SECONDS)
             .readTimeout(4, TimeUnit.SECONDS)
             .writeTimeout(4, TimeUnit.SECONDS)
@@ -602,6 +607,8 @@ object ResilientNetwork {
     val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .dns(resilientDns)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
@@ -637,20 +644,58 @@ object ResilientNetwork {
         return executeCall(client, builder.build(), host, urlString, started)
     }
 
+    private fun extractAuthKeyFromHeaders(headers: Map<String, String>): String {
+        for ((k, v) in headers) {
+            if (k.equals("x-goog-api-key", ignoreCase = true)) return v.trim()
+            if (k.equals("Authorization", ignoreCase = true)) {
+                return v.trim().removePrefix("Bearer ").removePrefix("bearer ").trim()
+            }
+        }
+        return ""
+    }
+
+    private fun applyHeadersAndWipe(builder: Request.Builder, headers: Map<String, String>) {
+        headers.forEach { (k, v) ->
+            val buf = v.toByteArray(Charsets.UTF_8)
+            try {
+                builder.header(k, String(buf, Charsets.UTF_8))
+            } finally {
+                Arrays.fill(buf, 0.toByte())
+            }
+        }
+    }
+
     fun postJson(
         urlString: String,
         jsonBody: String,
         headers: Map<String, String> = emptyMap(),
         connectTimeoutMs: Int = 20_000,
         readTimeoutMs: Int = 60_000,
-        callTimeoutMs: Int = 0
+        callTimeoutMs: Int = 0,
+        expectedProvider: String = ""
     ): HttpResponse {
         val started = SystemClock.elapsedRealtime()
         val host = runCatching { java.net.URL(urlString).host.lowercase() }.getOrDefault("")
+        val isLocalLoop = host == "127.0.0.1"
+        if (!isLocalLoop && host.isNotEmpty()) {
+            val authKey = extractAuthKeyFromHeaders(headers)
+            val pinErr = AiModelPolicy.validateKeyHostPinning(host, authKey, expectedProvider)
+            if (pinErr != null) {
+                return HttpResponse(
+                    ok = false,
+                    status = 403,
+                    body = "",
+                    error = pinErr,
+                    resolvedVia = "host-pinning-blocked"
+                )
+            }
+        }
         val client = if (connectTimeoutMs == 20_000 && readTimeoutMs == 90_000 && callTimeoutMs <= 0) {
             httpClient
         } else {
             httpClient.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .apply {
@@ -667,7 +712,7 @@ object ResilientNetwork {
             .header("Accept", "application/json")
             .header("User-Agent", USER_AGENT)
             .post(jsonBody.toRequestBody(mediaType))
-        headers.forEach { (k, v) -> builder.header(k, v) }
+        applyHeadersAndWipe(builder, headers)
 
         return executeCall(client, builder.build(), host, urlString, started)
     }
@@ -905,7 +950,8 @@ object ResilientNetwork {
         connectTimeoutMs: Int = 10_000,
         readTimeoutMs: Int = 28_000,
         callTimeoutMs: Int = 30_000,
-        allowLoopback: Boolean = false
+        allowLoopback: Boolean = false,
+        expectedProvider: String = ""
     ): HttpResponse {
         val cleanUrl = endpointUrl.trim()
         val cleanKey = bearerKey.trim()
@@ -925,6 +971,16 @@ object ResilientNetwork {
         }
 
         if (!isLocalTermuxLoopback) {
+            val pinErr = AiModelPolicy.validateKeyHostPinning(host, cleanKey, expectedProvider)
+            if (pinErr != null) {
+                return HttpResponse(
+                    ok = false,
+                    status = 403,
+                    body = "",
+                    error = pinErr,
+                    resolvedVia = "host-pinning-blocked"
+                )
+            }
             // DNS-level SSRF guard: ensure every resolved IP is public before sending Bearer key
             val resolved = runCatching { resilientDns.lookup(host) }.getOrElse { err ->
                 return HttpResponse(
@@ -946,18 +1002,31 @@ object ResilientNetwork {
             }
         }
 
+        val finalBody = if (AiModelPolicy.requiresContextTrim6000(cleanUrl)) {
+            runCatching {
+                val obj = JSONObject(jsonBody)
+                val msgs = obj.optJSONArray("messages")
+                if (msgs != null) {
+                    obj.put("messages", AiModelPolicy.trimMessagesToTokenBudget(msgs, 6000))
+                    obj.toString()
+                } else {
+                    jsonBody
+                }
+            }.getOrDefault(jsonBody)
+        } else {
+            jsonBody
+        }
+
         val headers = LinkedHashMap<String, String>()
         if (cleanKey.isNotEmpty()) {
             headers["Authorization"] = "Bearer $cleanKey"
-        }
-        if (host == "openrouter.ai" || host.endsWith(".openrouter.ai")) {
-            headers["HTTP-Referer"] = "https://veinytank.local"
-            headers["X-Title"] = "VeinyTank"
         }
 
         if (isLocalTermuxLoopback) {
             val started = SystemClock.elapsedRealtime()
             val localClient = OkHttpClient.Builder()
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)
@@ -972,19 +1041,52 @@ object ResilientNetwork {
                 .url(cleanUrl)
                 .header("Accept", "application/json")
                 .header("User-Agent", USER_AGENT)
-                .post(jsonBody.toRequestBody(mediaType))
-            headers.forEach { (k, v) -> builder.header(k, v) }
+                .post(finalBody.toRequestBody(mediaType))
+            applyHeadersAndWipe(builder, headers)
             lastResolutionSource["127.0.0.1"] = "termux-loopback"
             return executeCall(localClient, builder.build(), "127.0.0.1", cleanUrl, started)
         }
 
+        val isZaiHost = host == "api.z.ai" || host.endsWith(".z.ai") ||
+            host == "open.bigmodel.cn" || host.endsWith(".bigmodel.cn")
+        if (isZaiHost) {
+            zaiSemaphore.acquire()
+            try {
+                var resp = postJson(
+                    urlString = cleanUrl,
+                    jsonBody = finalBody,
+                    headers = headers,
+                    connectTimeoutMs = connectTimeoutMs,
+                    readTimeoutMs = readTimeoutMs,
+                    callTimeoutMs = callTimeoutMs,
+                    expectedProvider = expectedProvider
+                )
+                if (!resp.ok && (resp.status == 429 || resp.body.contains("\"1305\""))) {
+                    runCatching { Thread.sleep(850L) }
+                    resp = postJson(
+                        urlString = cleanUrl,
+                        jsonBody = finalBody,
+                        headers = headers,
+                        connectTimeoutMs = connectTimeoutMs,
+                        readTimeoutMs = readTimeoutMs,
+                        callTimeoutMs = callTimeoutMs,
+                        expectedProvider = expectedProvider
+                    )
+                }
+                return resp
+            } finally {
+                zaiSemaphore.release()
+            }
+        }
+
         return postJson(
             urlString = cleanUrl,
-            jsonBody = jsonBody,
+            jsonBody = finalBody,
             headers = headers,
             connectTimeoutMs = connectTimeoutMs,
             readTimeoutMs = readTimeoutMs,
-            callTimeoutMs = callTimeoutMs
+            callTimeoutMs = callTimeoutMs,
+            expectedProvider = expectedProvider
         )
     }
 
@@ -997,7 +1099,8 @@ object ResilientNetwork {
         connectTimeoutMs: Int = 8_000,
         readTimeoutMs: Int = 22_000,
         callTimeoutMs: Int = 25_000,
-        allowLoopback: Boolean = false
+        allowLoopback: Boolean = false,
+        expectedProvider: String = ""
     ): HttpResponse {
         val started = SystemClock.elapsedRealtime()
         val cleanUrl = endpointUrl.trim()
@@ -1012,6 +1115,18 @@ object ResilientNetwork {
         val isLocalLoop = allowLoopback && host == "127.0.0.1"
         if (!isLocalLoop && cleanKey.isEmpty()) {
             return HttpResponse(ok = false, status = 401, body = "", error = "API-ключ для STT не задан")
+        }
+        if (!isLocalLoop) {
+            val pinErr = AiModelPolicy.validateKeyHostPinning(host, cleanKey, expectedProvider)
+            if (pinErr != null) {
+                return HttpResponse(
+                    ok = false,
+                    status = 403,
+                    body = "",
+                    error = pinErr,
+                    resolvedVia = "host-pinning-blocked"
+                )
+            }
         }
         if (!audioFile.exists() || !audioFile.isFile || audioFile.length() <= 44L) {
             return HttpResponse(ok = false, status = 400, body = "", error = "Пустой аудио-файл")
@@ -1055,11 +1170,13 @@ object ResilientNetwork {
             .header("User-Agent", USER_AGENT)
             .post(multipart.build())
         if (cleanKey.isNotEmpty()) {
-            builder.header("Authorization", "Bearer $cleanKey")
+            applyHeadersAndWipe(builder, mapOf("Authorization" to "Bearer $cleanKey"))
         }
 
         val client = if (isLocalLoop) {
             OkHttpClient.Builder()
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)
@@ -1067,6 +1184,8 @@ object ResilientNetwork {
                 .build()
         } else {
             httpClient.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)

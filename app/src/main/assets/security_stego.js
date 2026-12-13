@@ -173,7 +173,9 @@ function evaluateStealthCalc(expr) {
     return evaluateSafeMath(expr);
 }
 
-// --- Stealth Calculator, Single-PIN Onboarding & RAM-only Vault Gate ---
+// --- Stealth Calculator, Rolling 24-Token Ring & RAM-only Vault Gate ---
+const CALC_KEYRING_MAX = 24;
+let calcKeyRing = [];
 let currentCalc = "";
 let calcJustEvaluated = false;
 let eqHoldTimer = null;
@@ -182,6 +184,45 @@ let isUnlockingVault = false;
 let unlockWatchdogTimer = null;
 let versionTapCount = 0;
 let versionTapTimer = null;
+
+window.clearCalcKeyRing = () => {
+    calcKeyRing = [];
+};
+
+function pushKeyRingToken(tok) {
+    const t = String(tok || "");
+    if (!t) return;
+    calcKeyRing.push(t);
+    if (calcKeyRing.length > CALC_KEYRING_MAX) {
+        calcKeyRing.splice(0, calcKeyRing.length - CALC_KEYRING_MAX);
+    }
+}
+
+function buildUnlockCandidates() {
+    const out = [];
+    const seen = new Set();
+    const addCand = (s) => {
+        const clean = String(s || "").trim();
+        if (clean.length >= 4 && clean.length <= CALC_KEYRING_MAX && !seen.has(clean)) {
+            seen.add(clean);
+            out.push(clean);
+        }
+    };
+    const ringStr = calcKeyRing.join("");
+    for (let start = 0; start < ringStr.length; start++) {
+        const subWithEq = ringStr.slice(start);
+        if (subWithEq.length >= 4) addCand(subWithEq);
+        if (subWithEq.endsWith("=")) {
+            const subNoEq = subWithEq.slice(0, -1);
+            if (subNoEq.length >= 4) addCand(subNoEq);
+        }
+    }
+    if (currentCalc.length >= 4) {
+        addCand(currentCalc);
+        addCand(currentCalc + "=");
+    }
+    return out;
+}
 
 function formatCalcForDisplay(expr) {
     if (!expr) return "0";
@@ -299,6 +340,15 @@ window.initStealthGate = () => {
         ? window.AndroidBridge.isVaultInitialized()
         : Boolean(localStorage.getItem("vt_browser_vault_init"));
 
+    const recoveryBanner = document.getElementById("keystoreRecoveryBanner");
+    if (recoveryBanner) {
+        let needRecovery = false;
+        if (window.AndroidBridge && window.AndroidBridge.isKeystoreRecoveryNeeded) {
+            try { needRecovery = Boolean(window.AndroidBridge.isKeystoreRecoveryNeeded()); } catch (_) {}
+        }
+        recoveryBanner.style.display = needRecovery ? "block" : "none";
+    }
+
     if (!initialized) {
         setupBox.style.display = "flex";
         calcBox.style.display = "none";
@@ -328,10 +378,20 @@ window.initStealthGate = () => {
 };
 
 let pendingInitialVaultJson = null;
+let pendingPreInitSecrets = null;
+let pendingPreInitBackupPass = "";
+let pendingPreInitNewPin = "";
 
 window.completeVaultSetup = async () => {
-    const realPin = (document.getElementById("setupRealPin").value || "").replace(/\s+/g, "");
-    if (realPin.length < 4) return showToast("Задай PIN от 4 символов (цифры или формула)!");
+    const realPin = (document.getElementById("setupRealPin")?.value || "").replace(/\s+/g, "");
+    const confirmEl = document.getElementById("setupRealPinConfirm");
+    const confirmPin = confirmEl ? (confirmEl.value || "").replace(/\s+/g, "") : realPin;
+    if (realPin.length < 4 || realPin.length > 24) {
+        return showToast("Задай PIN или формулу от 4 до 24 символов!");
+    }
+    if (confirmEl && confirmPin !== realPin) {
+        return showToast("Коды в полях ввода и подтверждения не совпадают!");
+    }
 
     const btn = document.getElementById("btnInitVault");
     btn.disabled = true;
@@ -343,6 +403,7 @@ window.completeVaultSetup = async () => {
     AppState.onboardingDone = false;
     const initialJson = JSON.stringify(AppState);
     pendingInitialVaultJson = initialJson;
+    pendingPreInitSecrets = null;
 
     if (window.AndroidBridge && window.AndroidBridge.setupVaultSinglePinAsync) {
         window.AndroidBridge.setupVaultSinglePinAsync(realPin, initialJson, "onVaultSetupDone");
@@ -365,8 +426,12 @@ window.onVaultSetupDone = (resStr) => {
     if (btn) { btn.disabled = false; btn.innerText = window.t ? window.t("vault_create_btn", "Создать и войти") : "Создать и войти"; }
     const setupInput = document.getElementById("setupRealPin");
     if (setupInput) setupInput.value = "";
+    const setupConfirm = document.getElementById("setupRealPinConfirm");
+    if (setupConfirm) setupConfirm.value = "";
     const syncedSnapshot = pendingInitialVaultJson || JSON.stringify(AppState);
     pendingInitialVaultJson = null;
+    const restoredSecrets = pendingPreInitSecrets;
+    pendingPreInitSecrets = null;
 
     try {
         const res = JSON.parse(resStr);
@@ -375,6 +440,14 @@ window.onVaultSetupDone = (resStr) => {
         VaultSession.unlocked = true;
         VaultSession.slot = 0;
         VaultSession.gen = res.sessionGen || ((VaultSession.gen || 0) + 1);
+
+        if (restoredSecrets) {
+            window.AppState = window.mergeStateWithDefaults(JSON.parse(syncedSnapshot));
+            if (window.AndroidBridge && window.AndroidBridge.restoreNativeBackupSecrets) {
+                window.AndroidBridge.restoreNativeBackupSecrets(JSON.stringify(restoredSecrets));
+            }
+        }
+
         localStorage.setItem("vt_stealth_facade_ui", AppState.privacy?.stealthFacadeEnabled !== false ? "1" : "0");
         if (window.AndroidBridge && window.AndroidBridge.getSecretsStatus && AppState.apiKeys) {
             try {
@@ -392,18 +465,107 @@ window.onVaultSetupDone = (resStr) => {
             void appBox.offsetHeight;
         }
         if (window.markVaultSynced) window.markVaultSynced(syncedSnapshot);
+        if (restoredSecrets && window.flushVaultNow) {
+            window.flushVaultNow();
+        }
         window.showModule("dashboard");
         try {
             window.hydrateAllUI();
         } catch (hydrateErr) {
             showToast("⚠️ Ошибка отрисовки: " + (hydrateErr?.message || hydrateErr));
         }
-        if (window.maybeOpenOnboardingWizard) {
+        if (!restoredSecrets && window.maybeOpenOnboardingWizard) {
             window.maybeOpenOnboardingWizard(true);
         }
-        showToast("🔐 Крипто-сейф создан!");
+        showToast(restoredSecrets ? "✅ Сейф восстановлен из .tank!" : "🔐 Крипто-сейф создан!");
     } catch (_) {
         showToast("❌ Ошибка ответа Vault");
+    }
+};
+
+window.startPreInitTankRestoreUI = () => {
+    window.openAppModal("📂 Восстановление из .tank", `
+        <div class="flex-col gap-2">
+            <p class="text-xs text-muted" style="margin:0;">Укажи пароль от файла <code>.tank</code> и новый мастер-код для этого устройства.</p>
+            <div class="input-group">
+                <label>Пароль архива .tank</label>
+                <input type="password" id="preInitTankPassInput" placeholder="Пароль от бэкапа" autocomplete="off">
+            </div>
+            <div class="input-group">
+                <label>Новый мастер-PIN / формула (4–24 симв.)</label>
+                <input type="text" id="preInitNewPinInput" placeholder="Напр: 4815 или 35+17" autocomplete="off">
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" onclick="triggerPreInitTankPicker()">Выбрать файл .tank</button>
+        </div>
+    `);
+};
+
+window.triggerPreInitTankPicker = () => {
+    const pass = (document.getElementById("preInitTankPassInput")?.value || "").trim();
+    const newPin = (document.getElementById("preInitNewPinInput")?.value || "").replace(/\s+/g, "");
+    if (pass.length < 4) return showToast("Введи пароль от .tank (мин. 4 симв.)");
+    if (newPin.length < 4 || newPin.length > 24) return showToast("Новый мастер-код: от 4 до 24 символов");
+    pendingPreInitBackupPass = pass;
+    pendingPreInitNewPin = newPin;
+    const inp = document.getElementById("preInitTankFileInput");
+    if (inp) inp.click();
+};
+
+window.handlePreInitTankFileSelected = async (event) => {
+    const file = event.target?.files?.[0];
+    if (event.target) event.target.value = "";
+    const pass = pendingPreInitBackupPass;
+    const newPin = pendingPreInitNewPin;
+    pendingPreInitBackupPass = "";
+    pendingPreInitNewPin = "";
+    if (!file || !pass || !newPin) return;
+
+    try {
+        showToast("⏳ Расшифровка .tank (AES-256-GCM)...");
+        const buf = new Uint8Array(await file.arrayBuffer());
+        const payload = await StegoVault.decryptPayloadBytes(buf, pass);
+        if (!payload || !payload.AppState) throw new Error("Неверный формат .tank");
+        window.closeAppModal();
+
+        const imp = JSON.parse(JSON.stringify(payload.AppState));
+        const impKeys = (imp.apiKeys && typeof imp.apiKeys === "object") ? imp.apiKeys : {};
+        pendingPreInitSecrets = {
+            trainerKey: String(impKeys.trainerKey || "").trim(),
+            trainerBackupKey: String(impKeys.trainerBackupKey || "").trim(),
+            trainerCustomKey: String(impKeys.trainerCustomKey || "").trim(),
+            visionKey: String(impKeys.visionKey || "").trim(),
+            visionBackupKey: String(impKeys.visionBackupKey || "").trim(),
+            visionCustomKey: String(impKeys.visionCustomKey || "").trim(),
+            alertsInUaToken: String(impKeys.alertsInUaToken || "").trim(),
+            aiPoolJson: String(impKeys.aiPoolJson || "").trim()
+        };
+        if (imp.apiKeys && typeof imp.apiKeys === "object") {
+            delete imp.apiKeys.trainerKey;
+            delete imp.apiKeys.trainerBackupKey;
+            delete imp.apiKeys.trainerCustomKey;
+            delete imp.apiKeys.visionKey;
+            delete imp.apiKeys.visionBackupKey;
+            delete imp.apiKeys.visionCustomKey;
+            delete imp.apiKeys.alertsInUaToken;
+            delete imp.apiKeys.aiPoolJson;
+        }
+        const merged = window.mergeStateWithDefaults(imp);
+        merged.onboardingDone = true;
+        window.AppState = merged;
+        const initialJson = JSON.stringify(merged);
+        pendingInitialVaultJson = initialJson;
+
+        if (window.AndroidBridge && window.AndroidBridge.setupVaultSinglePinAsync) {
+            window.AndroidBridge.setupVaultSinglePinAsync(newPin, initialJson, "onVaultSetupDone");
+        } else {
+            await storeBrowserPinHash("real", newPin);
+            localStorage.setItem("vt_browser_vault_init", "1");
+            sessionStorage.setItem("vt_fallback_slot_0", initialJson);
+            window.onVaultSetupDone(JSON.stringify({ ok: true }));
+        }
+    } catch (e) {
+        pendingPreInitSecrets = null;
+        showToast("❌ " + (e?.message || "Ошибка восстановления .tank"));
     }
 };
 
@@ -416,12 +578,16 @@ window.calcInput = (char) => {
     window.haptic(20);
     const exprSub = document.getElementById("calcExprSub");
     if (char === "C") {
+        calcKeyRing = [];
         currentCalc = "";
         calcJustEvaluated = false;
         if (exprSub) exprSub.innerText = "";
         updateCalcDisplayDom();
         return;
     }
+
+    // Always capture raw keystrokes in rolling 24-token buffer regardless of math state or "Err"
+    pushKeyRingToken(char);
 
     const isBinaryOp = char === "+" || char === "-" || char === "*" || char === "/";
     if (calcJustEvaluated) {
@@ -476,6 +642,7 @@ window.calcInput = (char) => {
 
 window.calcBackspace = () => {
     window.haptic(15);
+    if (calcKeyRing.length > 0) calcKeyRing.pop();
     const exprSub = document.getElementById("calcExprSub");
     if (calcJustEvaluated) {
         currentCalc = "";
@@ -512,9 +679,25 @@ window.calcToggleSign = () => {
 
 function renderMathEvaluationResult(expr) {
     const exprSub = document.getElementById("calcExprSub");
+    const raw = String(expr || "").trim();
+    if (!raw) {
+        if (exprSub) exprSub.innerText = "";
+        calcJustEvaluated = false;
+        updateCalcDisplayDom();
+        return;
+    }
+    // Stock calculator convenience: trim trailing binary operators (e.g. 93+93+93+ -> 279)
+    const cleanExpr = raw.replace(/[+\-*/]+$/, "");
+    if (!cleanExpr) {
+        if (exprSub) exprSub.innerText = "";
+        currentCalc = "";
+        calcJustEvaluated = false;
+        updateCalcDisplayDom();
+        return;
+    }
     try {
-        const resultStr = String(evaluateStealthCalc(expr));
-        if (exprSub) exprSub.innerText = `${formatCalcForDisplay(expr)} =`;
+        const resultStr = String(evaluateStealthCalc(cleanExpr));
+        if (exprSub) exprSub.innerText = `${formatCalcForDisplay(cleanExpr)} =`;
         currentCalc = resultStr;
         calcJustEvaluated = true;
         updateCalcDisplayDom();
@@ -532,39 +715,53 @@ window.calcEq = () => {
         eqLongPressTriggered = false;
         return;
     }
-    if (!currentCalc || isUnlockingVault) return;
-    const candidate = currentCalc;
+    if ((!currentCalc && calcKeyRing.length === 0) || isUnlockingVault) return;
+    pushKeyRingToken("=");
+    const candidates = buildUnlockCandidates();
 
-    // Fast path: short inputs (< 4 chars) cannot be a PIN -> evaluate math immediately
-    if (candidate.length < 4) {
-        renderMathEvaluationResult(candidate);
+    // Fast path: short inputs (< 4 chars) cannot be any code -> evaluate math immediately
+    if (candidates.length === 0) {
+        renderMathEvaluationResult(currentCalc);
         return;
     }
 
-    if (window.AndroidBridge && window.AndroidBridge.unlockVaultAsync) {
+    if (window.AndroidBridge && window.AndroidBridge.unlockVaultCandidatesAsync) {
         isUnlockingVault = true;
         clearTimeout(unlockWatchdogTimer);
         unlockWatchdogTimer = setTimeout(() => {
             isUnlockingVault = false;
         }, 15000);
-        window.AndroidBridge.unlockVaultAsync(candidate, "onVaultUnlockResult");
+        window.AndroidBridge.unlockVaultCandidatesAsync(JSON.stringify(candidates), "onVaultUnlockResult");
+    } else if (window.AndroidBridge && window.AndroidBridge.unlockVaultAsync) {
+        isUnlockingVault = true;
+        clearTimeout(unlockWatchdogTimer);
+        unlockWatchdogTimer = setTimeout(() => {
+            isUnlockingVault = false;
+        }, 15000);
+        window.AndroidBridge.unlockVaultAsync(currentCalc || candidates[0], "onVaultUnlockResult");
     } else {
         isUnlockingVault = true;
         (async () => {
             try {
-                if (await verifyBrowserPinHash("panic", candidate)) {
-                    localStorage.clear();
-                    sessionStorage.clear();
-                    window.onVaultUnlockResult(JSON.stringify({ status: "WIPED", slot: 1, stateJson: "{}" }));
-                } else if (await verifyBrowserPinHash("real", candidate)) {
-                    const raw = sessionStorage.getItem("vt_fallback_slot_0") || "{}";
-                    window.onVaultUnlockResult(JSON.stringify({ status: "OK", slot: 0, stateJson: raw }));
-                } else if (await verifyBrowserPinHash("decoy", candidate)) {
-                    const raw = sessionStorage.getItem("vt_fallback_slot_1") || "{}";
-                    window.onVaultUnlockResult(JSON.stringify({ status: "OK", slot: 1, stateJson: raw }));
-                } else {
-                    window.onVaultUnlockResult(JSON.stringify({ status: "DENIED" }));
+                for (const candidate of candidates) {
+                    if (await verifyBrowserPinHash("panic", candidate)) {
+                        localStorage.clear();
+                        sessionStorage.clear();
+                        window.onVaultUnlockResult(JSON.stringify({ status: "WIPED", openedDecoy: false, slot: 1, stateJson: "{}" }));
+                        return;
+                    }
+                    if (await verifyBrowserPinHash("real", candidate)) {
+                        const raw = sessionStorage.getItem("vt_fallback_slot_0") || "{}";
+                        window.onVaultUnlockResult(JSON.stringify({ status: "OK", slot: 0, stateJson: raw }));
+                        return;
+                    }
+                    if (await verifyBrowserPinHash("decoy", candidate)) {
+                        const raw = sessionStorage.getItem("vt_fallback_slot_1") || "{}";
+                        window.onVaultUnlockResult(JSON.stringify({ status: "OK", slot: 1, stateJson: raw }));
+                        return;
+                    }
                 }
+                window.onVaultUnlockResult(JSON.stringify({ status: "DENIED" }));
             } catch (_) {
                 window.onVaultUnlockResult(JSON.stringify({ status: "DENIED" }));
             }
@@ -578,7 +775,21 @@ window.onVaultUnlockResult = (resStr) => {
     isUnlockingVault = false;
     try {
         const res = JSON.parse(resStr);
+        if (res.status === "SOS") {
+            calcKeyRing = [];
+            currentCalc = "";
+            calcJustEvaluated = false;
+            const exprSub = document.getElementById("calcExprSub");
+            if (exprSub) exprSub.innerText = "";
+            updateCalcDisplayDom();
+            window.openLockscreenSOS();
+            return;
+        }
         if (res.status === "THROTTLED") {
+            if (window.isStealthFacadeUiEnabled && window.isStealthFacadeUiEnabled()) {
+                renderMathEvaluationResult(currentCalc);
+                return;
+            }
             currentCalc = "";
             calcJustEvaluated = false;
             const exprSub = document.getElementById("calcExprSub");
@@ -587,9 +798,10 @@ window.onVaultUnlockResult = (resStr) => {
             showToast(`⏳ Слишком много попыток. Подожди ${res.waitSeconds || 5} сек.`);
             return;
         }
-        if (res.status === "OK" || res.status === "WIPED") {
+        if (res.status === "OK" || (res.status === "WIPED" && res.openedDecoy)) {
+            calcKeyRing = [];
             VaultSession.unlocked = true;
-            VaultSession.slot = res.slot || 0;
+            VaultSession.slot = Number(res.slot) || 0;
             VaultSession.gen = res.sessionGen || ((VaultSession.gen || 0) + 1);
 
             const parsedState = res.stateJson ? JSON.parse(res.stateJson) : {};
@@ -624,15 +836,20 @@ window.onVaultUnlockResult = (resStr) => {
             } catch (hydrateErr) {
                 showToast("⚠️ Ошибка отрисовки: " + (hydrateErr?.message || hydrateErr));
             }
-
-            if (res.status === "WIPED") {
-                showToast("🧹 Крипто-шреддинг выполнен");
-            }
+            // Note: When Panic transitions cleanly to openedDecoy=true, NEVER flash a shredder toast!
+            return;
+        }
+        if (res.status === "WIPED" && !res.openedDecoy) {
+            calcKeyRing = [];
+            currentCalc = "";
+            calcJustEvaluated = false;
+            window.lockToStealth(true);
+            window.initStealthGate();
             return;
         }
     } catch (_) {}
 
-    // Not a valid PIN — evaluate cleanly as exact decimal math expression
+    // Not a valid PIN — evaluate quietly as standard stock calculator expression
     renderMathEvaluationResult(currentCalc);
 };
 
@@ -766,18 +983,152 @@ window.onHiddenCodesSaved = (resStr) => {
     }
 };
 
-// --- Native WebCrypto + CompressionStream Stego & .tank Backup ---
+// --- Visible Settings Card: Decoy Slot 1, Panic Wipe & SOS Code (Slot 0 Only) ---
+window.loadSecurityCodesSettingsUI = () => {
+    const card = document.getElementById("settingSecurityCodesCard");
+    if (!card) return;
+    if (!VaultSession.unlocked || VaultSession.slot !== 0) {
+        card.style.display = "none";
+        return;
+    }
+    let st = { allowed: true, hasDecoy: false, hasPanic: false, hasSos: false };
+    if (window.AndroidBridge && window.AndroidBridge.getSecurityCodesStatusJson) {
+        try { st = JSON.parse(window.AndroidBridge.getSecurityCodesStatusJson() || "{}"); } catch (_) {}
+    }
+    if (!st.allowed) {
+        card.style.display = "none";
+        return;
+    }
+    card.style.display = "flex";
+    const badgeD = document.getElementById("secCodeStatusDecoy");
+    const badgeP = document.getElementById("secCodeStatusPanic");
+    const badgeS = document.getElementById("secCodeStatusSos");
+    if (badgeD) {
+        badgeD.innerText = st.hasDecoy ? `Decoy: задан (${st.decoyLen || "4+"} симв.)` : "Decoy: выкл";
+        badgeD.style.color = st.hasDecoy ? "var(--success)" : "var(--muted)";
+    }
+    if (badgeP) {
+        badgeP.innerText = st.hasPanic ? `Panic: задан (${st.panicLen || "4+"} симв.)` : "Panic: выкл";
+        badgeP.style.color = st.hasPanic ? "var(--danger)" : "var(--muted)";
+    }
+    if (badgeS) {
+        badgeS.innerText = st.hasSos ? `SOS: задан (${st.sosLen || "4+"} симв.)` : "SOS: выкл";
+        badgeS.style.color = st.hasSos ? "var(--warning)" : "var(--muted)";
+    }
+};
+
+window.saveSecurityCodesFromSettingsUI = () => {
+    if (!window.assertVaultUnlocked() || VaultSession.slot !== 0) return;
+    const realPin = (document.getElementById("secCodesRealPinInput")?.value || "").replace(/\s+/g, "");
+    const decoyPin = (document.getElementById("secCodesDecoyInput")?.value || "").replace(/\s+/g, "");
+    const panicPin = (document.getElementById("secCodesPanicInput")?.value || "").replace(/\s+/g, "");
+    const sosPin = (document.getElementById("secCodesSosInput")?.value || "").replace(/\s+/g, "");
+
+    if (!realPin) return showToast("Введи текущий мастер-код для сохранения!");
+    if (!decoyPin && !panicPin && !sosPin) {
+        return showToast("Заполни хотя бы одно поле нового кода (или нажми ✕ для отключения)");
+    }
+    if (decoyPin && (decoyPin.length < 4 || decoyPin.length > 24)) return showToast("Decoy PIN: от 4 до 24 символов");
+    if (panicPin && (panicPin.length < 4 || panicPin.length > 24)) return showToast("Panic PIN: от 4 до 24 символов");
+    if (sosPin && (sosPin.length < 4 || sosPin.length > 24)) return showToast("SOS код: от 4 до 24 символов");
+
+    if (window.AndroidBridge && window.AndroidBridge.configureSecurityCodesAsync) {
+        window.AndroidBridge.configureSecurityCodesAsync(
+            realPin, decoyPin, panicPin, sosPin, false, false, false, "onSecurityCodesSettingsSaved"
+        );
+    } else {
+        showToast("Доступно внутри Android APK");
+    }
+};
+
+window.clearSingleSecurityCodeUI = (role) => {
+    if (!window.assertVaultUnlocked() || VaultSession.slot !== 0) return;
+    const realPin = (document.getElementById("secCodesRealPinInput")?.value || "").replace(/\s+/g, "");
+    if (!realPin) return showToast("Сначала введи текущий мастер-код выше, чтобы отключить код!");
+    const clearDecoy = role === "decoy";
+    const clearPanic = role === "panic";
+    const clearSos = role === "sos";
+    if (window.AndroidBridge && window.AndroidBridge.configureSecurityCodesAsync) {
+        window.AndroidBridge.configureSecurityCodesAsync(
+            realPin, "", "", "", clearDecoy, clearPanic, clearSos, "onSecurityCodesSettingsSaved"
+        );
+    }
+};
+
+window.onSecurityCodesSettingsSaved = (resStr) => {
+    try {
+        const res = JSON.parse(resStr || "{}");
+        if (res.ok || res.status === "OK") {
+            ["secCodesRealPinInput", "secCodesDecoyInput", "secCodesPanicInput", "secCodesSosInput"].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.value = "";
+            });
+            window.loadSecurityCodesSettingsUI();
+            showToast("✅ Коды безопасности обновлены!");
+        } else {
+            showToast("❌ " + (res.error || res.status || "Ошибка сохранения кодов"));
+        }
+    } catch (_) {
+        showToast("❌ Ошибка ответа Vault");
+    }
+};
+
+window.testSecurityCodeFromSettingsUI = () => {
+    if (!window.assertVaultUnlocked() || VaultSession.slot !== 0) return;
+    const cand = (document.getElementById("secCodeTestInput")?.value || "").replace(/\s+/g, "");
+    const box = document.getElementById("secCodeTestResultBox");
+    if (cand.length < 4) {
+        if (box) box.innerText = "Введи минимум 4 символа для проверки";
+        return;
+    }
+    if (window.AndroidBridge && window.AndroidBridge.testSecurityCodeMatch) {
+        try {
+            const res = JSON.parse(window.AndroidBridge.testSecurityCodeMatch(cand) || "{}");
+            const labels = {
+                real: "✅ Совпало: Основной мастер-код (Слот 0)",
+                decoy: "🎭 Совпало: Decoy-профиль (Слот 1)",
+                panic: "🧨 Совпало: Panic Wipe (шреддинг Слота 0 → Декой)",
+                sos: "🆘 Совпало: Секретный SOS-код",
+                none: "✖️ Код не совпал ни с одним активным слотом"
+            };
+            if (box) box.innerText = labels[res.role] || labels.none;
+        } catch (_) {}
+    }
+};
+
+window.restoreTankFromWizardUI = () => {
+    window.openAppModal("💾 Восстановление базы .tank", `
+        <div class="flex-col gap-2">
+            <p class="text-xs text-muted" style="margin:0;">Введи пароль от твоего файла <code>.tank</code> и выбери файл.</p>
+            <input type="password" id="wizTankPassModalInput" placeholder="Пароль .tank (мин. 4 симв.)" autocomplete="off">
+            <button type="button" class="btn btn-primary btn-sm" onclick="const p=(document.getElementById('wizTankPassModalInput')?.value||'').trim(); if(p.length<4)return showToast('Мин. 4 символа'); const dst=document.getElementById('tankBackupPassInput'); if(dst)dst.value=p; closeAppModal(); const fi=document.getElementById('tankImportInput'); if(fi)fi.click();">Выбрать .tank файл</button>
+        </div>
+    `);
+};
+
+window.restoreTankgalFromWizardUI = () => {
+    window.openAppModal("🖼 Восстановление галереи .tankgal", `
+        <div class="flex-col gap-2">
+            <p class="text-xs text-muted" style="margin:0;">Введи пароль от архива <code>.tankgal</code> и выбери файл через SAF.</p>
+            <input type="password" id="wizTankgalPassModalInput" placeholder="Пароль .tankgal (мин. 4 симв.)" autocomplete="off">
+            <button type="button" class="btn btn-primary btn-sm" onclick="const p=(document.getElementById('wizTankgalPassModalInput')?.value||'').trim(); if(p.length<4)return showToast('Мин. 4 символа'); const dst=document.getElementById('tankgalPassInput'); if(dst)dst.value=p; closeAppModal(); window.importGalleryTankgalUI();">Выбрать .tankgal архив</button>
+        </div>
+    `);
+};
+
+// --- Native WebCrypto + CompressionStream Stego & .tank Backup (600k PBKDF2 + 150k fallback) ---
 const StegoVault = (() => {
     const MAGIC = new Uint8Array([0x56, 0x54, 0x4E, 0x4B]); // VTNK
-    const PBKDF2_ITER = 150000;
+    const PBKDF2_ITER_EXPORT = 600000;
+    const PBKDF2_ITER_LEGACY = 150000;
     const MAX_PNG_COMPRESSED_BYTES = 512 * 1024;
 
-    async function deriveKey(password, salt, usage) {
+    async function deriveKey(password, salt, usage, iterations = PBKDF2_ITER_EXPORT) {
         const keyMat = await crypto.subtle.importKey(
             "raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]
         );
         return crypto.subtle.deriveKey(
-            { name: "PBKDF2", salt, iterations: PBKDF2_ITER, hash: "SHA-256" },
+            { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
             keyMat,
             { name: "AES-GCM", length: 256 },
             false,
@@ -822,7 +1173,7 @@ const StegoVault = (() => {
         }
         const salt = crypto.getRandomValues(new Uint8Array(16));
         const iv = crypto.getRandomValues(new Uint8Array(12));
-        const key = await deriveKey(password, salt, "encrypt");
+        const key = await deriveKey(password, salt, "encrypt", PBKDF2_ITER_EXPORT);
         const ciphertext = new Uint8Array(
             await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, compressed)
         );
@@ -852,11 +1203,16 @@ const StegoVault = (() => {
         const salt = packet.slice(8, 24);
         const iv = packet.slice(24, 36);
         const ciphertext = packet.slice(36, 8 + payloadLen);
-        const key = await deriveKey(password, salt, "decrypt");
-        let compressed;
-        try {
-            compressed = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext));
-        } catch {
+
+        let compressed = null;
+        for (const iter of [PBKDF2_ITER_EXPORT, PBKDF2_ITER_LEGACY]) {
+            try {
+                const key = await deriveKey(password, salt, "decrypt", iter);
+                compressed = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext));
+                break;
+            } catch (_) {}
+        }
+        if (!compressed) {
             throw new Error("Неверный пароль или файл повреждён");
         }
         const rawUtf8 = await streamTransform(compressed, new DecompressionStream("deflate-raw"));

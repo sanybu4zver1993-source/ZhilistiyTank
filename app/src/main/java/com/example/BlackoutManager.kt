@@ -247,15 +247,31 @@ object BlackoutManager {
                 .put("warningsArmed", 0)
                 .put("preservedExisting", true)
         }
+        val isAutoNotif = source.startsWith("notif", ignoreCase = true)
+        val prevRaw = (sp.getString(KEY_RAW_TEXT, null) ?: sp.getString(KEY_RAW_PREVIEW, "") ?: "").trim()
+        val prevSavedAt = sp.getLong(KEY_RAW_SAVED_AT_MS, sp.getLong(KEY_UPDATED_AT_MS, 0L))
+        val prevIsFresh = prevSavedAt > 0L && (nowMs - prevSavedAt) in 0L..86_400_000L
+        val finalRawText = if (isAutoNotif && prevIsFresh && prevRaw.length > trimmed.length) {
+            if (prevRaw.contains(trimmed)) prevRaw
+            else "$prevRaw\n\n[Авто-перехват]: $trimmed".take(6000)
+        } else {
+            trimmed.take(6000)
+        }
+        val finalSavedAt = if (isAutoNotif && prevIsFresh && prevSavedAt > 0L && prevRaw.length > trimmed.length) {
+            prevSavedAt
+        } else {
+            nowMs
+        }
+
         val arr = JSONArray()
         parsed.forEach { arr.put(it.toJson()) }
         sp.edit()
             .putString(KEY_INTERVALS_JSON, arr.toString())
             .putLong(KEY_UPDATED_AT_MS, nowMs)
             .putString(KEY_SOURCE, source.take(40))
-            .putString(KEY_RAW_PREVIEW, trimmed.take(400))
-            .putString(KEY_RAW_TEXT, trimmed.take(6000))
-            .putLong(KEY_RAW_SAVED_AT_MS, nowMs)
+            .putString(KEY_RAW_PREVIEW, finalRawText.take(400))
+            .putString(KEY_RAW_TEXT, finalRawText)
+            .putLong(KEY_RAW_SAVED_AT_MS, finalSavedAt)
             .commit()
 
         val warningsArmed = runCatching {
