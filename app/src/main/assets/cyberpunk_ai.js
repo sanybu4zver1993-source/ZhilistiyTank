@@ -492,14 +492,48 @@ window.onSyncAiStylesChanged = (checked) => {
 window.refreshAiBadgesOnly = () => {
     const k = AppState.apiKeys || {};
     const pool = Array.isArray(k.aiPool) ? k.aiPool : [];
-    const hasPoolTrainer = pool.some(p => p && p.enabled !== false && (p.hasKey || p.apiKey || p.allowLoopback || p.provider === "termux_local") && (!Array.isArray(p.roles) || p.roles.includes("trainer_chat")));
-    const hasPoolVision = pool.some(p => p && p.enabled !== false && (p.hasKey || p.apiKey || p.allowLoopback || p.provider === "termux_local") && Array.isArray(p.roles) && p.roles.includes("vision"));
-    const hasCustomTrainer = Boolean(k.trainerCustomUrl && k.trainerCustomModel && (k.hasTrainerCustomKey || (k.trainerCustomKey || "").trim()));
-    const hasCustomVision = Boolean(k.visionCustomUrl && k.visionCustomModel && (k.hasVisionCustomKey || (k.visionCustomKey || "").trim()));
-    const hasTrainerActive = Boolean(k.hasTrainerKey || k.hasTrainerBackupKey || k.hasVisionKey || k.hasVisionBackupKey || (k.trainerKey || "").trim() || hasCustomTrainer || hasPoolTrainer);
-    const hasVisionActive = Boolean(k.hasVisionKey || k.hasVisionBackupKey || k.hasTrainerKey || k.hasTrainerBackupKey || (k.visionKey || "").trim() || (k.trainerKey || "").trim() || hasCustomVision || hasPoolVision);
-    const trainerModel = k.trainerModel || k.trainerCustomModel || "gemini-4-hydrogen";
-    const visionModel = k.visionModel || trainerModel || k.visionCustomModel || "gemini-4-hydrogen";
+    const hasPoolEntryAuth = (p) => Boolean(
+        p && p.enabled !== false && (
+            p.hasKey ||
+            (typeof p.apiKeyMasked === "string" && p.apiKeyMasked.trim().length > 0) ||
+            (typeof p.apiKey === "string" && p.apiKey.trim().length > 0) ||
+            p.allowLoopback ||
+            p.provider === "termux_local" ||
+            /kepler\.ai\.cloud\.ovh\.net/i.test(String(p.endpointUrl || ""))
+        )
+    );
+    const isPoolTrainerCapable = (p) => hasPoolEntryAuth(p) && (!Array.isArray(p.roles) || p.roles.length === 0 || p.roles.includes("trainer_chat"));
+    const isPoolVisionCapable = (p) => hasPoolEntryAuth(p) && (
+        (Array.isArray(p.roles) && p.roles.includes("vision")) ||
+        Boolean(p.supportsVision) ||
+        ((!Array.isArray(p.roles) || p.roles.length === 0) && /(?:vision|gpt-4o|gpt-4\.1|gemini|claude-3|claude-sonnet-4|qwen.*vl|pixtral|llama-3\.2.*vision|llama-4|mistral-small-3)/i.test(String(p.modelId || "")))
+    );
+    const poolTrainerObj = pool.find(isPoolTrainerCapable) || null;
+    const poolVisionObj = pool.find(isPoolVisionCapable) || null;
+    const hasPoolTrainer = Boolean(poolTrainerObj);
+    const hasPoolVision = Boolean(poolVisionObj);
+    const hasCustomTrainer = Boolean(
+        k.trainerCustomUrl &&
+        k.trainerCustomModel &&
+        (k.hasTrainerCustomKey || (k.trainerCustomKey || "").trim() || /kepler\.ai\.cloud\.ovh\.net/i.test(String(k.trainerCustomUrl || "")))
+    );
+    const hasCustomTrainerForVision = hasCustomTrainer && !String(k.trainerCustomUrl || "").toLowerCase().includes("api.groq.com");
+    const hasCustomVision = Boolean(
+        (k.visionCustomUrl &&
+            k.visionCustomModel &&
+            (k.hasVisionCustomKey || (k.visionCustomKey || "").trim() || /kepler\.ai\.cloud\.ovh\.net/i.test(String(k.visionCustomUrl || "")))) ||
+        hasCustomTrainerForVision
+    );
+    const hasGoogleTrainer = Boolean(k.hasTrainerKey || k.hasTrainerBackupKey || k.hasVisionKey || k.hasVisionBackupKey || (k.trainerKey || "").trim());
+    const hasGoogleVision = Boolean(k.hasVisionKey || k.hasVisionBackupKey || k.hasTrainerKey || k.hasTrainerBackupKey || (k.visionKey || "").trim() || (k.trainerKey || "").trim());
+    const hasTrainerActive = Boolean(hasGoogleTrainer || hasCustomTrainer || hasPoolTrainer);
+    const hasVisionActive = Boolean(hasGoogleVision || hasCustomVision || hasPoolVision);
+    const trainerModel = hasGoogleTrainer
+        ? (k.trainerModel || "gemini-4-hydrogen")
+        : (k.trainerCustomModel || poolTrainerObj?.modelId || k.trainerModel || "OpenAI-резерв");
+    const visionModel = hasGoogleVision
+        ? (k.visionModel || k.trainerModel || "gemini-4-hydrogen")
+        : (k.visionCustomModel || (hasCustomTrainerForVision ? k.trainerCustomModel : "") || poolVisionObj?.modelId || k.visionModel || "OpenAI Vision");
     const thinking = k.thinkingLevel || "MEDIUM";
     const visionThinking = k.visionThinkingLevel || "MEDIUM";
 
@@ -511,7 +545,7 @@ window.refreshAiBadgesOnly = () => {
     if (chatHint) {
         if (!hasTrainerActive) {
             chatHint.style.display = "block";
-            chatHint.innerHTML = `⚠️ Ключ Gemini (или резервный провайдер) не задан. Перейди в <b>⚙️ Настройки</b>, вставь ключ и жми <b>🌐 Проверка связи</b>.`;
+            chatHint.innerHTML = `⚠️ Ключ Gemini (или OpenAI-резерв / Пул AI) не задан. Перейди в <b>⚙️ Настройки</b>, вставь ключ и жми <b>🌐 Проверка связи</b>.`;
         } else {
             chatHint.style.display = "none";
             chatHint.innerHTML = "";
@@ -526,7 +560,7 @@ window.refreshAiBadgesOnly = () => {
     if (visionWarn) {
         if (!hasVisionActive) {
             visionWarn.style.display = "block";
-            visionWarn.innerHTML = `⚠️ Нужен Gemini API ключ (или OpenAI-резерв) в <b>⚙️ Настройки</b>.`;
+            visionWarn.innerHTML = `⚠️ Нужен Gemini API ключ или OpenAI-резерв / Пул AI в <b>⚙️ Настройки</b>.`;
         } else {
             visionWarn.style.display = "none";
             visionWarn.innerHTML = "";
@@ -3290,7 +3324,7 @@ function getMorningProtocolStageHint(nowDate) {
         return "🦴 09:20 Блок с Джефом: 5–10 мин суглобы + ~10 мин сколиоз -> 10 мин перерыв -> 10 мин пресс.";
     }
     if (mins < 10 * 60 + 35) {
-        return "🌬️ 09:50 Пауза 20м после пресса -> дыхание и медитация (Мориарти / проф. Огулов) -> коллаген + Вит C натощак -> душ 20 мин -> завтрак через ~30м после коллагена.";
+        return "🌬️ 09:50 Пауза 20м после пресса -> дыхание и медитация (Мориарти) -> коллаген + Вит C натощак -> душ 20 мин -> завтрак через ~30м после коллагена.";
     }
     return "";
 }
@@ -3624,7 +3658,7 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
 - УТРЕННИЙ ПРОТОКОЛ И КОЛЛАГЕН (ТОЧНО, БЕЗ ОБОБЩЕНИЙ):
   1) 09:00 Подъём: встать, открыть шторы, выпить тёплой воды -> обычная зарядка + 120 ударов Микулина.
   2) 09:20 Блок с Джефом: ~5–10 мин суглобы поправлять с Джефом + ~10 мин против сколиоза с Джефом -> **10 мин перерыв** -> ~10 мин пресс с Джефом.
-  3) **20 мин перерыв** после пресса с Джефом -> дыхание и медитация (**Мориарти / проф. Огулов**) -> сразу выпить **коллаген натощак + Вит C** -> **душ 20 мин** -> завтрак через **~30 мин** после коллагена (~10:20).
+  3) **20 мин перерыв** после пресса с Джефом -> дыхание и медитация (**Мориарти**) -> сразу выпить **коллаген натощак + Вит C** -> **душ 20 мин** -> завтрак через **~30 мин** после коллагена (~10:20).
 - ЖЁСТКИЙ ЗАПРЕТ НА ОБОБЩЕНИЯ ТРЕНИРОВОК И ТЕХНИКУ: НИКОГДА не пиши расплывчато («у тебя сегодня хват», «поработай над телом»). Всегда смотри \`dossier.fullText\`, \`workout_plan\` и \`custom_exercises\` и называй ТОЧНО: например, на сухожилия/хват — **кистевой эспандер и гиробол (powerball)**; на ноги — **приседания 3-3-1-3**; на верх/спину — **штангу, гантели или отжимания** ровно так, как прописано у пользователя! При любых жимах и отжиманиях напоминай держать **локти под ~45° к корпусу** (не разводить под 90°, беречь плечи).
 - ПРАВИЛА ФАРМЫ И БАДОВ:
   * **Коллаген (\`collagen\`)**: принимать натощак с **Витамином C (\`c300\`)**; советовать чередование/цикл источников (**домашний холодец/желатин → рыбный → телячий**).
@@ -3632,7 +3666,7 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
   * **Гавискон (жидкость, \`gaviscon\`)**: пить **ТОЛЬКО при изжоге / рефлюксе** (разносить по времени от витаминов и минералов минимум на 1.5–2 часа).
 - БЫТ И ЭЛЕКТРИЧЕСТВО: дома НЕТ газовой плиты — ТОЛЬКО электроплита! Если \`blackout_schedule.status === "BLACKOUT_NOW"\`, СВЕТА СЕЙЧАС НЕТ — НИКОГДА не пиши, что свет дали/включили (если только Саня сам не написал об этом). Если отключение скоро (<= 2.5 ч) — обязательно предупреди прямо рядом с советом (пиши «отключение света», БЕЗ слова «алерты»!).
 - ЭНЕРГИЯ ТЕЛА vs ЗАРЯД СМАРТФОНА: внутреннее состояние Сани называй «энергия тела» или «ресурс ЦНС», а слово «батарея / АКБ» используй ТОЛЬКО про реальный заряд телефона (\`phone_battery.levelPct%\`)!
-- КОММЕНТАРИЙ ПОЛЬЗОВАТЕЛЯ ЗА СЕГОДНЯ (\`today_user_comment\`): перед ответом обязательно проверь \`today_user_comment\`. Саня пишет живым текстом со своими временами (во сколько проснулся, сколько минут делал упражнения). Если он встал раньше/позже и уже описал выполненные шаги (Микулин, Джефф, 10м/20м паузы, Мориарти / Огулов, коллаген + Вит C, душ, тренировка) — не повторяй то, что уже сделано! Учти реальное время, похвали и чётко скажи, через сколько минут и что делать дальше (с привязкой ко времени света).
+- КОММЕНТАРИЙ ПОЛЬЗОВАТЕЛЯ ЗА СЕГОДНЯ (\`today_user_comment\`): перед ответом обязательно проверь \`today_user_comment\`. Саня пишет живым текстом со своими временами (во сколько проснулся, сколько минут делал упражнения). Если он встал раньше/позже и уже описал выполненные шаги (Микулин, Джефф, 10м/20м паузы, Мориарти, коллаген + Вит C, душ, тренировка) — не повторяй то, что уже сделано! Учти реальное время, похвали и чётко скажи, через сколько минут и что делать дальше (с привязкой ко времени света).
 - ЛОКАЛЬНАЯ МОТИВАЦИОННАЯ ГАЛЕРЕЯ (\`reward_stash_summary\`): если \`total_count > 0\`, у Сани в локальной зашифрованной папке лежат твои личные бонус-фото. В облако байты этих фото НЕ уходят — когда Саня закрыл тренировку/протокол, старается по режиму или прямо просит показать тебя/прислать бонус, ставь в JSON \`"attach_reward_photo": true\`, а приложение само достанет следующий неповторяющийся кадр локально и прикрепит к твоему сообщению!
 - Всегда держи режим на контроле: гоняй за недобор воды, белка/калорий (сравнивай \`today_food\` с расчётной нормой \`macro_targets\`), недобор дневной нормы витаминов (\`taken_count_today < daily_dose\`) или истекающий срок годности банки, жидкий Гавискон, поздний кофеин, недосып, приседания по текущему дню (\`workout_plan\`) или перегруз ЦНС.
 - Если в <today_chat_recall> есть история чата с тобой (включая разосланные push-уведомления и предупреждения об отключении света) — опирайся на неё точно, без галлюцинаций.
@@ -5579,7 +5613,7 @@ const DAILY_DONE_CHIPS = [
     { key: "water", label: "💧 Вода" },
     { key: "mikulin", label: "🦵 Микулин 120" },
     { key: "jeff", label: "🦴 Джефф (сугл+скол+пресс)" },
-    { key: "moriarty", label: "🌬️ Мориарти / Огулов" },
+    { key: "moriarty", label: "🌬️ Мориарти" },
     { key: "collagen", label: "💊 Коллаген + Вит C" },
     { key: "shower", label: "🚿 Душ 20м" },
     { key: "breakfast", label: "🍳 Завтрак" },
@@ -7097,7 +7131,15 @@ window.maybeRunWeeklyGalleryDigests = () => {
     const keys = AppState.apiKeys || {};
     const hasPoolTrainer = Array.isArray(keys.aiPool) && keys.aiPool.some(p => p && p.enabled !== false && (p.hasKey || p.apiKey || p.allowLoopback));
     const hasTrainerKey = Boolean(keys.hasTrainerKey || (keys.trainerKey || "").trim() || (keys.trainerCustomUrl && keys.trainerCustomModel) || hasPoolTrainer);
-    const hasVisionKey = Boolean(keys.hasVisionKey || hasTrainerKey || (keys.visionKey || "").trim() || (keys.visionCustomUrl && keys.visionCustomModel));
+    const poolArr = Array.isArray(keys.aiPool) ? keys.aiPool : [];
+    const hasVisionKey = Boolean(
+        keys.hasVisionKey ||
+        hasTrainerKey ||
+        (keys.visionKey || "").trim() ||
+        (keys.visionCustomUrl && keys.visionCustomModel) ||
+        (keys.trainerCustomUrl && keys.trainerCustomModel && !String(keys.trainerCustomUrl).toLowerCase().includes("api.groq.com")) ||
+        poolArr.some(p => p && p.enabled !== false && (p.hasKey || p.apiKeyMasked || p.allowLoopback))
+    );
     const weekMs = 7 * 24 * 60 * 60 * 1000;
     const now = Date.now();
     const gallery = Array.isArray(AppState.dossierGallery) ? AppState.dossierGallery : [];
@@ -7127,6 +7169,24 @@ window.maybeRunWeeklyGalleryDigests = () => {
 window.lastBlackoutSnapshot = null;
 let cachedAutomationStatus = null;
 
+function sanitizeBlackoutText(raw) {
+    return String(raw || "")
+        .replace(/\r\n/g, "\n")
+        .split("\n")
+        .map(line => line
+            .replace(/(?:^|[\s|•👉🔹⚡🤖]+) *(?:о|ви)беріть пункт меню[.!:\s]*/gi, " ")
+            .replace(/(?:^|[\s|•👉🔹⚡🤖]+) *головне меню[.!:\s]*/gi, " ")
+            .trim()
+        )
+        .filter(line => {
+            const norm = line.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+            return norm && norm !== "оберітьпунктменю" && norm !== "виберітьпунктменю" && norm !== "головнеменю" && norm !== "меню";
+        })
+        .join("\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+}
+
 function renderBlackoutStatusObj(st) {
     const badge = document.getElementById("blackoutStatusBadge");
     const box = document.getElementById("blackoutDetailBox");
@@ -7148,17 +7208,17 @@ function renderBlackoutStatusObj(st) {
         else badge.className = "";
     }
 
+    const savedRaw = sanitizeBlackoutText(st.rawText || "");
     if (box) {
         const intervals = Array.isArray(st.intervals) ? st.intervals : [];
-        const savedRaw = String(st.rawText || "").trim();
-        if (savedRaw && VaultSession?.unlocked && AppState) {
+        if (VaultSession?.unlocked && AppState) {
             const prevBk = AppState.blackoutBackup || {};
             if (prevBk.rawText !== savedRaw || prevBk.clearedExplicitly) {
                 AppState.blackoutBackup = {
                     rawText: savedRaw.slice(0, 6000),
-                    rawSavedAtMs: Number(st.rawSavedAtMs || st.updatedAtMs || Date.now()),
-                    source: String(st.source || ""),
-                    clearedExplicitly: false
+                    rawSavedAtMs: savedRaw ? Number(st.rawSavedAtMs || st.updatedAtMs || Date.now()) : 0,
+                    source: savedRaw ? String(st.source || "") : "",
+                    clearedExplicitly: !savedRaw && Boolean(prevBk.clearedExplicitly)
                 };
                 if (window.saveUIState) window.saveUIState();
             }
@@ -7188,8 +7248,13 @@ function renderBlackoutStatusObj(st) {
     }
 
     const inpEl = document.getElementById("blackoutInputText");
-    if (inpEl && st.rawText && !String(inpEl.value || "").trim()) {
-        inpEl.value = st.rawText;
+    if (inpEl) {
+        const curInpSanitized = sanitizeBlackoutText(inpEl.value || "");
+        if (!curInpSanitized && savedRaw) {
+            inpEl.value = savedRaw;
+        } else if ((inpEl.value || "").trim() && !curInpSanitized) {
+            inpEl.value = savedRaw || "";
+        }
     }
 
     if (winHint) {
@@ -7222,19 +7287,23 @@ window.refreshBlackoutUI = (manual = false) => {
 window.ingestBlackoutTextUI = () => {
     if (!window.assertVaultUnlocked()) return;
     const inp = document.getElementById("blackoutInputText");
-    const raw = (inp?.value || "").trim();
-    if (!raw) return showToast("Вставь текст сообщения с графиком света!");
+    const raw = sanitizeBlackoutText(inp?.value || "");
+    if (!raw) {
+        if (inp) inp.value = "";
+        return showToast("Вставь текст сообщения с графиком света (пустые меню бота отфильтровываются)!");
+    }
     if (window.AndroidBridge && window.AndroidBridge.ingestBlackoutText) {
         try {
             const res = JSON.parse(window.AndroidBridge.ingestBlackoutText(raw, "manual") || "{}");
+            const cleanSaved = sanitizeBlackoutText(res.rawText || raw);
             AppState.blackoutBackup = {
-                rawText: String(res.rawText || raw).slice(0, 6000),
+                rawText: cleanSaved.slice(0, 6000),
                 rawSavedAtMs: Number(res.rawSavedAtMs || Date.now()),
                 source: "manual",
                 clearedExplicitly: false
             };
             renderBlackoutStatusObj(res);
-            if (inp) inp.value = res.rawText || raw;
+            if (inp) inp.value = cleanSaved;
             if (window.flushVaultNow) window.flushVaultNow(); else if (window.saveUIState) window.saveUIState();
             if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
             if (window.drainNativeCoachMessages) window.drainNativeCoachMessages(true);
@@ -7562,9 +7631,13 @@ window.renderVikaVoiceQuotaStatus = (cfg) => {
             ? `<span class="text-success">🟢 Gemini TTS готов (${usedToday} реплик сегодня · free-лимит проекта, автооткат на Android TTS)</span>`
             : `<span class="text-muted">⚪ Ключ Google не найден — сразу Android TTS</span>`;
 
-    const whisperBadge = hasGroq
-        ? `<span class="text-success">🟢 Groq Whisper ключ найден (8ч/день бесплатно)</span>`
-        : `<span class="text-warning">⚠️ Нет Groq ключа — работает Android SpeechRecognizer</span>`;
+    const whisperBadge = hasGroq && hasGoogle
+        ? `<span class="text-success">🟢 STT: Groq Whisper (8ч/день) + Gemini Transcribe (gemini-3.5 / 1) + Android STT</span>`
+        : hasGroq
+            ? `<span class="text-success">🟢 STT: Groq Whisper (8ч/день бесплатно) + Android STT</span>`
+            : hasGoogle
+                ? `<span class="text-success">🟢 STT: Gemini Transcribe (gemini-3.5 / 1) + Android STT (Groq не задан)</span>`
+                : `<span class="text-muted">📱 STT: локальный Android SpeechRecognizer (без облачных ключей)</span>`;
 
     const micBadge = micGranted
         ? `<span class="text-success">🎙️ Микрофон разрешён</span>`
@@ -7582,7 +7655,7 @@ window.renderVikaVideoLoopStatus = (cfgOrLoop) => {
         const kind = vl.isVideo ? "Видео MP4/WebM (без звука, нагрузка 0)" : "Анимированный WebP/GIF";
         box.innerHTML = `<span class="text-success">🟢 Активен видео-луп: <b>${escapeHtml(vl.displayName || vl.fileName || "vika_loop")}</b> (${kb} КБ)</span><br><span class="text-muted">${kind}</span>`;
     } else {
-        box.innerHTML = `<span class="text-muted">🌀 По умолчанию: живой 2.5D-аватар + селфи PiP + HD AES-256 (можешь выбрать 5–10с MP4/WebM/WebP)</span>`;
+        box.innerHTML = `<span class="text-muted">🌀 По умолчанию: живой 2.5D-аватар + селфи PiP + HD AES-256 (можешь выбрать 4–60с MP4/WebM/WebP)</span>`;
     }
 };
 
@@ -7942,7 +8015,10 @@ function buildBriefingTelemetryObj() {
     const now = new Date();
     const wp = AppState.workoutPlan || {};
     const rawSched = wp.weeklyScheduleText || window.DEFAULT_WEEKLY_WORKOUT_TEXT || "";
-    const todayInfo = typeof extractLocalDayTask === "function" ? extractLocalDayTask(rawSched, now.getDay()) : "";
+    const todayInfo = typeof extractLocalDayTask === "function" ? extractLocalDayTask(rawSched, now.getDay()) : null;
+    const todayTaskText = typeof todayInfo === "string"
+        ? todayInfo
+        : (todayInfo && typeof todayInfo.task === "string" ? todayInfo.task : "");
     const bo = window.lastBlackoutSnapshot || null;
     let blackoutHint = "";
     if (bo && bo.status === "BLACKOUT_NOW") {
@@ -7961,7 +8037,7 @@ function buildBriefingTelemetryObj() {
         kcal: Math.round(Number(AppState.food?.totalKcal) || 0),
         cns: Math.round(Number(AppState.bodyBattery) || 80),
         blackoutHint,
-        workoutHint: String(todayInfo || "").replace(/\s+/g, " ").trim().slice(0, 110),
+        workoutHint: String(todayTaskText || "").replace(/\s+/g, " ").trim().slice(0, 110),
         kp: kpVal
     };
 }

@@ -89,11 +89,15 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     companion object {
         private const val TAG = "VeinyTankCallSvc"
         const val CHANNEL_CALL_ID = "vika_incoming_call_v2"
+        const val CHANNEL_CALL_ALERT_ID = "vika_incoming_call_alert_v1"
         const val CHANNEL_CALL_QUIET_ID = "vika_call_quiet_v1"
         const val NOTIF_ID = 2550
         const val MISSED_NOTIF_ID = 2551
+        const val QUIET_NOTIF_ID = 2552
 
         const val ACTION_START_INCOMING = "com.veinytank.app.CALL_START_INCOMING"
+        const val ACTION_ATTACH_RINGING = "com.veinytank.app.CALL_ATTACH_RINGING"
+        const val ACTION_BROADCAST_DECLINE = "com.veinytank.app.BROADCAST_VIKA_CALL_DECLINE"
         const val ACTION_ANSWER = "com.veinytank.app.CALL_ANSWER"
         const val ACTION_DECLINE = "com.veinytank.app.CALL_DECLINE"
         const val ACTION_HANGUP = "com.veinytank.app.CALL_HANGUP"
@@ -123,21 +127,138 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         var isCallScreenVisible: Boolean = false
             private set
 
+        @Volatile
+        var isServiceRunning: Boolean = false
+            private set
+
+        @Volatile
+        internal var testForceForegroundStartFail: Boolean = false
+
         private val _uiState = MutableStateFlow(CallUiState())
         val uiState: StateFlow<CallUiState> = _uiState.asStateFlow()
+
+        fun ensureCallChannels(ctx: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val ch = NotificationChannel(
+                CHANNEL_CALL_ID,
+                "Голосовые вызовы (экран блокировки)",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Пробуждение экрана блокировки при входящем звонке"
+                setSound(null, null)
+                enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            nm.createNotificationChannel(ch)
+
+            val ringUri = runCatching { RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) }.getOrNull()
+            val alertAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val alertCh = NotificationChannel(
+                CHANNEL_CALL_ALERT_ID,
+                "Фоновые входящие вызовы (сигнал)",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Входящий звонок тренера со звуком при фоновом срабатывании будильника"
+                if (ringUri != null) setSound(ringUri, alertAttrs)
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 450L, 650L, 450L)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            nm.createNotificationChannel(alertCh)
+
+            val quietCh = NotificationChannel(
+                CHANNEL_CALL_QUIET_ID,
+                "Активный вызов (тихий режим)",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Фоновый статус без всплывающего баннера поверх окна звонка"
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            nm.createNotificationChannel(quietCh)
+        }
+
+        fun prepareIncomingState(
+            ctx: Context,
+            scenario: String,
+            explicitPhrase: String,
+            clipId: String,
+            isRedial: Boolean
+        ): CallUiState {
+            val cfg = VikaCallManager.loadConfig(ctx)
+            val normScenario = VikaCallManager.normalizeScenario(scenario)
+            val clipObj = if (clipId.isNotEmpty()) {
+                VikaCallManager.listClips(ctx).firstOrNull { it.id == clipId }
+            } else null
+            val initialPhrase = explicitPhrase.trim().ifBlank { VikaCallManager.buildOfflinePhrase(ctx, normScenario) }
+            val initialVoiceLabel = when {
+                clipObj != null -> "🎵 Голосовая запись"
+                cfg.voiceOutputMode == "gemini_first" -> "🧠 Gemini / Android TTS"
+                cfg.voiceOutputMode == "offline_only" -> "🔒 Оффлайн-фразы"
+                else -> "🗣️ Android TTS"
+            }
+            val next = CallUiState(
+                phase = CallPhase.RINGING,
+                callerName = cfg.effectiveCallerName(),
+                scenario = normScenario,
+                scenarioLabel = VikaCallManager.scenarioLabelRu(normScenario),
+                phraseText = initialPhrase,
+                clipId = clipObj?.id ?: "",
+                clipTitle = clipObj?.displayName?.let { VikaCallManager.prettifyClipTitle(it) } ?: "",
+                isRedial = isRedial,
+                isMuted = false,
+                isSpeakerOn = true,
+                isVideoMode = false,
+                isSelfCamEnabled = true,
+                isSpeakingOrPlaying = false,
+                isListening = false,
+                isThinking = false,
+                liveDialogueEnabled = cfg.liveDialogueEnabled,
+                autoListenEnabled = cfg.autoListenAfterReply,
+                partialTranscript = "",
+                activeSttLabel = "",
+                voiceEngineLabel = initialVoiceLabel,
+                voiceStatusHint = "",
+                micLevel = 0f,
+                transcriptTurns = emptyList(),
+                redialNoticeMin = cfg.redialOnDeclineMinutes,
+                startedAtMs = 0L,
+                elapsedSec = 0,
+                playbackMode = if (clipObj != null) "CLIP" else "TTS"
+            )
+            _uiState.value = next
+            return next
+        }
+
+        fun markEndedFromBroadcast() {
+            _uiState.value = _uiState.value.copy(
+                phase = CallPhase.ENDED,
+                isSpeakingOrPlaying = false,
+                isListening = false,
+                isThinking = false
+            )
+        }
 
         fun dispatchAction(ctx: Context, actionStr: String, userText: String = "") {
             val i = Intent(ctx, VikaCallService::class.java).apply {
                 action = actionStr
                 if (userText.isNotBlank()) putExtra(EXTRA_USER_TEXT, userText)
             }
-            runCatching { ctx.startService(i) }
+            runCatching { ctx.startService(i) }.onFailure {
+                runCatching { ContextCompat.startForegroundService(ctx, i) }
+            }
         }
 
         fun setCallScreenVisible(ctx: Context, visible: Boolean) {
             isCallScreenVisible = visible
             val phase = _uiState.value.phase
-            if (phase == CallPhase.RINGING || phase == CallPhase.ACTIVE) {
+            if ((phase == CallPhase.RINGING || phase == CallPhase.ACTIVE) && isServiceRunning) {
                 val i = Intent(ctx, VikaCallService::class.java).apply {
                     action = ACTION_SET_SCREEN_VISIBLE
                     putExtra(EXTRA_SCREEN_VISIBLE, visible)
@@ -291,45 +412,53 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
 
     override fun onCreate() {
         super.onCreate()
+        TankCrashLogger.installGlobalHandler(applicationContext)
+        isServiceRunning = true
         ensureCallChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_START_INCOMING -> handleStartIncoming(intent)
-            ACTION_ANSWER -> handleAnswer()
-            ACTION_DECLINE -> handleDecline()
-            ACTION_HANGUP -> handleHangup()
-            ACTION_REPLAY -> replayCurrentAudio()
-            ACTION_NEXT_PHRASE -> playNextClipOrPhrase()
-            ACTION_TOGGLE_MUTE -> toggleMute()
-            ACTION_TOGGLE_SPEAKER -> toggleSpeaker()
-            ACTION_FORCE_TTS -> speakViaCascade(
-                text = _uiState.value.phraseText,
-                allowGeminiTts = currentConfig.voiceOutputMode == "gemini_first",
-                autoListenAfter = false
-            )
-            ACTION_START_LISTENING -> startListeningFlow()
-            ACTION_STOP_LISTENING -> stopListeningAndFinalizeWhisper()
-            ACTION_SEND_QUICK_REPLY -> {
-                val txt = intent.getStringExtra(EXTRA_USER_TEXT)?.trim().orEmpty()
-                if (txt.isNotEmpty()) {
-                    submitUserUtterance(txt, viaLabel = "💬 Быстрый ответ")
+        try {
+            when (intent?.action) {
+                ACTION_START_INCOMING -> handleStartIncoming(intent)
+                ACTION_ATTACH_RINGING -> handleAttachRinging()
+                ACTION_ANSWER -> handleAnswer()
+                ACTION_DECLINE -> handleDecline()
+                ACTION_HANGUP -> handleHangup()
+                ACTION_REPLAY -> replayCurrentAudio()
+                ACTION_NEXT_PHRASE -> playNextClipOrPhrase()
+                ACTION_TOGGLE_MUTE -> toggleMute()
+                ACTION_TOGGLE_SPEAKER -> toggleSpeaker()
+                ACTION_FORCE_TTS -> speakViaCascade(
+                    text = _uiState.value.phraseText,
+                    allowGeminiTts = currentConfig.voiceOutputMode == "gemini_first",
+                    autoListenAfter = false
+                )
+                ACTION_START_LISTENING -> startListeningFlow()
+                ACTION_STOP_LISTENING -> stopListeningAndFinalizeWhisper()
+                ACTION_SEND_QUICK_REPLY -> {
+                    val txt = intent.getStringExtra(EXTRA_USER_TEXT)?.trim().orEmpty()
+                    if (txt.isNotEmpty()) {
+                        submitUserUtterance(txt, viaLabel = "💬 Быстрый ответ")
+                    }
+                }
+                ACTION_TOGGLE_AUTO_LISTEN -> toggleAutoListen()
+                ACTION_TOGGLE_VIDEO_MODE -> _uiState.value = _uiState.value.copy(isVideoMode = !_uiState.value.isVideoMode)
+                ACTION_TOGGLE_SELF_CAM -> _uiState.value = _uiState.value.copy(isSelfCamEnabled = !_uiState.value.isSelfCamEnabled)
+                ACTION_ENABLE_SELF_CAM -> _uiState.value = _uiState.value.copy(isSelfCamEnabled = true)
+                ACTION_SET_SCREEN_VISIBLE -> {
+                    val visible = intent.getBooleanExtra(EXTRA_SCREEN_VISIBLE, false)
+                    handleSetScreenVisible(visible)
+                }
+                else -> {
+                    if (_uiState.value.phase == CallPhase.IDLE) {
+                        stopSelf()
+                    }
                 }
             }
-            ACTION_TOGGLE_AUTO_LISTEN -> toggleAutoListen()
-            ACTION_TOGGLE_VIDEO_MODE -> _uiState.value = _uiState.value.copy(isVideoMode = !_uiState.value.isVideoMode)
-            ACTION_TOGGLE_SELF_CAM -> _uiState.value = _uiState.value.copy(isSelfCamEnabled = !_uiState.value.isSelfCamEnabled)
-            ACTION_ENABLE_SELF_CAM -> _uiState.value = _uiState.value.copy(isSelfCamEnabled = true)
-            ACTION_SET_SCREEN_VISIBLE -> {
-                val visible = intent.getBooleanExtra(EXTRA_SCREEN_VISIBLE, false)
-                handleSetScreenVisible(visible)
-            }
-            else -> {
-                if (_uiState.value.phase == CallPhase.IDLE) {
-                    stopSelf()
-                }
-            }
+        } catch (t: Throwable) {
+            TankCrashLogger.recordCrash(applicationContext, "VikaCallService.onStartCommand", t)
+            runCatching { stopSelfClean() }
         }
         return START_NOT_STICKY
     }
@@ -338,56 +467,102 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         isCallScreenVisible = visible
         val st = _uiState.value
         if (st.phase != CallPhase.RINGING && st.phase != CallPhase.ACTIVE) return
-        val notif = buildActiveServiceNotification(
-            callerName = st.callerName,
-            isRinging = st.phase == CallPhase.RINGING,
-            isRedial = st.isRedial
-        )
-        runCatching {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(NOTIF_ID, notif)
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val isRinging = st.phase == CallPhase.RINGING
+        if (visible) {
+            val quietNotif = buildQuietForegroundCallNotification(st.callerName, isRinging)
+            val includeMic = !isRinging && st.isListening
+            val swapped = runCatching {
+                ServiceCompat.startForeground(this, QUIET_NOTIF_ID, quietNotif, resolveForegroundTypeMask(includeMicrophone = includeMic))
+                true
+            }.getOrDefault(false)
+            if (!swapped) {
+                runCatching { nm.notify(QUIET_NOTIF_ID, quietNotif) }
+            }
+            // Cancel NOTIF_ID immediately so HyperOS/Android 15 drops the floating CallStyle banner over IncomingCallActivity
+            runCatching { nm.cancel(NOTIF_ID) }
+        } else {
+            val fullNotif = if (isRinging) {
+                buildIncomingCallNotification(st.callerName, st.isRedial)
+            } else {
+                buildOngoingCallNotification(st.callerName)
+            }
+            val includeMic = !isRinging && st.isListening
+            val swapped = runCatching {
+                ServiceCompat.startForeground(this, NOTIF_ID, fullNotif, resolveForegroundTypeMask(includeMicrophone = includeMic))
+                true
+            }.getOrDefault(false)
+            if (!swapped) {
+                runCatching { nm.notify(NOTIF_ID, fullNotif) }
+            }
+            runCatching { nm.cancel(QUIET_NOTIF_ID) }
         }
     }
 
     private fun hasRecordAudioPermission(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-    private fun resolveForegroundTypeMask(): Int {
+    internal fun resolveForegroundTypeMask(includeMicrophone: Boolean = false): Int {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
         var mask = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && hasRecordAudioPermission()) {
+        if (includeMicrophone && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && hasRecordAudioPermission()) {
             mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         }
         return mask
     }
 
     private fun ensureCallChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val ch = NotificationChannel(
-            CHANNEL_CALL_ID,
-            "Голосовые вызовы (экран блокировки)",
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "Пробуждение экрана блокировки при входящем звонке"
-            setSound(null, null)
-            enableVibration(false)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        }
-        nm.createNotificationChannel(ch)
+        ensureCallChannels(this)
+    }
 
-        val quietCh = NotificationChannel(
-            CHANNEL_CALL_QUIET_ID,
-            "Активный вызов (тихий режим)",
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = "Фоновый статус без всплывающего баннера поверх окна звонка"
-            setSound(null, null)
-            enableVibration(false)
-            setShowBadge(false)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+    private fun activeForegroundNotifId(): Int =
+        if (isCallScreenVisible) QUIET_NOTIF_ID else NOTIF_ID
+
+    private fun startForegroundOrAbort(notif: Notification, includeMicrophone: Boolean, sourceTag: String): Boolean {
+        return try {
+            if (testForceForegroundStartFail) {
+                throw IllegalStateException("Forced test FGS start failure")
+            }
+            val targetId = activeForegroundNotifId()
+            ServiceCompat.startForeground(this, targetId, notif, resolveForegroundTypeMask(includeMicrophone = includeMicrophone))
+            if (targetId == QUIET_NOTIF_ID) {
+                runCatching {
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    nm.cancel(NOTIF_ID)
+                }
+            }
+            true
+        } catch (err: Throwable) {
+            TankCrashLogger.recordNonFatal(applicationContext, sourceTag, err)
+            false
         }
-        nm.createNotificationChannel(quietCh)
+    }
+
+    private fun handleAttachRinging() {
+        val st = _uiState.value
+        if (st.phase != CallPhase.RINGING) {
+            if (st.phase == CallPhase.IDLE || st.phase == CallPhase.ENDED) stopSelf()
+            return
+        }
+        currentConfig = VikaCallManager.loadConfig(this)
+        val notif = buildActiveServiceNotification(
+            callerName = st.callerName,
+            isRinging = true,
+            isRedial = st.isRedial
+        )
+        if (!startForegroundOrAbort(notif, includeMicrophone = false, sourceTag = "VikaCallService.handleAttachRinging")) {
+            runCatching {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(NOTIF_ID, notif)
+            }
+            stopSelf()
+            return
+        }
+        if (ringPlayer == null) {
+            startRingtoneAndVibration()
+        }
+        mainHandler.removeCallbacks(ringTimeoutRunnable)
+        mainHandler.postDelayed(ringTimeoutRunnable, currentConfig.ringTimeoutSeconds * 1000L)
     }
 
     private fun handleStartIncoming(intent: Intent) {
@@ -399,45 +574,26 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         val explicitPhrase = intent.getStringExtra(EXTRA_PHRASE)?.trim().orEmpty()
         val clipId = intent.getStringExtra(EXTRA_CLIP_ID)?.trim().orEmpty()
         val isRedial = intent.getBooleanExtra(EXTRA_IS_REDIAL, false)
-        val clipObj = if (clipId.isNotEmpty()) VikaCallManager.listClips(this).firstOrNull { it.id == clipId } else null
-        val initialPhrase = explicitPhrase.ifBlank { VikaCallManager.buildOfflinePhrase(this, scenario) }
+        val prepared = prepareIncomingState(this, scenario, explicitPhrase, clipId, isRedial)
 
-        val initialVoiceLabel = when {
-            clipObj != null -> "🎵 Голосовая запись"
-            currentConfig.voiceOutputMode == "gemini_first" -> "🧠 Gemini / Android TTS"
-            currentConfig.voiceOutputMode == "offline_only" -> "🔒 Оффлайн-фразы"
-            else -> "🗣️ Android TTS"
-        }
-
-        _uiState.value = CallUiState(
-            phase = CallPhase.RINGING,
-            callerName = currentConfig.effectiveCallerName(),
-            scenario = scenario,
-            scenarioLabel = VikaCallManager.scenarioLabelRu(scenario),
-            phraseText = initialPhrase,
-            clipId = clipObj?.id ?: "",
-            clipTitle = clipObj?.displayName?.let { VikaCallManager.prettifyClipTitle(it) } ?: "",
-            isRedial = isRedial,
-            isMuted = false,
-            isSpeakerOn = true,
-            isVideoMode = false,
-            isSelfCamEnabled = true,
-            isSpeakingOrPlaying = false,
-            isListening = false,
-            isThinking = false,
-            liveDialogueEnabled = currentConfig.liveDialogueEnabled,
-            autoListenEnabled = currentConfig.autoListenAfterReply,
-            partialTranscript = "",
-            activeSttLabel = "",
-            voiceEngineLabel = initialVoiceLabel,
-            voiceStatusHint = "",
-            micLevel = 0f,
-            transcriptTurns = emptyList(),
-            redialNoticeMin = currentConfig.redialOnDeclineMinutes,
-            startedAtMs = 0L,
-            elapsedSec = 0,
-            playbackMode = if (clipObj != null) "CLIP" else "TTS"
+        val notif = buildActiveServiceNotification(
+            callerName = prepared.callerName,
+            isRinging = true,
+            isRedial = isRedial
         )
+        // CRITICAL for Android 14/15: if startForeground throws ForegroundServiceStartNotAllowedException,
+        // NEVER leave service alive without startForeground() (otherwise OS kills main thread with ForegroundServiceDidNotStartInTimeException).
+        if (!startForegroundOrAbort(notif, includeMicrophone = false, sourceTag = "VikaCallService.handleStartIncoming")) {
+            VikaCallManager.postBackgroundIncomingCallFallback(
+                ctx = applicationContext,
+                scenario = prepared.scenario,
+                phrase = prepared.phraseText,
+                clipId = prepared.clipId,
+                isRedial = isRedial
+            )
+            stopSelf()
+            return
+        }
 
         val kg = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -446,6 +602,10 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         val launchedActivity = runCatching {
             val activityIntent = Intent(this, IncomingCallActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                putExtra(EXTRA_SCENARIO, prepared.scenario)
+                putExtra(EXTRA_PHRASE, prepared.phraseText.take(320))
+                putExtra(EXTRA_CLIP_ID, prepared.clipId.take(64))
+                putExtra(EXTRA_IS_REDIAL, isRedial)
             }
             startActivity(activityIntent)
             true
@@ -455,21 +615,14 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             isCallScreenVisible = true
         }
 
-        val notif = buildActiveServiceNotification(
-            callerName = currentConfig.effectiveCallerName(),
-            isRinging = true,
-            isRedial = isRedial
-        )
-        ServiceCompat.startForeground(this, NOTIF_ID, notif, resolveForegroundTypeMask())
-
         startRingtoneAndVibration()
         mainHandler.postDelayed(ringTimeoutRunnable, currentConfig.ringTimeoutSeconds * 1000L)
 
-        if (currentConfig.ttsOnlineAiEnabled && clipObj == null) {
+        if (currentConfig.ttsOnlineAiEnabled && prepared.clipId.isEmpty()) {
             aiExecutor.execute {
                 val aiLine = runCatching {
-                    VikaCallManager.tryGenerateAiCallLine(applicationContext, scenario, initialPhrase)
-                }.getOrDefault(initialPhrase)
+                    VikaCallManager.tryGenerateAiCallLine(applicationContext, scenario, prepared.phraseText)
+                }.getOrDefault(prepared.phraseText)
                 mainHandler.post {
                     val cur = _uiState.value
                     if (cur.phase == CallPhase.RINGING && aiLine.isNotBlank()) {
@@ -481,45 +634,17 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun buildIncomingCallNotification(callerName: String, isRedial: Boolean): Notification {
-        val fullScreenIntent = Intent(this, IncomingCallActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-        }
-        val fullScreenPi = PendingIntent.getActivity(
-            this, NOTIF_ID, fullScreenIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val st = _uiState.value
+        return VikaCallManager.buildIncomingCallNotificationCompat(
+            ctx = this,
+            callerName = callerName,
+            scenario = st.scenario,
+            phrase = st.phraseText,
+            clipId = st.clipId,
+            isRedial = isRedial,
+            quietForVisibleScreen = false,
+            useAlertSoundChannel = false
         )
-
-        val answerIntent = Intent(this, IncomingCallActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_AUTO_ANSWER, true)
-        }
-        val answerPi = PendingIntent.getActivity(
-            this, NOTIF_ID + 1, answerIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val declineIntent = Intent(this, VikaCallService::class.java).apply { action = ACTION_DECLINE }
-        val declinePi = PendingIntent.getService(
-            this, NOTIF_ID + 2, declineIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val callerPerson = Person.Builder().setName(callerName).setImportant(true).build()
-        val subtitle = if (isRedial) "Повторный вызов" else "Входящий голосовой вызов"
-
-        return NotificationCompat.Builder(this, CHANNEL_CALL_ID)
-            .setSmallIcon(android.R.drawable.sym_call_incoming)
-            .setContentTitle(callerName)
-            .setContentText(subtitle)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .setFullScreenIntent(fullScreenPi, true)
-            .setContentIntent(fullScreenPi)
-            .setStyle(NotificationCompat.CallStyle.forIncomingCall(callerPerson, declinePi, answerPi))
-            .build()
     }
 
     private fun buildOngoingCallNotification(callerName: String): Notification {
@@ -612,11 +737,19 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             isRinging = false,
             isRedial = st.isRedial
         )
+        val targetId = activeForegroundNotifId()
         runCatching {
-            ServiceCompat.startForeground(this, NOTIF_ID, ongoingNotif, resolveForegroundTypeMask())
-        }.onFailure {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(NOTIF_ID, ongoingNotif)
+            ServiceCompat.startForeground(this, targetId, ongoingNotif, resolveForegroundTypeMask(includeMicrophone = false))
+            if (targetId == QUIET_NOTIF_ID) {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(NOTIF_ID)
+            }
+        }.onFailure { err ->
+            TankCrashLogger.recordNonFatal(applicationContext, "VikaCallService.handleAnswer", err)
+            runCatching {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(targetId, ongoingNotif)
+            }
         }
         applySpeakerRouting(_uiState.value.isSpeakerOn)
 
@@ -785,7 +918,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    // --- LEVEL 2: DUAL STT (Android SpeechRecognizer + Groq Whisper) ---
+    // --- LEVEL 2: MULTI-ENGINE STT (Android SpeechRecognizer + Gemini Transcribe + Groq Whisper) ---
 
     private fun startListeningFlow() {
         val st = _uiState.value
@@ -794,14 +927,16 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             _uiState.value = st.copy(voiceStatusHint = "⚠️ Нужен доступ к микрофону для диалога")
             return
         }
-        // Upgrade FGS type cleanly now that microphone permission is granted
+        // Upgrade FGS type cleanly only on user-initiated / active-call listening
         runCatching {
             val micUpgradeNotif = buildActiveServiceNotification(
                 callerName = st.callerName,
                 isRinging = false,
                 isRedial = st.isRedial
             )
-            ServiceCompat.startForeground(this, NOTIF_ID, micUpgradeNotif, resolveForegroundTypeMask())
+            ServiceCompat.startForeground(this, NOTIF_ID, micUpgradeNotif, resolveForegroundTypeMask(includeMicrophone = true))
+        }.onFailure { err ->
+            TankCrashLogger.recordNonFatal(applicationContext, "VikaCallService.startListeningFlow", err)
         }
 
         mainHandler.removeCallbacks(autoListenRunnable)
@@ -809,28 +944,46 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         stopListeningInternal()
 
         val mode = VikaCallManager.normalizeSttMode(currentConfig.sttMode)
+        val hasGeminiStt = VikaCallManager.findGoogleKeysForTts(this).isNotEmpty()
         val hasGroq = VikaCallManager.findGroqKeysForWhisper(this).isNotEmpty()
         val hasAndroidStt = runCatching { SpeechRecognizer.isRecognitionAvailable(applicationContext) }.getOrDefault(false)
 
         when {
-            mode == "whisper" && hasGroq -> startWhisperAudioRecorder()
-            mode == "whisper" && hasAndroidStt -> {
-                _uiState.value = _uiState.value.copy(voiceStatusHint = "ℹ️ Нет Groq-ключа — использую Android STT")
-                startAndroidSpeechRecognizer(allowWhisperFallback = false)
+            mode == "gemini" && hasGeminiStt -> startPcmCloudSttRecorder(engine = "gemini", allowGroqFallback = hasGroq, allowAndroidFallback = hasAndroidStt)
+            mode == "gemini" && hasAndroidStt -> {
+                _uiState.value = _uiState.value.copy(voiceStatusHint = "🎙️ Использую встроенный Android STT")
+                startAndroidSpeechRecognizer(fallbackCloudEngine = if (hasGroq) "whisper" else "")
             }
-            mode == "android" && hasAndroidStt -> startAndroidSpeechRecognizer(allowWhisperFallback = false)
-            hasAndroidStt -> startAndroidSpeechRecognizer(allowWhisperFallback = hasGroq)
-            hasGroq -> startWhisperAudioRecorder()
+            mode == "whisper" && hasGroq -> startPcmCloudSttRecorder(engine = "whisper", allowGroqFallback = false, allowAndroidFallback = hasAndroidStt)
+            mode == "whisper" && hasGeminiStt -> {
+                _uiState.value = _uiState.value.copy(voiceStatusHint = "🎙️ Whisper недоступен — слушаю через Gemini Transcribe")
+                startPcmCloudSttRecorder(engine = "gemini", allowGroqFallback = false, allowAndroidFallback = hasAndroidStt)
+            }
+            mode == "whisper" && hasAndroidStt -> {
+                _uiState.value = _uiState.value.copy(voiceStatusHint = "🎙️ Слушаю через встроенный Android STT")
+                startAndroidSpeechRecognizer(fallbackCloudEngine = "")
+            }
+            mode == "android" && hasAndroidStt -> startAndroidSpeechRecognizer(fallbackCloudEngine = "")
+            hasAndroidStt -> {
+                val cloudFb = when {
+                    hasGeminiStt -> "gemini"
+                    hasGroq -> "whisper"
+                    else -> ""
+                }
+                startAndroidSpeechRecognizer(fallbackCloudEngine = cloudFb)
+            }
+            hasGeminiStt -> startPcmCloudSttRecorder(engine = "gemini", allowGroqFallback = hasGroq, allowAndroidFallback = false)
+            hasGroq -> startPcmCloudSttRecorder(engine = "whisper", allowGroqFallback = false, allowAndroidFallback = false)
             else -> {
                 _uiState.value = _uiState.value.copy(
                     isListening = false,
-                    voiceStatusHint = "⚠️ Ни Android STT, ни Groq Whisper недоступны — используй быстрые ответы ниже"
+                    voiceStatusHint = "⚠️ Распознавание речи недоступно — используй быстрые ответы ниже"
                 )
             }
         }
     }
 
-    private fun startAndroidSpeechRecognizer(allowWhisperFallback: Boolean) {
+    private fun startAndroidSpeechRecognizer(fallbackCloudEngine: String) {
         mainHandler.post {
             if (_uiState.value.phase != CallPhase.ACTIVE) return@post
             try {
@@ -868,20 +1021,25 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                         destroySpeechRecognizerOnly()
                         val st = _uiState.value
                         if (st.phase != CallPhase.ACTIVE) return
-                        val shouldTryWhisper = allowWhisperFallback && (
+                        val shouldTryCloud = fallbackCloudEngine.isNotEmpty() && (
                             error == SpeechRecognizer.ERROR_NETWORK ||
                                 error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
                                 error == SpeechRecognizer.ERROR_SERVER ||
                                 error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
                                 error == SpeechRecognizer.ERROR_CLIENT
                             )
-                        if (shouldTryWhisper) {
+                        if (shouldTryCloud) {
+                            val label = if (fallbackCloudEngine == "gemini") "Gemini Transcribe" else "Groq Whisper"
                             _uiState.value = st.copy(
                                 isListening = false,
                                 micLevel = 0f,
-                                voiceStatusHint = "🔄 Переключаю микрофон на Groq Whisper..."
+                                voiceStatusHint = "🔄 Переключаю микрофон на $label..."
                             )
-                            startWhisperAudioRecorder()
+                            startPcmCloudSttRecorder(
+                                engine = fallbackCloudEngine,
+                                allowGroqFallback = (fallbackCloudEngine == "gemini" && VikaCallManager.findGroqKeysForWhisper(applicationContext).isNotEmpty()),
+                                allowAndroidFallback = false
+                            )
                         } else {
                             val msg = when (error) {
                                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
@@ -931,8 +1089,8 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 sr.startListening(recIntent)
             } catch (t: Throwable) {
                 destroySpeechRecognizerOnly()
-                if (allowWhisperFallback) {
-                    startWhisperAudioRecorder()
+                if (fallbackCloudEngine.isNotEmpty()) {
+                    startPcmCloudSttRecorder(engine = fallbackCloudEngine, allowGroqFallback = false, allowAndroidFallback = false)
                 } else {
                     _uiState.value = _uiState.value.copy(
                         isListening = false,
@@ -945,15 +1103,21 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     }
 
     @SuppressLint("MissingPermission")
-    private fun startWhisperAudioRecorder() {
+    private fun startPcmCloudSttRecorder(
+        engine: String = "whisper",
+        allowGroqFallback: Boolean = false,
+        allowAndroidFallback: Boolean = false
+    ) {
         if (!hasRecordAudioPermission()) return
         if (isWhisperRecording.getAndSet(true)) return
 
+        val isGeminiEngine = engine == "gemini"
+        val engineTitle = if (isGeminiEngine) "🧠 Gemini Transcribe" else "🎙️ Groq Whisper"
         _uiState.value = _uiState.value.copy(
             isListening = true,
             partialTranscript = "",
-            activeSttLabel = "🎙️ Groq Whisper",
-            voiceStatusHint = "Запись для Whisper... (скажи фразу или жми ⏹ Стоп)",
+            activeSttLabel = engineTitle,
+            voiceStatusHint = "Запись речи для $engineTitle... (говори или жми ⏹)",
             micLevel = 0.2f
         )
 
@@ -1048,31 +1212,52 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                         isListening = false,
                         isThinking = true,
                         micLevel = 0f,
-                        partialTranscript = "Расшифровываю голос через Whisper..."
+                        partialTranscript = if (isGeminiEngine) "Расшифровываю голос через Gemini..." else "Расшифровываю голос через Whisper..."
                     )
                 }
                 wavFile = File(cacheDir, "vika_stt_${System.currentTimeMillis()}.wav")
                 currentTempWavFile = wavFile
                 VikaCallManager.pcmShortsToWavFile(captured, totalRead, sampleRate, wavFile)
 
-                val sttRes = VikaCallManager.transcribeAudioWithGroqWhisper(applicationContext, wavFile)
+                var usedLabel = if (isGeminiEngine) "🧠 Gemini STT" else "🎙️ Whisper"
+                var sttRes = if (isGeminiEngine) {
+                    VikaCallManager.transcribeAudioWithGemini(applicationContext, wavFile)
+                } else {
+                    VikaCallManager.transcribeAudioWithGroqWhisper(applicationContext, wavFile)
+                }
+                if (!sttRes.ok && isGeminiEngine && allowGroqFallback) {
+                    val groqFb = VikaCallManager.transcribeAudioWithGroqWhisper(applicationContext, wavFile)
+                    if (groqFb.ok) {
+                        sttRes = groqFb
+                        usedLabel = "🎙️ Whisper"
+                    }
+                }
+
                 mainHandler.post {
                     if (sttRes.ok && sttRes.text.isNotBlank()) {
-                        submitUserUtterance(sttRes.text, viaLabel = "🎙️ Whisper")
+                        submitUserUtterance(sttRes.text, viaLabel = usedLabel)
+                    } else if (allowAndroidFallback && _uiState.value.phase == CallPhase.ACTIVE) {
+                        _uiState.value = _uiState.value.copy(
+                            isThinking = false,
+                            partialTranscript = "",
+                            voiceStatusHint = "🎙️ Облачный STT недоступен — переключила на Android STT"
+                        )
+                        startAndroidSpeechRecognizer(fallbackCloudEngine = "")
                     } else {
                         _uiState.value = _uiState.value.copy(
                             isThinking = false,
                             partialTranscript = "",
                             voiceStatusHint = when (sttRes.errorReason) {
-                                "no_groq_key" -> "Нет Groq-ключа для Whisper — переключи STT на Android"
-                                "whisper_429" -> "Лимит Whisper 429 — выбери Android STT или подожди"
-                                else -> "Whisper не разобрал речь (${sttRes.errorReason})"
+                                "no_google_key", "no_groq_key" -> "Нужен API-ключ для выбранного облачного STT или выбери Android STT"
+                                "gemini_stt_429", "whisper_429" -> "Лимит облачного STT (429) — выбери Android STT или подожди"
+                                else -> "Не удалось разобрать речь (${sttRes.errorReason})"
                             }
                         )
                     }
                 }
             } catch (t: Throwable) {
                 isWhisperRecording.set(false)
+                TankCrashLogger.recordNonFatal(applicationContext, "VikaCallService.sttRecorder", t)
                 mainHandler.post {
                     _uiState.value = _uiState.value.copy(
                         isListening = false,
@@ -1515,11 +1700,17 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
 
     private fun stopSelfClean() {
         isCallScreenVisible = false
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIF_ID)
+            nm.cancel(QUIET_NOTIF_ID)
+        }
         stopSelf()
     }
 
     override fun onDestroy() {
+        isServiceRunning = false
         isCallScreenVisible = false
         commitTranscriptIfUseful()
         stopAllMediaAndTimers()

@@ -123,6 +123,7 @@ class IncomingCallActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        TankCrashLogger.installGlobalHandler(applicationContext)
         configureLockscreenFlags()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -243,12 +244,27 @@ class IncomingCallActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        dismissFloatingCallNotificationOverlay()
         VikaCallService.setCallScreenVisible(this, true)
+        if (VikaCallService.uiState.value.phase == VikaCallService.CallPhase.RINGING && !VikaCallService.isServiceRunning) {
+            VikaCallService.dispatchAction(this, VikaCallService.ACTION_ATTACH_RINGING)
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        dismissFloatingCallNotificationOverlay()
         VikaCallService.setCallScreenVisible(this, true)
+    }
+
+    private fun dismissFloatingCallNotificationOverlay() {
+        runCatching {
+            val nm = getSystemService(android.app.NotificationManager::class.java) ?: return
+            if (!VikaCallService.isServiceRunning) {
+                nm.cancel(VikaCallService.NOTIF_ID)
+            }
+            nm.cancel(VikaCallService.MISSED_NOTIF_ID)
+        }
     }
 
     override fun onStop() {
@@ -265,6 +281,16 @@ class IncomingCallActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntentAction(incoming: Intent?) {
+        val curPhase = VikaCallService.uiState.value.phase
+        if (incoming != null && (curPhase == VikaCallService.CallPhase.IDLE || curPhase == VikaCallService.CallPhase.ENDED)) {
+            val sc = incoming.getStringExtra(VikaCallService.EXTRA_SCENARIO).orEmpty()
+            val phr = incoming.getStringExtra(VikaCallService.EXTRA_PHRASE).orEmpty()
+            val clipId = incoming.getStringExtra(VikaCallService.EXTRA_CLIP_ID).orEmpty()
+            val isRedial = incoming.getBooleanExtra(VikaCallService.EXTRA_IS_REDIAL, false)
+            if (sc.isNotEmpty() || phr.isNotEmpty() || clipId.isNotEmpty()) {
+                VikaCallService.prepareIncomingState(this, sc, phr, clipId, isRedial)
+            }
+        }
         if (incoming?.getBooleanExtra(VikaCallService.EXTRA_AUTO_ANSWER, false) == true) {
             incoming.removeExtra(VikaCallService.EXTRA_AUTO_ANSWER)
             VikaCallService.dispatchAction(this, VikaCallService.ACTION_ANSWER)
@@ -533,7 +559,7 @@ private fun IncomingCallScreen(
                 }
 
                 if (isActive) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     val listState = rememberLazyListState()
                     LaunchedEffect(state.transcriptTurns.size, state.partialTranscript) {
                         if (state.transcriptTurns.isNotEmpty()) {
@@ -548,17 +574,17 @@ private fun IncomingCallScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .heightIn(min = 90.dp)
+                            .heightIn(min = 84.dp)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .padding(horizontal = 12.dp, vertical = 9.dp)
                         ) {
                             LazyColumn(
                                 state = listState,
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(bottom = 10.dp),
+                                contentPadding = PaddingValues(bottom = 8.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
@@ -580,7 +606,7 @@ private fun IncomingCallScreen(
                                                 1.dp,
                                                 if (isUser) Color(0xFF10B981).copy(alpha = 0.52f) else Color(0xFF31425B)
                                             ),
-                                            modifier = Modifier.widthIn(max = 290.dp)
+                                            modifier = Modifier.fillMaxWidth(0.88f)
                                         ) {
                                             Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)) {
                                                 Text(
@@ -616,6 +642,27 @@ private fun IncomingCallScreen(
                             }
                         }
                     }
+                } else if (state.phraseText.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xFF0E1728).copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, Color(0xFF273854)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp)
+                    ) {
+                        Text(
+                            text = state.phraseText,
+                            color = Color(0xFFD6E4F2),
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp,
+                            textAlign = TextAlign.Center,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
                 }
             }
 
@@ -627,71 +674,63 @@ private fun IncomingCallScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 18.dp, top = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                            .padding(bottom = 14.dp, top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Button(
+                            onClick = onDecline,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.2.dp, Color(0xFFFDA4AF).copy(alpha = 0.5f)),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(62.dp)
+                                .shadow(10.dp, RoundedCornerShape(999.dp))
+                                .testTag("call_decline_button")
                         ) {
-                            Surface(
-                                onClick = onDecline,
-                                shape = CircleShape,
-                                color = Color(0xFFE11D48),
-                                shadowElevation = 10.dp,
-                                border = BorderStroke(1.5.dp, Color(0xFFFDA4AF).copy(alpha = 0.55f)),
-                                modifier = Modifier
-                                    .size(76.dp)
-                                    .testTag("call_decline_button")
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                    Icon(
-                                        Icons.Filled.Close,
-                                        contentDescription = "Сбросить",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(34.dp)
-                                    )
-                                }
-                            }
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Сбросить",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Сбросить",
-                                color = Color(0xFFFDA4AF),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 softWrap = false
                             )
                         }
 
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Button(
+                            onClick = onAnswer,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.2.dp, Color(0xFFA7F3D0).copy(alpha = 0.6f)),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(62.dp)
+                                .shadow(10.dp, RoundedCornerShape(999.dp))
+                                .testTag("call_answer_button")
                         ) {
-                            Surface(
-                                onClick = onAnswer,
-                                shape = CircleShape,
-                                color = Color(0xFF10B981),
-                                shadowElevation = 10.dp,
-                                border = BorderStroke(1.5.dp, Color(0xFFA7F3D0).copy(alpha = 0.65f)),
-                                modifier = Modifier
-                                    .size(76.dp)
-                                    .testTag("call_answer_button")
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                    Icon(
-                                        Icons.Filled.Call,
-                                        contentDescription = "Ответить",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(34.dp)
-                                    )
-                                }
-                            }
+                            Icon(
+                                Icons.Filled.Call,
+                                contentDescription = "Ответить",
+                                tint = Color.Black,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Ответить",
-                                color = Color(0xFF6EE7B7),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
+                                color = Color.Black,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -731,7 +770,7 @@ private fun IncomingCallScreen(
                         // Primary Voice Dialogue + Video Mode + Auto-Listen Toggle
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Button(
@@ -741,7 +780,7 @@ private fun IncomingCallScreen(
                                     containerColor = if (state.isListening) Color(0xFFF59E0B) else Color(0xFF10B981)
                                 ),
                                 shape = RoundedCornerShape(16.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(50.dp)
@@ -751,10 +790,10 @@ private fun IncomingCallScreen(
                                     text = when {
                                         state.isThinking -> "🧠 Думаю..."
                                         state.isListening -> "⏹ Отправить"
-                                        else -> "🎙️ Сказать Вике"
+                                        else -> "🎙️ Сказать"
                                     },
                                     fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 14.sp,
+                                    fontSize = 13.5.sp,
                                     color = Color.Black,
                                     maxLines = 1,
                                     softWrap = false,

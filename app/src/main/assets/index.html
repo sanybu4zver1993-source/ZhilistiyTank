@@ -305,7 +305,7 @@
                             <span id="dailyCommentStatusBadge" class="badge-pill text-xs">Сегодня: пусто</span>
                         </div>
                         <p class="text-xs text-muted mb-1">
-                            Рассказывай своими словами (или диктуй 🎤): во сколько проснулся, Микулин 120, Джефф (суглобы 5–10м + сколиоз -> 10м пауза -> пресс 10м), 20м пауза -> Мориарти / проф. Огулов, коллаген + Вит C, душ 20м или тренировку. Вика понимает живой текст, считает интервалы и экономит токены!
+                            Рассказывай своими словами (или диктуй 🎤): во сколько проснулся, Микулин 120, Джефф (суглобы 5–10м + сколиоз -> 10м пауза -> пресс 10м), 20м пауза -> Мориарти, коллаген + Вит C, душ 20м или тренировку. Вика понимает живой текст, считает интервалы и экономит токены!
                         </p>
                         <div id="dailyDoneChips" class="flex flex-wrap gap-1 mb-2"></div>
                         <div class="input-group mb-1">
@@ -956,7 +956,7 @@
                         <div id="isoTimerDisplay" style="font-size:44px; font-family:monospace; font-weight:800; color:var(--primary);">00:00</div>
                         <div class="grid-3 gap-2">
                             <button class="btn btn-primary btn-sm" id="iso30btn" onclick="startIsoTimer(45, 'expander')">Эспандер 45с</button>
-                            <button class="btn btn-primary btn-sm" id="iso60btn" onclick="startIsoTimer(60, 'gyroball')">Гиро 60с</button>
+                            <button class="btn btn-primary btn-sm" id="iso60btn" onclick="startIsoTimer(60, 'gyroball')">Гиробол 60с</button>
                             <button class="btn btn-primary btn-sm" id="isoDbbtn" onclick="startIsoTimer(30, 'dumbbells')">Гантели 30с</button>
                         </div>
                         <button class="btn btn-danger btn-sm" onclick="stopIsoTimer()">Стоп таймер</button>
@@ -968,6 +968,7 @@
                                 <button type="button" class="preset-chip" onclick="applyCustomTimerPreset(45, 60, 3, 'Эспандер')">Эспандер 45/60×3</button>
                                 <button type="button" class="preset-chip" onclick="applyCustomTimerPreset(30, 30, 5, 'Интервал')">Интервал 30/30×5</button>
                                 <button type="button" class="preset-chip" onclick="applyCustomTimerPreset(60, 90, 4, 'Планка / Статика')">Статика 60/90×4</button>
+                                <button type="button" class="preset-chip" onclick="applyCustomTimerPreset(600, 600, 2, 'Джефф: сколиоз + пресс')">🦴 Джефф 10м/10м×2</button>
                             </div>
                             <div class="input-group">
                                 <label>Название таймера</label>
@@ -987,6 +988,7 @@
                         <h3>Быстрая фиксация нагрузки</h3>
                         <div id="workoutOverloadHintBox" class="card bg-dark text-xs text-primary" style="display:none; padding:8px; border-color:rgba(3,218,198,0.35);"></div>
                         <div class="text-xs text-warning">⚠️ На жимах и отжиманиях держи локти под ~45° к корпусу (береги плечевые суставы).</div>
+                        <button type="button" id="btnLogJeffComplex" class="btn btn-primary btn-sm" onclick="logJeffComplexDoneUI()">🦴 Комплекс Джеффа (суглобы + сколиоз + пресс)</button>
                         <div class="grid-2 gap-2">
                             <button class="btn btn-outline btn-sm" onclick="addRep('light')">+ Подход (лёгкий)</button>
                             <button class="btn btn-success btn-sm" onclick="completeWorkout()">✅ Закрыть тренировку</button>
@@ -1729,7 +1731,7 @@
                             <div class="text-xs font-bold text-success">🧪 Проверка звонка и голоса прямо сейчас:</div>
                             <div class="grid-2 gap-2">
                                 <select id="vikaScenarioSelect">
-                                    <option value="morning">☀️ Утро (Микулин/Джефф/Огулов)</option>
+                                    <option value="morning">☀️ Утро (Микулин/Джефф/Мориарти)</option>
                                     <option value="workout">💪 Тренировка и режим</option>
                                     <option value="tease">😈 Подкол и мотивация</option>
                                     <option value="care">❤️ Забота и вода</option>
@@ -1762,7 +1764,7 @@
                         </div>
 
                         <div class="card bg-dark flex-col gap-2" style="padding:8px;">
-                            <div class="text-xs font-bold text-info">🎬 Видео-звонок Вики (5–10с луп MP4 / WebP):</div>
+                            <div class="text-xs font-bold text-info">🎬 Видео-звонок Вики (4–60с луп MP4 / WebP):</div>
                             <div id="vikaVideoLoopStatusBox" class="text-xs text-muted">🌀 Используется живой 2.5D-аватар Вики</div>
                             <div class="flex gap-2">
                                 <button type="button" class="btn btn-outline btn-sm" style="flex:1;" onclick="importVikaVideoLoopUI()">🎬 Выбрать видео-луп</button>
@@ -1957,7 +1959,7 @@
                     </div>
 
                     <p id="appVersionBadge" class="text-center text-xs text-muted mt-2" style="cursor:pointer; padding:6px;" onclick="handleVersionTap()">
-                        VeinyTank v4.2-release
+                        VeinyTank v4.2
                     </p>
                 </div>
 

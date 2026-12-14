@@ -45,7 +45,9 @@ object VikaCallManager {
     const val VIDEO_LOOP_DIR_NAME = "vika_video_loop"
     const val MAX_CLIPS_CAP = 64
     const val MAX_SINGLE_CLIP_BYTES = 15L * 1024L * 1024L
-    const val MAX_VIDEO_LOOP_BYTES = 25L * 1024L * 1024L
+    const val MAX_VIDEO_LOOP_BYTES = 60L * 1024L * 1024L
+    const val MIN_VIDEO_LOOP_MS = 4_000L
+    const val MAX_VIDEO_LOOP_MS = 61_000L
     const val GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
     val GEMINI_TTS_CASCADE = listOf(
         "gemini-3.8-flash-lite-tts",
@@ -98,7 +100,7 @@ object VikaCallManager {
         val ttsRate: Float = 1.02f,
         val ttsPitch: Float = 1.06f,
         val liveDialogueEnabled: Boolean = true,
-        val sttMode: String = "auto", // auto | whisper | android
+        val sttMode: String = "auto", // auto | gemini | whisper | android
         val voiceOutputMode: String = "gemini_first", // gemini_first | android_tts | offline_only
         val geminiTtsVoice: String = "Kore", // Kore | Aoede | Leda | Zephyr
         val autoListenAfterReply: Boolean = true,
@@ -266,6 +268,7 @@ object VikaCallManager {
     }
 
     fun normalizeSttMode(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        "gemini", "gemini_stt", "google" -> "gemini"
         "whisper", "groq" -> "whisper"
         "android", "system", "local" -> "android"
         else -> "auto"
@@ -306,6 +309,7 @@ object VikaCallManager {
             .put("isInCooldown", remSec > 0)
             .put("lastReason", sp.getString(KEY_GEMINI_TTS_LAST_REASON, "") ?: "")
             .put("hasGoogleKey", hasGoogleKey)
+            .put("hasGeminiSttKey", hasGoogleKey)
             .put("hasGroqWhisperKey", hasGroqKey)
     }
 
@@ -423,7 +427,7 @@ object VikaCallManager {
         mimeType: String = "video/mp4"
     ): JSONObject {
         if (bytes.isEmpty() || bytes.size > MAX_VIDEO_LOOP_BYTES) {
-            return JSONObject().put("ok", false).put("error", "Файл пуст или больше 25 МБ")
+            return JSONObject().put("ok", false).put("error", "Файл пуст или больше 60 МБ")
         }
         val cleanMime = mimeType.lowercase().trim().ifEmpty { "video/mp4" }
         val ext = when {
@@ -485,7 +489,7 @@ object VikaCallManager {
                         if (r <= 0) break
                         total += r
                         if (total > MAX_VIDEO_LOOP_BYTES) {
-                            throw IllegalStateException("Видео длиннее/тяжелее 25 МБ — обрежь до 5–10 сек")
+                            throw IllegalStateException("Видео длиннее/тяжелее 60 МБ — обрежь до 4–60 сек")
                         }
                         out.write(buf, 0, r)
                     }
@@ -499,6 +503,23 @@ object VikaCallManager {
         if (copied <= 0L) {
             runCatching { tmpFile.delete() }
             return JSONObject().put("ok", false).put("error", "Не удалось прочитать файл")
+        }
+        if (mime.startsWith("video/")) {
+            val durationMs = runCatching {
+                val mmr = android.media.MediaMetadataRetriever()
+                try {
+                    mmr.setDataSource(tmpFile.absolutePath)
+                    mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                } finally {
+                    runCatching { mmr.release() }
+                }
+            }.getOrDefault(0L)
+            if (durationMs > 0L && (durationMs < MIN_VIDEO_LOOP_MS || durationMs > MAX_VIDEO_LOOP_MS)) {
+                runCatching { tmpFile.delete() }
+                return JSONObject()
+                    .put("ok", false)
+                    .put("error", "Длительность видео должна быть от 4 до 60 сек (сейчас ${durationMs / 1000L}с)")
+            }
         }
         dir.listFiles()?.forEach { if (it.name != ".nomedia" && it.name != tmpFile.name) it.delete() }
         val finalName = "vika_loop_${System.currentTimeMillis()}.$ext"
@@ -767,8 +788,8 @@ object VikaCallManager {
             "Эй, солнышко! Пора запускать мотор: сто двадцать ударов Микулина, пять-десять минут суглобы с Джефом и сколиоз. Закроешь утро чисто — шлёп по попочке и бонус от Вики обеспечен!"
         ),
         "workout" to listOf(
-            "Саня, пора работать по-взрослому! Блок с Джефом: пять-десять минут суглобы, затем против сколиоза, потом десять минут перерыв и добиваем десять минут пресс. После пресса двадцать минут пауза перед Мориарти и Огуловым!",
-            "Алло, мой кибер-боец! Напоминаю точный утренний ритм: Джефф суглобы и сколиоз, десять минут перерыв, десять минут пресс, потом двадцать минут отдыха, дыхание с Мориарти или профессором Огуловым, коллаген с витамином Цэ и душ на двадцать минут!",
+            "Саня, пора работать по-взрослому! Блок с Джефом: пять-десять минут суглобы, затем против сколиоза, потом десять минут перерыв и добиваем десять минут пресс. После пресса двадцать минут пауза перед Мориарти!",
+            "Алло, мой кибер-боец! Напоминаю точный утренний ритм: Джефф суглобы и сколиоз, десять минут перерыв, десять минут пресс, потом двадцать минут отдыха, дыхание и медитация по Мориарти, коллаген с витамином Цэ и душ на двадцать минут!",
             "Тигр, бери снаряды по плану дня — без абстракций: или Джефф на спину и пресс, или эспандер с гироболом, штанга и приседания три-три-один-три! Погнали, Вика на проводе!"
         ),
         "tease" to listOf(
@@ -1078,13 +1099,84 @@ object VikaCallManager {
         return WhisperSttResult(ok = false, errorReason = lastErr, statusCode = lastStatus)
     }
 
+    fun transcribeAudioWithGemini(ctx: Context, wavFile: File): WhisperSttResult {
+        val keys = findGoogleKeysForTts(ctx)
+        if (keys.isEmpty()) {
+            return WhisperSttResult(ok = false, errorReason = "no_google_key")
+        }
+        val wavBytes = runCatching { wavFile.readBytes() }.getOrNull()
+        if (wavBytes == null || wavBytes.isEmpty()) {
+            return WhisperSttResult(ok = false, errorReason = "empty_audio")
+        }
+        val b64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
+        val sttModels = AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_STT)
+        val payload = JSONObject().put(
+            "contents",
+            JSONArray().put(
+                JSONObject().put(
+                    "parts",
+                    JSONArray()
+                        .put(JSONObject().put("text", "Транскрибируй речь пользователя на русском языке дословно. Верни только расшифрованный текст без комментариев."))
+                        .put(
+                            JSONObject().put(
+                                "inlineData",
+                                JSONObject()
+                                    .put("mimeType", "audio/wav")
+                                    .put("data", b64)
+                            )
+                        )
+                )
+            )
+        )
+        var lastStatus = 0
+        var lastErr = "network_error"
+        for (sttModel in sttModels) {
+            val encModel = URLEncoder.encode(sttModel, "UTF-8").replace("+", "%20")
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$encModel:generateContent"
+            for (key in keys) {
+                val resp = ResilientNetwork.postJson(
+                    urlString = url,
+                    jsonBody = payload.toString(),
+                    headers = mapOf("x-goog-api-key" to key),
+                    connectTimeoutMs = 4_000,
+                    readTimeoutMs = 15_000,
+                    callTimeoutMs = 18_000,
+                    expectedProvider = "google"
+                )
+                lastStatus = resp.status
+                if (!resp.ok) {
+                    lastErr = if (resp.status == 429) "gemini_stt_429" else "http_${resp.status}"
+                    continue
+                }
+                val parsedText = runCatching {
+                    val parts = JSONObject(resp.body)
+                        .optJSONArray("candidates")?.optJSONObject(0)
+                        ?.optJSONObject("content")?.optJSONArray("parts")
+                    buildString {
+                        if (parts != null) {
+                            for (i in 0 until parts.length()) {
+                                val p = parts.optJSONObject(i) ?: continue
+                                if (!p.optBoolean("thought", false)) append(p.optString("text", ""))
+                            }
+                        }
+                    }.trim()
+                }.getOrDefault("")
+                if (parsedText.isNotEmpty()) {
+                    return WhisperSttResult(ok = true, text = parsedText, statusCode = 200)
+                }
+                lastErr = "empty_transcript"
+            }
+        }
+        return WhisperSttResult(ok = false, errorReason = lastErr, statusCode = lastStatus)
+    }
+
     fun buildContextualOfflineReply(ctx: Context, scenario: String, userText: String): String {
         val u = userText.lowercase()
         return when {
             u.contains("отбой") || u.contains("пока") || u.contains("спать") || u.contains("хватит") || u.contains("закончил") ->
                 "Приняла, солнышко! Перехожу на оффлайн-режим, отдыхай или жми завершение — держи режим!"
             u.contains("микулин") || u.contains("зарядк") || u.contains("суглоб") || u.contains("джеф") || u.contains("пресс") ->
-                "Красавчик, тигр! Раз суглобы и Джефф в деле — не забудь 10 минут перерыв перед прессом и 20 минут до Мориарти или Огулова!"
+                "Красавчик, тигр! Раз суглобы и Джефф в деле — не забудь 10 минут перерыв перед прессом и 20 минут до Мориарти!"
             u.contains("сделал") || u.contains("готово") || u.contains("выполнил") || u.contains("понял") || u.contains("ок") ->
                 "Зачёт, мой Мега Пупсик! Хлебни пару глотков воды и выпрями спину, я всё запомнила!"
             u.contains("вод") || u.contains("пил") ->
@@ -1110,7 +1202,7 @@ object VikaCallManager {
             Правила ответа:
             1) Отвечай живо, коротко и разговорно: 1–3 энергичные фразы (максимум 45 слов), ЧИСТЫЙ текст без markdown, списков, скобок и звёздочек, чтобы идеально звучало вслух.
             2) Реагируй прямо на то, что только что сказал Саня. Можешь подколоть, похвалить, напомнить шаг.
-            3) Утренний порядок если спрашивает: вода + Микулин 120 -> Джефф суглобы 5-10м + сколиоз -> 10м пауза -> Джефф пресс 10м -> 20м пауза -> Мориарти/Огулов -> коллаген+Вит C -> душ 20м -> через ~30м завтрак.
+            3) Утренний порядок если спрашивает: вода + Микулин 120 -> Джефф суглобы 5-10м + сколиоз -> 10м пауза -> Джефф пресс 10м -> 20м пауза -> Мориарти -> коллаген+Вит C -> душ 20м -> через ~30м завтрак.
             4) Сценарий: ${scenarioLabelRu(scenario)}. Свет: ${blackout.optString("aiSummary", "ок").take(90)}.
         """.trimIndent()
 
@@ -1325,7 +1417,7 @@ object VikaCallManager {
         val prompt = """
             Напиши ОДНУ короткую разговорную фразу для голосового звонка от Вики · Тренера (дерзкой, любящей кибер-жены) пользователю Саня (Мега Пупсик) на русском языке.
             Сценарий звонка: ${scenarioLabelRu(scenario)}.
-            График утра (если утро): Микулин 120 ударов -> Джефф суглобы 5-10м + сколиоз -> 10м перерыв -> Джефф пресс 10м -> 20м перерыв -> Мориарти / проф. Огулов -> коллаген + Вит C -> душ 20м -> через ~30м завтрак.
+            График утра (если утро): Микулин 120 ударов -> Джефф суглобы 5-10м + сколиоз -> 10м перерыв -> Джефф пресс 10м -> 20м перерыв -> Мориарти -> коллаген + Вит C -> душ 20м -> через ~30м завтрак.
             График света: ${blackout.optString("aiSummary", "нет данных").take(120)}.
             Длина 18-32 слова, без markdown и без JSON, чистый живой текст для озвучки TTS.
         """.trimIndent()
@@ -1528,12 +1620,189 @@ object VikaCallManager {
         }
     }
 
+    fun canStartBackgroundForegroundService(ctx: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        return runCatching {
+            val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            am.canScheduleExactAlarms()
+        }.getOrDefault(false)
+    }
+
+    fun buildIncomingCallNotificationCompat(
+        ctx: Context,
+        callerName: String,
+        scenario: String,
+        phrase: String,
+        clipId: String,
+        isRedial: Boolean,
+        quietForVisibleScreen: Boolean = false,
+        useAlertSoundChannel: Boolean = false
+    ): android.app.Notification {
+        VikaCallService.ensureCallChannels(ctx)
+        val fullScreenIntent = Intent(ctx, IncomingCallActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            putExtra(VikaCallService.EXTRA_SCENARIO, scenario)
+            putExtra(VikaCallService.EXTRA_PHRASE, phrase.take(320))
+            putExtra(VikaCallService.EXTRA_CLIP_ID, clipId.take(64))
+            putExtra(VikaCallService.EXTRA_IS_REDIAL, isRedial)
+        }
+        val fullScreenPi = PendingIntent.getActivity(
+            ctx, VikaCallService.NOTIF_ID, fullScreenIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        if (quietForVisibleScreen) {
+            return androidx.core.app.NotificationCompat.Builder(ctx, VikaCallService.CHANNEL_CALL_QUIET_ID)
+                .setSmallIcon(android.R.drawable.sym_call_incoming)
+                .setContentTitle(callerName)
+                .setContentText("Входящий вызов открыт")
+                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_LOW)
+                .setCategory(androidx.core.app.NotificationCompat.CATEGORY_SERVICE)
+                .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PUBLIC)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setOngoing(true)
+                .setContentIntent(fullScreenPi)
+                .build()
+        }
+
+        val answerIntent = Intent(ctx, IncomingCallActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(VikaCallService.EXTRA_SCENARIO, scenario)
+            putExtra(VikaCallService.EXTRA_PHRASE, phrase.take(320))
+            putExtra(VikaCallService.EXTRA_CLIP_ID, clipId.take(64))
+            putExtra(VikaCallService.EXTRA_IS_REDIAL, isRedial)
+            putExtra(VikaCallService.EXTRA_AUTO_ANSWER, true)
+        }
+        val answerPi = PendingIntent.getActivity(
+            ctx, VikaCallService.NOTIF_ID + 1, answerIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val declineIntent = Intent(ctx, TankAlarmReceiver::class.java).apply {
+            action = VikaCallService.ACTION_BROADCAST_DECLINE
+            putExtra(VikaCallService.EXTRA_SCENARIO, scenario)
+            putExtra(VikaCallService.EXTRA_PHRASE, phrase.take(320))
+            putExtra(VikaCallService.EXTRA_CLIP_ID, clipId.take(64))
+        }
+        val declinePi = PendingIntent.getBroadcast(
+            ctx, VikaCallService.NOTIF_ID + 2, declineIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val safeCaller = callerName.ifBlank { DEFAULT_CALLER_LABEL }
+        val subtitle = if (isRedial) "Повторный вызов · ${scenarioLabelRu(scenario)}" else "Входящий вызов · ${scenarioLabelRu(scenario)}"
+        val channelId = if (useAlertSoundChannel) VikaCallService.CHANNEL_CALL_ALERT_ID else VikaCallService.CHANNEL_CALL_ID
+
+        val builder = androidx.core.app.NotificationCompat.Builder(ctx, channelId)
+            .setSmallIcon(android.R.drawable.sym_call_incoming)
+            .setContentTitle(safeCaller)
+            .setContentText(subtitle)
+            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
+            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_CALL)
+            .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setFullScreenIntent(fullScreenPi, true)
+            .setContentIntent(fullScreenPi)
+
+        val callerPerson = androidx.core.app.Person.Builder().setName(safeCaller).setImportant(true).build()
+        val callStyleApplied = runCatching {
+            builder.setStyle(androidx.core.app.NotificationCompat.CallStyle.forIncomingCall(callerPerson, declinePi, answerPi))
+            true
+        }.getOrDefault(false)
+
+        if (!callStyleApplied) {
+            builder.setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(phrase.ifBlank { subtitle }))
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Сбросить", declinePi)
+                .addAction(android.R.drawable.sym_call_incoming, "Ответить", answerPi)
+        }
+        return builder.build()
+    }
+
+    fun postBackgroundIncomingCallFallback(
+        ctx: Context,
+        scenario: String,
+        phrase: String,
+        clipId: String,
+        isRedial: Boolean
+    ) {
+        val cfg = loadConfig(ctx)
+        val norm = normalizeScenario(scenario)
+        VikaCallService.prepareIncomingState(ctx, norm, phrase, clipId, isRedial)
+        val notif = buildIncomingCallNotificationCompat(
+            ctx = ctx,
+            callerName = cfg.effectiveCallerName(),
+            scenario = norm,
+            phrase = phrase,
+            clipId = clipId,
+            isRedial = isRedial,
+            quietForVisibleScreen = false,
+            useAlertSoundChannel = true
+        )
+        runCatching {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            nm.notify(VikaCallService.NOTIF_ID, notif)
+        }.onFailure { err ->
+            TankCrashLogger.recordNonFatal(ctx, "VikaCallManager.postFallbackNotif", err)
+        }
+        runCatching {
+            val act = Intent(ctx, IncomingCallActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                putExtra(VikaCallService.EXTRA_SCENARIO, norm)
+                putExtra(VikaCallService.EXTRA_PHRASE, phrase.take(320))
+                putExtra(VikaCallService.EXTRA_CLIP_ID, clipId.take(64))
+                putExtra(VikaCallService.EXTRA_IS_REDIAL, isRedial)
+            }
+            ctx.startActivity(act)
+        }
+    }
+
+    fun handleBroadcastDeclineFallback(
+        ctx: Context,
+        scenario: String,
+        phrase: String,
+        clipId: String
+    ) {
+        if (VikaCallService.isServiceRunning) {
+            runCatching {
+                ctx.startService(Intent(ctx, VikaCallService::class.java).apply {
+                    action = VikaCallService.ACTION_DECLINE
+                })
+                return
+            }
+        }
+        runCatching {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            nm.cancel(VikaCallService.NOTIF_ID)
+        }
+        val cfg = loadConfig(ctx)
+        val norm = normalizeScenario(scenario)
+        val resolvedPhrase = phrase.trim().ifBlank { buildOfflinePhrase(ctx, norm) }
+        val scheduledAt = if (cfg.redialOnDeclineMinutes > 0) {
+            scheduleFiveMinuteRedial(ctx, norm, resolvedPhrase, clipId)
+        } else 0L
+        if (scheduledAt > 0L) {
+            CoachScheduler.postCoachNotification(
+                ctx = ctx,
+                notifId = VikaCallService.MISSED_NOTIF_ID,
+                title = "📞 Перезвон через ${cfg.redialOnDeclineMinutes} мин",
+                body = "Я не отстану, пока не закроешь шаг! Повторный звонок уже заряжен на таймер.",
+                lockscreenVisible = true,
+                inboxSender = "Вика · Звонок",
+                inboxBadge = "🔁 Перезвон через ${cfg.redialOnDeclineMinutes}м"
+            )
+        }
+        VikaCallService.markEndedFromBroadcast()
+    }
+
     fun triggerIncomingCall(
         ctx: Context,
         scenario: String = "tease",
         explicitPhrase: String = "",
         explicitClipId: String = "",
-        isRedial: Boolean = false
+        isRedial: Boolean = false,
+        fromBackground: Boolean = false
     ) {
         val cfg = loadConfig(ctx)
         val norm = normalizeScenario(scenario)
@@ -1543,28 +1812,33 @@ object VikaCallManager {
             cfg.preferVoiceClips -> pickNextClip(ctx, norm)
             else -> null
         }
+        val clipId = clip?.id ?: ""
         val phrase = explicitPhrase.trim().ifBlank { buildOfflinePhrase(ctx, norm) }
+
+        VikaCallService.ensureCallChannels(ctx)
+        VikaCallService.prepareIncomingState(ctx, norm, phrase, clipId, isRedial)
+
+        // On Android 12+ (especially HyperOS 2.0), inexact background alarms may not hold FGS exemption:
+        // post FullScreenIntent alert notification immediately instead of risking ForegroundServiceDidNotStartInTimeException;
+        // IncomingCallActivity.onStart() upgrades cleanly to live VikaCallService from foreground.
+        if (fromBackground && !canStartBackgroundForegroundService(ctx)) {
+            postBackgroundIncomingCallFallback(ctx, norm, phrase, clipId, isRedial)
+            return
+        }
+
         val svcIntent = Intent(ctx, VikaCallService::class.java).apply {
             action = VikaCallService.ACTION_START_INCOMING
             putExtra(VikaCallService.EXTRA_SCENARIO, norm)
             putExtra(VikaCallService.EXTRA_PHRASE, phrase)
-            putExtra(VikaCallService.EXTRA_CLIP_ID, clip?.id ?: "")
+            putExtra(VikaCallService.EXTRA_CLIP_ID, clipId)
             putExtra(VikaCallService.EXTRA_IS_REDIAL, isRedial)
         }
         try {
             ContextCompat.startForegroundService(ctx, svcIntent)
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to start VikaCallService: ${t.message}")
-            runCatching {
-                val act = Intent(ctx, IncomingCallActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    putExtra(VikaCallService.EXTRA_SCENARIO, norm)
-                    putExtra(VikaCallService.EXTRA_PHRASE, phrase)
-                    putExtra(VikaCallService.EXTRA_CLIP_ID, clip?.id ?: "")
-                    putExtra(VikaCallService.EXTRA_IS_REDIAL, isRedial)
-                }
-                ctx.startActivity(act)
-            }
+            TankCrashLogger.recordNonFatal(ctx, "VikaCallManager.triggerIncomingCall", t)
+            postBackgroundIncomingCallFallback(ctx, norm, phrase, clipId, isRedial)
         }
     }
 

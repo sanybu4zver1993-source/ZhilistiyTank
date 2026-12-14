@@ -1244,6 +1244,7 @@ window.loadSecurityPrivacyUI = () => {
     const autoEl = document.getElementById("settingBgAutoLock");
     if (autoEl) autoEl.value = String(Number.isFinite(Number(p.backgroundAutoLockSec)) ? Number(p.backgroundAutoLockSec) : 180);
     window.applySecurityPrivacyToNative();
+    if (window.updateAppVersionBadgeUI) window.updateAppVersionBadgeUI();
     if (window.loadSecurityCodesSettingsUI) window.loadSecurityCodesSettingsUI();
 };
 
@@ -1268,7 +1269,28 @@ window.updateSecurityPrivacySettings = () => {
     showToast("🛡 Настройки защиты экрана обновлены");
 };
 
+window.getDynamicBuildVersionTag = () => {
+    try {
+        if (window.AndroidBridge?.getApkIntegrityReportJson) {
+            const rep = JSON.parse(window.AndroidBridge.getApkIntegrityReportJson() || "{}");
+            if (rep && rep.ok && !rep.locked) {
+                const ver = String(rep.versionName || "4.2").trim() || "4.2";
+                const base = ver.startsWith("v") ? ver : `v${ver}`;
+                return rep.isDebugBuild ? `${base}-debug` : `${base}-release`;
+            }
+        }
+    } catch (_) {}
+    return "v4.2";
+};
+
+window.updateAppVersionBadgeUI = () => {
+    const el = document.getElementById("appVersionBadge");
+    if (!el) return;
+    el.innerText = `VeinyTank ${window.getDynamicBuildVersionTag()}`;
+};
+
 window.refreshApkIntegrityUI = () => {
+    window.updateAppVersionBadgeUI();
     const box = document.getElementById("apkIntegrityStatusBox");
     if (!box) return;
     if (!window.AndroidBridge?.getApkIntegrityReportJson) {
@@ -1286,7 +1308,7 @@ window.refreshApkIntegrityUI = () => {
         if (!rep.integrityOk) {
             badge = `<span class="text-danger font-bold">🚨 ВНИМАНИЕ: НАРУШЕНИЕ ЦЕЛОСТНОСТИ (${esc(rep.statusCode || "TAMPER")})!</span>`;
         } else if (rep.isDebugBuild) {
-            badge = `<span class="text-warning font-bold">🛠 Debug-сборка (подпись зафиксирована)</span>`;
+            badge = `<span class="text-warning font-bold">🛠 Debug-сборка (подпись зафиксирована · R8/ProGuard в Release APK)</span>`;
         }
         const macLabel = rep.pinMacStatus === "verified"
             ? `<span class="text-success">KeyStore HMAC ОК</span>`
@@ -1302,7 +1324,7 @@ window.refreshApkIntegrityUI = () => {
 
         box.innerHTML = [
             badge,
-            `📦 Пакет: <b>${esc(rep.packageName || "")}</b> v${esc(rep.versionName || "1.0")} (${esc(rep.versionCode || 1)})${rep.apkSizeMb ? ` · ${esc(rep.apkSizeMb)} МБ` : ""}`,
+            `📦 Пакет: <b>${esc(rep.packageName || "")}</b> ${esc(window.getDynamicBuildVersionTag())} (${esc(rep.versionCode || 1)})${rep.apkSizeMb ? ` · ${esc(rep.apkSizeMb)} МБ` : ""}`,
             `🔑 SHA-256 подписи: <code>${esc(rep.signingCertShort || "—")}</code> · ${macLabel}`,
             `🛡 ${r8Label} · ${dbgLabel} · ${esc(rep.installerPackage || "sideload")}`,
             `📋 Контур: AES-256 Vault + allowBackup=false + HTTPS-only (кроме 127.0.0.1)`
@@ -3662,7 +3684,7 @@ window.verifyDomContract = () => {
         "launchNativePvtUI", "run4GbStressTestUI",
         "onVikaSpeechStateChanged", "stopVikaSpeechUI", "toggleSpeakTextCascadeUI",
         "renderLastBriefingUI", "generateLocalBriefingUI", "generateAiBriefingUI",
-        "triggerBriefingCallUI", "runChatExclusiveFeatureUI"
+        "triggerBriefingCallUI", "runChatExclusiveFeatureUI", "logJeffComplexDoneUI"
     ];
     const missingFns = requiredFns.filter(fn => typeof window[fn] !== "function");
     if (missingFns.length > 0) {

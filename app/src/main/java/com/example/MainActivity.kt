@@ -193,6 +193,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
 
+        TankCrashLogger.installGlobalHandler(applicationContext)
         ResilientNetwork.init(applicationContext)
         vaultManager = VaultManager(applicationContext)
         vaultManager.completePendingWipeIfAny()
@@ -3672,6 +3673,22 @@ class WebAppInterface(
             return JSONObject().put("ok", false).put("locked", true).toString()
         }
         return ApkIntegrityGuard.pinCurrentSignatureBaseline(context).toString()
+    }
+
+    @JavascriptInterface
+    fun getCrashLogReportJson(): String {
+        if (!requireActiveSession()) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        return TankCrashLogger.getReportJson(context).toString()
+    }
+
+    @JavascriptInterface
+    fun clearCrashLogs(): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        return TankCrashLogger.clear(context).toString()
     }
 
     // --- Offline Vika Call, Local .ogg Clips & Device TTS ---

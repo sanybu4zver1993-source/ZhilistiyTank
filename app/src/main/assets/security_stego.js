@@ -909,7 +909,8 @@ window.handleVersionTap = () => {
     versionTapCount = 0;
 
     if (!VaultSession.unlocked || VaultSession.slot !== 0) {
-        showToast("Сборка актуальна: v4.2-release");
+        const verTag = window.getDynamicBuildVersionTag ? window.getDynamicBuildVersionTag() : "v4.2";
+        showToast(`Сборка актуальна: ${verTag}`);
         return;
     }
 

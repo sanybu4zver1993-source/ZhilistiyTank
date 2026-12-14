@@ -224,10 +224,31 @@ object BlackoutManager {
         return sMs to eMs
     }
 
+    fun sanitizeOutageRawText(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        val filteredLines = raw
+            .replace("\r\n", "\n")
+            .split('\n')
+            .map { line ->
+                line.replace(Regex("""(?:^|[\s|•👉🔹⚡🤖]+) *(?:о|ви)беріть пункт меню[.!:\s]*""", RegexOption.IGNORE_CASE), " ")
+                    .replace(Regex("""(?:^|[\s|•👉🔹⚡🤖]+) *головне меню[.!:\s]*""", RegexOption.IGNORE_CASE), " ")
+                    .trim()
+            }
+            .filter { line ->
+                val clean = line.lowercase(Locale.ROOT).replace(Regex("""[^\p{L}\p{N}]+"""), "")
+                clean.isNotEmpty() &&
+                    clean != "оберітьпунктменю" &&
+                    clean != "виберітьпунктменю" &&
+                    clean != "головнеменю" &&
+                    clean != "меню"
+            }
+        return filteredLines.joinToString("\n").replace(Regex("""\n{3,}"""), "\n\n").trim()
+    }
+
     fun hasSavedSchedule(ctx: Context): Boolean {
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val raw = sp.getString(KEY_RAW_TEXT, null) ?: sp.getString(KEY_RAW_PREVIEW, null)
-        return !raw.isNullOrBlank() || sp.getLong(KEY_UPDATED_AT_MS, 0L) > 0L
+        val raw = sanitizeOutageRawText(sp.getString(KEY_RAW_TEXT, null) ?: sp.getString(KEY_RAW_PREVIEW, null))
+        return raw.isNotBlank() || sp.getLong(KEY_UPDATED_AT_MS, 0L) > 0L
     }
 
     @Synchronized
@@ -238,9 +259,16 @@ object BlackoutManager {
         nowMs: Long = System.currentTimeMillis(),
         preserveExistingOnEmpty: Boolean = false
     ): JSONObject {
-        val trimmed = rawText.trim()
-        val parsed = parseScheduleIntervals(trimmed, nowMs)
+        val trimmed = sanitizeOutageRawText(rawText)
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (trimmed.isEmpty()) {
+            return getStatusJson(ctx, nowMs)
+                .put("parsedCount", 0)
+                .put("warningsArmed", 0)
+                .put("preservedExisting", hasSavedSchedule(ctx))
+                .put("ignoredMenuStub", true)
+        }
+        val parsed = parseScheduleIntervals(trimmed, nowMs)
         if (preserveExistingOnEmpty && parsed.isEmpty() && hasSavedSchedule(ctx)) {
             return getStatusJson(ctx, nowMs)
                 .put("parsedCount", 0)
@@ -248,7 +276,7 @@ object BlackoutManager {
                 .put("preservedExisting", true)
         }
         val isAutoNotif = source.startsWith("notif", ignoreCase = true)
-        val prevRaw = (sp.getString(KEY_RAW_TEXT, null) ?: sp.getString(KEY_RAW_PREVIEW, "") ?: "").trim()
+        val prevRaw = sanitizeOutageRawText(sp.getString(KEY_RAW_TEXT, null) ?: sp.getString(KEY_RAW_PREVIEW, ""))
         val prevSavedAt = sp.getLong(KEY_RAW_SAVED_AT_MS, sp.getLong(KEY_UPDATED_AT_MS, 0L))
         val prevIsFresh = prevSavedAt > 0L && (nowMs - prevSavedAt) in 0L..86_400_000L
         val finalRawText = if (isAutoNotif && prevIsFresh && prevRaw.length > trimmed.length) {
@@ -436,7 +464,7 @@ object BlackoutManager {
             outArr.put(it.toJson().put("label", "${fmtDayTime(it.startMs)}–${fmtTime(it.endMs)}"))
         }
 
-        val savedRawText = (sp.getString(KEY_RAW_TEXT, null) ?: sp.getString(KEY_RAW_PREVIEW, "") ?: "").trim()
+        val savedRawText = sanitizeOutageRawText(sp.getString(KEY_RAW_TEXT, null) ?: sp.getString(KEY_RAW_PREVIEW, ""))
         val rawSavedAtMs = sp.getLong(KEY_RAW_SAVED_AT_MS, updatedAtMs)
 
         return JSONObject()

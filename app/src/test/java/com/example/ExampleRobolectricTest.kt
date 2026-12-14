@@ -1434,7 +1434,7 @@ class ExampleRobolectricTest {
     // 4. Updated morning protocol intervals & body energy vs phone battery terminology
     org.junit.Assert.assertTrue(CoachScheduler.DAILY_CHECKPOINTS[1].focusPrompt.contains("10 мин перерыв"))
     org.junit.Assert.assertTrue(CoachScheduler.DAILY_CHECKPOINTS[2].focusPrompt.contains("20 мин перерыв"))
-    org.junit.Assert.assertTrue(CoachScheduler.DAILY_CHECKPOINTS[2].focusPrompt.contains("Огулов"))
+    org.junit.Assert.assertTrue(CoachScheduler.DAILY_CHECKPOINTS[2].focusPrompt.contains("Мориарти"))
     org.junit.Assert.assertTrue(CoachScheduler.DAILY_CHECKPOINTS[2].focusPrompt.contains("Вит C"))
 
     val mornCal = java.util.Calendar.getInstance().apply {
@@ -1449,7 +1449,7 @@ class ExampleRobolectricTest {
     )
     val nextHint = CoachScheduler.computeNextUpcomingHint(hintCfg, mornCal, mornIso)
     org.junit.Assert.assertTrue(nextHint.contains("20м перерыв"))
-    org.junit.Assert.assertTrue(nextHint.contains("Огулов"))
+    org.junit.Assert.assertTrue(nextHint.contains("Мориарти"))
 
     for (i in 0..8) {
       val (_, bodyText) = CoachScheduler.pickOfflineFallback(i, java.util.Calendar.MONDAY, "cheeky_wife", "")
@@ -1471,7 +1471,8 @@ class ExampleRobolectricTest {
 
     val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
     org.junit.Assert.assertTrue(aiJs.contains("markBlackoutRestoredEarly"))
-    org.junit.Assert.assertTrue(aiJs.contains("проф. Огулов"))
+    org.junit.Assert.assertTrue(aiJs.contains("Мориарти"))
+    org.junit.Assert.assertFalse(aiJs.contains("проф. Огулов"))
 
     BlackoutManager.clearSchedule(context)
     CoachScheduler.clearAll(context)
@@ -1600,7 +1601,7 @@ class ExampleRobolectricTest {
       val workoutPhrases = (0..2).map { VikaCallManager.buildOfflinePhrase(context, "workout", forceNext = true) }
       org.junit.Assert.assertTrue(morningPhrases.all { it.contains("Микулин", ignoreCase = true) })
       org.junit.Assert.assertTrue(workoutPhrases.all { it.contains("Джеф", ignoreCase = true) })
-      org.junit.Assert.assertTrue(workoutPhrases.any { it.contains("перерыв", ignoreCase = true) && it.contains("Огулов", ignoreCase = true) })
+      org.junit.Assert.assertTrue(workoutPhrases.any { it.contains("перерыв", ignoreCase = true) && it.contains("Мориарти", ignoreCase = true) })
 
       val nowMs = 1_765_400_000_000L
       val redialAt = VikaCallManager.scheduleFiveMinuteRedial(context, "tease", "Алло!", "", nowMs)
@@ -3156,6 +3157,159 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(aiJs.contains("clearVikaVideoLoop"))
 
     VikaCallManager.clearAll(context)
+  }
+
+  @Test
+  fun `Part A crash armor blackout sanitizer provider badges Jeff preset and STT cascade work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    VikaCallManager.clearAll(context)
+    BlackoutManager.clearSchedule(context)
+
+    try {
+      // 1. VikaCallService stops itself cleanly and posts notification fallback if Android 15 FGS start throws
+      VikaCallService.testForceForegroundStartFail = true
+      val svcIntent = android.content.Intent(context, VikaCallService::class.java).apply {
+        action = VikaCallService.ACTION_START_INCOMING
+        putExtra(VikaCallService.EXTRA_SCENARIO, "morning")
+        putExtra(VikaCallService.EXTRA_PHRASE, "Подъём 09:00, Микулин 120!")
+      }
+      val svcController = org.robolectric.Robolectric.buildService(VikaCallService::class.java, svcIntent).create().startCommand(0, 1)
+      val svc = svcController.get()
+      val shadowSvc = org.robolectric.Shadows.shadowOf(svc)
+      org.junit.Assert.assertTrue("VikaCallService must call stopSelf() when FGS start fails", shadowSvc.isStoppedBySelf)
+      val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+      val postedNotifs = org.robolectric.Shadows.shadowOf(nm).allNotifications
+      org.junit.Assert.assertTrue("Fallback incoming call notification should be posted", postedNotifs.any {
+        it.channelId == VikaCallService.CHANNEL_CALL_ALERT_ID || it.channelId == VikaCallService.CHANNEL_CALL_ID
+      })
+      svcController.destroy()
+      VikaCallService.testForceForegroundStartFail = false
+
+      // Broadcast decline via TankAlarmReceiver resets phase cleanly and schedules redial if enabled
+      val declineIntent = android.content.Intent(context, TankAlarmReceiver::class.java).apply {
+        action = VikaCallService.ACTION_BROADCAST_DECLINE
+      }
+      TankAlarmReceiver().onReceive(context, declineIntent)
+      assertEquals(VikaCallService.CallPhase.ENDED, VikaCallService.uiState.value.phase)
+
+      // 2. BlackoutManager strips "Оберіть пункт меню" stubs & protects existing schedule
+      val baseCal = java.util.Calendar.getInstance().apply {
+        set(2026, java.util.Calendar.DECEMBER, 14, 8, 0, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+      }
+      val baseMs = baseCal.timeInMillis
+      val validOutage = BlackoutManager.ingestRawText(
+        context,
+        "Чернігівобленерго\nОберіть пункт меню\nПочаток: 14-12-2026 10:00\nЗакінчення: 14-12-2026 14:00\nГоловне меню",
+        "manual",
+        nowMs = baseMs
+      )
+      org.junit.Assert.assertFalse(validOutage.getString("rawText").contains("Оберіть пункт меню"))
+      org.junit.Assert.assertTrue(validOutage.getInt("parsedCount") >= 1)
+
+      val stubOnly = BlackoutManager.ingestRawText(
+        context,
+        "Оберіть пункт меню",
+        "notif_auto",
+        nowMs = baseMs + 10_000L,
+        preserveExistingOnEmpty = true
+      )
+      org.junit.Assert.assertTrue(stubOnly.optBoolean("ignoredMenuStub", false))
+      org.junit.Assert.assertEquals(1, stubOnly.getJSONArray("intervals").length())
+
+      val botHeaderStub = BlackoutManager.ingestRawText(
+        context,
+        "🤖 ChOE-bot\nОберіть пункт меню",
+        "notif_auto",
+        nowMs = baseMs + 20_000L,
+        preserveExistingOnEmpty = true
+      )
+      org.junit.Assert.assertTrue(botHeaderStub.optBoolean("preservedExisting", false))
+      org.junit.Assert.assertFalse(botHeaderStub.getString("rawText").contains("Оберіть пункт меню"))
+
+      // 3. STT Gemini Transcribe cascade present in AiModelPolicy
+      val googleStt = AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_STT)
+      org.junit.Assert.assertTrue(googleStt.contains("gemini-3.5-transcribe"))
+      org.junit.Assert.assertTrue(googleStt.contains("gemini-transcribe-1"))
+
+      // 4. Web assets fixes for Part A
+      val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(aiJs.contains("todayTaskText"))
+      org.junit.Assert.assertTrue(aiJs.contains("hasCustomTrainerForVision"))
+      org.junit.Assert.assertTrue(aiJs.contains("isPoolVisionCapable"))
+      org.junit.Assert.assertTrue(aiJs.contains("sanitizeBlackoutText"))
+      org.junit.Assert.assertTrue(aiJs.contains("gemini-3.5 / 1"))
+      org.junit.Assert.assertFalse(aiJs.contains("Огулов"))
+
+      val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(html.contains("Гиробол 60с"))
+      org.junit.Assert.assertTrue(html.contains("logJeffComplexDoneUI()"))
+      org.junit.Assert.assertTrue(html.contains("Джефф 10м/10м×2"))
+      org.junit.Assert.assertTrue(html.contains("4–60с"))
+      org.junit.Assert.assertFalse(html.contains("Огулов"))
+
+      val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(appJs.contains("getDynamicBuildVersionTag"))
+      org.junit.Assert.assertTrue(appJs.contains("logJeffComplexDoneUI"))
+
+      val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(cnsJs.contains("window.logJeffComplexDoneUI"))
+    } finally {
+      VikaCallService.testForceForegroundStartFail = false
+      BlackoutManager.clearSchedule(context)
+      VikaCallManager.clearAll(context)
+    }
+  }
+
+  @Test
+  fun `Part B call banner suppression quiet notif swap and polished incoming active buttons work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    VikaCallManager.clearAll(context)
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+
+    try {
+      // 1. Incoming call screen visible swaps FGS notification to QUIET_NOTIF_ID and cancels NOTIF_ID banner
+      val startIntent = android.content.Intent(context, VikaCallService::class.java).apply {
+        action = VikaCallService.ACTION_START_INCOMING
+        putExtra(VikaCallService.EXTRA_SCENARIO, "morning")
+        putExtra(VikaCallService.EXTRA_PHRASE, "Подъём, тигр!")
+      }
+      val svcController = org.robolectric.Robolectric.buildService(VikaCallService::class.java, startIntent).create().startCommand(0, 1)
+
+      // Mark visible -> must post QUIET_NOTIF_ID and cancel NOTIF_ID
+      val showIntent = android.content.Intent(context, VikaCallService::class.java).apply {
+        action = VikaCallService.ACTION_SET_SCREEN_VISIBLE
+        putExtra(VikaCallService.EXTRA_SCREEN_VISIBLE, true)
+      }
+      svcController.withIntent(showIntent).startCommand(0, 2)
+      val activeNotifsVisible = org.robolectric.Shadows.shadowOf(nm).allNotifications
+      org.junit.Assert.assertTrue(
+        "QUIET_NOTIF_ID should be active while IncomingCallActivity is visible",
+        activeNotifsVisible.any { it.channelId == VikaCallService.CHANNEL_CALL_QUIET_ID }
+      )
+      org.junit.Assert.assertFalse(
+        "Heads-up CallStyle channel notification must be cancelled while screen is visible",
+        activeNotifsVisible.any { it.channelId == VikaCallService.CHANNEL_CALL_ID || it.channelId == VikaCallService.CHANNEL_CALL_ALERT_ID }
+      )
+
+      // Mark hidden (minimized) -> restores NOTIF_ID so user can return from status bar
+      val hideIntent = android.content.Intent(context, VikaCallService::class.java).apply {
+        action = VikaCallService.ACTION_SET_SCREEN_VISIBLE
+        putExtra(VikaCallService.EXTRA_SCREEN_VISIBLE, false)
+      }
+      svcController.withIntent(hideIntent).startCommand(0, 3)
+      val activeNotifsHidden = org.robolectric.Shadows.shadowOf(nm).allNotifications
+      org.junit.Assert.assertTrue(
+        "Full call notification should restore when call UI moves to background",
+        activeNotifsHidden.any { it.channelId == VikaCallService.CHANNEL_CALL_ID }
+      )
+
+      svcController.destroy()
+      org.junit.Assert.assertNotEquals(VikaCallService.NOTIF_ID, VikaCallService.QUIET_NOTIF_ID)
+    } finally {
+      nm.cancelAll()
+      VikaCallManager.clearAll(context)
+    }
   }
 }
 

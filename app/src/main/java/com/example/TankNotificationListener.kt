@@ -21,7 +21,8 @@ class TankNotificationListener : NotificationListenerService() {
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
             ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-        val full = "$title\n$text".trim()
+        val rawFull = "$title\n$text".trim()
+        val full = BlackoutManager.sanitizeOutageRawText(rawFull)
         if (full.length < 15) return
 
         val looksLikeOutage = (
@@ -38,6 +39,7 @@ class TankNotificationListener : NotificationListenerService() {
 
         val res = BlackoutManager.ingestRawText(ctx, full, "notif_auto", preserveExistingOnEmpty = true)
         if (!res.optBoolean("preservedExisting", false) &&
+            !res.optBoolean("ignoredMenuStub", false) &&
             (res.optInt("parsedCount", 0) > 0 || res.optBoolean("noOutagesParsed", false))
         ) {
             ctx.sendBroadcast(

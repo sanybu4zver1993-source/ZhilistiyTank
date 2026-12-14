@@ -1329,6 +1329,44 @@ window.completeWorkout = () => {
     showToast("🏋️ Тренировка закрыта и отмечена в календаре!");
 };
 
+window.logJeffComplexDoneUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (window.checkDailyReset) window.checkDailyReset();
+    window.haptic(50);
+    const today = window.todayKey();
+    if (!Array.isArray(AppState.workoutDays)) AppState.workoutDays = [];
+    if (!AppState.workoutDays.includes(today)) {
+        AppState.workoutDays.push(today);
+    }
+    const nowTime = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    if (!AppState.dailyComment || AppState.dailyComment.day !== today) {
+        AppState.dailyComment = {
+            day: today,
+            text: "",
+            doneTags: [],
+            updatedAtTime: nowTime,
+            skipCompleted: AppState.dailyComment?.skipCompleted !== false
+        };
+    }
+    if (!Array.isArray(AppState.dailyComment.doneTags)) AppState.dailyComment.doneTags = [];
+    if (!AppState.dailyComment.doneTags.includes("jeff")) {
+        AppState.dailyComment.doneTags.push("jeff");
+    }
+    AppState.dailyComment.updatedAtTime = nowTime;
+    window.logEvent("workout", {
+        date: today,
+        kind: "jeff_complex",
+        note: "Комплекс Джеффа (суглобы + сколиоз + пресс)"
+    });
+    window.calculateRecoveryScore();
+    window.renderHeatmap();
+    if (window.renderDailyDoneChips) window.renderDailyDoneChips();
+    if (window.renderDailyStatsLog) window.renderDailyStatsLog();
+    saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    showToast("🦴 Комплекс Джеффа (суглобы + сколиоз + пресс) зачтён!");
+};
+
 // --- Squat Plan (Неумывакин-гибрид) & Weekly Split Editor ---
 function ensureWorkoutPlanState() {
     if (!AppState.workoutPlan || typeof AppState.workoutPlan !== "object") {

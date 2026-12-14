@@ -234,6 +234,8 @@ object ApkIntegrityGuard {
             .put("pinMacStatus", pinMacStatus)
             .put("pinMacTampered", pinMacTampered)
             .put("isDebugBuild", isDebugBuild)
+            .put("buildType", BuildConfig.BUILD_TYPE)
+            .put("buildConfigDebug", BuildConfig.DEBUG)
             .put("isTestOnly", isTestOnly)
             .put("isDebuggerConnected", isDebuggerConnected)
             .put("r8Obfuscated", r8Obfuscated)
