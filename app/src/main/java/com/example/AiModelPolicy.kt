@@ -226,7 +226,6 @@ object AiModelPolicy {
                     "@cf/mistralai/mistral-small-3.1-24b-instruct",
                     "@cf/google/gemma-4-26b-a4b-it",
                     "@cf/zai-org/glm-4.7-flash",
-                    "@cf/meta/llama-4-scout-17b-16e-instruct",
                     "@cf/qwen/qwen2.5-coder-32b-instruct",
                     "@cf/openai/gpt-oss-20b"
                 )

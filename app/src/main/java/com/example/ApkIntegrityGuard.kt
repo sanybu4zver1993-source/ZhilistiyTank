@@ -192,7 +192,7 @@ object ApkIntegrityGuard {
         val r8Obfuscated = ApkIntegrityGuard::class.java.simpleName != "ApkIntegrityGuard"
         val installerPkg = resolveInstallerPackage(ctx)
         val pkgInfo = resolvePackageInfo(ctx)
-        val versionName = pkgInfo?.versionName ?: "1.0"
+        val versionName = pkgInfo?.versionName ?: "4.2"
         val versionCode = if (pkgInfo != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pkgInfo.longVersionCode else @Suppress("DEPRECATION") pkgInfo.versionCode.toLong()
         } else 1L

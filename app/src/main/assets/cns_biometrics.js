@@ -478,9 +478,10 @@ window.renderTriggerChips = () => {
     const box = document.getElementById("cnsTriggerChips");
     if (!box) return;
     const triggers = AppState.cnsTriggers || ["Дроны", "Тревога", "Новости", "Недосып", "Тяж. тренировка"];
-    box.innerHTML = triggers.map(t =>
-        `<button class="chip-btn" data-trigger="${escapeHtml(t)}">⚡ ${escapeHtml(t)}</button>`
-    ).join("") + `<button type="button" class="chip-btn" data-add-custom-trigger="1" style="border-style:dashed;">➕ Своё</button>`;
+    box.innerHTML = triggers.map(t => {
+        const shortLabel = t === "Тяж. тренировка" ? "Тяж. треня" : t;
+        return `<button class="chip-btn" data-trigger="${escapeHtml(t)}">⚡ ${escapeHtml(shortLabel)}</button>`;
+    }).join("") + `<button type="button" class="chip-btn" data-add-custom-trigger="1" style="border-style:dashed;">➕ Своё</button>`;
 };
 
 window.logStressTrigger = (trigger) => {
@@ -494,11 +495,11 @@ window.logStressTrigger = (trigger) => {
 
 // --- Quick Mood Chips (1-Tap Mood Tracking) ---
 const QUICK_MOOD_PRESETS = [
-    { id: "Бодрый / Кайф", icon: "🔥", label: "Бодрый / Кайф" },
-    { id: "Норм / Ровно", icon: "😐", label: "Норм / Ровно" },
-    { id: "Устал / Разбит", icon: "🪫", label: "Устал / Разбит" },
-    { id: "Злой / На взводе", icon: "🤬", label: "Злой / На взводе" },
-    { id: "Тревожно / Накрыло", icon: "😰", label: "Тревожно / Накрыло" }
+    { id: "Бодрый / Кайф", icon: "🔥", label: "Бодрый" },
+    { id: "Норм / Ровно", icon: "😐", label: "Норм" },
+    { id: "Устал / Разбит", icon: "🪫", label: "Устал" },
+    { id: "Злой / На взводе", icon: "🤬", label: "Злой" },
+    { id: "Тревожно / Накрыло", icon: "😰", label: "Тревога" }
 ];
 
 function bindMoodChipsDelegation(el) {
@@ -2292,54 +2293,47 @@ window.renderSupps = () => {
 
             if (isQuickView) {
                 return `
-                    <div class="card bg-gray flex justify-between align-center gap-2${archClass}" style="padding:9px 10px; opacity:${normMet ? 0.72 : 1};">
-                        <input type="checkbox" id="${prefix}_${escapeHtml(key)}" class="checkbox" data-supp-id="${escapeHtml(key)}" ${isChecked ? "checked" : ""}>
-                        <label for="${prefix}_${escapeHtml(key)}" style="flex:1; cursor:pointer; font-size:13px;">
-                            <div class="flex align-center flex-wrap gap-1">
-                                <span>${escapeHtml(item.label)}</span>
+                    <div class="supp-compact-card${archClass}" style="opacity:${normMet ? 0.72 : 1};">
+                        <div class="supp-compact-row">
+                            <label for="${prefix}_${escapeHtml(key)}" class="supp-compact-label">
+                                <input type="checkbox" id="${prefix}_${escapeHtml(key)}" class="supp-checkbox-sm" data-supp-id="${escapeHtml(key)}" ${isChecked ? "checked" : ""}>
+                                <span class="supp-compact-name">${escapeHtml(item.label)}</span>
                                 ${doseBadge}
-                                ${takenTime}
+                            </label>
+                            <div class="supp-compact-actions">
+                                <button type="button" class="supp-stepper-btn" data-supp-step="+1" data-supp-key="${escapeHtml(key)}" title="+1 ${escapeHtml(unit)}">+1</button>
+                                ${takenCount > 0 ? `<button type="button" class="supp-stepper-btn supp-stepper-minus" data-supp-step="-1" data-supp-key="${escapeHtml(key)}" title="-1 ${escapeHtml(unit)}">-1</button>` : ""}
                             </div>
-                            <div class="flex align-center flex-wrap gap-2 mt-1">${normBadge} ${stockHtml}</div>
-                        </label>
-                        <div class="flex gap-1 align-center" style="flex-shrink:0;">
-                            <button type="button" class="supp-stepper-btn" data-supp-step="+1" data-supp-key="${escapeHtml(key)}" title="+1 ${escapeHtml(unit)}">+1</button>
-                            ${takenCount > 0 ? `<button type="button" class="supp-stepper-btn supp-stepper-minus" data-supp-step="-1" data-supp-key="${escapeHtml(key)}" title="-1 ${escapeHtml(unit)}">-1</button>` : ""}
+                        </div>
+                        <div class="supp-compact-sub">
+                            <div class="supp-compact-meta">${normBadge} ${takenTime} · <span class="${stockClass}">Ост: ${stock}</span></div>
                         </div>
                     </div>
                 `;
             }
 
             return `
-                <div class="card bg-gray supp-card flex-col gap-2${archClass}" style="padding:10px 12px; opacity:${normMet ? 0.78 : (item.archived ? 0.55 : 1)};">
-                    <div class="flex align-center gap-2">
-                        <input type="checkbox" id="${prefix}_${escapeHtml(key)}" class="checkbox" data-supp-id="${escapeHtml(key)}" ${isChecked ? "checked" : ""}>
-                        <label for="${prefix}_${escapeHtml(key)}" style="flex:1; cursor:pointer; font-size:14px; font-weight:700;">
-                            <div class="flex align-center flex-wrap gap-1">
-                                <span>${escapeHtml(item.label)}</span>
-                                ${doseBadge}
-                                ${archBadge}
-                            </div>
+                <div class="supp-compact-card supp-card${archClass}" style="opacity:${normMet ? 0.78 : (item.archived ? 0.55 : 1)};">
+                    <div class="supp-compact-row">
+                        <label for="${prefix}_${escapeHtml(key)}" class="supp-compact-label">
+                            <input type="checkbox" id="${prefix}_${escapeHtml(key)}" class="supp-checkbox-sm" data-supp-id="${escapeHtml(key)}" ${isChecked ? "checked" : ""}>
+                            <span class="supp-compact-name">${escapeHtml(item.label)}</span>
+                            ${doseBadge}${archBadge}
                         </label>
-                        <div class="flex gap-1" style="flex-shrink:0;">
+                        <div class="supp-compact-actions">
                             <button type="button" class="supp-icon-btn" data-supp-edit="${escapeHtml(key)}" title="Редактировать БАД">✏️</button>
                             <button type="button" class="supp-icon-btn" data-supp-archive="${escapeHtml(key)}" title="${item.archived ? "Вернуть из архива" : "Скрыть в архив"}">${item.archived ? "♻️" : "📦"}</button>
                         </div>
                     </div>
-                    <div class="flex justify-between align-center flex-wrap gap-1" style="padding-left:32px;">
-                        <div class="flex flex-wrap align-center gap-2">
-                            ${normBadge}
-                            ${takenTime}
+                    <div class="supp-compact-sub">
+                        <div class="supp-compact-meta">
+                            ${normBadge} ${takenTime} · <span class="${stockClass}">${stock} ${escapeHtml(unit)} (~${daysLeft}д)</span> ${expiryHtml}${lotInfo}
                         </div>
-                        <div class="flex gap-1 align-center">
+                        <div class="supp-compact-actions">
                             <button type="button" class="supp-stepper-btn supp-stepper-minus" data-supp-step="-1" data-supp-key="${escapeHtml(key)}" ${takenCount <= 0 ? "disabled" : ""}>-1</button>
                             <button type="button" class="supp-stepper-btn" data-supp-step="+1" data-supp-key="${escapeHtml(key)}">+1</button>
                             <button type="button" class="supp-stepper-btn" data-supp-step="+2" data-supp-key="${escapeHtml(key)}">+2</button>
                         </div>
-                    </div>
-                    <div class="flex justify-between align-center flex-wrap gap-2 text-xs" style="padding-left:32px;">
-                        ${stockHtml}
-                        <div class="flex flex-wrap gap-2">${expiryHtml}${lotInfo}</div>
                     </div>
                 </div>
             `;

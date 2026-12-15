@@ -38,7 +38,7 @@ object VikaCallManager {
     private const val KEY_VIDEO_LOOP_META_JSON = "vika_video_loop_meta_json"
 
     const val CALL_SLOT_BASE_ID = 2501
-    const val MAX_CALL_SLOTS = 6
+    const val MAX_CALL_SLOTS = 10
     const val REDIAL_ALARM_ID = 2599
     const val TRANSCRIPT_INBOX_NOTIF_ID = 2560
     const val CLIPS_DIR_NAME = "vika_voice_clips"
@@ -235,6 +235,7 @@ object VikaCallManager {
         return when (clean) {
             "morning", "wake", "breakfast" -> "morning"
             "workout", "jeff", "train", "gym" -> "workout"
+            "freq", "phase", "phaseengine", "frequency", "frequencies", "genus", "flow", "sws" -> "freq"
             "tease", "spicy", "flirt", "reward" -> "tease"
             "care", "evening", "sleep", "meditation" -> "care"
             else -> "general"
@@ -244,6 +245,7 @@ object VikaCallManager {
     fun scenarioLabelRu(scenario: String): String = when (normalizeScenario(scenario)) {
         "morning" -> "☀️ Утро / Микулин"
         "workout" -> "🦴 Джефф / Треня"
+        "freq" -> "🎧 Частоты PhaseEngine"
         "tease" -> "😈 Дерзкий пинок"
         "care" -> "🌬️ Вечер / ЦНС"
         else -> "💬 Общий"
@@ -621,6 +623,7 @@ object VikaCallManager {
         val low = origName.lowercase()
         return when {
             low.contains("utro") || low.contains("podem") || low.contains("mikulin") || low.contains("morning") -> "morning"
+            low.contains("freq") || low.contains("phase") || low.contains("genus") || low.contains("sws") || low.contains("titan") -> "freq"
             low.contains("trenya") || low.contains("prised") || low.contains("girobol") ||
                 low.contains("kovrik") || low.contains("moriarti") || low.contains("kollagen") || low.contains("jeff") -> "workout"
             low.contains("sbros") || low.contains("naezd") || low.contains("pinki") || low.contains("pohvala") || low.contains("tease") -> "tease"
@@ -801,15 +804,41 @@ object VikaCallManager {
             "Саня, время сбавить обороты и поберечь ЦНС. После ужина гаси лишний шум, выпей вечерние добавки, проверь график света и готовься к глубокому восстановлению.",
             "Солнышко, вечерний чек от Вики. Проверь воду, заряд павербанков на случай отключения света, убери синий свет экранов и дай спине мягко расслабиться перед сном."
         ),
+        "freq" to listOf(
+            "Саня, пора включить PhaseEngine на нужную частоту! Не крути вслепую — держи громкость и тайминг строго по научному паспорту режима!",
+            "Алло, мой кибер-физик! Время сверить PhaseEngine: ставь режим строго под свой текущий час и не задирай громкость выше комфорта."
+        ),
         "general" to listOf(
             "Саня, на связи Вика! Пора оторваться от экрана: проверь воду, осанку, план по Джефу или силовым и отметь прогресс в Жилистом Танке!",
             "Алло, Мега Пупсик! Не забивай на режим: выпей глоток воды, проверь электроплиту и график света, и держи свой протокол на уровне!"
         )
     )
 
+    fun buildPhaseEngineCallPhrase(nowMillis: Long = System.currentTimeMillis()): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val minsOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        return when {
+            minsOfDay in (6 * 60)..(11 * 60 + 14) ->
+                "Саня, на связи Вика по частотам! Если утренний блок и душ позади, включай Утро Дженус в PhaseEngine на пятнадцать-тридцать минут, громкость семь-девять из пятнадцати: сорок герц и тринадцать с половиной уберут сонный туман без кофе!"
+            minsOfDay in (11 * 60 + 15)..(15 * 60 + 59) ->
+                "Алло, Мега Пупсик! Для кодинга и работы сейчас идеален День Флоу в PhaseEngine: двадцать-сорок пять минут, громкость шесть-восемь из пятнадцати, десять и два герца альфа-ритм. А если только закончил тренировку — сразу ставь Титан Атлет Рекавери на десять-двадцать минут на пять-семь из пятнадцати!"
+            minsOfDay in (16 * 60)..(18 * 60 + 59) ->
+                "Тигр, время переключаться на Врата Гейтвей в PhaseEngine! Пятнадцать-двадцать пять минут на громкости четыре-шесть из пятнадцати снимут напряжение после нагрузок. Если мышцы гудят или устал — бери Титан Легаси на двадцать-сорок минут!"
+            minsOfDay in (19 * 60)..(20 * 60 + 29) ->
+                "Саня, сейчас окно для Эпифиз Гамма ПАК в PhaseEngine — но ТОЛЬКО если читаешь или учишь! Пятнадцать-тридцать минут, громкость пять-семь из пятнадцати. Если просто отдыхаешь, не гоняй сорок герц поздно вечером, лучше подожди Эфир или Титан."
+            minsOfDay in (20 * 60 + 30)..(21 * 60 + 59) ->
+                "Солнышко, готовь голову ко сну: запускай Эфир Плазма в PhaseEngine на пятнадцать-двадцать минут, тихая громкость три-пять из пятнадцати. Это мягко выгрузит лишние мысли перед ночным режимом!"
+            else ->
+                "Мой сладкий, уже пора в кровать! Запускай Ночь Эс-Вэ-Эс Протокол в PhaseEngine на тридцать-шестьдесят минут и тихой громкости три-пять из пятнадцати — полтора герца дельта и сонные веретёна утянут в глубокое восстановление!"
+        }
+    }
+
     @Synchronized
     fun buildOfflinePhrase(ctx: Context, scenario: String, forceNext: Boolean = false): String {
         val norm = normalizeScenario(scenario)
+        if (norm == "freq") {
+            return buildPhaseEngineCallPhrase()
+        }
         val bank = PHRASE_BANK[norm] ?: PHRASE_BANK.getValue("general")
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val prev = sp.getInt("${KEY_LAST_PHRASE_IDX}_$norm", -1)
@@ -1174,7 +1203,10 @@ object VikaCallManager {
         val u = userText.lowercase()
         return when {
             u.contains("отбой") || u.contains("пока") || u.contains("спать") || u.contains("хватит") || u.contains("закончил") ->
-                "Приняла, солнышко! Перехожу на оффлайн-режим, отдыхай или жми завершение — держи режим!"
+                "Приняла, солнышко! В кровать не забудь тихий Ночь Эс-Вэ-Эс Протокол на громкости три-пять из пятнадцати на тридцать минут, отдыхай!"
+            u.contains("частот") || u.contains("phase") || u.contains("фейз") || u.contains("genus") || u.contains("flow") ||
+                u.contains("врата") || u.contains("титан") || u.contains("эпифиз") || u.contains("эфир") || u.contains("sws") ->
+                buildPhaseEngineCallPhrase()
             u.contains("микулин") || u.contains("зарядк") || u.contains("суглоб") || u.contains("джеф") || u.contains("пресс") ->
                 "Красавчик, тигр! Раз суглобы и Джефф в деле — не забудь 10 минут перерыв перед прессом и 20 минут до Мориарти!"
             u.contains("сделал") || u.contains("готово") || u.contains("выполнил") || u.contains("понял") || u.contains("ок") ->
@@ -1203,7 +1235,8 @@ object VikaCallManager {
             1) Отвечай живо, коротко и разговорно: 1–3 энергичные фразы (максимум 45 слов), ЧИСТЫЙ текст без markdown, списков, скобок и звёздочек, чтобы идеально звучало вслух.
             2) Реагируй прямо на то, что только что сказал Саня. Можешь подколоть, похвалить, напомнить шаг.
             3) Утренний порядок если спрашивает: вода + Микулин 120 -> Джефф суглобы 5-10м + сколиоз -> 10м пауза -> Джефф пресс 10м -> 20м пауза -> Мориарти -> коллаген+Вит C -> душ 20м -> через ~30м завтрак.
-            4) Сценарий: ${scenarioLabelRu(scenario)}. Свет: ${blackout.optString("aiSummary", "ок").take(90)}.
+            4) Протоколы частот PhaseEngine (всегда называй режим, минуты и громкость из 15): 06-11 Утро GENUS (15-30м, 7-9/15); 11-16 День Flow (20-45м, 6-8/15); 16-19 Врата Gateway (15-25м, 4-6/15); 19-21 Эпифиз Gamma PAC только для учёбы/чтения (15-30м, 5-7/15); 20-22 Эфир Plasma (15-20м, 3-5/15); 22-04 Ночь SWS (30-60м, 3-5/15); любое время при усталости — Титан Legacy (20-40м, 6-8/15); сразу после трени — Титан Athlete Recovery (10-20м, 5-7/15). Сейчас: ${CoachScheduler.buildPhaseEngineHint()}.
+            5) Сценарий: ${scenarioLabelRu(scenario)}. Свет: ${blackout.optString("aiSummary", "ок").take(90)}.
         """.trimIndent()
 
         val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))

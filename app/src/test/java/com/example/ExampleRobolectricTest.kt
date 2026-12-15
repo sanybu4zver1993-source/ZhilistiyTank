@@ -1873,23 +1873,19 @@ class ExampleRobolectricTest {
       "btnTogglePotConstructor",
       "aiPoolCloudflareAccountWrap",
       "aiPoolCloudflareAccountId",
-      "openrouter_deepseek_v4",
-      "openrouter_nemotron_ultra",
-      "openrouter_nemotron_fast",
-      "openrouter_nemotron_vl",
       "mistral",
       "github",
       "requesty",
-      "nvidia_vision",
-      "zai_glm47",
-      "zai_vision",
       "cohere",
       "ovhcloud",
-      "termux_ollama",
       "toggleActivePotConstructorUI",
-      "onAiPoolProviderChanged"
+      "onAiPoolProviderChanged",
+      "aiPoolRolePresetSelect",
+      "aiPoolModelSelect",
+      "trainerReserveProviderSelect",
+      "visionReserveProviderSelect"
     ).forEach { token ->
-      org.junit.Assert.assertTrue("index.html missing Part G token: $token", indexHtml.contains(token))
+      org.junit.Assert.assertTrue("index.html missing Part G/E token: $token", indexHtml.contains(token))
     }
 
     val idMatches = Regex("""\sid=["']([^"']+)["']""").findAll(indexHtml).map { it.groupValues[1] }.toList()
@@ -1897,6 +1893,18 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue("Duplicate IDs found in index.html: $duplicateIds", duplicateIds.isEmpty())
 
     val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    listOf(
+      "openrouter_deepseek_v4",
+      "openrouter_nemotron_ultra",
+      "openrouter_nemotron_fast",
+      "openrouter_nemotron_vl",
+      "nvidia_vision",
+      "zai_glm47",
+      "zai_vision",
+      "termux_ollama"
+    ).forEach { presetKey ->
+      org.junit.Assert.assertTrue("cyberpunk_ai.js missing AI pool preset: $presetKey", aiJs.contains(presetKey))
+    }
     org.junit.Assert.assertFalse(aiJs.contains("deepseek-chat-v3-0324"))
     org.junit.Assert.assertFalse(aiJs.contains("VeinyTank"))
     org.junit.Assert.assertTrue(aiJs.contains("deepseek/deepseek-v4-flash"))
@@ -3310,6 +3318,214 @@ class ExampleRobolectricTest {
       nm.cancelAll()
       VikaCallManager.clearAll(context)
     }
+  }
+
+  @Test
+  fun `Part C model policy parity and PhaseEngine frequency integration work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    VikaCallManager.clearAll(context)
+    CoachScheduler.clearAll(context)
+
+    try {
+      // 1. VikaCallManager supports 10 slots and "freq" PhaseEngine scenario
+      assertEquals(10, VikaCallManager.MAX_CALL_SLOTS)
+      assertEquals("freq", VikaCallManager.normalizeScenario("freq"))
+      assertEquals("freq", VikaCallManager.normalizeScenario("PhaseEngine"))
+      assertEquals("freq", VikaCallManager.normalizeScenario("GENUS"))
+      org.junit.Assert.assertTrue(VikaCallManager.scenarioLabelRu("freq").contains("PhaseEngine"))
+
+      val morningCal = java.util.Calendar.getInstance().apply { set(2026, java.util.Calendar.DECEMBER, 14, 10, 30, 0) }
+      val dayCal = java.util.Calendar.getInstance().apply { set(2026, java.util.Calendar.DECEMBER, 14, 13, 0, 0) }
+      val eveCal = java.util.Calendar.getInstance().apply { set(2026, java.util.Calendar.DECEMBER, 14, 17, 15, 0) }
+      val studyCal = java.util.Calendar.getInstance().apply { set(2026, java.util.Calendar.DECEMBER, 14, 19, 30, 0) }
+      val plasmaCal = java.util.Calendar.getInstance().apply { set(2026, java.util.Calendar.DECEMBER, 14, 21, 0, 0) }
+      val nightCal = java.util.Calendar.getInstance().apply { set(2026, java.util.Calendar.DECEMBER, 14, 22, 30, 0) }
+
+      org.junit.Assert.assertTrue(VikaCallManager.buildPhaseEngineCallPhrase(morningCal.timeInMillis).contains("Дженус"))
+      org.junit.Assert.assertTrue(VikaCallManager.buildPhaseEngineCallPhrase(dayCal.timeInMillis).contains("День Флоу"))
+      org.junit.Assert.assertTrue(VikaCallManager.buildPhaseEngineCallPhrase(eveCal.timeInMillis).contains("Врата Гейтвей"))
+      org.junit.Assert.assertTrue(VikaCallManager.buildPhaseEngineCallPhrase(studyCal.timeInMillis).contains("Эпифиз Гамма"))
+      org.junit.Assert.assertTrue(VikaCallManager.buildPhaseEngineCallPhrase(plasmaCal.timeInMillis).contains("Эфир Плазма"))
+      org.junit.Assert.assertTrue(VikaCallManager.buildPhaseEngineCallPhrase(nightCal.timeInMillis).contains("Ночь Эс-Вэ-Эс"))
+
+      org.junit.Assert.assertTrue(CoachScheduler.buildPhaseEngineHint(morningCal).contains("GENUS"))
+      org.junit.Assert.assertTrue(CoachScheduler.buildPhaseEngineHint(dayCal).contains("Flow"))
+      org.junit.Assert.assertTrue(CoachScheduler.buildPhaseEngineHint(eveCal).contains("Gateway"))
+      org.junit.Assert.assertTrue(CoachScheduler.buildPhaseEngineHint(studyCal).contains("Gamma PAC"))
+      org.junit.Assert.assertTrue(CoachScheduler.buildPhaseEngineHint(plasmaCal).contains("Plasma"))
+      org.junit.Assert.assertTrue(CoachScheduler.buildPhaseEngineHint(nightCal).contains("SWS"))
+
+      val freqReply = VikaCallManager.buildContextualOfflineReply(context, "freq", "Какую частоту включить в PhaseEngine?")
+      org.junit.Assert.assertTrue(freqReply.contains("PhaseEngine"))
+
+      // 2. Web assets model cascades & presets match AiModelPolicy.kt cleanly
+      val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(aiJs.contains("nvidia/nemotron-3.5-lightning-30b-a3b"))
+      org.junit.Assert.assertTrue(aiJs.contains("stepfun-ai/step-5-preview"))
+      org.junit.Assert.assertTrue(aiJs.contains("z-ai/glm-5.3-flash"))
+      org.junit.Assert.assertTrue(aiJs.contains("@cf/daily-co/phonellm-mini-alpha-2"))
+      org.junit.Assert.assertTrue(aiJs.contains("pixtral-large-latest"))
+      org.junit.Assert.assertTrue(aiJs.contains("PHASE_ENGINE_PROTOCOLS"))
+      org.junit.Assert.assertTrue(aiJs.contains("applyPhaseEngineCallSlotsUI"))
+      org.junit.Assert.assertFalse(aiJs.contains("CF Llama 3.1 8B Fast"))
+      org.junit.Assert.assertFalse(aiJs.contains("voice_call: [\"@cf/meta/llama-3.1-8b-instruct-fast"))
+
+      val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(html.contains("phaseEngineCard"))
+      org.junit.Assert.assertTrue(html.contains("<option value=\"freq\">"))
+      org.junit.Assert.assertTrue(html.contains("applyPhaseEngineCallSlotsUI()"))
+
+      val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(appJs.contains("renderPhaseEngineCardUI"))
+    } finally {
+      CoachScheduler.clearAll(context)
+      VikaCallManager.clearAll(context)
+    }
+  }
+
+  @Test
+  fun `Part D dynamic v4_2 build badge Vika 10-slot management duplicate-ID audit and 360dp CSS pass`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    // 1. Version parity: BuildConfig & ApkIntegrityGuard dynamically expose 4.2
+    assertEquals("4.2", BuildConfig.VERSION_NAME)
+    assertEquals(42, BuildConfig.VERSION_CODE)
+    val report = ApkIntegrityGuard.getIntegrityReportJson(context)
+    org.junit.Assert.assertTrue(report.optBoolean("ok", false))
+    assertEquals("4.2", report.optString("versionName"))
+    assertEquals(42L, report.optLong("versionCode"))
+
+    // 2. HTML duplicate-ID check & Vika 10-slot controls
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val idMatches = Regex("""\bid\s*=\s*["']([^"']+)["']""").findAll(html).map { it.groupValues[1] }.toList()
+    val duplicateIds = idMatches.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate DOM ids found in index.html: $duplicateIds", duplicateIds.isEmpty())
+    org.junit.Assert.assertTrue(html.contains("id=\"vikaSlotsCountBadge\""))
+    org.junit.Assert.assertTrue(html.contains("addVikaCallSlotUI()"))
+    org.junit.Assert.assertTrue(html.contains("OpenAI-резерв / Пул AI"))
+
+    // 3. JS checks: 10-slot add/remove, loopback custom AI detection, PhaseEngine workout refresh
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(aiJs.contains("readVikaScheduleSlotsFromDom"))
+    org.junit.Assert.assertTrue(aiJs.contains("window.addVikaCallSlotUI"))
+    org.junit.Assert.assertTrue(aiJs.contains("window.removeVikaCallSlotUI"))
+    org.junit.Assert.assertTrue(aiJs.contains("isKeylessCustomEndpoint"))
+    org.junit.Assert.assertTrue(aiJs.contains("127\\.0\\.0\\.1|localhost"))
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("addVikaCallSlotUI"))
+    org.junit.Assert.assertTrue(appJs.contains("removeVikaCallSlotUI"))
+    org.junit.Assert.assertTrue(appJs.contains("window.renderPhaseEngineCardUI"))
+    org.junit.Assert.assertTrue(appJs.contains("window.updateAppVersionBadgeUI"))
+
+    // 4. CSS 360dp responsive rules
+    val css = context.assets.open("style.css").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(css.contains(".vika-slot-row"))
+    org.junit.Assert.assertTrue(css.contains(".vika-slot-time"))
+    org.junit.Assert.assertTrue(css.contains(".vika-slot-del"))
+    org.junit.Assert.assertTrue(css.contains(".grid-3 .btn-sm"))
+  }
+
+  @Test
+  fun `Part D UI cleanup help modals 3-col grids compact supps and Shizuku modal work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val idMatches = Regex("""\bid\s*=\s*["']([^"']+)["']""").findAll(html).map { it.groupValues[1] }.toList()
+    val duplicateIds = idMatches.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate DOM ids found in index.html: $duplicateIds", duplicateIds.isEmpty())
+    org.junit.Assert.assertFalse(html.contains("Фотограф"))
+    org.junit.Assert.assertTrue(html.contains("chip-grid-3"))
+    org.junit.Assert.assertTrue(html.contains("daily-comment-tall"))
+    org.junit.Assert.assertTrue(html.contains("autoGrowDailyComment(this)"))
+    org.junit.Assert.assertTrue(html.contains("openHelpTopic('blackout')"))
+    org.junit.Assert.assertTrue(html.contains("openHelpTopic('shizuku_cmds')"))
+    org.junit.Assert.assertTrue(html.contains("id=\"btnOpenShizukuCmdsModal\""))
+    org.junit.Assert.assertFalse(html.contains("copyShizukuCmdUI("))
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("window.SHIZUKU_UID2000_CMDS"))
+    org.junit.Assert.assertTrue(appJs.contains("window.HELP_TOPICS"))
+    org.junit.Assert.assertTrue(appJs.contains("window.openHelpTopic"))
+    org.junit.Assert.assertTrue(appJs.contains("window.copyHelpTopicText"))
+    org.junit.Assert.assertTrue(appJs.contains("window.copyAllShizukuCmds"))
+    org.junit.Assert.assertTrue(appJs.contains("window.autoGrowDailyComment"))
+    org.junit.Assert.assertTrue(appJs.contains("shizuku_cmds"))
+    org.junit.Assert.assertTrue(appJs.contains("blackout"))
+
+    val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(cnsJs.contains("supp-compact-card"))
+    org.junit.Assert.assertTrue(cnsJs.contains("Бодрый / Кайф"))
+    org.junit.Assert.assertTrue(cnsJs.contains("Тяж. треня"))
+    org.junit.Assert.assertTrue(cnsJs.contains("data-trigger=\"\${escapeHtml(t)}\""))
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(aiJs.contains("daily-stage-btn"))
+    org.junit.Assert.assertTrue(aiJs.contains("rawAccordion"))
+    org.junit.Assert.assertFalse(aiJs.contains("<details open"))
+
+    val css = context.assets.open("style.css").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(css.contains(".help-dot-btn"))
+    org.junit.Assert.assertTrue(css.contains(".chip-grid-3"))
+    org.junit.Assert.assertTrue(css.contains(".daily-comment-tall"))
+    org.junit.Assert.assertTrue(css.contains(".supp-compact-card"))
+  }
+
+  @Test
+  fun `Part E cascading AI dropdowns paste buttons top pointer-none toast and 360dp styles work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val idMatches = Regex("""\bid\s*=\s*["']([^"']+)["']""").findAll(html).map { it.groupValues[1] }.toList()
+    val duplicateIds = idMatches.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate DOM ids found in index.html: $duplicateIds", duplicateIds.isEmpty())
+    org.junit.Assert.assertFalse(html.contains("Фотограф"))
+    org.junit.Assert.assertFalse(html.contains("applyAiPoolPresetUI("))
+    org.junit.Assert.assertFalse(html.contains("applyCustomProviderPreset("))
+    listOf(
+      "aiPoolProviderSelect",
+      "aiPoolRolePresetSelect",
+      "aiPoolModelSelect",
+      "aiPoolThinkingSelect",
+      "trainerReserveProviderSelect",
+      "trainerReserveModelSelect",
+      "visionReserveProviderSelect",
+      "visionReserveModelSelect",
+      "btnPasteAiPoolKey",
+      "pasteInputFromClipboardUI",
+      "Звонящий Тренер"
+    ).forEach { token ->
+      org.junit.Assert.assertTrue("index.html missing Part E token: $token", html.contains(token))
+    }
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    listOf(
+      "refreshAiPoolCascadeOptions",
+      "onAiPoolRoleChanged",
+      "onAiPoolModelSelectChanged",
+      "onAiPoolThinkingChanged",
+      "onReserveProviderChanged",
+      "onReserveModelChanged",
+      "refreshReserveCascadeUI",
+      "@cf/daily-co/phonellm-mini-alpha-2",
+      "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "Groq не поддерживает фото еды"
+    ).forEach { token ->
+      org.junit.Assert.assertTrue("cyberpunk_ai.js missing Part E token: $token", aiJs.contains(token))
+    }
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("pointer-events:none"))
+    org.junit.Assert.assertTrue(appJs.contains("top:calc("))
+    org.junit.Assert.assertFalse(appJs.contains("bottom:20px;left:50%"))
+    org.junit.Assert.assertTrue(appJs.contains("window.pasteInputFromClipboardUI"))
+    org.junit.Assert.assertTrue(appJs.contains("readTextFromClipboard"))
+
+    val css = context.assets.open("style.css").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(css.contains(".cascade-select"))
+    org.junit.Assert.assertTrue(css.contains(".key-paste-row"))
+    org.junit.Assert.assertTrue(css.contains("@media (max-width: 390px)"))
+    org.junit.Assert.assertTrue(css.contains("appearance: none"))
   }
 }
 

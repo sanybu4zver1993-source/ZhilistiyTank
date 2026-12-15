@@ -14,8 +14,8 @@ android {
     applicationId = "com.veinytank.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 42
+    versionName = "4.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     buildConfigField("boolean", "STEALTH_FACADE_DEFAULT", "true")

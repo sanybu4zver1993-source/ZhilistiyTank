@@ -2099,6 +2099,19 @@ class WebAppInterface(
         }
     }
 
+    @JavascriptInterface
+    fun readTextFromClipboard(): String {
+        if (!requireActiveSession()) return ""
+        return try {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = cm.primaryClip ?: return ""
+            if (clip.itemCount <= 0) return ""
+            clip.getItemAt(0).coerceToText(context)?.toString()?.trim().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
     // --- Native Food Photo Compression & Optional Voice Input ---
     @JavascriptInterface
     fun pickAndCompressFoodPhotoAsync(callbackName: String) {
@@ -2453,7 +2466,7 @@ class WebAppInterface(
                             l == "gemini-3-flash-preview" -> 5
                             l == "gemini-2.5-flash" -> 6
                             l == "gemini-3.5-flash-lite" -> 7
-                            l == "gemini-3.1-flash-lite" -> 8
+                            l == "gemini-3.1-flash-lite-preview" || l == "gemini-3.1-flash-lite" -> 8
                             l == "gemini-flash-lite-latest" -> 9
                             l == "gemini-2.5-flash-lite" -> 10
                             l == "gemma-4-26b-a4b-it" -> 11
@@ -3075,7 +3088,7 @@ class WebAppInterface(
         if (res.optBoolean("ok", false)) return res
         val st = res.optInt("status", 0)
         if (st == 429 || st == 503) {
-            val secondary = "gemini-3.1-flash-lite"
+            val secondary = "gemini-3.1-flash-lite-preview"
             val res2 = probeGeminiKey(apiKey, secondary)
             res2.put("model", secondary)
             if (res2.optBoolean("ok", false)) return res2

@@ -1727,6 +1727,10 @@ object CoachScheduler {
         if (cfg.liveStateSummary.isNotBlank()) {
             parts.add("📊 Сейчас: ${cfg.liveStateSummary.trim().take(240)}")
         }
+        val phaseHint = buildPhaseEngineHint(calNow)
+        if (phaseHint.isNotBlank()) {
+            parts.add("🎧 PhaseEngine: $phaseHint")
+        }
         if (blackoutInfo.isNotBlank()) {
             parts.add("💡 Свет: ${blackoutInfo.trim().take(140)}")
         }
@@ -1983,7 +1987,7 @@ object CoachScheduler {
         val rewardBitmap = prePickedReward?.let {
             VaultGalleryManager.loadDecryptedPhotoBitmap(ctx, it.id, thumbOnly = false)
         }
-        val attachedRewardId = if (rewardBitmap != null && prePickedReward != null) {
+        val attachedRewardId = if (rewardBitmap != null) {
             markRewardPhotoShown(ctx, prePickedReward.id, nowMillis)
             prePickedReward.id
         } else ""
@@ -2156,6 +2160,24 @@ object CoachScheduler {
         return PRIVATE_BLOCK_REGEX.replace(raw, "[личное скрыто]")
     }
 
+    fun buildPhaseEngineHint(cal: Calendar = Calendar.getInstance()): String {
+        val minsOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        return when {
+            minsOfDay in (6 * 60)..(11 * 60 + 14) ->
+                "Утро (GENUS) · 15–30м · громк. 7–9/15 (после душа и завтрака, снять сонный туман 40 Гц + 13.5 Гц SMR)"
+            minsOfDay in (11 * 60 + 15)..(15 * 60 + 59) ->
+                "День (Flow) · 20–45м · громк. 6–8/15 (поток 10.2 Гц Alpha -> 14 Гц SMR; сразу после трени — Титан Athlete 10–20м, 5–7/15)"
+            minsOfDay in (16 * 60)..(18 * 60 + 59) ->
+                "Врата (Gateway) · 15–25м · громк. 4–6/15 (парасимпатика ~7 Гц; при мышечной боли/усталости — Титан Legacy 20–40м, 6–8/15)"
+            minsOfDay in (19 * 60)..(20 * 60 + 29) ->
+                "Эпифиз (Gamma PAC) · 15–30м · громк. 5–7/15 (ТОЛЬКО для чтения/учёбы; если отдыхаешь — не стимулируй 40 Гц)"
+            minsOfDay in (20 * 60 + 30)..(21 * 60 + 59) ->
+                "Эфир (Plasma) · 15–20м · громк. 3–5/15 (выгрузка тревоги и мыслей перед сном)"
+            else ->
+                "Ночь (SWS Protocol) · 30–60м · громк. 3–5/15 (1.5 Гц Delta + веретёна, строго в постели ко сну)"
+        }
+    }
+
     internal fun buildAiPushPrompt(
         cfg: PushConfig,
         cp: Checkpoint,
@@ -2245,6 +2267,8 @@ object CoachScheduler {
             ${if (dossierForPrompt.isNotBlank()) "Досье и режим (обращайся по имени, если указано): $dossierForPrompt" else ""}
             ${if (cfg.suppsSummary.isNotBlank()) "Стек добавок: ${cfg.suppsSummary.take(250)}" else ""}
             ${if (workoutSummarySafe.isNotBlank()) "План тренировок: $workoutSummarySafe" else ""}
+            🎧 Текущее окно PhaseEngine: ${buildPhaseEngineHint(cal)}.
+            (Паспорт 8 режимов PhaseEngine: 1. Утро GENUS 06-11 15-30м 7-9/15; 2. День Flow 11-16 20-45м 6-8/15; 3. Врата Gateway 16-19 15-25м 4-6/15; 4. Эпифиз Gamma PAC 19-21 15-30м 5-7/15 только учёба; 5. Эфир Plasma 20-22 15-20м 3-5/15; 6. Ночь SWS 22-04 30-60м 3-5/15; 7. Титан Legacy любое время при усталости/боли 20-40м 6-8/15; 8. Титан Athlete сразу после трени 10-20м 5-7/15 — при желании коротко подскажи частоту и громкость/15).
             ${if (rewardLookHint.isNotBlank()) "БОНУС К ЭТОМУ ПУШУ: локально к этому уведомлению прикрепляется закрытый бонус от тебя (теги и заметки строго приватны). В конце естественно намекни на прикреплённый бонус для мотивации!" else ""}
 
             ТРЕБОВАНИЯ:

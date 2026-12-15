@@ -52,10 +52,37 @@ window.showToast = (msg) => {
     const t = document.createElement("div");
     t.id = "vtActiveToast";
     t.innerText = msg;
-    t.style.cssText = "position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--primary);color:#000;padding:11px 18px;border-radius:10px;font-weight:700;font-size:13px;z-index:10000;box-shadow:0 6px 16px rgba(0,0,0,0.6);text-align:center;max-width:88vw;";
+    t.style.cssText = "position:fixed;top:calc(env(safe-area-inset-top, 0px) + 58px);bottom:auto;left:50%;transform:translateX(-50%);background:rgba(187,134,252,0.96);color:#000;padding:9px 15px;border-radius:10px;font-weight:700;font-size:12.5px;line-height:1.3;z-index:10000;box-shadow:0 6px 18px rgba(0,0,0,0.65);text-align:center;max-width:min(92vw, 380px);pointer-events:none;word-break:break-word;";
     document.body.appendChild(t);
     window.haptic(25);
-    setTimeout(() => { if (t.parentNode) t.remove(); }, 3500);
+    setTimeout(() => { if (t.parentNode) t.remove(); }, 2500);
+};
+
+window.pasteInputFromClipboardUI = async (inputId, afterFn) => {
+    const el = document.getElementById(inputId);
+    if (!el) return;
+    let txt = "";
+    try {
+        if (window.AndroidBridge && window.AndroidBridge.readTextFromClipboard) {
+            txt = String(window.AndroidBridge.readTextFromClipboard() || "").trim();
+        }
+    } catch (_) {}
+    if (!txt && navigator.clipboard && navigator.clipboard.readText) {
+        try {
+            txt = String((await navigator.clipboard.readText()) || "").trim();
+        } catch (_) {}
+    }
+    if (!txt) {
+        el.focus();
+        return showToast("📋 Буфер обмена пуст — вставь вручную через удержание в поле");
+    }
+    el.value = txt;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    if (typeof afterFn === "function") {
+        try { afterFn(txt); } catch (_) {}
+    }
+    showToast("📋 Ключ вставлен из буфера!");
 };
 
 window.openAppModal = (title, htmlContent) => {
@@ -1128,6 +1155,7 @@ window.hydrateAllUI = () => {
     if (window.calculateRecoveryScore) window.calculateRecoveryScore();
     if (window.renderHeatmap) window.renderHeatmap();
     if (window.renderWorkoutPlanUI) window.renderWorkoutPlanUI();
+    if (window.renderPhaseEngineCardUI) window.renderPhaseEngineCardUI();
     if (window.loadApiKeysUI) window.loadApiKeysUI();
     if (window.renderAiPoolUI) window.renderAiPoolUI();
     if (window.renderAiAvatarsUI) window.renderAiAvatarsUI();
@@ -1528,8 +1556,9 @@ window.showModule = (id) => {
     if (id === "nutrition" && window.renderQuickFoodCatalog) {
         window.renderQuickFoodCatalog();
     }
-    if (id === "workout" && window.updateWorkoutUI) {
-        window.updateWorkoutUI();
+    if (id === "workout") {
+        if (window.updateWorkoutUI) window.updateWorkoutUI();
+        if (window.renderPhaseEngineCardUI) window.renderPhaseEngineCardUI();
     }
     if (id === "biometrics") {
         if (window.bindPvtButton) window.bindPvtButton();
@@ -3623,6 +3652,173 @@ window.completeOnboardingWizard = (skipped = false) => {
     showToast(skipped ? "🧭 Мастер пропущен (можно открыть в ⚙️ Настройках)" : "✅ Стартовая настройка завершена!");
 };
 
+window.SHIZUKU_UID2000_CMDS = [
+    { label: "whitelist Doze (+com.veinytank.app)", cmd: "dumpsys deviceidle whitelist +com.veinytank.app" },
+    { label: "exact alarm (SCHEDULE_EXACT_ALARM)", cmd: "appops set com.veinytank.app SCHEDULE_EXACT_ALARM allow" },
+    { label: "фон HyperOS (RUN_ANY_IN_BACKGROUND)", cmd: "cmd appops set com.veinytank.app RUN_ANY_IN_BACKGROUND allow" },
+    { label: "звонок (USE_FULL_SCREEN_INTENT)", cmd: "cmd appops set com.veinytank.app USE_FULL_SCREEN_INTENT allow" },
+    { label: "поверх окон (SYSTEM_ALERT_WINDOW)", cmd: "cmd appops set com.veinytank.app SYSTEM_ALERT_WINDOW allow" }
+];
+
+window.HELP_TOPICS = {
+    blackout: {
+        title: "⚡ График света (ЧОЕ / ДТЭК)",
+        body: "Вставь текст от @ChernigivOEbot или Облэнерго (или отправь в «Жилистый Танк» через «Поделиться» в Telegram).\n\n• Разбор 100% оффлайн (0 AI-токенов), мусорные строки меню убираются автоматически.\n• Исходный текст хранится в сейфе в свёрнутом блоке до кнопки «Очистить», даже когда интервалы уже прошли.\n• Напоминания об отключении ставятся автоматически за 60 мин и оффлайн за 30 мин.\n• В 12:00 дня окно синхронизируется с ИИ для экономии токенов."
+    },
+    daily_comment: {
+        title: "📝 Мой коммент и этапы дня",
+        body: "Пиши или диктуй 🎤 своими словами: во сколько проснулся, Микулин 120, Джефф (суглобы 5–10м + сколиоз → 10м пауза → пресс 10м), 20м пауза → Мориарти, коллаген + Вит C, душ 20м или тренировка.\n\n• Вика-тренер понимает живой текст и автоматически считает интервалы.\n• Тумблер «Экономить токены» пропускает повторный AI-пуш по уже выполненным этапам (кроме срочного предупреждения о блэкауте)."
+    },
+    briefing: {
+        title: "🎙️ Экспресс-брифинг Вики",
+        body: "Быстрая сводка под выбранный сценарий дня:\n• «Озвучить (0 ток.)» — собирает данные локально (сон, свет, ЦНС, план дня) и сразу читает вслух без траты лимитов.\n• «AI-брифинг» — живой разбор из настроенного ИИ-пула.\n• «В звонок» — открывает экран входящего вызова от Вики с этим текстом."
+    },
+    meteo: {
+        title: "🌦 Погода и Магнитные бури",
+        body: "Локальная телеметрия погоды (Open-Meteo) и геомагнитного индекса Kp (NOAA SWPC).\n\nНормы атмосферного давления (мм рт. ст.):\n• < 740 — очень низкое\n• 740–747 — пониженное\n• 748–765 — норма\n• 766–774 — повышенное\n• ≥ 775 — очень высокое"
+    },
+    cns: {
+        title: "🔋 Ресурс ЦНС и Триггеры",
+        body: "Стартовый балл считается по сну и нагрузке. Нажатие на триггер стресса (сирена, недосып и т.д.) снижает текущий ресурс ЦНС.\n\nЕсли ЦНС ≤ 20 — в тренировках автоматически включается щадящий режим DELOAD.\nНажатие на настроение фиксируется с точным временем и сразу видно Вике-тренеру."
+    },
+    dossier_main: {
+        title: "🗃 Личное Досье и Текст",
+        body: "Все поля, диагнозы, аллергии и большое текстовое досье шифруются локально в Vault (AES-256-GCM).\n\nЭти данные используются локально для расчёта КБЖУ, нормы воды (30 мл × вес), медицинского отчёта .txt и контекста ИИ-тренера (учитывается скрытие приватных полей в Настройках)."
+    },
+    dossier_avatar: {
+        title: "👤 Аватарка и Внешность",
+        body: "Аватар отображается в твоих сообщениях в чате с Викой-тренером. Можно выбрать кадр из твоей личной крипто-галереи в 1 клик.\n\nТекстовое описание внешности и целей помогает Вике точнее комментировать форму и прогресс (если включена передача образа в Настройках)."
+    },
+    dossier_rewards: {
+        title: "🎭 Мотивация от Вики (18+)",
+        body: "Материалы шифруются локально в Слот 0 и НИКОГДА не уходят в облако (обходят фильтры и цензуру внешних API).\n\nПоказываются строго по очереди без повторов как в живом чате, так и в оффлайн/онлайн наградах после зачёта тренировок и этапов дня."
+    },
+    dossier_gallery: {
+        title: "📸 Личная крипто-галерея",
+        body: "Фото в категориях «Моё», «Форма» и «Блюда» хранятся строго в закрытом приватном контейнере (Слот 0, без EXIF, скрыты через .nomedia).\n\nПоддерживается локальный расчёт целостности SHA-256, склейка 512px «До → После» и оффлайн-проверка осанки (0 токенов)."
+    },
+    nutrition_smart: {
+        title: "🍗 Гибридный ввод и Кастрюли",
+        body: "• Текстовый и голосовой парсер считает бутерброды по слоям, крупы, мясо, молочку и фрукты полностью оффлайн (0 AI-токенов).\n• «МЕГА-ВАРКА (Кастрюля)» считает общую калорийность и КБЖУ всей кастрюли по сырым ингредиентам и точно списывает съеденные граммы готового блюда."
+    },
+    water: {
+        title: "💧 Трекер Воды и Шторка",
+        body: "Суточная цель берётся из Досье (по умолчанию 30 мл × вес).\n\nПлитка быстрых настроек Quick Settings (+250 мл) в шторке Android синхронизируется с текущим днём. Тихие часы напоминаний: 22:30–08:30."
+    },
+    sleep_mood: {
+        title: "🎭 Настроение, Инсайты и Логи",
+        body: "• Настроение фиксируется с точным временем — Вика-тренер сразу учитывает твоё состояние.\n• Раздел «Инсайты (Spearman + FDR)» строит математические корреляции по реальным замерам PVT (нужно от 14 парных дней) без выдумок ИИ.\n• Дневная лента собирает воду, еду, БАДы, кофеин, сон и тренировки."
+    },
+    workout: {
+        title: "🏋️ Таймер, Деload и Плечи",
+        body: "• Таймер работает без дрейфа времени и даёт мягкий звуковой гонг в конце подхода.\n• На жимах и отжиманиях держи локти под ~45° к корпусу для защиты плечевых суставов.\n• При ресурсе ЦНС ≤ 20/100 автоматически включается режим DELOAD."
+    },
+    biometrics: {
+        title: "🧬 Биометрия ЦНС (PVT)",
+        body: "Тест скорости психомоторной реакции: 5 замеров с калибровкой по кадру (rAF + pointerdown) или в нативном окне VSYNC Compose.\n\nЖми мгновенно при появлении красного сигнала. Личный baseline формируется после 3+ полных серий."
+    },
+    stegano: {
+        title: "🖼 Бэкапы, Стего и Пресеты",
+        body: "• PNG-Стего (AES-256-GCM + Deflate, лимит 512 КБ): прячет зашифрованную базу внутрь картинки (Alpha=255). В мессенджерах отправляй ТОЛЬКО как файл/документ без сжатия.\n• .tank — зашифрованный бинарный резерв всей базы.\n• .tankgal — потоковый зашифрованный архив фото (Слот 0).\n• .tankpreset.json — обмен рецептами, схемами БАДов и тренировок строго БЕЗ ключей, фото и досье."
+    },
+    settings_keys: {
+        title: "🤖 Ключи Gemini и RAM KeyRing",
+        body: "Все API-ключи хранятся ТОЛЬКО в нативной RAM и зашифрованном Vault (ничего не вшито в APK).\n\n• Отдельные ключи и Thinking-уровни задаются для Тренера и для Разбора еды (Vision).\n• Резервные Google-ключи #2 подключаются автоматически при ошибке 429 или исчерпании лимита.\n• Приватность Google: на бесплатном ключе AI Studio промпты могут использоваться для обучения; на платном биллинге — нет."
+    },
+    ai_reserve: {
+        title: "🛰 OpenAI-совместимый резерв (Каскад)",
+        body: "Быстрый каскадный резерв на случай лимитов Google Gemini:\n1) Выбери Провайдера (▼) → 2) Выбери рабочую бесплатную Модель (▼) → 3) Жми «📋 Вставить» для ключа.\n\n• Endpoint URL и Model ID подставляются автоматически.\n• Groq работает только для текста/STT (из Vision исключён).\n• При активном резерве или пуле красные предупреждения об отсутствии ключа Gemini отключаются."
+    },
+    ai_pool: {
+        title: "🌐 Мульти-пул провайдеров (Каскад)",
+        body: "Умный каскадный выбор: 1) Провайдер (▼) → 2) Роль (Текст-Тренер / Фото еды / Звонящий Тренер / Все) → 3) Рабочая бесплатная Модель (▼) → 4) Thinking + 📋 Вставить ключ.\n\n• Для роли «📞 Звонящий Тренер» выделены 2 сверхбыстрые спец-модели: NVIDIA (Nemotron 3.5 Lightning 30B) и Cloudflare (@cf/daily-co/phonellm-mini-alpha-2).\n• OVHcloud и Termux 127.0.0.1 работают без обязательного API-ключа.\n• Все ключи привязаны к своему домену (Key-to-Host Pinning), а контекст Groq/GitHub автоматически сжимается до ≤ 6000 токенов."
+    },
+    shizuku_cmds: {
+        title: "🛠 HyperOS 2.0 и Команды Shizuku",
+        body: "💡 Про звук: вшиты мягкие колокольчики (не бьют по ушам). Свой голос-фразу «Викуля на связи» можно выбрать через «🔊 Звук и канал».\n\nКоманды для Shizuku / ADB (UID 2000) на Redmi 13C (HyperOS 2.0), чтобы пуши и звонок Вики не душились системой — нажми на любую команду для копирования:",
+        showShizukuCmds: true
+    },
+    vika_call: {
+        title: "📞 Звонок от Вики · Уровень 2",
+        body: "Входящий полноэкранный вызов поверх блокировки с живым двусторонним голосовым диалогом и автосохранением стенограммы в чат Тренера.\n\n• Голосовой каскад TTS: Gemini TTS → мгновенный откат на Android TTS при 429 → нарезанные .ogg / оффлайн-фразы.\n• Распознавание речи (STT): Android SpeechRecognizer или Groq Whisper без цензуры.\n• Слоты расписания до 10 звонков в сутки и видео-луп 4–60с (MP4/WebP)."
+    },
+    privacy_lock: {
+        title: "🛡 Приватность, Стелс и Целостность",
+        body: "• Запрет скриншотов (FLAG_SECURE): скриншоты, запись экрана и превью в списке недавних блокируются ТОЛЬКО пока открыт сейф. На калькуляторе экран всегда открыт — без подозрительного чёрного прямоугольника.\n• Чистый стелс-фасад скрывает подсказку SOS и переключатель языка на экране калькулятора.\n• Контроль целостности APK проверяет подпись SHA-256 и режим сборки (Debug/Release)."
+    },
+    pro_privacy: {
+        title: "🔌 Приватность и Сеть интеграций",
+        body: "Все логи, фото и токены шифруются локально AES-256-GCM и никуда не отправляются без твоего прямого запроса к выбранному AI.\n\nПри блокировке доменов рекомендуется собственный профиль NextDNS (DoT / DoH), указанный в настройках."
+    },
+    vault_storage: {
+        title: "🗄 Зашифрованный Vault и RAM",
+        body: "Данные приложения сжимаются GZIP и шифруются AES-256-GCM внутри контейнера 2 МБ (Слот 0). При росте базы регулярно сохраняй полный .tank бэкап.\n\nRAM-аудит следит за потреблением памяти и кэша WebView/изображений на устройствах с 4 ГБ ОЗУ."
+    },
+    security_codes: {
+        title: "🛡 Двойное дно, Шредер и SOS",
+        body: "Поддерживаются числовые PIN и формулы калькулятора (4–24 символа, например 93+93+93+= или +=+3=).\n\n• Коды не должны совпадать или пересекаться по суффиксу с основным PIN.\n• Decoy PIN открывает чистый второй контур (Слот 1).\n• Panic Wipe PIN мгновенно стирает Слот 0 и открывает Decoy.\n• SOS-код открывает оффлайн-протоколы без входа в сейф."
+    }
+};
+
+window._lastHelpTopicText = "";
+
+window.copyHelpTopicText = () => {
+    const txt = String(window._lastHelpTopicText || "").trim();
+    if (!txt) return;
+    if (window.AndroidBridge && window.AndroidBridge.copyTextToClipboard) {
+        window.AndroidBridge.copyTextToClipboard(txt);
+    } else if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).catch(() => {});
+    }
+    showToast("📋 Справка скопирована в буфер!");
+};
+
+window.copyAllShizukuCmds = () => {
+    const all = (window.SHIZUKU_UID2000_CMDS || []).map(x => x.cmd).join("\n");
+    if (!all) return;
+    if (window.copyShizukuCmd) {
+        window.copyShizukuCmd(all);
+    } else if (window.AndroidBridge && window.AndroidBridge.copyTextToClipboard) {
+        window.AndroidBridge.copyTextToClipboard(all);
+        showToast("📋 Все 5 команд скопированы!");
+    }
+};
+
+window.openHelpTopic = (topicKey) => {
+    const topic = window.HELP_TOPICS?.[topicKey];
+    if (!topic || !window.openAppModal) return;
+    const cmdList = topic.showShizukuCmds ? (window.SHIZUKU_UID2000_CMDS || []) : [];
+    const cmdTextBlock = cmdList.length > 0
+        ? "\n\n" + cmdList.map(c => c.cmd).join("\n")
+        : "";
+    window._lastHelpTopicText = `${topic.title}\n\n${topic.body}${cmdTextBlock}`;
+
+    const cmdsHtml = cmdList.length > 0 ? `
+        <div class="help-code-list">
+            ${cmdList.map(c => `<button type="button" class="help-code-btn" onclick="copyShizukuCmd('${escapeHtml(c.cmd)}')">📋 ${escapeHtml(c.label)}:<br>${escapeHtml(c.cmd)}</button>`).join("")}
+            <button type="button" class="btn btn-primary btn-sm mt-1" onclick="copyAllShizukuCmds()">📋 Копировать все 5 команд сразу</button>
+        </div>
+    ` : "";
+
+    window.openAppModal(topic.title, `
+        <div class="flex-col gap-2">
+            <div class="help-modal-text">${escapeHtml(topic.body)}</div>
+            ${cmdsHtml}
+            <div class="grid-2 gap-2 mt-1">
+                <button type="button" class="btn btn-outline btn-sm" onclick="copyHelpTopicText()">📋 Копировать</button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="closeAppModal()">Понятно</button>
+            </div>
+        </div>
+    `);
+};
+
+window.autoGrowDailyComment = (el) => {
+    if (!el) return;
+    el.style.height = "auto";
+    const nextH = Math.max(114, Math.min(260, Number(el.scrollHeight) || 114));
+    el.style.height = `${nextH}px`;
+};
+
 window.verifyDomContract = () => {
     const requiredIds = [
         "loginOverlay", "vaultSetupContainer", "calcModeContainer", "calcDisplay", "stealthLangSelect",
@@ -3660,7 +3856,11 @@ window.verifyDomContract = () => {
         "btnLaunchNativePvt", "btnRun4GbStressTest", "ramStressResultBox",
         "briefingCard", "briefingStatusBadge", "briefingModeSelect", "briefingAutoSpeakToggle",
         "briefingPreviewBox", "btnSpeakOfflineBrief", "btnGenerateAiBrief", "btnCallWithBriefing",
-        "btnStopBriefSpeech", "chatAiExclusivesBar"
+        "btnStopBriefSpeech", "chatAiExclusivesBar",
+        "phaseEngineCard", "phaseEngineNowBox", "phaseEnginePassportList", "vikaSlotsCountBadge",
+        "aiPoolProviderSelect", "aiPoolRolePresetSelect", "aiPoolModelSelect", "aiPoolThinkingSelect",
+        "trainerReserveProviderSelect", "trainerReserveModelSelect",
+        "visionReserveProviderSelect", "visionReserveModelSelect"
     ];
     const missing = requiredIds.filter(id => !document.getElementById(id));
     if (missing.length > 0) {
@@ -3684,7 +3884,12 @@ window.verifyDomContract = () => {
         "launchNativePvtUI", "run4GbStressTestUI",
         "onVikaSpeechStateChanged", "stopVikaSpeechUI", "toggleSpeakTextCascadeUI",
         "renderLastBriefingUI", "generateLocalBriefingUI", "generateAiBriefingUI",
-        "triggerBriefingCallUI", "runChatExclusiveFeatureUI", "logJeffComplexDoneUI"
+        "triggerBriefingCallUI", "runChatExclusiveFeatureUI", "logJeffComplexDoneUI",
+        "renderPhaseEngineCardUI", "applyPhaseEngineCallSlotsUI", "triggerPhaseEngineCallNowUI",
+        "addVikaCallSlotUI", "removeVikaCallSlotUI",
+        "openHelpTopic", "copyHelpTopicText", "copyAllShizukuCmds", "autoGrowDailyComment",
+        "pasteInputFromClipboardUI", "onAiPoolRoleChanged", "onAiPoolModelSelectChanged",
+        "onAiPoolThinkingChanged", "onReserveProviderChanged", "onReserveModelChanged"
     ];
     const missingFns = requiredFns.filter(fn => typeof window[fn] !== "function");
     if (missingFns.length > 0) {
