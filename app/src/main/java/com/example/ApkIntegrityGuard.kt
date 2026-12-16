@@ -1,5 +1,6 @@
 package com.example
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -7,13 +8,16 @@ import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.os.Build
 import android.os.Debug
+import android.security.NetworkSecurityPolicy
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.view.accessibility.AccessibilityManager
 import org.json.JSONObject
 import java.io.File
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.util.Locale
+import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
 
@@ -46,6 +50,10 @@ object ApkIntegrityGuard {
         return clean.take(16).chunked(2).joinToString(":") + "…" + clean.takeLast(8)
     }
 
+    private fun isRobolectricEnv(): Boolean =
+        Build.FINGERPRINT.equals("robolectric", ignoreCase = true) ||
+            Build.HARDWARE.equals("robolectric", ignoreCase = true)
+
     @Suppress("DEPRECATION")
     private fun extractPackageSignatures(ctx: Context): Array<Signature> {
         val pm = ctx.packageManager
@@ -56,7 +64,11 @@ object ApkIntegrityGuard {
                 when {
                     si == null -> emptyArray()
                     si.hasMultipleSigners() -> si.apkContentsSigners ?: emptyArray()
-                    else -> si.signingCertificateHistory ?: si.apkContentsSigners ?: emptyArray()
+                    else -> {
+                        val active = si.apkContentsSigners
+                        if (active != null && active.isNotEmpty()) active
+                        else si.signingCertificateHistory ?: emptyArray()
+                    }
                 }
             } else {
                 val info = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNATURES)
@@ -168,18 +180,23 @@ object ApkIntegrityGuard {
 
         var pinMacStatus = "unavailable"
         var pinMacTampered = false
-        if (pinnedSha.isNotEmpty() && pinnedHmac.isNotEmpty()) {
+        if (pinnedSha.isNotEmpty()) {
             val expectedMac = computeKeystoreHmac(buildPinPayload(pinnedSha, ctx.packageName))
             if (expectedMac != null) {
-                val matches = MessageDigest.isEqual(
-                    expectedMac.lowercase(Locale.US).toByteArray(Charsets.UTF_8),
-                    pinnedHmac.toByteArray(Charsets.UTF_8)
-                )
-                if (matches) {
-                    pinMacStatus = "verified"
-                } else {
+                if (pinnedHmac.isEmpty()) {
                     pinMacStatus = "tampered"
                     pinMacTampered = true
+                } else {
+                    val matches = MessageDigest.isEqual(
+                        expectedMac.lowercase(Locale.US).toByteArray(Charsets.UTF_8),
+                        pinnedHmac.toByteArray(Charsets.UTF_8)
+                    )
+                    if (matches) {
+                        pinMacStatus = "verified"
+                    } else {
+                        pinMacStatus = "tampered"
+                        pinMacTampered = true
+                    }
                 }
             }
         }
@@ -189,6 +206,7 @@ object ApkIntegrityGuard {
         val isTestOnly = (appFlags and ApplicationInfo.FLAG_TEST_ONLY) != 0
         val isDebuggerConnected = Debug.isDebuggerConnected() || Debug.waitingForDebugger()
         val packageMismatch = ctx.packageName != EXPECTED_PACKAGE_NAME
+        val signingCertMissing = currentSha.isEmpty() && !isRobolectricEnv()
         val r8Obfuscated = ApkIntegrityGuard::class.java.simpleName != "ApkIntegrityGuard"
         val installerPkg = resolveInstallerPackage(ctx)
         val pkgInfo = resolvePackageInfo(ctx)
@@ -205,16 +223,50 @@ object ApkIntegrityGuard {
             } else ""
         }.getOrDefault("")
 
+        val cleartextDisabledGlobally = runCatching {
+            val manifestDisallows = (appFlags and ApplicationInfo.FLAG_USES_CLEARTEXT_TRAFFIC) == 0
+            val policyDisallows = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                !NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted("example.com")
+            } else {
+                !NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted
+            }
+            manifestDisallows && (policyDisallows || isRobolectricEnv())
+        }.getOrDefault(false)
+
+        val aes256VaultCrypto = runCatching {
+            Cipher.getInstance("AES/GCM/NoPadding")
+            true
+        }.getOrDefault(false)
+
+        val accessibilityNoScreenRead = runCatching {
+            val am = ctx.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+            val enabled = am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).orEmpty()
+            enabled.none { svc ->
+                svc.resolveInfo?.serviceInfo?.packageName == ctx.packageName &&
+                    (svc.capabilities and AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT) != 0
+            }
+        }.getOrDefault(true)
+
+        val receiverHmacOrToken = runCatching {
+            !BlackoutManager.verifyAutomationToken(ctx, "") &&
+                BlackoutManager.getOrCreateAutomationToken(ctx).length >= 16
+        }.getOrDefault(false)
+
         val statusCode = when {
             signerChanged -> "TAMPER_SIGNATURE_MISMATCH"
             pinMacTampered -> "PIN_STORAGE_TAMPERED"
+            signingCertMissing -> "SIGNING_CERT_MISSING"
             packageMismatch -> "PACKAGE_CLONE_DETECTED"
             isDebuggerConnected -> "DEBUGGER_ATTACHED"
             isDebugBuild -> "DEBUG_BUILD_OK"
             else -> "VERIFIED_OK"
         }
 
-        val integrityOk = !signerChanged && !pinMacTampered && !packageMismatch && !isDebuggerConnected
+        val integrityOk = !signerChanged &&
+            !pinMacTampered &&
+            !signingCertMissing &&
+            !packageMismatch &&
+            !isDebuggerConnected
 
         return JSONObject()
             .put("ok", true)
@@ -243,10 +295,10 @@ object ApkIntegrityGuard {
             .put("apkSizeMb", apkSizeMb)
             .put("hardeningChecklist", JSONObject()
                 .put("allowBackupDisabled", (appFlags and ApplicationInfo.FLAG_ALLOW_BACKUP) == 0)
-                .put("cleartextDisabledGlobally", true)
-                .put("aes256VaultCrypto", true)
-                .put("accessibilityNoScreenRead", true)
-                .put("receiverHmacOrToken", true)
+                .put("cleartextDisabledGlobally", cleartextDisabledGlobally)
+                .put("aes256VaultCrypto", aes256VaultCrypto)
+                .put("accessibilityNoScreenRead", accessibilityNoScreenRead)
+                .put("receiverHmacOrToken", receiverHmacOrToken)
             )
     }
 

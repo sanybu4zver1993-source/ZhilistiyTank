@@ -1240,12 +1240,26 @@ window.renderCustomExercisesUI = () => {
                     <div class="text-xs text-muted">${meta}</div>
                 </div>
                 <div class="flex gap-1 align-center" style="flex-shrink:0;">
-                    <button type="button" class="btn btn-success btn-sm" style="width:auto; min-height:34px; padding:4px 8px;" onclick="logCustomExerciseUI('${escapeHtml(ex.id)}')" title="Зачесть выполнение">✅</button>
-                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:34px; padding:4px 8px; color:var(--danger);" onclick="deleteCustomExerciseUI('${escapeHtml(ex.id)}')" title="Удалить упражнение">✖</button>
+                    <button type="button" class="btn btn-success btn-sm" style="width:auto; min-height:34px; padding:4px 8px;" data-ex-log="${escapeHtml(ex.id)}" title="Зачесть выполнение">✅</button>
+                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:34px; padding:4px 8px; color:var(--danger);" data-ex-del="${escapeHtml(ex.id)}" title="Удалить упражнение">✖</button>
                 </div>
             </div>
         `;
     }).join("");
+    if (!box.dataset.boundExList) {
+        box.dataset.boundExList = "1";
+        box.addEventListener("click", (e) => {
+            const logBtn = e.target.closest("[data-ex-log]");
+            if (logBtn) {
+                window.logCustomExerciseUI(logBtn.dataset.exLog || "");
+                return;
+            }
+            const delBtn = e.target.closest("[data-ex-del]");
+            if (delBtn) {
+                window.deleteCustomExerciseUI(delBtn.dataset.exDel || "");
+            }
+        });
+    }
 };
 
 window.addCustomExerciseUI = () => {
@@ -2595,10 +2609,17 @@ window.openEditSupplementModal = (key) => {
     window.openAppModal(`✏️ Настройка: ${item.label}`, `
         ${buildSuppFormHtml({ ...item, stock: AppState.suppsInventory?.[key] ?? 0 })}
         <div class="grid-2 gap-2 mt-2">
-            <button class="btn btn-outline" onclick="toggleArchiveSupplementDirect('${escapeHtml(key)}'); closeAppModal();">${item.archived ? "♻️ Из архива" : "📦 В архив"}</button>
-            <button class="btn btn-success" onclick="saveEditedSupplementFromModal('${escapeHtml(key)}')">💾 Сохранить</button>
+            <button type="button" id="btnArchiveSuppModal" class="btn btn-outline">${item.archived ? "♻️ Из архива" : "📦 В архив"}</button>
+            <button type="button" id="btnSaveSuppModal" class="btn btn-success">💾 Сохранить</button>
         </div>
     `);
+    document.getElementById("btnArchiveSuppModal")?.addEventListener("click", () => {
+        window.toggleArchiveSupplementDirect(key);
+        window.closeAppModal();
+    });
+    document.getElementById("btnSaveSuppModal")?.addEventListener("click", () => {
+        window.saveEditedSupplementFromModal(key);
+    });
 };
 
 window.saveEditedSupplementFromModal = (key) => {

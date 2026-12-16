@@ -126,6 +126,34 @@ class VaultManager(private val context: Context) {
         @Volatile
         var webViewWipeHook: (() -> Unit)? = null
 
+        @Volatile
+        var panicStopActiveMediaHook: (() -> Unit)? = null
+
+        internal fun countDistinctSuffixRoots(candidates: List<String>): Int {
+            val norms = candidates
+                .map { it.trim().removeSuffix("=") }
+                .filter { it.length >= 4 }
+                .distinct()
+                .sortedByDescending { it.length }
+            if (norms.isEmpty()) return 0
+            val roots = mutableListOf<String>()
+            for (s in norms) {
+                if (roots.none { it.endsWith(s) }) {
+                    roots.add(s)
+                }
+            }
+            return roots.size
+        }
+
+        internal fun computeBruteForceCost(cleanCandidates: List<String>): Int {
+            val distinctRoots = countDistinctSuffixRoots(cleanCandidates)
+            return when {
+                distinctRoots <= 0 -> 0
+                distinctRoots <= 2 -> 1 // Genuine manual '=' ring-buffer + currentCalc stream costs exactly 1 attempt
+                else -> distinctRoots
+            }
+        }
+
         fun hasActiveSession(): Boolean = synchronized(sessionLock) {
             activeSlot in 0..1 && sessionKeyBytes != null && sessionSalt != null
         }
@@ -1384,13 +1412,14 @@ class VaultManager(private val context: Context) {
                 .toString()
         }
 
+        val candidateCost = computeBruteForceCost(cleanCandidates)
         val (tokensBefore, nowElapsed) = readBucketTokens()
-        if (tokensBefore <= 0) {
+        if (tokensBefore <= 0 || (candidateCost > 1 && tokensBefore < candidateCost)) {
             // Quiet token-bucket exhaustion: return plain DENIED without alarming banners or auto-wipe
-            writeBucketTokens(0, nowElapsed)
+            writeBucketTokens((tokensBefore - candidateCost).coerceAtLeast(0), nowElapsed)
             return out.put("status", "DENIED").toString()
         }
-        writeBucketTokens(tokensBefore - 1, nowElapsed)
+        writeBucketTokens((tokensBefore - candidateCost).coerceAtLeast(0), nowElapsed)
 
         val startedAtMs = SystemClock.elapsedRealtime()
         val isV2 = metaPrefs.contains("dek_wrap_s0") || metaPrefs.getBoolean("slot0_wiped", false)
@@ -1728,6 +1757,7 @@ class VaultManager(private val context: Context) {
 
     private fun executeTwoPhasePanicWipe(panicPin: String?): String {
         clearSessionInRam()
+        runCatching { panicStopActiveMediaHook?.invoke() }
 
         // Try unlocking surviving Decoy Slot 1 via panic wrap BEFORE erasing panic wrap metadata
         var dek1: ByteArray? = null
@@ -1798,6 +1828,7 @@ class VaultManager(private val context: Context) {
     @Synchronized
     fun executeCryptoShredding() {
         clearSessionInRam()
+        runCatching { panicStopActiveMediaHook?.invoke() }
         performSlot0PhysicalShred(emptySet(), keepDecoyContainer = false)
     }
 }

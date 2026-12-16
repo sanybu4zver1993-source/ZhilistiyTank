@@ -780,7 +780,7 @@ window.renderQuickFoodCatalog = () => {
             ? ` · ост. ${d.remainingWeight}г`
             : (d.pieceGrams ? ` · ${d.alwaysPieces ? "1 шт" : "порц"} ~${d.pieceGrams}г` : "");
         return `
-            <button type="button" class="city-result-item" style="height:auto; min-height:54px; padding:9px 10px; align-items:flex-start; ${isSel ? "border-color:var(--primary); background:rgba(187,134,252,0.16);" : ""}" onclick="selectQuickFoodProduct('${escapeHtml(k.replace(/'/g, "\\'"))}')">
+            <button type="button" class="city-result-item" style="height:auto; min-height:54px; padding:9px 10px; align-items:flex-start; ${isSel ? "border-color:var(--primary); background:rgba(187,134,252,0.16);" : ""}" data-food-key="${escapeHtml(k)}">
                 <div style="flex:1; min-width:0; line-height:1.35;">
                     <div class="text-xs font-bold" style="line-height:1.35; word-break:normal; overflow-wrap:break-word;">${escapeHtml(label)}</div>
                     <div class="text-xs text-muted" style="line-height:1.35; margin-top:2px; word-break:normal; overflow-wrap:break-word;">${Math.round(d.k)} ккал/100г · Б${d.b.toFixed ? d.b.toFixed(1) : d.b} Ж${d.f.toFixed ? d.f.toFixed(1) : d.f} У${d.u.toFixed ? d.u.toFixed(1) : d.u}${escapeHtml(unitHint)}</div>
@@ -789,6 +789,13 @@ window.renderQuickFoodCatalog = () => {
             </button>
         `;
     }).join("");
+    if (!listBox.dataset.boundQuickFood) {
+        listBox.dataset.boundQuickFood = "1";
+        listBox.addEventListener("click", (e) => {
+            const btn = e.target.closest("[data-food-key]");
+            if (btn) window.selectQuickFoodProduct(btn.dataset.foodKey || "");
+        });
+    }
 };
 
 window.selectQuickFoodProduct = (key) => {
@@ -1233,6 +1240,7 @@ function bindPotEvents() {
         const type = btn.dataset.potType || currentPotType;
 
         if (action === "eat-pot") window.eatActivePotGrams(type);
+        else if (action === "eat-pot-preset") window.eatActivePotAmount(type, Number(btn.dataset.potGrams) || 0);
         else if (action === "new-pot") window.startNewPot(type);
         else if (action === "load-recipe") window.loadPotRecipe(type);
         else if (action === "save-recipe") window.savePotRecipe(type);
@@ -1374,7 +1382,7 @@ window.renderActivePotsQuickBar = () => {
         const btnsHtml = presets.map(g => {
             const kEst = Math.round(((pot.k100 || 0) * g) / 100);
             const lbl = (g === rem && g < 200) ? `+Остаток ${g}г` : `+${g}г (${kEst}ккал)`;
-            return `<button type="button" class="preset-chip" onclick="eatActivePotAmount('${t}', ${g})">${escapeHtml(lbl)}</button>`;
+            return `<button type="button" class="preset-chip" data-eat-pot-type="${escapeHtml(t)}" data-eat-pot-grams="${g}">${escapeHtml(lbl)}</button>`;
         }).join("");
 
         return `
@@ -1386,11 +1394,25 @@ window.renderActivePotsQuickBar = () => {
                 <div class="text-xs text-muted mb-1">На 100г: <b>${Math.round(pot.k100 || 0)} ккал</b> · Б${(pot.b100 || 0).toFixed(1)} Ж${(pot.f100 || 0).toFixed(1)} У${(pot.u100 || 0).toFixed(1)}</div>
                 <div class="flex justify-between align-center gap-1 flex-wrap">
                     <div class="preset-chip-row" style="flex:1;">${btnsHtml}</div>
-                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:32px; padding:2px 8px;" onclick="openPotModal('${t}')">Откр.</button>
+                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:32px; padding:2px 8px;" data-open-pot-type="${escapeHtml(t)}">Откр.</button>
                 </div>
             </div>
         `;
     }).join("");
+    if (!bar.dataset.boundQuickBar) {
+        bar.dataset.boundQuickBar = "1";
+        bar.addEventListener("click", (e) => {
+            const eatBtn = e.target.closest("[data-eat-pot-type]");
+            if (eatBtn) {
+                window.eatActivePotAmount(eatBtn.dataset.eatPotType || "", Number(eatBtn.dataset.eatPotGrams) || 0);
+                return;
+            }
+            const openBtn = e.target.closest("[data-open-pot-type]");
+            if (openBtn) {
+                window.openPotModal(openBtn.dataset.openPotType || "green");
+            }
+        });
+    }
 };
 
 window.syncPotConstructorToggleBtn = () => {
@@ -1439,7 +1461,7 @@ window.renderActivePot = (type) => {
 
     const rem = Math.round(Number(pot.remainingWeight) || 0);
     const quickBtns = [200, 300, 400].filter(g => g <= rem).map(g =>
-        `<button type="button" class="preset-chip" onclick="eatActivePotAmount('${escapeHtml(type)}', ${g})">+${g}г</button>`
+        `<button type="button" class="preset-chip" data-action="eat-pot-preset" data-pot-type="${escapeHtml(type)}" data-pot-grams="${g}">+${g}г</button>`
     ).join("");
 
     container.innerHTML = `

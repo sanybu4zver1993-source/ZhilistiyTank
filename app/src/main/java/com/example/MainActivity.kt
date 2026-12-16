@@ -40,12 +40,14 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
@@ -78,6 +80,7 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 class MainActivity : ComponentActivity() {
 
@@ -177,6 +180,21 @@ class MainActivity : ComponentActivity() {
         systemResultDeadlineMs = 0L
     }
 
+    internal fun wipePendingCameraFileOnLock() {
+        val f = pendingCameraFile
+        pendingCameraFile = null
+        f?.let { runCatching { it.delete() } }
+        runCatching {
+            val camDir = File(cacheDir, "camera_temp")
+            if (camDir.exists() && camDir.isDirectory) {
+                camDir.listFiles()?.forEach { runCatching { it.delete() } }
+            }
+        }
+    }
+
+    private fun isCameraGraceActiveNow(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Boolean =
+        awaitingSystemResult && systemResultDeadlineMs > 0L && nowElapsedMs <= systemResultDeadlineMs
+
     private fun invokeJsCallback(callbackName: String, argJsonLiteral: String) {
         val safeName = callbackName.replace(Regex("[^a-zA-Z0-9_$.]"), "")
         if (safeName.isBlank()) return
@@ -199,6 +217,9 @@ class MainActivity : ComponentActivity() {
         vaultManager = VaultManager(applicationContext)
         vaultManager.completePendingWipeIfAny()
         VaultProcessBridge.ensureBoundAsync(applicationContext)
+        if (savedInstanceState == null) {
+            wipePendingCameraFileOnLock()
+        }
         setFlagSecureInternal(false)
         updateStealthTaskDescription(VaultManager.hasActiveSession())
 
@@ -645,7 +666,20 @@ class MainActivity : ComponentActivity() {
 
                             VaultManager.webViewWipeHook = {
                                 webViewRef?.clearCache(true)
+                                webViewRef?.clearHistory()
                                 webViewRef?.clearFormData()
+                            }
+                            VaultManager.panicStopActiveMediaHook = {
+                                bridgeRef?.cancelPendingUnlock()
+                                mainHandler.post {
+                                    wipePendingCameraFileOnLock()
+                                    runCatching {
+                                        startService(Intent(this@MainActivity, VikaCallService::class.java).apply {
+                                            action = VikaCallService.ACTION_HANGUP
+                                        })
+                                    }
+                                    runCatching { VikaBriefingManager.shutdown() }
+                                }
                             }
 
                             val bridge = WebAppInterface(this@MainActivity, this, vaultManager)
@@ -1212,11 +1246,17 @@ class MainActivity : ComponentActivity() {
 
     fun syncWindowPrivacyForSession() {
         val unlocked = VaultManager.hasActiveSession()
-        setFlagSecureInternal(shouldEnableFlagSecure(unlocked, flagSecureEnabled))
+        val effectiveFlagSecure = if (unlocked && VaultManager.getActiveSlot() == 1) true else flagSecureEnabled
+        setFlagSecureInternal(shouldEnableFlagSecure(unlocked, effectiveFlagSecure))
         updateStealthTaskDescription(unlocked)
     }
 
     fun applyPrivacySecurityPolicy(flagSecure: Boolean, autoLockSec: Long) {
+        if (VaultManager.hasActiveSession() && VaultManager.getActiveSlot() != 0) {
+            // Decoy Slot 1 must never weaken FLAG_SECURE or background auto-lock timers
+            syncWindowPrivacyForSession()
+            return
+        }
         flagSecureEnabled = flagSecure
         backgroundAutoLockSec = autoLockSec.coerceIn(0L, 3600L)
         syncWindowPrivacyForSession()
@@ -1225,7 +1265,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         setKeepScreenOnInternal(false)
-        backgroundedAtElapsedMs = if (VaultManager.hasActiveSession() && !awaitingSystemResult) {
+        backgroundedAtElapsedMs = if (VaultManager.hasActiveSession()) {
             SystemClock.elapsedRealtime()
         } else {
             0L
@@ -1237,10 +1277,27 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (backgroundedAtElapsedMs <= 0L && VaultManager.hasActiveSession()) {
+            backgroundedAtElapsedMs = SystemClock.elapsedRealtime()
+        }
+        if (!isCameraGraceActiveNow()) {
+            val staleFile = pendingCameraFile
+            pendingCameraFile = null
+            staleFile?.let { runCatching { it.delete() } }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        val nowElapsed = SystemClock.elapsedRealtime()
         val wasAwaitingSystem = awaitingSystemResult
+        val graceDeadlineMs = systemResultDeadlineMs
         if (awaitingSystemResult) {
+            if (graceDeadlineMs <= 0L || nowElapsed > graceDeadlineMs) {
+                wipePendingCameraFileOnLock()
+            }
             clearExternalFlowGrace()
         }
         val bgAt = backgroundedAtElapsedMs
@@ -1250,12 +1307,16 @@ class MainActivity : ComponentActivity() {
                 wasAwaitingSystemResult = wasAwaitingSystem,
                 autoLockSec = backgroundAutoLockSec,
                 backgroundedAtMs = bgAt,
-                nowElapsedMs = SystemClock.elapsedRealtime()
+                nowElapsedMs = nowElapsed,
+                systemResultDeadlineMs = graceDeadlineMs
             )
         ) {
             setFlagSecureInternal(false)
             updateStealthTaskDescription(false)
-            bridgeRef?.lockVaultSessionNow() ?: VaultManager.clearSessionInRam()
+            bridgeRef?.lockVaultSessionNow() ?: run {
+                wipePendingCameraFileOnLock()
+                VaultManager.clearSessionInRam()
+            }
             webViewRef?.evaluateJavascript(
                 "if (window.lockToStealth) { window.lockToStealth(true); } if (window.showToast) { window.showToast('🔒 Сейф заблокирован по таймеру'); }",
                 null
@@ -1280,9 +1341,16 @@ class MainActivity : ComponentActivity() {
             wasAwaitingSystemResult: Boolean,
             autoLockSec: Long,
             backgroundedAtMs: Long,
-            nowElapsedMs: Long
+            nowElapsedMs: Long,
+            systemResultDeadlineMs: Long = Long.MAX_VALUE
         ): Boolean {
-            if (!hasActiveSession || wasAwaitingSystemResult || autoLockSec <= 0L || backgroundedAtMs <= 0L) {
+            if (!hasActiveSession || autoLockSec <= 0L || backgroundedAtMs <= 0L) {
+                return false
+            }
+            val graceActive = wasAwaitingSystemResult &&
+                systemResultDeadlineMs > 0L &&
+                nowElapsedMs <= systemResultDeadlineMs
+            if (graceActive) {
                 return false
             }
             return (nowElapsedMs - backgroundedAtMs) >= autoLockSec * 1000L
@@ -1329,12 +1397,24 @@ class MainActivity : ComponentActivity() {
         }
         WaterSyncBus.activeListener = null
         VaultManager.webViewWipeHook = null
+        VaultManager.panicStopActiveMediaHook = null
+        val clearSessionOnDestroy = !isChangingConfigurations
+        if (clearSessionOnDestroy && !isCameraGraceActiveNow()) {
+            wipePendingCameraFileOnLock()
+        }
         webViewRef?.apply {
             stopLoading()
+            if (clearSessionOnDestroy) {
+                clearHistory()
+                clearFormData()
+                clearCache(true)
+            }
             destroy()
         }
         webViewRef = null
-        val clearSessionOnDestroy = !isChangingConfigurations
+        if (clearSessionOnDestroy) {
+            runCatching { CookieManager.getInstance().removeAllCookies(null) }
+        }
         if (bridgeRef != null) {
             bridgeRef?.shutdown(clearSessionOnDestroy)
         } else if (clearSessionOnDestroy) {
@@ -1357,6 +1437,11 @@ class WebAppInterface(
     private val cryptoExecutor = Executors.newSingleThreadExecutor()
     private val networkExecutor = Executors.newCachedThreadPool()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val activeUnlockSeq = AtomicLong(0L)
+
+    fun cancelPendingUnlock() {
+        activeUnlockSeq.incrementAndGet()
+    }
 
     init {
         WaterSyncBus.activeListener = {
@@ -1404,6 +1489,10 @@ class WebAppInterface(
         if (!requireActiveSession()) {
             activity.setFlagSecureInternal(false)
             activity.updateStealthTaskDescription(false)
+            return
+        }
+        if (VaultManager.getActiveSlot() != 0) {
+            activity.syncWindowPrivacyForSession()
             return
         }
         activity.applyPrivacySecurityPolicy(flagSecure, autoLockSec)
@@ -1493,9 +1582,11 @@ class WebAppInterface(
 
     @JavascriptInterface
     fun lockVaultSessionNow() {
+        cancelPendingUnlock()
         activity.setKeepScreenOnInternal(false)
         activity.setFlagSecureInternal(false)
         activity.updateStealthTaskDescription(false)
+        activity.wipePendingCameraFileOnLock()
         activity.clearPendingTankgalState()
         activity.clearPendingVikaAudioState()
         activity.clearPendingPvtState()
@@ -1503,6 +1594,14 @@ class WebAppInterface(
         runCatching { previewPlayer?.stop() }
         runCatching { previewPlayer?.release() }
         previewPlayer = null
+        mainHandler.post {
+            runCatching {
+                webView.clearHistory()
+                webView.clearFormData()
+                webView.clearCache(true)
+                CookieManager.getInstance().removeAllCookies(null)
+            }
+        }
         try {
             cryptoExecutor.execute {
                 VaultManager.clearSessionInRam()
@@ -1515,6 +1614,7 @@ class WebAppInterface(
     }
 
     fun shutdown(clearVaultSession: Boolean = true) {
+        cancelPendingUnlock()
         mainHandler.removeCallbacksAndMessages(null)
         aqEndpointCache.clear()
         runCatching { previewPlayer?.stop() }
@@ -1537,11 +1637,22 @@ class WebAppInterface(
 
     @JavascriptInterface
     fun setupVaultSinglePinAsync(realPin: String, initialJson: String, callbackName: String) {
+        val reqSeq = activeUnlockSeq.incrementAndGet()
         cryptoExecutor.execute {
+            if (activeUnlockSeq.get() != reqSeq) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("stale", true).toString())
+                return@execute
+            }
             val ok = try {
                 vaultManager.setupVaultSinglePin(realPin, initialJson)
             } catch (_: Exception) {
                 false
+            }
+            if (activeUnlockSeq.get() != reqSeq) {
+                VaultManager.clearSessionInRam()
+                activity.syncWindowPrivacyForSession()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("stale", true).toString())
+                return@execute
             }
             activity.syncWindowPrivacyForSession()
             invokeJsCallback(
@@ -1559,11 +1670,22 @@ class WebAppInterface(
 
     @JavascriptInterface
     fun unlockVaultAsync(pin: String, callbackName: String) {
+        val reqSeq = activeUnlockSeq.incrementAndGet()
         cryptoExecutor.execute {
+            if (activeUnlockSeq.get() != reqSeq) {
+                invokeJsCallback(callbackName, JSONObject().put("status", "DENIED").put("stale", true).toString())
+                return@execute
+            }
             val res = try {
                 vaultManager.unlockOrWipe(pin)
             } catch (e: Exception) {
                 JSONObject().put("status", "ERROR").put("message", e.message ?: "Crypto error").toString()
+            }
+            if (activeUnlockSeq.get() != reqSeq) {
+                VaultManager.clearSessionInRam()
+                activity.syncWindowPrivacyForSession()
+                invokeJsCallback(callbackName, JSONObject().put("status", "DENIED").put("stale", true).toString())
+                return@execute
             }
             activity.syncWindowPrivacyForSession()
             invokeJsCallback(callbackName, res)
@@ -1572,7 +1694,12 @@ class WebAppInterface(
 
     @JavascriptInterface
     fun unlockVaultCandidatesAsync(candidatesJson: String, callbackName: String) {
+        val reqSeq = activeUnlockSeq.incrementAndGet()
         cryptoExecutor.execute {
+            if (activeUnlockSeq.get() != reqSeq) {
+                invokeJsCallback(callbackName, JSONObject().put("status", "DENIED").put("stale", true).toString())
+                return@execute
+            }
             val candidates = mutableListOf<String>()
             val arr = runCatching { JSONArray(candidatesJson.ifBlank { "[]" }) }.getOrNull()
             if (arr != null) {
@@ -1585,6 +1712,12 @@ class WebAppInterface(
                 vaultManager.unlockOrWipeCandidates(candidates)
             } catch (e: Exception) {
                 JSONObject().put("status", "ERROR").put("message", e.message ?: "Crypto error").toString()
+            }
+            if (activeUnlockSeq.get() != reqSeq) {
+                VaultManager.clearSessionInRam()
+                activity.syncWindowPrivacyForSession()
+                invokeJsCallback(callbackName, JSONObject().put("status", "DENIED").put("stale", true).toString())
+                return@execute
             }
             activity.syncWindowPrivacyForSession()
             invokeJsCallback(callbackName, res)

@@ -3978,5 +3978,81 @@ class ExampleRobolectricTest {
       AiModelPolicy.clearReasoningEffortUnsupportedCache()
     }
   }
+
+  @Test
+  fun `Part 1 security hardening autoLockGrace smartBruteforceCost and XSS import contracts pass`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    // 1. systemResultDeadlineMs is actually enforced in shouldAutoLockOnResume
+    assertEquals(
+      false,
+      MainActivity.shouldAutoLockOnResume(
+        hasActiveSession = true,
+        wasAwaitingSystemResult = true,
+        autoLockSec = 60L,
+        backgroundedAtMs = 10_000L,
+        nowElapsedMs = 95_000L,
+        systemResultDeadlineMs = 100_000L
+      )
+    )
+    assertEquals(
+      true,
+      MainActivity.shouldAutoLockOnResume(
+        hasActiveSession = true,
+        wasAwaitingSystemResult = true,
+        autoLockSec = 60L,
+        backgroundedAtMs = 10_000L,
+        nowElapsedMs = 105_000L,
+        systemResultDeadlineMs = 100_000L
+      )
+    )
+
+    // 2. Smart brute-force accounting: manual '=' ring-buffer suffix stream costs 1; batch dictionary costs N
+    val ringStream = listOf("1234567890=", "234567890=", "34567890=", "4567890=", "567890=", "67890=", "7890=", "7890")
+    assertEquals(1, VaultManager.computeBruteForceCost(ringStream))
+    val dictBatch = (1000..1015).map { it.toString() }
+    assertEquals(16, VaultManager.computeBruteForceCost(dictBatch))
+
+    // Verify batch brute-force through bridge cannot verify 31 distinct PINs in one shot
+    val vault = VaultManager(context)
+    try {
+      org.junit.Assert.assertTrue(vault.setupVaultSinglePin("9876", """{"water":100}"""))
+      VaultManager.clearSessionInRam()
+      val attackerBatch = (1000..1030).map { it.toString() } + "9876"
+      val batchRes = org.json.JSONObject(vault.unlockOrWipeCandidates(attackerBatch))
+      assertEquals("DENIED", batchRes.getString("status"))
+      assertEquals(false, VaultManager.hasActiveSession())
+    } finally {
+      VaultManager.clearSessionInRam()
+      vault.executeCryptoShredding()
+    }
+
+    // 3. XSS, save ACK & import bounds contract in Web assets
+    val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertFalse(cnsJs.contains("onclick=\"logCustomExerciseUI"))
+    org.junit.Assert.assertFalse(cnsJs.contains("onclick=\"toggleArchiveSupplementDirect"))
+    org.junit.Assert.assertFalse(cnsJs.contains("onclick=\"saveEditedSupplementFromModal"))
+    org.junit.Assert.assertTrue(cnsJs.contains("data-ex-log"))
+    org.junit.Assert.assertTrue(cnsJs.contains("btnSaveSuppModal"))
+
+    val foodJs = context.assets.open("food_pots.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertFalse(foodJs.contains("onclick=\"selectQuickFoodProduct("))
+    org.junit.Assert.assertFalse(foodJs.contains("onclick=\"eatActivePotAmount("))
+    org.junit.Assert.assertTrue(foodJs.contains("data-food-key"))
+    org.junit.Assert.assertTrue(foodJs.contains("data-eat-pot-type"))
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertFalse(appJs.contains("onclick=\"copyShizukuCmd("))
+    org.junit.Assert.assertTrue(appJs.contains("pendingVaultSaves"))
+    org.junit.Assert.assertTrue(appJs.contains("stripApiSecretsForBrowserFallback"))
+
+    val stegoJs = context.assets.open("security_stego.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(stegoJs.contains("activeUnlockSeq"))
+    org.junit.Assert.assertTrue(stegoJs.contains("4096"))
+    org.junit.Assert.assertTrue(stegoJs.contains("strictIdKeys"))
+
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(html.contains("cancelPendingUnlock"))
+  }
 }
 

@@ -182,8 +182,18 @@ let eqHoldTimer = null;
 let eqLongPressTriggered = false;
 let isUnlockingVault = false;
 let unlockWatchdogTimer = null;
+let activeUnlockSeq = 0;
+let pendingUnlockReqSeq = 0;
 let versionTapCount = 0;
 let versionTapTimer = null;
+
+window.cancelPendingUnlock = () => {
+    activeUnlockSeq++;
+    pendingUnlockReqSeq = 0;
+    isUnlockingVault = false;
+    clearTimeout(unlockWatchdogTimer);
+    unlockWatchdogTimer = null;
+};
 
 window.clearCalcKeyRing = () => {
     calcKeyRing = [];
@@ -520,6 +530,10 @@ window.handlePreInitTankFileSelected = async (event) => {
     pendingPreInitNewPin = "";
     if (!file || !pass || !newPin) return;
 
+    if (file.size > 12 * 1024 * 1024) {
+        return showToast("❌ Файл .tank превышает безопасный лимит (12 МБ)");
+    }
+
     try {
         showToast("⏳ Расшифровка .tank (AES-256-GCM)...");
         const buf = new Uint8Array(await file.arrayBuffer());
@@ -560,7 +574,10 @@ window.handlePreInitTankFileSelected = async (event) => {
         } else {
             await storeBrowserPinHash("real", newPin);
             localStorage.setItem("vt_browser_vault_init", "1");
-            sessionStorage.setItem("vt_fallback_slot_0", initialJson);
+            const safeFallback = window.stripApiSecretsForBrowserFallback
+                ? window.stripApiSecretsForBrowserFallback(merged)
+                : initialJson;
+            sessionStorage.setItem("vt_fallback_slot_0", safeFallback);
             window.onVaultSetupDone(JSON.stringify({ ok: true }));
         }
     } catch (e) {
@@ -725,18 +742,21 @@ window.calcEq = () => {
         return;
     }
 
+    const reqSeq = ++activeUnlockSeq;
+    pendingUnlockReqSeq = reqSeq;
+
     if (window.AndroidBridge && window.AndroidBridge.unlockVaultCandidatesAsync) {
         isUnlockingVault = true;
         clearTimeout(unlockWatchdogTimer);
         unlockWatchdogTimer = setTimeout(() => {
-            isUnlockingVault = false;
+            if (activeUnlockSeq === reqSeq) isUnlockingVault = false;
         }, 15000);
         window.AndroidBridge.unlockVaultCandidatesAsync(JSON.stringify(candidates), "onVaultUnlockResult");
     } else if (window.AndroidBridge && window.AndroidBridge.unlockVaultAsync) {
         isUnlockingVault = true;
         clearTimeout(unlockWatchdogTimer);
         unlockWatchdogTimer = setTimeout(() => {
-            isUnlockingVault = false;
+            if (activeUnlockSeq === reqSeq) isUnlockingVault = false;
         }, 15000);
         window.AndroidBridge.unlockVaultAsync(currentCalc || candidates[0], "onVaultUnlockResult");
     } else {
@@ -744,26 +764,37 @@ window.calcEq = () => {
         (async () => {
             try {
                 for (const candidate of candidates) {
+                    if (reqSeq !== activeUnlockSeq) return;
                     if (await verifyBrowserPinHash("panic", candidate)) {
                         localStorage.clear();
                         sessionStorage.clear();
-                        window.onVaultUnlockResult(JSON.stringify({ status: "WIPED", openedDecoy: false, slot: 1, stateJson: "{}" }));
+                        if (reqSeq === activeUnlockSeq) {
+                            window.onVaultUnlockResult(JSON.stringify({ status: "WIPED", openedDecoy: false, slot: 1, stateJson: "{}" }));
+                        }
                         return;
                     }
                     if (await verifyBrowserPinHash("real", candidate)) {
                         const raw = sessionStorage.getItem("vt_fallback_slot_0") || "{}";
-                        window.onVaultUnlockResult(JSON.stringify({ status: "OK", slot: 0, stateJson: raw }));
+                        if (reqSeq === activeUnlockSeq) {
+                            window.onVaultUnlockResult(JSON.stringify({ status: "OK", slot: 0, stateJson: raw }));
+                        }
                         return;
                     }
                     if (await verifyBrowserPinHash("decoy", candidate)) {
                         const raw = sessionStorage.getItem("vt_fallback_slot_1") || "{}";
-                        window.onVaultUnlockResult(JSON.stringify({ status: "OK", slot: 1, stateJson: raw }));
+                        if (reqSeq === activeUnlockSeq) {
+                            window.onVaultUnlockResult(JSON.stringify({ status: "OK", slot: 1, stateJson: raw }));
+                        }
                         return;
                     }
                 }
-                window.onVaultUnlockResult(JSON.stringify({ status: "DENIED" }));
+                if (reqSeq === activeUnlockSeq) {
+                    window.onVaultUnlockResult(JSON.stringify({ status: "DENIED" }));
+                }
             } catch (_) {
-                window.onVaultUnlockResult(JSON.stringify({ status: "DENIED" }));
+                if (reqSeq === activeUnlockSeq) {
+                    window.onVaultUnlockResult(JSON.stringify({ status: "DENIED" }));
+                }
             }
         })();
     }
@@ -772,9 +803,17 @@ window.calcEq = () => {
 window.onVaultUnlockResult = (resStr) => {
     clearTimeout(unlockWatchdogTimer);
     unlockWatchdogTimer = null;
+    const staleInJs = !isUnlockingVault || pendingUnlockReqSeq !== activeUnlockSeq;
     isUnlockingVault = false;
+    pendingUnlockReqSeq = 0;
     try {
         const res = JSON.parse(resStr);
+        if (staleInJs || res.stale) {
+            if (res.status === "OK" && window.AndroidBridge && window.AndroidBridge.lockVaultSessionNow) {
+                window.AndroidBridge.lockVaultSessionNow();
+            }
+            return;
+        }
         if (res.status === "SOS") {
             calcKeyRing = [];
             currentCalc = "";
@@ -1263,10 +1302,17 @@ const StegoVault = (() => {
     }
 
     async function decodeFromPngBlob(pngBlob, password) {
+        if (!pngBlob || (Number(pngBlob.size) || 0) > 12 * 1024 * 1024) {
+            throw new Error("PNG превышает безопасный лимит (12 МБ)");
+        }
         const bitmap = await createImageBitmap(pngBlob, {
             colorSpaceConversion: "none",
             premultiplyAlpha: "none"
         });
+        if (bitmap.width <= 0 || bitmap.height <= 0 || bitmap.width > 4096 || bitmap.height > 4096) {
+            if (typeof bitmap.close === "function") bitmap.close();
+            throw new Error("Размеры PNG превышают допустимый предел (4096×4096)");
+        }
         const canvas = document.createElement("canvas");
         canvas.width = bitmap.width;
         canvas.height = bitmap.height;
@@ -1423,6 +1469,7 @@ window.importStegoBackup = async (event) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    if (file.size > 12 * 1024 * 1024) return showToast("❌ PNG превышает безопасный лимит (12 МБ)");
     if (isBackupOpInFlight) return showToast("⏳ Подожди завершения текущей операции бэкапа...");
     const pass = (document.getElementById("steganoPassInput").value || "").trim();
     if (pass.length < 4) return showToast("Сначала введи пароль расшифровки в поле выше!");
@@ -1462,6 +1509,7 @@ window.importEncryptedJSON = async (event) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    if (file.size > 12 * 1024 * 1024) return showToast("❌ Файл .tank превышает безопасный лимит (12 МБ)");
     if (isBackupOpInFlight) return showToast("⏳ Подожди завершения текущей операции бэкапа...");
     const pass = (document.getElementById("tankBackupPassInput").value || "").trim();
     if (pass.length < 4) return showToast("Сначала введи пароль от .tank в поле выше!");
@@ -1480,12 +1528,66 @@ window.importEncryptedJSON = async (event) => {
 };
 
 // --- Key-Free Sharable Config Presets (.tankpreset.json) ---
-function sanitizePlainMap(src) {
+function sanitizePlainMap(src, opts = {}) {
     const out = {};
     if (!src || typeof src !== "object" || Array.isArray(src)) return out;
+    const strictIdKeys = Boolean(opts.strictIdKeys);
+    const maxKeys = Math.max(1, Math.min(500, Number(opts.maxKeys) || 250));
+    let count = 0;
     for (const k of Object.keys(src)) {
         if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
-        out[k] = src[k];
+        const cleanKey = String(k).trim();
+        if (!cleanKey || cleanKey.length > 80) continue;
+        if (strictIdKeys) {
+            if (!/^[A-Za-z0-9_-]{1,64}$/.test(cleanKey)) continue;
+        } else if (/['"`<>\\\r\n\t\0]/.test(cleanKey)) {
+            continue;
+        }
+        out[cleanKey] = src[k];
+        if (++count >= maxKeys) break;
+    }
+    return out;
+}
+
+function sanitizePotRecipeEntry(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const cleanNum = (v, maxVal = 50000) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.max(0, Math.min(maxVal, n)) : 0;
+    };
+    const extras = Array.isArray(raw.extras)
+        ? raw.extras.slice(0, 40).filter(r => r && typeof r === "object").map(r => ({
+            ingredientKey: String(r.ingredientKey || "").replace(/['"`<>\\\r\n\t\0]/g, "").slice(0, 80),
+            grams: cleanNum(r.grams, 20000)
+        })).filter(r => r.ingredientKey)
+        : [];
+    return {
+        name: String(raw.name || "").slice(0, 80),
+        dishType: String(raw.dishType || "custom").slice(0, 24),
+        grainKey: String(raw.grainKey || "").replace(/['"`<>\\\r\n\t\0]/g, "").slice(0, 80),
+        grainGrams: cleanNum(raw.grainGrams, 20000),
+        finalWeight: cleanNum(raw.finalWeight, 30000),
+        extras
+    };
+}
+
+function sanitizeCustomIngredientsMap(src) {
+    const clean = sanitizePlainMap(src, { maxKeys: 200 });
+    const out = {};
+    for (const k of Object.keys(clean)) {
+        const item = clean[k];
+        if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+        const clampNum = (v, maxVal) => {
+            const n = Number(v);
+            return Number.isFinite(n) ? Math.max(0, Math.min(maxVal, n)) : 0;
+        };
+        out[k] = {
+            b: clampNum(item.b, 100),
+            f: clampNum(item.f, 100),
+            u: clampNum(item.u, 100),
+            k: clampNum(item.k, 1000),
+            category: String(item.category || "extra").slice(0, 24)
+        };
     }
     return out;
 }
@@ -1574,6 +1676,9 @@ window.applyImportedKeylessPreset = (rawInput) => {
     if (!window.assertVaultUnlocked()) return false;
     let obj = rawInput;
     if (typeof rawInput === "string") {
+        if (rawInput.length > 1024 * 1024) {
+            throw new Error("Пресет превышает лимит 1 МБ");
+        }
         obj = JSON.parse(rawInput.trim());
     }
     if (!obj || typeof obj !== "object" || obj.format !== "vtpreset-1") {
@@ -1584,8 +1689,8 @@ window.applyImportedKeylessPreset = (rawInput) => {
     if (obj.workoutPlan && typeof obj.workoutPlan === "object") {
         AppState.workoutPlan = {
             currentWeek: Math.max(1, Math.min(52, Math.round(Number(obj.workoutPlan.currentWeek) || AppState.workoutPlan?.currentWeek || 1))),
-            squatPlanText: String(obj.workoutPlan.squatPlanText || AppState.workoutPlan?.squatPlanText || ""),
-            weeklyScheduleText: String(obj.workoutPlan.weeklyScheduleText || AppState.workoutPlan?.weeklyScheduleText || "")
+            squatPlanText: String(obj.workoutPlan.squatPlanText || AppState.workoutPlan?.squatPlanText || "").slice(0, 6000),
+            weeklyScheduleText: String(obj.workoutPlan.weeklyScheduleText || AppState.workoutPlan?.weeklyScheduleText || "").slice(0, 6000)
         };
         appliedParts.push("тренировки");
     }
@@ -1594,18 +1699,19 @@ window.applyImportedKeylessPreset = (rawInput) => {
         if (!AppState.suppMeta) AppState.suppMeta = {};
         if (!AppState.supps) AppState.supps = {};
         if (!AppState.suppsInventory) AppState.suppsInventory = {};
-        const cleanMeta = sanitizePlainMap(obj.suppMeta);
+        const cleanMeta = sanitizePlainMap(obj.suppMeta, { strictIdKeys: true, maxKeys: 200 });
         Object.keys(cleanMeta).forEach(k => {
             const m = cleanMeta[k];
-            if (!m || typeof m !== "object") return;
+            if (!m || typeof m !== "object" || Array.isArray(m)) return;
             const existing = AppState.suppMeta[k] || {};
+            const doseRaw = Number(m.doseMg);
             AppState.suppMeta[k] = {
-                id: String(m.id || k),
-                label: String(m.label || existing.label || k),
-                doseMg: Math.max(0, Number(m.doseMg) || 0),
-                doseUnit: String(m.doseUnit || existing.doseUnit || "мг"),
+                id: k,
+                label: String(m.label || existing.label || k).slice(0, 80),
+                doseMg: Number.isFinite(doseRaw) ? Math.max(0, Math.min(100000, doseRaw)) : 0,
+                doseUnit: String(m.doseUnit || existing.doseUnit || "мг").slice(0, 16),
                 dailyDose: Math.max(1, Math.min(20, Math.round(Number(m.dailyDose) || 1))),
-                unit: String(m.unit || existing.unit || "шт"),
+                unit: String(m.unit || existing.unit || "шт").slice(0, 16),
                 expiresAt: String(existing.expiresAt || ""),
                 lot: String(existing.lot || ""),
                 archived: Boolean(m.archived)
@@ -1618,17 +1724,25 @@ window.applyImportedKeylessPreset = (rawInput) => {
 
     if (obj.potRecipes && typeof obj.potRecipes === "object") {
         if (!AppState.potRecipes) AppState.potRecipes = { green: null, white: null };
-        if (obj.potRecipes.green) AppState.potRecipes.green = obj.potRecipes.green;
-        if (obj.potRecipes.white) AppState.potRecipes.white = obj.potRecipes.white;
+        const cleanGreen = sanitizePotRecipeEntry(obj.potRecipes.green);
+        const cleanWhite = sanitizePotRecipeEntry(obj.potRecipes.white);
+        if (cleanGreen) AppState.potRecipes.green = cleanGreen;
+        if (cleanWhite) AppState.potRecipes.white = cleanWhite;
         appliedParts.push("кастрюли");
     }
     if (obj.customPotIngredients && typeof obj.customPotIngredients === "object") {
-        AppState.customPotIngredients = Object.assign({}, AppState.customPotIngredients || {}, sanitizePlainMap(obj.customPotIngredients));
+        AppState.customPotIngredients = Object.assign(
+            {},
+            AppState.customPotIngredients || {},
+            sanitizeCustomIngredientsMap(obj.customPotIngredients)
+        );
     }
     if (obj.potTare && typeof obj.potTare === "object") {
+        const gTare = Number(obj.potTare.green);
+        const wTare = Number(obj.potTare.white);
         AppState.potTare = {
-            green: Math.max(0, Number(obj.potTare.green) || 0),
-            white: Math.max(0, Number(obj.potTare.white) || 0)
+            green: Number.isFinite(gTare) ? Math.max(0, Math.min(10000, gTare)) : 0,
+            white: Number.isFinite(wTare) ? Math.max(0, Math.min(10000, wTare)) : 0
         };
     }
 
@@ -1644,7 +1758,7 @@ window.applyImportedKeylessPreset = (rawInput) => {
     }
 
     if (Array.isArray(obj.cnsTriggers) && obj.cnsTriggers.length > 0) {
-        AppState.cnsTriggers = obj.cnsTriggers.map(s => String(s || "").trim()).filter(Boolean).slice(0, 20);
+        AppState.cnsTriggers = obj.cnsTriggers.map(s => String(s || "").trim().slice(0, 80)).filter(Boolean).slice(0, 20);
         appliedParts.push("триггеры");
     }
 
@@ -1652,8 +1766,9 @@ window.applyImportedKeylessPreset = (rawInput) => {
         const existing = Array.isArray(AppState.macros) ? AppState.macros : [];
         const safeNew = obj.macros
             .filter(m => m && typeof m === "object" && m.title && ["water", "blackout_text", "coach_prompt"].includes(m.action))
+            .slice(0, 30)
             .map(m => ({
-                id: String(m.id || `mac_${Date.now()}_${Math.floor(Math.random() * 1000)}`),
+                id: String(m.id || `mac_${Date.now()}_${Math.floor(Math.random() * 1000)}`).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 48) || `mac_${Date.now()}`,
                 title: String(m.title).slice(0, 60),
                 action: m.action,
                 payload: String(m.payload || "").slice(0, 400)
@@ -1678,6 +1793,9 @@ window.importKeylessPresetFileUI = async (event) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    if (file.size > 1024 * 1024) {
+        return showToast("❌ Файл пресета превышает безопасный лимит (1 МБ)");
+    }
     try {
         const text = await file.text();
         window.applyImportedKeylessPreset(text);

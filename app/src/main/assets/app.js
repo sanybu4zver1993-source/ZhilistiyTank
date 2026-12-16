@@ -342,9 +342,37 @@ let saveTimer = null;
 let alertPollInterval = null;
 let lastAirAlertActive = null;
 let lastSyncedVaultJson = null;
+let pendingVaultSaves = [];
+
+window.stripApiSecretsForBrowserFallback = (stateObj) => {
+    try {
+        const clone = JSON.parse(JSON.stringify(stateObj || {}));
+        if (clone.apiKeys && typeof clone.apiKeys === "object") {
+            [
+                "trainerKey", "trainerBackupKey", "trainerCustomKey",
+                "visionKey", "visionBackupKey", "visionCustomKey",
+                "alertsInUaToken", "aiPoolJson"
+            ].forEach(f => { delete clone.apiKeys[f]; });
+            if (Array.isArray(clone.apiKeys.aiPool)) {
+                clone.apiKeys.aiPool = clone.apiKeys.aiPool.map(p => {
+                    if (!p || typeof p !== "object") return p;
+                    const cp = Object.assign({}, p);
+                    delete cp.apiKey;
+                    return cp;
+                });
+            }
+        }
+        return JSON.stringify(clone);
+    } catch (_) {
+        return "{}";
+    }
+};
 
 window.markVaultSynced = (payloadStr) => {
     lastSyncedVaultJson = typeof payloadStr === "string" ? payloadStr : null;
+    if (lastSyncedVaultJson === null) {
+        pendingVaultSaves = [];
+    }
 };
 
 window.assertVaultUnlocked = () => {
@@ -960,15 +988,23 @@ window.flushVaultNow = (force = false) => {
     }
     window.compactAppState();
     const payload = JSON.stringify(AppState);
-    if (!force && lastSyncedVaultJson !== null && payload === lastSyncedVaultJson) {
+    const inFlightSame = pendingVaultSaves.length > 0 && pendingVaultSaves[pendingVaultSaves.length - 1]?.payload === payload;
+    if (!force && ((lastSyncedVaultJson !== null && payload === lastSyncedVaultJson) || inFlightSame)) {
         return;
     }
-    lastSyncedVaultJson = payload;
     if (window.AndroidBridge && window.AndroidBridge.saveVaultStateAsync) {
+        pendingVaultSaves.push({
+            slot: VaultSession.slot,
+            gen: VaultSession.gen,
+            payload
+        });
+        if (pendingVaultSaves.length > 8) pendingVaultSaves.shift();
         window.AndroidBridge.saveVaultStateAsync(payload, "onVaultSaveAck");
     } else {
         try {
-            sessionStorage.setItem(`vt_fallback_slot_${VaultSession.slot}`, payload);
+            const safePayload = window.stripApiSecretsForBrowserFallback(AppState);
+            sessionStorage.setItem(`vt_fallback_slot_${VaultSession.slot}`, safePayload);
+            lastSyncedVaultJson = payload;
         } catch (_) {}
     }
     if (AppState.coachPush?.enabled && window.syncCoachPushToNative) {
@@ -1028,10 +1064,13 @@ window.updateVaultUsageUI = (overrideRes = null) => {
 };
 
 window.onVaultSaveAck = (resStr) => {
+    const ackEntry = pendingVaultSaves.length > 0 ? pendingVaultSaves.shift() : null;
     try {
         const res = JSON.parse(resStr);
         if (res.status === "LOCKED") {
-            window.lockToStealth();
+            lastSyncedVaultJson = null;
+            pendingVaultSaves = [];
+            window.lockToStealth(true);
         } else if (res.status === "OVERFLOW") {
             lastSyncedVaultJson = null;
             showToast("⚠️ Сейф превысил 2 МБ! Экспортируй .tank бэкап и почисти старые логи.");
@@ -1039,6 +1078,11 @@ window.onVaultSaveAck = (resStr) => {
             lastSyncedVaultJson = null;
             showToast("⚠️ Ошибка записи сейфа — проверь свободное место!");
         } else if (res.status === "OK") {
+            const resGen = Number(res.sessionGen);
+            const genMatches = !Number.isFinite(resGen) || !ackEntry || resGen === ackEntry.gen;
+            if (VaultSession.unlocked && ackEntry && genMatches && ackEntry.slot === VaultSession.slot) {
+                lastSyncedVaultJson = ackEntry.payload;
+            }
             if (window.updateVaultUsageUI) window.updateVaultUsageUI(res);
             if (Number(res.usagePct) >= 75 && !vaultOverflowWarned) {
                 vaultOverflowWarned = true;
@@ -1398,6 +1442,14 @@ window.wipeRuntimeSensitiveDom = () => {
     lastGeomagDetailHtml = "";
     lastGeomagSnapshot = null;
     window.lastBlackoutSnapshot = null;
+    lastSyncedVaultJson = null;
+    pendingVaultSaves = [];
+    if (window.wipeGalleryRamCache) window.wipeGalleryRamCache();
+    if (window.clearTransientPhotoPayload) window.clearTransientPhotoPayload();
+    try {
+        sessionStorage.removeItem("vt_fallback_slot_0");
+        sessionStorage.removeItem("vt_fallback_slot_1");
+    } catch (_) {}
     if (window.clearAiRuntimeState) {
         window.clearAiRuntimeState();
     } else if (window.clearPhotoMemory) {
@@ -3795,7 +3847,7 @@ window.openHelpTopic = (topicKey) => {
 
     const cmdsHtml = cmdList.length > 0 ? `
         <div class="help-code-list">
-            ${cmdList.map(c => `<button type="button" class="help-code-btn" onclick="copyShizukuCmd('${escapeHtml(c.cmd)}')">📋 ${escapeHtml(c.label)}:<br>${escapeHtml(c.cmd)}</button>`).join("")}
+            ${cmdList.map((c, idx) => `<button type="button" class="help-code-btn" data-shizuku-idx="${idx}">📋 ${escapeHtml(c.label)}:<br>${escapeHtml(c.cmd)}</button>`).join("")}
             <button type="button" class="btn btn-primary btn-sm mt-1" onclick="copyAllShizukuCmds()">📋 Копировать все 5 команд сразу</button>
         </div>
     ` : "";
@@ -3810,6 +3862,16 @@ window.openHelpTopic = (topicKey) => {
             </div>
         </div>
     `);
+    if (cmdList.length > 0) {
+        document.querySelectorAll("#appModalBody [data-shizuku-idx]").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const idx = safeParseInt(btn.dataset.shizukuIdx, -1);
+                if (idx >= 0 && cmdList[idx] && window.copyShizukuCmd) {
+                    window.copyShizukuCmd(cmdList[idx].cmd);
+                }
+            });
+        });
+    }
 };
 
 window.autoGrowDailyComment = (el) => {

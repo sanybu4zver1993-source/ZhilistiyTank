@@ -14,6 +14,9 @@
         }
 
         window.lockToStealth = function (skipFlush) {
+            if (window.cancelPendingUnlock) {
+                window.cancelPendingUnlock();
+            }
             if (!skipFlush && window.flushVaultNow && window.VaultSession && window.VaultSession.unlocked) {
                 window.flushVaultNow();
             }
@@ -33,6 +36,12 @@
             }
             if (window.stopAllSosTimers) window.stopAllSosTimers();
             if (window.suspendAudioCtx) window.suspendAudioCtx();
+            if (window.wipeGalleryRamCache) window.wipeGalleryRamCache();
+            if (window.clearTransientPhotoPayload) window.clearTransientPhotoPayload();
+            try {
+                sessionStorage.removeItem('vt_fallback_slot_0');
+                sessionStorage.removeItem('vt_fallback_slot_1');
+            } catch (_) {}
             if (window.AIRouter) window.AIRouter.cache = {};
             if (window.createDefaultState) window.AppState = window.createDefaultState();
             document.body.classList.remove('lockscreen-sos-mode');
