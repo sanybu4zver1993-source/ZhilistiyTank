@@ -3590,8 +3590,393 @@ class ExampleRobolectricTest {
       ResilientNetwork.checkCustomAiEndpoint("http://127.0.0.1:11434/v1/chat/completions", allowLoopback = true)
     )
   }
+
+  @Test
+  fun `Part Z 18plus reward cloud privacy reset cycle Vika role prompts and Voice Call prompt work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    CoachScheduler.clearAll(context)
+    BlackoutManager.clearSchedule(context)
+    VikaCallManager.clearAll(context)
+
+    try {
+      // 1. HTML & JS 18+ privacy + deck controls + role prompts
+      val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+      val idMatches = Regex("""\bid\s*=\s*["']([^"']+)["']""").findAll(html).map { it.groupValues[1] }.toList()
+      val duplicateIds = idMatches.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+      org.junit.Assert.assertTrue("Duplicate DOM ids found in index.html: $duplicateIds", duplicateIds.isEmpty())
+      org.junit.Assert.assertTrue(html.contains("id=\"rewardGalleryDeckStatus\""))
+      org.junit.Assert.assertTrue(html.contains("AES-256 · 0 облака"))
+
+      val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+      listOf(
+        "function buildRewardStashSummaryForPrompt(allowLocalPrivate = false)",
+        "\"cloud_metadata_only\"",
+        "\"local_loopback_private\"",
+        "buildRewardStashSummaryForPrompt(Boolean(privMode.allowLocalPrivate))",
+        "window.resetRewardCycleUI",
+        "btnResetRewardCycle",
+        "СТИЛЬ РАЗБОРА ЕДЫ:",
+        "ТВОЙ ХАРАКТЕР НА РАЗБОРЕ ТАРЕЛКИ:",
+        "window.buildWeeklyFeaturePack(window.getEffectiveAiPrivacyMode(\"vision\"))"
+      ).forEach { token ->
+        org.junit.Assert.assertTrue("cyberpunk_ai.js missing Part Z token: $token", aiJs.contains(token))
+      }
+
+      val css = context.assets.open("style.css").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(css.contains(".reward-deck-status"))
+      org.junit.Assert.assertTrue(css.contains(".gallery-seen-badge"))
+
+      // 2. Voice call prompt styles, privacy stripping, daily comment, blackout guard & PhaseEngine
+      val calToday = java.util.Calendar.getInstance()
+      val todayIso = String.format(
+        "%04d-%02d-%02d",
+        calToday.get(java.util.Calendar.YEAR),
+        calToday.get(java.util.Calendar.MONTH) + 1,
+        calToday.get(java.util.Calendar.DAY_OF_MONTH)
+      )
+      val nowMs = calToday.timeInMillis
+      val blackoutNowJson = org.json.JSONArray().put(
+        org.json.JSONObject()
+          .put("startMs", nowMs - 20 * 60_000L)
+          .put("endMs", nowMs + 80 * 60_000L)
+          .put("kind", "GPV")
+      ).toString()
+      BlackoutManager.ingestRawText(context, blackoutNowJson, "test", nowMs)
+
+      val baseCfg = CoachScheduler.PushConfig(
+        enabled = true,
+        aiEnabled = true,
+        style = "cheeky_wife",
+        dossierSummary = "Рост 178, [private]секретный адрес дома[/private], цель рекомпозиция",
+        dailyCommentDay = todayIso,
+        dailyCommentText = "Встал в 08:10, Микулин и Джефф сделаны [private]личный триггер[/private]"
+      )
+      val cloudVoicePrompt = VikaCallManager.buildVoiceCallSystemPrompt(
+        ctx = context,
+        pushCfg = baseCfg,
+        scenario = "morning",
+        allowRawPrivate = false,
+        isGreetingLine = true,
+        nowMillis = nowMs
+      )
+      org.junit.Assert.assertFalse("Cloud call prompt leaked private block", cloudVoicePrompt.contains("секретный адрес дома"))
+      org.junit.Assert.assertFalse("Cloud call prompt leaked private comment", cloudVoicePrompt.contains("личный триггер"))
+      org.junit.Assert.assertTrue(cloudVoicePrompt.contains("[личное скрыто]"))
+      org.junit.Assert.assertTrue(cloudVoicePrompt.contains("Встал в 08:10"))
+      org.junit.Assert.assertTrue(cloudVoicePrompt.contains("СВЕТА НЕТ"))
+      org.junit.Assert.assertTrue(cloudVoicePrompt.contains("PhaseEngine сейчас:"))
+      org.junit.Assert.assertTrue(cloudVoicePrompt.contains("18–32 слова"))
+
+      val localVoicePrompt = VikaCallManager.buildVoiceCallSystemPrompt(
+        ctx = context,
+        pushCfg = baseCfg,
+        scenario = "morning",
+        allowRawPrivate = true,
+        isGreetingLine = false,
+        nowMillis = nowMs
+      )
+      org.junit.Assert.assertTrue(localVoicePrompt.contains("секретный адрес дома"))
+      org.junit.Assert.assertTrue(localVoicePrompt.contains("личный триггер"))
+      org.junit.Assert.assertTrue(localVoicePrompt.contains("максимум 45 слов"))
+
+      val strictPrompt = VikaCallManager.buildVoiceCallSystemPrompt(
+        ctx = context,
+        pushCfg = baseCfg.copy(style = "strict_coach"),
+        scenario = "workout",
+        allowRawPrivate = false,
+        nowMillis = nowMs
+      )
+      org.junit.Assert.assertTrue(strictPrompt.contains("жёсткий и требовательный спортивный наставник"))
+
+      val calmPrompt = VikaCallManager.buildVoiceCallSystemPrompt(
+        ctx = context,
+        pushCfg = baseCfg.copy(style = "calm_med"),
+        scenario = "night",
+        allowRawPrivate = false,
+        nowMillis = nowMs
+      )
+      org.junit.Assert.assertTrue(calmPrompt.contains("врач спортивной медицины"))
+
+      // 3. CoachScheduler reward role matching & resetRewardCycle
+      val catalog = org.json.JSONArray()
+        .put(org.json.JSONObject().put("id", "rw_t1").put("role", "trainer").put("tags", org.json.JSONArray().put("sport")))
+        .put(org.json.JSONObject().put("id", "rw_v1").put("role", "vision").put("tags", org.json.JSONArray().put("casual")))
+      CoachScheduler.saveRewardCatalog(context, catalog)
+
+      val mealPicked = CoachScheduler.pickRewardPhotoCandidate(
+        ctx = context,
+        contextHint = "разбор блюда на ужин",
+        nowMillis = nowMs,
+        markAsShown = true
+      )
+      assertEquals("rw_v1", mealPicked?.id)
+      org.junit.Assert.assertTrue(CoachScheduler.loadShownRewardIds(context).contains("rw_v1"))
+
+      CoachScheduler.resetRewardCycle(context)
+      org.junit.Assert.assertTrue(CoachScheduler.loadShownRewardIds(context).isEmpty())
+    } finally {
+      CoachScheduler.clearAll(context)
+      BlackoutManager.clearSchedule(context)
+      VikaCallManager.clearAll(context)
+    }
+  }
+
+  @Test
+  fun `Part I two-slot call video Greeting and Idle Loop plus word prosody lip-sync and UI contract work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    VikaCallManager.clearAll(context)
+
+    try {
+      // 1. Initially empty
+      assertEquals(false, VikaCallManager.hasAnyCallVideo(context))
+      org.junit.Assert.assertNull(VikaCallManager.resolveVideoGreetingFile(context))
+      org.junit.Assert.assertNull(VikaCallManager.resolveVideoLoopFile(context))
+
+      // 2. Import Slot 1 Greeting & Slot 2 Idle Loop independently
+      val greetBytes = ByteArray(128) { (it and 0xff).toByte() }
+      val loopBytes = ByteArray(256) { ((it * 3) and 0xff).toByte() }
+
+      val greetRes = VikaCallManager.importVideoGreetingBytesForTestOrInternal(
+        ctx = context,
+        displayName = "vika_greet_hi.mp4",
+        bytes = greetBytes,
+        mimeType = "video/mp4"
+      )
+      assertEquals(true, greetRes.getBoolean("ok"))
+      assertEquals(VikaCallManager.SLOT_VIDEO_GREETING, greetRes.getString("slot"))
+      assertEquals(true, VikaCallManager.hasAnyCallVideo(context))
+      org.junit.Assert.assertNotNull(VikaCallManager.resolveVideoGreetingFile(context))
+      org.junit.Assert.assertNull(VikaCallManager.resolveVideoLoopFile(context))
+
+      val loopRes = VikaCallManager.importVideoLoopBytesForTestOrInternal(
+        ctx = context,
+        displayName = "vika_idle_loop.mp4",
+        bytes = loopBytes,
+        mimeType = "video/mp4"
+      )
+      assertEquals(true, loopRes.getBoolean("ok"))
+      assertEquals(VikaCallManager.SLOT_VIDEO_LOOP, loopRes.getString("slot"))
+
+      val cfgJson = VikaCallManager.getConfigWithStatusJson(context)
+      assertEquals(true, cfgJson.getJSONObject("videoGreeting").getBoolean("exists"))
+      assertEquals("vika_greet_hi.mp4", cfgJson.getJSONObject("videoGreeting").getString("displayName"))
+      assertEquals(128L, cfgJson.getJSONObject("videoGreeting").getLong("sizeBytes"))
+      assertEquals(true, cfgJson.getJSONObject("videoLoop").getBoolean("exists"))
+      assertEquals("vika_idle_loop.mp4", cfgJson.getJSONObject("videoLoop").getString("displayName"))
+      assertEquals(256L, cfgJson.getJSONObject("videoLoop").getLong("sizeBytes"))
+
+      // 3. Clearing Slot 1 keeps Slot 2 intact
+      VikaCallManager.clearVideoGreeting(context)
+      org.junit.Assert.assertNull(VikaCallManager.resolveVideoGreetingFile(context))
+      org.junit.Assert.assertNotNull(VikaCallManager.resolveVideoLoopFile(context))
+      assertEquals(true, VikaCallManager.hasAnyCallVideo(context))
+
+      VikaCallManager.clearAll(context)
+      assertEquals(false, VikaCallManager.hasAnyCallVideo(context))
+
+      // 4. Real-time Android TTS word prosody lip-sync energy curve
+      val pauseEnergy = VikaCallService.computeWordSpeechEnergy("...")
+      val openVowelEnergy = VikaCallService.computeWordSpeechEnergy("Саня")
+      val longWordEnergy = VikaCallService.computeWordSpeechEnergy("погнали")
+      org.junit.Assert.assertTrue("Pause should yield low mouth energy", pauseEnergy <= 0.25f)
+      org.junit.Assert.assertTrue("Spoken word should open mouth energy > pause ($openVowelEnergy)", openVowelEnergy > pauseEnergy + 0.25f)
+      org.junit.Assert.assertTrue("Long open-vowel word should be strong ($longWordEnergy)", longWordEnergy in 0.55f..0.98f)
+
+      // 5. WebAppInterface exposes greeting video bridge methods without overloading
+      val jsMethods = WebAppInterface::class.java.declaredMethods
+        .filter { it.isAnnotationPresent(android.webkit.JavascriptInterface::class.java) }
+        .map { it.name }
+      val dupMethods = jsMethods.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+      org.junit.Assert.assertTrue("Overloaded @JavascriptInterface methods: $dupMethods", dupMethods.isEmpty())
+      listOf(
+        "importVikaGreetingVideoAsync",
+        "clearVikaGreetingVideo",
+        "getVikaGreetingVideoStatusJson",
+        "importVikaVideoLoopAsync",
+        "clearVikaVideoLoop",
+        "getVikaVideoLoopStatusJson"
+      ).forEach { m ->
+        org.junit.Assert.assertTrue("WebAppInterface missing method: $m", jsMethods.contains(m))
+      }
+
+      // 6. HTML & JS contract + zero duplicate IDs
+      val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+      val idMatches = Regex("""\bid\s*=\s*["']([^"']+)["']""").findAll(html).map { it.groupValues[1] }.toList()
+      val duplicateIds = idMatches.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+      org.junit.Assert.assertTrue("Duplicate IDs found in index.html: $duplicateIds", duplicateIds.isEmpty())
+      listOf(
+        "vikaGreetingVideoStatusBox",
+        "vikaVideoLoopStatusBox",
+        "btnImportVikaGreetingVideo",
+        "btnClearVikaGreetingVideo",
+        "importVikaGreetingVideoUI()",
+        "clearVikaGreetingVideoUI()"
+      ).forEach { token ->
+        org.junit.Assert.assertTrue("index.html missing Part I token: $token", html.contains(token))
+      }
+
+      val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+      listOf(
+        "window.renderVikaGreetingVideoStatus",
+        "window.importVikaGreetingVideoUI",
+        "window.clearVikaGreetingVideoUI"
+      ).forEach { token ->
+        org.junit.Assert.assertTrue("cyberpunk_ai.js missing Part I token: $token", aiJs.contains(token))
+      }
+    } finally {
+      VikaCallManager.clearAll(context)
+    }
+  }
+
+  @Test
+  fun `per-provider stealth shield rotates UA pads JSON cleanly and reports ISP privacy mode`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    ResilientNetwork.resetAllProviderConnectionPools()
+
+    // 1. Stealth User-Agent rotation never leaks app identity and uses valid browser UAs
+    val uas = (0 until 10).map {
+      ResilientNetwork.pickStealthUserAgent("groq", "api.groq.com")
+    }
+    uas.forEach { ua ->
+      org.junit.Assert.assertTrue("UA should look like Chrome/Mozilla: $ua", ua.startsWith("Mozilla/5.0"))
+      org.junit.Assert.assertFalse("UA must never leak VeinyTank", ua.contains("VeinyTank", ignoreCase = true))
+    }
+
+    // 2. Random JSON frame padding adds 16..160 spaces while remaining strictly valid JSON
+    val origJson = """{"model":"gemini-4-hydrogen","messages":[{"role":"user","content":"Привет"}]}"""
+    val padded1 = ResilientNetwork.padJsonBodyRandomly(origJson)
+    val padded2 = ResilientNetwork.padJsonBodyRandomly(origJson)
+    org.junit.Assert.assertTrue("Padded JSON should be 16..160 bytes longer", padded1.length - origJson.length in 16..160)
+    org.junit.Assert.assertEquals(origJson, padded1.trimEnd())
+    org.junit.Assert.assertEquals("gemini-4-hydrogen", org.json.JSONObject(padded1).getString("model"))
+    org.junit.Assert.assertEquals("gemini-4-hydrogen", org.json.JSONObject(padded2).getString("model"))
+    org.junit.Assert.assertEquals("plain-text", ResilientNetwork.padJsonBodyRandomly("plain-text"))
+
+    // 3. ISP privacy mode & diagnostic fields exist cleanly
+    val netState = ResilientNetwork.inspectDeviceNetworkState(context)
+    org.junit.Assert.assertTrue(netState.has("ispPrivacyMode"))
+    org.junit.Assert.assertTrue(netState.has("orbotSocksReachable"))
+    org.junit.Assert.assertTrue(netState.has("cellularActive"))
+    org.junit.Assert.assertTrue(netState.has("perProviderPoolsCount"))
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(aiJs.contains("ispShieldBadge"))
+  }
+
+  @Test
+  fun `final call polish supports full-body photo mode mouth calibration fast ROLE_CALL cascades and 400-safe JSON padding`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    VikaCallManager.clearAll(context)
+    AiModelPolicy.clearReasoningEffortUnsupportedCache()
+
+    try {
+      // 1. Default & persisted afterGreetingMode + calibrated upper-face mouth target
+      val defCfg = VikaCallManager.loadConfig(context)
+      assertEquals("auto", defCfg.afterGreetingMode)
+      assertEquals(0.50f, defCfg.mouthX, 0.001f)
+      assertEquals(0.24f, defCfg.mouthY, 0.001f)
+
+      val saved = defCfg.copy(
+        afterGreetingMode = "PHOTO",
+        mouthX = 0.02f, // clamps to 0.10f
+        mouthY = 0.21f
+      )
+      VikaCallManager.saveConfig(context, saved)
+      val reloaded = VikaCallManager.loadConfig(context)
+      assertEquals("photo", reloaded.afterGreetingMode)
+      assertEquals(0.10f, reloaded.mouthX, 0.001f)
+      assertEquals(0.21f, reloaded.mouthY, 0.001f)
+      val statusJson = VikaCallManager.getConfigWithStatusJson(context)
+      assertEquals("photo", statusJson.getString("afterGreetingMode"))
+      assertEquals(0.10, statusJson.getDouble("mouthX"), 0.001)
+      assertEquals(0.21, statusJson.getDouble("mouthY"), 0.001)
+
+      // 2. Fast ROLE_CALL cascades exact order
+      assertEquals(
+        listOf("@cf/daily-co/phonellm-mini-alpha-2", "@cf/openai/gpt-oss-20b"),
+        AiModelPolicy.getCascadeForProvider("cloudflare", AiModelPolicy.ROLE_CALL)
+      )
+      assertEquals(
+        listOf("nvidia/nemotron-3.5-lightning-30b-a3b", "z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash"),
+        AiModelPolicy.getCascadeForProvider("nvidia", AiModelPolicy.ROLE_CALL)
+      )
+      assertEquals(
+        listOf("glm-4.7-flash", "glm-4.5-flash"),
+        AiModelPolicy.getCascadeForProvider("zai", AiModelPolicy.ROLE_CALL)
+      )
+      assertEquals(
+        listOf("gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite"),
+        AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL)
+      )
+
+      // 3. Call payload params: NVIDIA -> reasoning_effort=low, Z.AI -> thinking disabled + short max_tokens
+      val dummyMsgs = org.json.JSONArray().put(org.json.JSONObject().put("role", "user").put("content", "Привет"))
+      val nimPayload = VikaCallManager.buildCallOpenAiPayloadJson(
+        endpointUrl = "https://integrate.api.nvidia.com/v1/chat/completions",
+        providerTag = "nvidia",
+        modelId = "nvidia/nemotron-3.5-lightning-30b-a3b",
+        messages = dummyMsgs,
+        temperature = 0.85,
+        maxTokens = 320,
+        allowLoopback = false,
+        thinkingDisabled = false
+      )
+      assertEquals("low", nimPayload.optString("reasoning_effort"))
+      org.junit.Assert.assertFalse(nimPayload.has("thinking"))
+
+      val zaiPayload = VikaCallManager.buildCallOpenAiPayloadJson(
+        endpointUrl = "https://api.z.ai/api/paas/v4/chat/completions",
+        providerTag = "zai",
+        modelId = "glm-4.7-flash",
+        messages = dummyMsgs,
+        temperature = 0.85,
+        maxTokens = 320,
+        allowLoopback = false,
+        thinkingDisabled = false
+      )
+      assertEquals("disabled", zaiPayload.getJSONObject("thinking").getString("type"))
+      assertEquals(320, zaiPayload.getInt("max_tokens"))
+      org.junit.Assert.assertFalse(zaiPayload.has("reasoning_effort"))
+
+      // 4. JSON padding never adds extra keys inside JSON (prevents strict OpenAI HTTP 400)
+      val origKeys = nimPayload.length()
+      val paddedPayload = ResilientNetwork.padJsonBodyRandomly(nimPayload.toString())
+      val reparsed = org.json.JSONObject(paddedPayload)
+      assertEquals(origKeys, reparsed.length())
+      org.junit.Assert.assertTrue(paddedPayload.length - nimPayload.toString().length in 16..160)
+      org.junit.Assert.assertEquals(nimPayload.toString(), paddedPayload.trimEnd())
+
+      // 5. HTML & JS contract for afterGreetingMode + tap-to-calibrate mouth target + zero duplicate DOM IDs
+      val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+      val idMatches = Regex("""\bid\s*=\s*["']([^"']+)["']""").findAll(html).map { it.groupValues[1] }.toList()
+      val duplicateIds = idMatches.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+      org.junit.Assert.assertTrue("Duplicate IDs in index.html: $duplicateIds", duplicateIds.isEmpty())
+      listOf(
+        "vikaAfterGreetingModeSelect",
+        "vikaMouthPreviewWrap",
+        "vikaMouthPreviewImg",
+        "vikaMouthDotMarker",
+        "vikaMouthCoordsLabel",
+        "btnResetVikaMouthPos",
+        "onVikaMouthPreviewTap(event)"
+      ).forEach { token ->
+        org.junit.Assert.assertTrue("index.html missing mouth/photo calibration token: $token", html.contains(token))
+      }
+
+      val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+      listOf(
+        "window.onVikaMouthPreviewTap",
+        "window.updateVikaMouthPreviewMarkerUI",
+        "window.resetVikaMouthPosUI",
+        "getVikaContainImageRect",
+        "afterGreetingMode"
+      ).forEach { token ->
+        org.junit.Assert.assertTrue("cyberpunk_ai.js missing mouth/photo calibration token: $token", aiJs.contains(token))
+      }
+    } finally {
+      VikaCallManager.clearAll(context)
+      AiModelPolicy.clearReasoningEffortUnsupportedCache()
+    }
+  }
 }
-
-
-
 

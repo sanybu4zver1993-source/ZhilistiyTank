@@ -528,7 +528,7 @@
                         <div class="card-head">
                             <h3>🎭 Мотивация от Вики (18+)</h3>
                             <div class="card-head-actions">
-                                <span class="badge-pill">AES-256 · 0 ток.</span>
+                                <span class="badge-pill">AES-256 · 0 облака</span>
                                 <button type="button" class="help-dot-btn" onclick="openHelpTopic('dossier_rewards')" aria-label="Справка по наградам">?</button>
                             </div>
                         </div>
@@ -560,6 +560,7 @@
                             <button type="button" id="btnPickRewardGallery" class="btn btn-outline btn-sm" onclick="captureRewardPhotoUI(false)">🖼 Из галереи</button>
                             <button type="button" id="btnSendRewardNow" class="btn btn-success btn-sm" onclick="triggerRewardNowUI()">🎁 Прислать</button>
                         </div>
+                        <div id="rewardGalleryDeckStatus" class="reward-deck-status text-xs text-muted">🔒 Локально AES-256 · 0 байт в облако</div>
                         <div id="rewardGalleryGrid" class="gallery-grid"></div>
                     </div>
 
@@ -1859,11 +1860,47 @@
                         </div>
 
                         <div class="card bg-dark flex-col gap-2" style="padding:8px;">
-                            <div class="text-xs font-bold text-info">🎬 Видео-звонок Вики (4–60с луп MP4 / WebP):</div>
-                            <div id="vikaVideoLoopStatusBox" class="text-xs text-muted">🌀 Используется живой 2.5D-аватар Вики</div>
-                            <div class="flex gap-2">
-                                <button type="button" class="btn btn-outline btn-sm" style="flex:1;" onclick="importVikaVideoLoopUI()">🎬 Выбрать видео-луп</button>
-                                <button type="button" class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" onclick="clearVikaVideoLoopUI()">🗑 Сброс</button>
+                            <div class="text-xs font-bold text-info">🎬 Видео-звонок Вики (2 слота + real-time липсинк):</div>
+                            <div class="text-xs text-muted" style="line-height:1.35;">Слот 1 играет 1 раз при ответе (1–60с), затем сразу освобождает память и переходит в Слот 2 (луп ожидания / разговора).</div>
+
+                            <div class="flex-col gap-1" style="padding-top:4px; border-top:1px solid rgba(255,255,255,0.08);">
+                                <div class="text-xs font-bold text-primary">1️⃣ Приветствие (1 раз при ответе):</div>
+                                <div id="vikaGreetingVideoStatusBox" class="text-xs text-muted">👋 Слот приветствия пуст (сразу пойдёт Слот 2 или 2.5D-аватар)</div>
+                                <div class="flex gap-2">
+                                    <button type="button" id="btnImportVikaGreetingVideo" class="btn btn-outline btn-sm" style="flex:1;" onclick="importVikaGreetingVideoUI()">👋 Выбрать приветствие</button>
+                                    <button type="button" id="btnClearVikaGreetingVideo" class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" onclick="clearVikaGreetingVideoUI()">🗑 Сброс</button>
+                                </div>
+                            </div>
+
+                            <div class="flex-col gap-1" style="padding-top:6px; border-top:1px solid rgba(255,255,255,0.08);">
+                                <div class="text-xs font-bold text-info">2️⃣ Ожидание / разговор (4–60с луп MP4 / WebP):</div>
+                                <div id="vikaVideoLoopStatusBox" class="text-xs text-muted">🌀 Используется живой 2.5D-аватар Вики с real-time липсинком</div>
+                                <div class="flex gap-2">
+                                    <button type="button" id="btnImportVikaVideoLoop" class="btn btn-outline btn-sm" style="flex:1;" onclick="importVikaVideoLoopUI()">🎬 Выбрать видео-луп</button>
+                                    <button type="button" id="btnClearVikaVideoLoop" class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" onclick="clearVikaVideoLoopUI()">🗑 Сброс</button>
+                                </div>
+                            </div>
+
+                            <div class="flex-col gap-1" style="padding-top:6px; border-top:1px solid rgba(255,255,255,0.08);">
+                                <div class="input-group" style="margin-bottom:4px;">
+                                    <label for="vikaAfterGreetingModeSelect">После видео-приветствия (Слот 1):</label>
+                                    <select id="vikaAfterGreetingModeSelect" onchange="saveVikaCallConfigUI()">
+                                        <option value="auto" selected>Слот 2 (видео-луп), иначе фото в полный рост</option>
+                                        <option value="photo">Сразу фото Вики в полный рост (с липсинком)</option>
+                                    </select>
+                                </div>
+                                <div class="flex justify-between align-center gap-2">
+                                    <span class="text-xs font-bold text-primary">🎯 Точка рта на фото (полный рост):</span>
+                                    <span id="vikaMouthCoordsLabel" class="text-xs text-info">X 50% · Y 24%</span>
+                                </div>
+                                <div class="text-xs text-muted" style="line-height:1.3;">Тапни прямо по губам Вики на превью ниже — липсинк встанет точно на лицо, без обрезки головы и позы.</div>
+                                <div id="vikaMouthPreviewWrap" onclick="onVikaMouthPreviewTap(event)" style="position:relative; width:100%; height:186px; border-radius:12px; background:radial-gradient(circle at center, #142033 0%, #060911 100%); border:1px solid rgba(0,229,255,0.38); overflow:hidden; cursor:crosshair; touch-action:manipulation;">
+                                    <img id="vikaMouthPreviewImg" src="avatars/avatar_trainer.jpg" alt="Превью Вики для калибровки точки рта" onload="updateVikaMouthPreviewMarkerUI()" style="width:100%; height:100%; object-fit:contain; display:block; pointer-events:none;">
+                                    <div id="vikaMouthDotMarker" style="position:absolute; left:50%; top:24%; width:20px; height:20px; margin-left:-10px; margin-top:-10px; border-radius:50%; border:2px solid #00f0ff; background:rgba(255,42,133,0.42); box-shadow:0 0 12px rgba(0,240,255,0.9); pointer-events:none; display:flex; align-items:center; justify-content:center;"><span style="width:4px; height:4px; border-radius:50%; background:#ffffff;"></span></div>
+                                </div>
+                                <div class="flex justify-end mt-1">
+                                    <button type="button" id="btnResetVikaMouthPos" class="btn btn-outline btn-sm" style="width:auto; min-height:48px;" onclick="resetVikaMouthPosUI()">↺ Сброс (верх)</button>
+                                </div>
                             </div>
                         </div>
                     </div>

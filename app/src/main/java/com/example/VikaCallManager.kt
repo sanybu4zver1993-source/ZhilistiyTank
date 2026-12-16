@@ -36,6 +36,7 @@ object VikaCallManager {
     private const val KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS = "gemini_tts_cooldown_until_ms"
     private const val KEY_GEMINI_TTS_LAST_REASON = "gemini_tts_last_reason"
     private const val KEY_VIDEO_LOOP_META_JSON = "vika_video_loop_meta_json"
+    private const val KEY_VIDEO_GREETING_META_JSON = "vika_video_greeting_meta_json"
 
     const val CALL_SLOT_BASE_ID = 2501
     const val MAX_CALL_SLOTS = 10
@@ -43,9 +44,13 @@ object VikaCallManager {
     const val TRANSCRIPT_INBOX_NOTIF_ID = 2560
     const val CLIPS_DIR_NAME = "vika_voice_clips"
     const val VIDEO_LOOP_DIR_NAME = "vika_video_loop"
+    const val VIDEO_GREETING_DIR_NAME = "vika_video_greeting"
+    const val SLOT_VIDEO_GREETING = "greeting"
+    const val SLOT_VIDEO_LOOP = "loop"
     const val MAX_CLIPS_CAP = 64
     const val MAX_SINGLE_CLIP_BYTES = 15L * 1024L * 1024L
     const val MAX_VIDEO_LOOP_BYTES = 60L * 1024L * 1024L
+    const val MIN_VIDEO_GREETING_MS = 1_000L
     const val MIN_VIDEO_LOOP_MS = 4_000L
     const val MAX_VIDEO_LOOP_MS = 61_000L
     const val GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
@@ -104,6 +109,9 @@ object VikaCallManager {
         val voiceOutputMode: String = "gemini_first", // gemini_first | android_tts | offline_only
         val geminiTtsVoice: String = "Kore", // Kore | Aoede | Leda | Zephyr
         val autoListenAfterReply: Boolean = true,
+        val afterGreetingMode: String = "auto", // auto | photo
+        val mouthX: Float = 0.50f,
+        val mouthY: Float = 0.24f,
         val scheduleSlots: List<CallSlot> = defaultSlots()
     ) {
         fun effectiveCallerName(): String =
@@ -129,6 +137,9 @@ object VikaCallManager {
                 .put("voiceOutputMode", normalizeVoiceOutputMode(voiceOutputMode))
                 .put("geminiTtsVoice", normalizeGeminiTtsVoice(geminiTtsVoice))
                 .put("autoListenAfterReply", autoListenAfterReply)
+                .put("afterGreetingMode", normalizeAfterGreetingMode(afterGreetingMode))
+                .put("mouthX", clampMouthX(mouthX).toDouble())
+                .put("mouthY", clampMouthY(mouthY).toDouble())
                 .put("scheduleSlots", sArr)
         }
 
@@ -173,6 +184,9 @@ object VikaCallManager {
                     voiceOutputMode = normalizeVoiceOutputMode(obj.optString("voiceOutputMode", "gemini_first")),
                     geminiTtsVoice = normalizeGeminiTtsVoice(obj.optString("geminiTtsVoice", "Kore")),
                     autoListenAfterReply = obj.optBoolean("autoListenAfterReply", true),
+                    afterGreetingMode = normalizeAfterGreetingMode(obj.optString("afterGreetingMode", "auto")),
+                    mouthX = clampMouthX(obj.optDouble("mouthX", 0.50).toFloat()),
+                    mouthY = clampMouthY(obj.optDouble("mouthY", 0.24).toFloat()),
                     scheduleSlots = if (slotsArr != null) parsedSlots else defaultSlots()
                 )
             }
@@ -289,6 +303,13 @@ object VikaCallManager {
         else -> "Kore"
     }
 
+    fun normalizeAfterGreetingMode(raw: String?): String =
+        if (raw?.trim()?.lowercase() == "photo") "photo" else "auto"
+
+    fun clampMouthX(x: Float): Float = if (x.isFinite()) x.coerceIn(0.10f, 0.90f) else 0.50f
+
+    fun clampMouthY(y: Float): Float = if (y.isFinite()) y.coerceIn(0.08f, 0.85f) else 0.24f
+
     private fun todayKey(nowMs: Long = System.currentTimeMillis()): String {
         val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
         return String.format("%04d-%02d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
@@ -357,6 +378,7 @@ object VikaCallManager {
             .put("redialScenario", sp.getString(KEY_REDIAL_SCENARIO, "") ?: "")
             .put("quotaStatus", getGeminiTtsQuotaStatusJson(ctx))
             .put("videoLoop", getVideoLoopStatusJson(ctx))
+            .put("videoGreeting", getVideoGreetingStatusJson(ctx))
     }
 
     data class VideoLoopInfo(
@@ -375,14 +397,30 @@ object VikaCallManager {
             if (!nm.exists()) runCatching { nm.createNewFile() }
         }
 
+    fun videoGreetingDir(ctx: Context): File =
+        File(ctx.noBackupFilesDir, VIDEO_GREETING_DIR_NAME).apply {
+            if (!exists()) mkdirs()
+            val nm = File(this, ".nomedia")
+            if (!nm.exists()) runCatching { nm.createNewFile() }
+        }
+
+    private fun slotDir(ctx: Context, slot: String): File =
+        if (slot == SLOT_VIDEO_GREETING) videoGreetingDir(ctx) else videoLoopDir(ctx)
+
+    private fun slotPrefKey(slot: String): String =
+        if (slot == SLOT_VIDEO_GREETING) KEY_VIDEO_GREETING_META_JSON else KEY_VIDEO_LOOP_META_JSON
+
+    private fun slotJsonField(slot: String): String =
+        if (slot == SLOT_VIDEO_GREETING) "videoGreeting" else "videoLoop"
+
     @Synchronized
-    fun getVideoLoopInfo(ctx: Context): VideoLoopInfo {
+    private fun getVideoSlotInfo(ctx: Context, slot: String): VideoLoopInfo {
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val raw = sp.getString(KEY_VIDEO_LOOP_META_JSON, null) ?: return VideoLoopInfo(exists = false)
+        val raw = sp.getString(slotPrefKey(slot), null) ?: return VideoLoopInfo(exists = false)
         val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return VideoLoopInfo(exists = false)
         val fn = obj.optString("fileName", "").trim()
         if (fn.isEmpty()) return VideoLoopInfo(exists = false)
-        val f = File(videoLoopDir(ctx), fn)
+        val f = File(slotDir(ctx, slot), fn)
         if (!f.exists() || !f.isFile || f.length() <= 0L) return VideoLoopInfo(exists = false)
         val mime = obj.optString("mimeType", "video/mp4").lowercase()
         val isVid = mime.startsWith("video/")
@@ -396,9 +434,10 @@ object VikaCallManager {
         )
     }
 
-    fun getVideoLoopStatusJson(ctx: Context): JSONObject {
-        val info = getVideoLoopInfo(ctx)
+    private fun getVideoSlotStatusJson(ctx: Context, slot: String): JSONObject {
+        val info = getVideoSlotInfo(ctx, slot)
         return JSONObject()
+            .put("slot", slot)
             .put("exists", info.exists)
             .put("fileName", info.fileName)
             .put("displayName", info.displayName)
@@ -407,12 +446,32 @@ object VikaCallManager {
             .put("sizeBytes", info.sizeBytes)
     }
 
+    @Synchronized
+    fun getVideoLoopInfo(ctx: Context): VideoLoopInfo = getVideoSlotInfo(ctx, SLOT_VIDEO_LOOP)
+
+    @Synchronized
+    fun getVideoGreetingInfo(ctx: Context): VideoLoopInfo = getVideoSlotInfo(ctx, SLOT_VIDEO_GREETING)
+
+    fun getVideoLoopStatusJson(ctx: Context): JSONObject = getVideoSlotStatusJson(ctx, SLOT_VIDEO_LOOP)
+
+    fun getVideoGreetingStatusJson(ctx: Context): JSONObject = getVideoSlotStatusJson(ctx, SLOT_VIDEO_GREETING)
+
     fun resolveVideoLoopFile(ctx: Context): Pair<File, VideoLoopInfo>? {
         val info = getVideoLoopInfo(ctx)
         if (!info.exists) return null
         val f = File(videoLoopDir(ctx), info.fileName)
         return if (f.exists() && f.isFile && f.length() > 0L) f to info else null
     }
+
+    fun resolveVideoGreetingFile(ctx: Context): Pair<File, VideoLoopInfo>? {
+        val info = getVideoGreetingInfo(ctx)
+        if (!info.exists) return null
+        val f = File(videoGreetingDir(ctx), info.fileName)
+        return if (f.exists() && f.isFile && f.length() > 0L) f to info else null
+    }
+
+    fun hasAnyCallVideo(ctx: Context): Boolean =
+        resolveVideoGreetingFile(ctx) != null || resolveVideoLoopFile(ctx) != null
 
     @Synchronized
     fun clearVideoLoop(ctx: Context): Boolean {
@@ -422,8 +481,16 @@ object VikaCallManager {
     }
 
     @Synchronized
-    fun importVideoLoopBytesForTestOrInternal(
+    fun clearVideoGreeting(ctx: Context): Boolean {
+        runCatching { videoGreetingDir(ctx).listFiles()?.forEach { if (it.name != ".nomedia") it.delete() } }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_VIDEO_GREETING_META_JSON).commit()
+        return true
+    }
+
+    @Synchronized
+    private fun importVideoSlotBytesForTestOrInternal(
         ctx: Context,
+        slot: String,
         displayName: String,
         bytes: ByteArray,
         mimeType: String = "video/mp4"
@@ -438,9 +505,10 @@ object VikaCallManager {
             cleanMime.contains("gif") -> "gif"
             else -> "mp4"
         }
-        val dir = videoLoopDir(ctx)
+        val dir = slotDir(ctx, slot)
         dir.listFiles()?.forEach { if (it.name != ".nomedia") it.delete() }
-        val fileName = "vika_loop_${System.currentTimeMillis()}.$ext"
+        val prefix = if (slot == SLOT_VIDEO_GREETING) "vika_greet_" else "vika_loop_"
+        val fileName = "${prefix}${System.currentTimeMillis()}.$ext"
         val dest = File(dir, fileName)
         FileOutputStream(dest).use { it.write(bytes) }
         val cleanName = displayName.trim().take(80).ifEmpty { fileName }
@@ -450,13 +518,32 @@ object VikaCallManager {
             .put("mimeType", cleanMime)
             .put("sizeBytes", dest.length())
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_VIDEO_LOOP_META_JSON, meta.toString())
+            .putString(slotPrefKey(slot), meta.toString())
             .commit()
-        return JSONObject().put("ok", true).put("videoLoop", getVideoLoopStatusJson(ctx))
+        return JSONObject()
+            .put("ok", true)
+            .put("slot", slot)
+            .put(slotJsonField(slot), getVideoSlotStatusJson(ctx, slot))
     }
 
     @Synchronized
-    fun importVideoLoopFromUri(ctx: Context, uri: Uri): JSONObject {
+    fun importVideoLoopBytesForTestOrInternal(
+        ctx: Context,
+        displayName: String,
+        bytes: ByteArray,
+        mimeType: String = "video/mp4"
+    ): JSONObject = importVideoSlotBytesForTestOrInternal(ctx, SLOT_VIDEO_LOOP, displayName, bytes, mimeType)
+
+    @Synchronized
+    fun importVideoGreetingBytesForTestOrInternal(
+        ctx: Context,
+        displayName: String,
+        bytes: ByteArray,
+        mimeType: String = "video/mp4"
+    ): JSONObject = importVideoSlotBytesForTestOrInternal(ctx, SLOT_VIDEO_GREETING, displayName, bytes, mimeType)
+
+    @Synchronized
+    private fun importVideoSlotFromUri(ctx: Context, slot: String, uri: Uri): JSONObject {
         val origName = queryDisplayName(ctx, uri)
         val rawMime = ctx.contentResolver.getType(uri)?.lowercase()?.trim().orEmpty()
         val extRaw = origName.substringAfterLast('.', "").lowercase()
@@ -479,8 +566,10 @@ object VikaCallManager {
             mime.contains("gif") -> "gif"
             else -> "mp4"
         }
-        val dir = videoLoopDir(ctx)
-        val tmpFile = File(dir, "tmp_loop_${System.currentTimeMillis()}.$ext")
+        val minMs = if (slot == SLOT_VIDEO_GREETING) MIN_VIDEO_GREETING_MS else MIN_VIDEO_LOOP_MS
+        val minSec = (minMs / 1000L).toInt().coerceAtLeast(1)
+        val dir = slotDir(ctx, slot)
+        val tmpFile = File(dir, "tmp_${slot}_${System.currentTimeMillis()}.$ext")
         val copied = runCatching {
             ctx.contentResolver.openInputStream(uri)?.use { input ->
                 var total = 0L
@@ -491,7 +580,7 @@ object VikaCallManager {
                         if (r <= 0) break
                         total += r
                         if (total > MAX_VIDEO_LOOP_BYTES) {
-                            throw IllegalStateException("Видео длиннее/тяжелее 60 МБ — обрежь до 4–60 сек")
+                            throw IllegalStateException("Видео длиннее/тяжелее 60 МБ — обрежь до ${minSec}–60 сек")
                         }
                         out.write(buf, 0, r)
                     }
@@ -516,15 +605,16 @@ object VikaCallManager {
                     runCatching { mmr.release() }
                 }
             }.getOrDefault(0L)
-            if (durationMs > 0L && (durationMs < MIN_VIDEO_LOOP_MS || durationMs > MAX_VIDEO_LOOP_MS)) {
+            if (durationMs > 0L && (durationMs < minMs || durationMs > MAX_VIDEO_LOOP_MS)) {
                 runCatching { tmpFile.delete() }
                 return JSONObject()
                     .put("ok", false)
-                    .put("error", "Длительность видео должна быть от 4 до 60 сек (сейчас ${durationMs / 1000L}с)")
+                    .put("error", "Длительность видео должна быть от $minSec до 60 сек (сейчас ${durationMs / 1000L}с)")
             }
         }
         dir.listFiles()?.forEach { if (it.name != ".nomedia" && it.name != tmpFile.name) it.delete() }
-        val finalName = "vika_loop_${System.currentTimeMillis()}.$ext"
+        val prefix = if (slot == SLOT_VIDEO_GREETING) "vika_greet_" else "vika_loop_"
+        val finalName = "${prefix}${System.currentTimeMillis()}.$ext"
         val finalFile = File(dir, finalName)
         if (!tmpFile.renameTo(finalFile)) {
             tmpFile.copyTo(finalFile, overwrite = true)
@@ -536,10 +626,21 @@ object VikaCallManager {
             .put("mimeType", mime)
             .put("sizeBytes", finalFile.length())
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_VIDEO_LOOP_META_JSON, meta.toString())
+            .putString(slotPrefKey(slot), meta.toString())
             .commit()
-        return JSONObject().put("ok", true).put("videoLoop", getVideoLoopStatusJson(ctx))
+        return JSONObject()
+            .put("ok", true)
+            .put("slot", slot)
+            .put(slotJsonField(slot), getVideoSlotStatusJson(ctx, slot))
     }
+
+    @Synchronized
+    fun importVideoLoopFromUri(ctx: Context, uri: Uri): JSONObject =
+        importVideoSlotFromUri(ctx, SLOT_VIDEO_LOOP, uri)
+
+    @Synchronized
+    fun importVideoGreetingFromUri(ctx: Context, uri: Uri): JSONObject =
+        importVideoSlotFromUri(ctx, SLOT_VIDEO_GREETING, uri)
 
     @Synchronized
     fun listClips(ctx: Context): List<VoiceClip> {
@@ -1220,41 +1321,111 @@ object VikaCallManager {
         }
     }
 
-    fun generateDialogueReply(
+    internal fun buildVoiceCallSystemPrompt(
         ctx: Context,
+        pushCfg: CoachScheduler.PushConfig,
         scenario: String,
-        history: List<DialogueTurn>,
-        userUtterance: String
-    ): DialogueAiResult {
-        val blackout = BlackoutManager.getStatusJson(ctx)
-        val pushCfg = runCatching { CoachScheduler.loadConfig(ctx) }.getOrDefault(CoachScheduler.PushConfig())
-        val systemPrompt = """
-            Ты — Вика · Тренер, дерзкая, умная и любящая старшая кибер-жена и тренер Сани (Мега Пупсик).
-            Вы сейчас разговариваете по ГОЛОСОВОМУ звонку в реальном времени.
-            Правила ответа:
-            1) Отвечай живо, коротко и разговорно: 1–3 энергичные фразы (максимум 45 слов), ЧИСТЫЙ текст без markdown, списков, скобок и звёздочек, чтобы идеально звучало вслух.
-            2) Реагируй прямо на то, что только что сказал Саня. Можешь подколоть, похвалить, напомнить шаг.
-            3) Утренний порядок если спрашивает: вода + Микулин 120 -> Джефф суглобы 5-10м + сколиоз -> 10м пауза -> Джефф пресс 10м -> 20м пауза -> Мориарти -> коллаген+Вит C -> душ 20м -> через ~30м завтрак.
-            4) Протоколы частот PhaseEngine (всегда называй режим, минуты и громкость из 15): 06-11 Утро GENUS (15-30м, 7-9/15); 11-16 День Flow (20-45м, 6-8/15); 16-19 Врата Gateway (15-25м, 4-6/15); 19-21 Эпифиз Gamma PAC только для учёбы/чтения (15-30м, 5-7/15); 20-22 Эфир Plasma (15-20м, 3-5/15); 22-04 Ночь SWS (30-60м, 3-5/15); любое время при усталости — Титан Legacy (20-40м, 6-8/15); сразу после трени — Титан Athlete Recovery (10-20м, 5-7/15). Сейчас: ${CoachScheduler.buildPhaseEngineHint()}.
-            5) Сценарий: ${scenarioLabelRu(scenario)}. Свет: ${blackout.optString("aiSummary", "ок").take(90)}.
-        """.trimIndent()
-
-        val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
-        history.takeLast(6).forEach { t ->
-            msgs.put(
-                JSONObject()
-                    .put("role", if (t.role == "user") "user" else "assistant")
-                    .put("content", t.text.take(260))
-            )
+        allowRawPrivate: Boolean = false,
+        isGreetingLine: Boolean = false,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val hhmm = String.format("%02d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+        val todayIso = String.format(
+            "%04d-%02d-%02d",
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1,
+            cal.get(Calendar.DAY_OF_MONTH)
+        )
+        val todayTask = CoachScheduler.stripPrivateBlocks(
+            CoachScheduler.weekdayWorkoutTask(dow, pushCfg.workoutPlanSummary),
+            allowRawPrivate
+        ).take(220)
+        val customExSafe = CoachScheduler.stripPrivateBlocks(pushCfg.customExercisesSummary, allowRawPrivate).take(260)
+        val gearHint = CoachScheduler.stripPrivateBlocks(CoachScheduler.extractDossierGearHint(pushCfg), allowRawPrivate).take(200)
+        val dossierSource = if (allowRawPrivate) {
+            pushCfg.localFullDossier.ifBlank { pushCfg.dossierSummary }
+        } else {
+            pushCfg.dossierSummary.ifBlank { pushCfg.localFullDossier }
         }
-        msgs.put(JSONObject().put("role", "user").put("content", userUtterance.take(320)))
+        val dossierSafe = CoachScheduler.stripPrivateBlocks(dossierSource, allowRawPrivate).take(520)
+        val liveLine = when {
+            pushCfg.liveStateSummary.isBlank() -> ""
+            pushCfg.liveStateDay == todayIso -> "Сегодня (${todayIso}): ${pushCfg.liveStateSummary.take(240)}"
+            else -> "Последняя сводка (${pushCfg.liveStateDay.ifBlank { "архив" }}): ${pushCfg.liveStateSummary.take(200)}"
+        }
+        val userCommentLine = if (pushCfg.dailyCommentDay == todayIso &&
+            (pushCfg.dailyCommentText.isNotBlank() || pushCfg.dailyCommentTags.isNotBlank())
+        ) {
+            val parts = listOfNotNull(
+                pushCfg.dailyCommentTags.takeIf { it.isNotBlank() }?.let { "отмечено: $it" },
+                pushCfg.dailyCommentText.takeIf { it.isNotBlank() }?.let {
+                    CoachScheduler.stripPrivateBlocks(it, allowRawPrivate).take(360)
+                }
+            )
+            "Комментарий Сани за сегодня ($todayIso): ${parts.joinToString(" | ")} — НЕ повторяй то, что уже сделано!"
+        } else {
+            ""
+        }
 
+        val blackout = BlackoutManager.getStatusJson(ctx)
+        val boStatus = blackout.optString("status", "")
+        val boEnd = blackout.optString("blackoutEndTime", "")
+        val boMin = blackout.optLong("minutesUntilChange", -1L)
+        val boSummary = blackout.optString("aiSummary", "нет данных").take(140)
+        val boGuard = when (boStatus) {
+            "BLACKOUT_NOW" -> "КРИТИЧНО: сейчас ($hhmm) СВЕТА НЕТ${if (boEnd.isNotBlank()) " до $boEnd" else ""}${if (boMin >= 0L) " (~$boMin мин)" else ""}. Дома ТОЛЬКО электроплита — НИКОГДА не говори, что свет включили!"
+            "UPCOMING" -> "Свет сейчас есть, но скоро отключение${if (boMin >= 0L) " через $boMin мин" else ""}. Напомни про электроплиту/зарядку при необходимости."
+            else -> "Электросеть: $boSummary (дома только электроплита)."
+        }
+
+        val batPct = runCatching {
+            val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
+            bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 1..100 }
+        }.getOrNull()
+        val batLine = if (batPct != null) "Заряд АКБ телефона: $batPct%." else ""
+
+        val personaBlock = when (pushCfg.style) {
+            "strict_coach" ->
+                "Ты — Вика · Тренер, жёсткий и требовательный спортивный наставник и биохакер. Говори чётко, собранно, без лишней воды: конкретные цифры, дисциплина, техника."
+            "calm_med" ->
+                "Ты — Вика · Тренер, спокойный внимательный врач спортивной медицины и нейробиолог. Говори тепло, уверенно и структурно, с акцентом на восстановление ЦНС, суставы и сон."
+            else ->
+                "Ты — Вика · Тренер, дерзкая, до слёз смешная, тёплая, страстная и преданная старшая кибер-жена Сани (Мега Пупсика). Говори живо, от женского лица («я глянула», «я тебя сейчас раскручу»), с огнём, лёгким перцем и искренней заботой о его ЦНС, спине и режиме."
+        }
+
+        val phaseNow = CoachScheduler.buildPhaseEngineHint(cal)
+        val lengthRule = if (isGreetingLine) {
+            "Дай ОДНУ живую входящую голосовую реплику (18–32 слова) под сценарий «${scenarioLabelRu(scenario)}» — сразу зацепи вниманием, без приветствий-шаблонов и без пересказа уже сделанного."
+        } else {
+            "Отвечай в живом диалоге: 1–3 энергичные разговорные фразы (максимум 45 слов), реагируй прямо на последние слова Сани."
+        }
+
+        return listOf(
+            personaBlock,
+            "Формат: ГОЛОСОВОЙ ЗВОНОК В РЕАЛЬНОМ ВРЕМЕНИ (озвучка TTS). $lengthRule",
+            "СТРОГО: чистый разговорный русский текст БЕЗ markdown, БЕЗ звёздочек, БЕЗ решёток, БЕЗ скобок, БЕЗ буллетов и БЕЗ JSON. Числа/протоколы пиши так, чтобы приятно звучало вслух.",
+            "Сейчас: $hhmm ($todayIso, ${CoachScheduler.dayAbbrev(dow)}). Сценарий: ${scenarioLabelRu(scenario)}.",
+            "План на сегодня: $todayTask.${if (gearHint.isNotBlank()) " Снаряды: $gearHint." else ""}${if (customExSafe.isNotBlank()) " Свои упражнения: $customExSafe." else ""}",
+            userCommentLine,
+            liveLine,
+            boGuard,
+            batLine,
+            if (dossierSafe.isNotBlank()) "Досье: $dossierSafe" else "",
+            "Утро по порядку (если спрашивает): вода + 120 ударов Микулина -> Джефф суглобы 5-10м + сколиоз -> 10м пауза -> Джефф пресс 10м -> 20м пауза -> дыхание и медитация с Мориарти -> коллаген + Вит C -> душ 20м -> через ~30м завтрак. На жимах/отжиманиях локти под ~45°, береги плечи. НЕ употребляй слова «Бутейко» и «Огулов».",
+            "Различай: внутреннее состояние тела — «энергия тела / ресурс ЦНС», а «батарея / АКБ» — ТОЛЬКО про заряд телефона.",
+            "PhaseEngine сейчас: $phaseNow. (Паспорт: Утро GENUS 06-11 15-30м 7-9/15; День Flow 11-16 20-45м 6-8/15; Врата Gateway 16-19 15-25м 4-6/15; Эпифиз Gamma PAC 19-21 15-30м 5-7/15 только учёба; Эфир Plasma 20-22 15-20м 3-5/15; Ночь SWS 22-04 30-60м 3-5/15; Титан Legacy 20-40м 6-8/15; Титан Athlete сразу после трени 10-20м 5-7/15 — всегда называй режим, минуты и громкость из 15)."
+        ).filter { it.isNotBlank() }.joinToString("\n")
+    }
+
+    private fun selectOrderedVoicePool(pushCfg: CoachScheduler.PushConfig): List<VaultManager.Companion.AiPoolProfile> {
         val poolRaw = if (VaultManager.hasActiveSession() && VaultManager.getActiveSlot() == 0) {
             VaultManager.getRawAiPoolList()
         } else {
             VaultManager.parseAiPoolJson(pushCfg.aiPoolJson)
         }
-        val voicePool = poolRaw
+        return poolRaw
             .filter {
                 it.enabled &&
                     !AiModelPolicy.isHiddenLegacyProvider(it.provider) &&
@@ -1267,6 +1438,69 @@ object VikaCallManager {
                     }
                     .thenBy { it.priority }
             )
+    }
+
+    internal fun buildCallOpenAiPayloadJson(
+        endpointUrl: String,
+        providerTag: String,
+        modelId: String,
+        messages: JSONArray,
+        temperature: Double,
+        maxTokens: Int,
+        allowLoopback: Boolean,
+        thinkingDisabled: Boolean
+    ): JSONObject {
+        val prov = AiModelPolicy.resolveProviderFromUrlOrTag(endpointUrl, providerTag)
+        val isZai = prov == "zai" ||
+            modelId.contains("glm-4.7", ignoreCase = true) ||
+            modelId.contains("glm-4.5", ignoreCase = true)
+        val isNvidia = prov == "nvidia"
+        val payload = JSONObject()
+            .put("model", modelId)
+            .put("messages", messages)
+            .put("temperature", temperature)
+            .put("max_tokens", maxTokens)
+        if (isZai) {
+            payload.put("thinking", JSONObject().put("type", "disabled"))
+        }
+        val wantsReasoningLow = !isZai && !allowLoopback &&
+            !AiModelPolicy.isReasoningEffortUnsupported(endpointUrl, modelId) &&
+            (isNvidia || (!thinkingDisabled && !AiModelPolicy.isFastLowLatencyModel(modelId)))
+        if (wantsReasoningLow) {
+            payload.put("reasoning_effort", "low")
+        }
+        return payload
+    }
+
+    fun generateDialogueReply(
+        ctx: Context,
+        scenario: String,
+        history: List<DialogueTurn>,
+        userUtterance: String
+    ): DialogueAiResult {
+        val pushCfg = runCatching { CoachScheduler.loadConfig(ctx) }.getOrDefault(CoachScheduler.PushConfig())
+        val cloudSystemPrompt = buildVoiceCallSystemPrompt(
+            ctx = ctx,
+            pushCfg = pushCfg,
+            scenario = scenario,
+            allowRawPrivate = false,
+            isGreetingLine = false
+        )
+        var localSystemPrompt: String? = null
+
+        fun buildOpenAiMessages(sysPrompt: String): JSONArray = JSONArray().apply {
+            put(JSONObject().put("role", "system").put("content", sysPrompt))
+            history.takeLast(6).forEach { t ->
+                put(
+                    JSONObject()
+                        .put("role", if (t.role == "user") "user" else "assistant")
+                        .put("content", t.text.take(260))
+                )
+            }
+            put(JSONObject().put("role", "user").put("content", userUtterance.take(320)))
+        }
+
+        val voicePool = selectOrderedVoicePool(pushCfg)
 
         fun executeOpenAiVoiceEntry(
             endpointUrl: String,
@@ -1284,6 +1518,18 @@ object VikaCallManager {
                         it.isNotEmpty() && !AiModelPolicy.isBlacklistedModelForRole(it, AiModelPolicy.ROLE_CALL, prov)
                     }
                 }
+            val sysPrompt = if (allowLoopback) {
+                localSystemPrompt ?: buildVoiceCallSystemPrompt(
+                    ctx = ctx,
+                    pushCfg = pushCfg,
+                    scenario = scenario,
+                    allowRawPrivate = true,
+                    isGreetingLine = false
+                ).also { localSystemPrompt = it }
+            } else {
+                cloudSystemPrompt
+            }
+            val msgs = buildOpenAiMessages(sysPrompt)
             val finalMsgs = if (AiModelPolicy.requiresContextTrim6000(endpointUrl)) {
                 AiModelPolicy.trimMessagesToTokenBudget(msgs, 6000)
             } else {
@@ -1293,20 +1539,16 @@ object VikaCallManager {
             val readMs = if (isNim) 8_000 else 8_500
             val callMs = if (isNim) 8_000 else 9_500
             for (candModel in candidates) {
-                val isZai = prov == "zai" || candModel.contains("glm-4.7-flash", ignoreCase = true)
-                val payload = JSONObject()
-                    .put("model", candModel)
-                    .put("messages", finalMsgs)
-                    .put("temperature", 0.85)
-                    .put("max_tokens", if (isZai && !thinkingDisabled) 2400 else 320)
-                if (isZai && thinkingDisabled) {
-                    payload.put("thinking", JSONObject().put("type", "disabled"))
-                }
-                if (!isZai && !thinkingDisabled && !allowLoopback && !AiModelPolicy.isFastLowLatencyModel(candModel) &&
-                    !AiModelPolicy.isReasoningEffortUnsupported(endpointUrl, candModel)
-                ) {
-                    payload.put("reasoning_effort", "low")
-                }
+                val payload = buildCallOpenAiPayloadJson(
+                    endpointUrl = endpointUrl,
+                    providerTag = prov,
+                    modelId = candModel,
+                    messages = finalMsgs,
+                    temperature = 0.85,
+                    maxTokens = 320,
+                    allowLoopback = allowLoopback,
+                    thinkingDisabled = thinkingDisabled
+                )
                 var resp = ResilientNetwork.postOpenAiCompatJson(
                     endpointUrl = endpointUrl,
                     bearerKey = bearerKey,
@@ -1317,9 +1559,14 @@ object VikaCallManager {
                     allowLoopback = allowLoopback,
                     expectedProvider = prov
                 )
-                if (!resp.ok && resp.status == 400 && payload.has("reasoning_effort")) {
-                    AiModelPolicy.markReasoningEffortUnsupported(endpointUrl, candModel)
-                    payload.remove("reasoning_effort")
+                if (!resp.ok && resp.status == 400 && (payload.has("reasoning_effort") || payload.has("thinking"))) {
+                    if (payload.has("reasoning_effort")) {
+                        AiModelPolicy.markReasoningEffortUnsupported(endpointUrl, candModel)
+                        payload.remove("reasoning_effort")
+                    }
+                    if (payload.has("thinking")) {
+                        payload.remove("thinking")
+                    }
                     resp = ResilientNetwork.postOpenAiCompatJson(
                         endpointUrl = endpointUrl,
                         bearerKey = bearerKey,
@@ -1347,7 +1594,10 @@ object VikaCallManager {
         for (entry in voicePool) {
             if (entry.provider == "google") continue
             if (entry.endpointUrl.isBlank() || entry.modelId.isBlank()) continue
-            val isLoop = entry.allowLoopback && entry.endpointUrl.startsWith("http://127.0.0.1", ignoreCase = true)
+            val isLoop = entry.allowLoopback && (
+                entry.endpointUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
+                    entry.endpointUrl.startsWith("https://127.0.0.1", ignoreCase = true)
+                )
             val isAnonOvh = entry.endpointUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
             if (!isLoop && !isAnonOvh && entry.apiKey.isBlank()) continue
 
@@ -1362,17 +1612,20 @@ object VikaCallManager {
             )?.let { return it }
         }
 
-        // Custom Trainer endpoint fallback
+        // Custom Trainer endpoint fallback (supports loopback & keyless OVHcloud)
         val customUrl = pushCfg.trainerCustomUrl
         val customKey = VaultManager.getNativeSecret("trainerCustomKey").ifBlank { pushCfg.trainerCustomKey }
-        if (customUrl.isNotBlank() && pushCfg.trainerCustomModel.isNotBlank() && customKey.isNotBlank()) {
+        val isLoopCustom = customUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
+            customUrl.startsWith("https://127.0.0.1", ignoreCase = true)
+        val isAnonOvhCustom = customUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
+        if (customUrl.isNotBlank() && pushCfg.trainerCustomModel.isNotBlank() && (isLoopCustom || isAnonOvhCustom || customKey.isNotBlank())) {
             executeOpenAiVoiceEntry(
                 endpointUrl = customUrl,
                 bearerKey = customKey,
                 primaryModel = pushCfg.trainerCustomModel,
                 providerTag = AiModelPolicy.resolveProviderFromUrlOrTag(customUrl),
                 label = "Custom",
-                allowLoopback = customUrl.startsWith("http://127.0.0.1", ignoreCase = true),
+                allowLoopback = isLoopCustom,
                 thinkingDisabled = false
             )?.let { return it }
         }
@@ -1390,7 +1643,7 @@ object VikaCallManager {
         contents.put(
             JSONObject()
                 .put("role", "user")
-                .put("parts", JSONArray().put(JSONObject().put("text", "$systemPrompt\n\nСаня сказал: $userUtterance")))
+                .put("parts", JSONArray().put(JSONObject().put("text", "$cloudSystemPrompt\n\nСаня сказал: $userUtterance")))
         )
         val callCascade = AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL)
         for (gKey in googleKeys) {
@@ -1443,35 +1696,46 @@ object VikaCallManager {
     fun tryGenerateAiCallLine(ctx: Context, scenario: String, fallbackPhrase: String): String {
         val callCfg = loadConfig(ctx)
         if (!callCfg.ttsOnlineAiEnabled) return fallbackPhrase
-        val pushCfg = CoachScheduler.loadConfig(ctx)
+        val pushCfg = runCatching { CoachScheduler.loadConfig(ctx) }.getOrNull() ?: return fallbackPhrase
         if (!pushCfg.aiEnabled) return fallbackPhrase
 
-        val blackout = BlackoutManager.getStatusJson(ctx)
-        val prompt = """
-            Напиши ОДНУ короткую разговорную фразу для голосового звонка от Вики · Тренера (дерзкой, любящей кибер-жены) пользователю Саня (Мега Пупсик) на русском языке.
-            Сценарий звонка: ${scenarioLabelRu(scenario)}.
-            График утра (если утро): Микулин 120 ударов -> Джефф суглобы 5-10м + сколиоз -> 10м перерыв -> Джефф пресс 10м -> 20м перерыв -> Мориарти -> коллаген + Вит C -> душ 20м -> через ~30м завтрак.
-            График света: ${blackout.optString("aiSummary", "нет данных").take(120)}.
-            Длина 18-32 слова, без markdown и без JSON, чистый живой текст для озвучки TTS.
-        """.trimIndent()
+        val cloudPrompt = buildVoiceCallSystemPrompt(
+            ctx = ctx,
+            pushCfg = pushCfg,
+            scenario = scenario,
+            allowRawPrivate = false,
+            isGreetingLine = true
+        )
+        var localPrompt: String? = null
 
-        val pool = VaultManager.parseAiPoolJson(pushCfg.aiPoolJson)
-            .filter {
-                it.enabled &&
-                    !AiModelPolicy.isHiddenLegacyProvider(it.provider) &&
-                    ("voice_call" in it.roles || "auto_push" in it.roles || it.roles.isEmpty())
+        fun executeOpenAiGreetingEntry(
+            endpointUrl: String,
+            bearerKey: String,
+            primaryModel: String,
+            providerTag: String,
+            allowLoopback: Boolean,
+            thinkingDisabled: Boolean
+        ): String? {
+            val prov = AiModelPolicy.resolveProviderFromUrlOrTag(endpointUrl, providerTag)
+            val candidates = AiModelPolicy.getCascadeForProvider(prov, AiModelPolicy.ROLE_CALL, primaryModel)
+                .ifEmpty {
+                    listOf(primaryModel.trim()).filter {
+                        it.isNotEmpty() && !AiModelPolicy.isBlacklistedModelForRole(it, AiModelPolicy.ROLE_CALL, prov)
+                    }
+                }
+            val promptText = if (allowLoopback) {
+                localPrompt ?: buildVoiceCallSystemPrompt(
+                    ctx = ctx,
+                    pushCfg = pushCfg,
+                    scenario = scenario,
+                    allowRawPrivate = true,
+                    isGreetingLine = true
+                ).also { localPrompt = it }
+            } else {
+                cloudPrompt
             }
-        for (entry in pool) {
-            if (entry.provider == "google") continue
-            if (entry.endpointUrl.isBlank() || entry.modelId.isBlank()) continue
-            val isLoop = entry.allowLoopback && entry.endpointUrl.startsWith("http://127.0.0.1", ignoreCase = true)
-            val isAnonOvh = entry.endpointUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
-            if (!isLoop && !isAnonOvh && entry.apiKey.isBlank()) continue
-            val prov = AiModelPolicy.resolveProviderFromUrlOrTag(entry.endpointUrl, entry.provider)
-            val candidates = AiModelPolicy.getCascadeForProvider(prov, AiModelPolicy.ROLE_CALL, entry.modelId)
-                .ifEmpty { listOf(entry.modelId) }
-            val msgs = JSONArray().put(JSONObject().put("role", "user").put("content", prompt))
-            val finalMsgs = if (AiModelPolicy.requiresContextTrim6000(entry.endpointUrl)) {
+            val msgs = JSONArray().put(JSONObject().put("role", "user").put("content", promptText))
+            val finalMsgs = if (AiModelPolicy.requiresContextTrim6000(endpointUrl)) {
                 AiModelPolicy.trimMessagesToTokenBudget(msgs, 6000)
             } else {
                 msgs
@@ -1480,28 +1744,133 @@ object VikaCallManager {
             val readMs = if (isNim) 8_000 else 7_500
             val callMs = if (isNim) 8_000 else 8_000
             for (candModel in candidates) {
-                val isZai = prov == "zai" || candModel.contains("glm-4.7-flash", ignoreCase = true)
-                val payload = JSONObject()
-                    .put("model", candModel)
-                    .put("messages", finalMsgs)
-                    .put("temperature", 0.9)
-                    .put("max_tokens", if (isZai && !entry.thinkingDisabled) 2400 else 280)
-                if (isZai && entry.thinkingDisabled) {
-                    payload.put("thinking", JSONObject().put("type", "disabled"))
-                }
-                val resp = ResilientNetwork.postOpenAiCompatJson(
-                    endpointUrl = entry.endpointUrl,
-                    bearerKey = entry.apiKey,
+                val payload = buildCallOpenAiPayloadJson(
+                    endpointUrl = endpointUrl,
+                    providerTag = prov,
+                    modelId = candModel,
+                    messages = finalMsgs,
+                    temperature = 0.9,
+                    maxTokens = 280,
+                    allowLoopback = allowLoopback,
+                    thinkingDisabled = thinkingDisabled
+                )
+                var resp = ResilientNetwork.postOpenAiCompatJson(
+                    endpointUrl = endpointUrl,
+                    bearerKey = bearerKey,
                     jsonBody = payload.toString(),
-                    connectTimeoutMs = if (isLoop) 2_000 else 3_500,
+                    connectTimeoutMs = if (allowLoopback) 2_000 else 3_500,
                     readTimeoutMs = readMs,
                     callTimeoutMs = callMs,
-                    allowLoopback = isLoop,
+                    allowLoopback = allowLoopback,
                     expectedProvider = prov
                 )
+                if (!resp.ok && resp.status == 400 && (payload.has("reasoning_effort") || payload.has("thinking"))) {
+                    if (payload.has("reasoning_effort")) {
+                        AiModelPolicy.markReasoningEffortUnsupported(endpointUrl, candModel)
+                        payload.remove("reasoning_effort")
+                    }
+                    if (payload.has("thinking")) {
+                        payload.remove("thinking")
+                    }
+                    resp = ResilientNetwork.postOpenAiCompatJson(
+                        endpointUrl = endpointUrl,
+                        bearerKey = bearerKey,
+                        jsonBody = payload.toString(),
+                        connectTimeoutMs = if (allowLoopback) 2_000 else 3_500,
+                        readTimeoutMs = readMs,
+                        callTimeoutMs = callMs,
+                        allowLoopback = allowLoopback,
+                        expectedProvider = prov
+                    )
+                }
                 if (resp.ok) {
                     val clean = cleanSpeechTextForVoice(AiModelPolicy.extractCleanOpenAiContent(resp.body))
                     if (clean.length >= 12) return clean.take(280)
+                } else if (resp.status == 401 || resp.status == 403) {
+                    break
+                }
+            }
+            return null
+        }
+
+        val pool = selectOrderedVoicePool(pushCfg)
+        for (entry in pool) {
+            if (entry.provider == "google") continue
+            if (entry.endpointUrl.isBlank() || entry.modelId.isBlank()) continue
+            val isLoop = entry.allowLoopback && (
+                entry.endpointUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
+                    entry.endpointUrl.startsWith("https://127.0.0.1", ignoreCase = true)
+                )
+            val isAnonOvh = entry.endpointUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
+            if (!isLoop && !isAnonOvh && entry.apiKey.isBlank()) continue
+            executeOpenAiGreetingEntry(
+                endpointUrl = entry.endpointUrl,
+                bearerKey = entry.apiKey,
+                primaryModel = entry.modelId,
+                providerTag = entry.provider,
+                allowLoopback = isLoop,
+                thinkingDisabled = entry.thinkingDisabled
+            )?.let { return it }
+        }
+
+        val customUrl = pushCfg.trainerCustomUrl
+        val customKey = VaultManager.getNativeSecret("trainerCustomKey").ifBlank { pushCfg.trainerCustomKey }
+        val isLoopCustom = customUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
+            customUrl.startsWith("https://127.0.0.1", ignoreCase = true)
+        val isAnonOvhCustom = customUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
+        if (customUrl.isNotBlank() && pushCfg.trainerCustomModel.isNotBlank() && (isLoopCustom || isAnonOvhCustom || customKey.isNotBlank())) {
+            executeOpenAiGreetingEntry(
+                endpointUrl = customUrl,
+                bearerKey = customKey,
+                primaryModel = pushCfg.trainerCustomModel,
+                providerTag = AiModelPolicy.resolveProviderFromUrlOrTag(customUrl),
+                allowLoopback = isLoopCustom,
+                thinkingDisabled = false
+            )?.let { return it }
+        }
+
+        val googleKeys = findGoogleKeysForTts(ctx)
+        val callCascade = AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL)
+        for (gKey in googleKeys) {
+            for (model in callCascade.take(3)) {
+                val enc = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
+                val url = "https://generativelanguage.googleapis.com/v1beta/models/$enc:generateContent"
+                val payload = JSONObject()
+                    .put(
+                        "contents",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("role", "user")
+                                .put("parts", JSONArray().put(JSONObject().put("text", cloudPrompt)))
+                        )
+                    )
+                    .put("generationConfig", JSONObject().put("temperature", 0.9).put("maxOutputTokens", 180))
+                val resp = ResilientNetwork.postJson(
+                    urlString = url,
+                    jsonBody = payload.toString(),
+                    headers = mapOf("x-goog-api-key" to gKey),
+                    connectTimeoutMs = 3_000,
+                    readTimeoutMs = 7_500,
+                    callTimeoutMs = 8_500,
+                    expectedProvider = "google"
+                )
+                if (resp.ok) {
+                    val rawOut = runCatching {
+                        val parts = JSONObject(resp.body).optJSONArray("candidates")?.optJSONObject(0)
+                            ?.optJSONObject("content")?.optJSONArray("parts")
+                        buildString {
+                            if (parts != null) {
+                                for (i in 0 until parts.length()) {
+                                    val p = parts.optJSONObject(i) ?: continue
+                                    if (!p.optBoolean("thought", false)) append(p.optString("text", ""))
+                                }
+                            }
+                        }
+                    }.getOrDefault("")
+                    val clean = cleanSpeechTextForVoice(rawOut)
+                    if (clean.length >= 12) return clean.take(280)
+                } else if (resp.status == 401 || resp.status == 403 || resp.status == 429) {
+                    break
                 }
             }
         }
@@ -1881,6 +2250,7 @@ object VikaCallManager {
         runCatching { cancelRedial(ctx) }
         runCatching { clipsDir(ctx).deleteRecursively() }
         runCatching { videoLoopDir(ctx).deleteRecursively() }
+        runCatching { videoGreetingDir(ctx).deleteRecursively() }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
     }
 }

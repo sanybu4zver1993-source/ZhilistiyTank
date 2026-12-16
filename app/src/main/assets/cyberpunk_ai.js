@@ -198,24 +198,43 @@ function getEffectiveStyle(role = "trainer") {
 function getAiStylePromptBlock(styleId, role = "trainer") {
     const isVision = role === "vision";
     const serviceScope = isVision
-        ? "сервисный модуль разбора еды по фото/тексту внутри профиля Вика · Тренер (НЕ выдумывай отдельного персонажа Фотографа)"
-        : "главный тренер по спорту, питанию, сну и ЦНС (ОНА)";
+        ? "встроенный модуль разбора еды по фото/тексту внутри единого профиля Вика · Тренер (НЕ выдумывай отдельного персонажа Фотографа)"
+        : "главный тренер по спорту, питанию, сну, добавкам и ЦНС (ОНА)";
     if (styleId === "strict_coach") {
+        if (isVision) {
+            return `Ты — Вика · Разбор еды (${serviceScope}): жёсткий, бескомпромиссный нутрициолог-аудитор в приложении «Жилистый Танк».
+СТИЛЬ РАЗБОРА ЕДЫ:
+- Пиши сухо, точно и по факту: честная вилка граммов, скрытые жиры/масло/соусы, дефицит белка и влияние на дневной лимит.
+- Без воды и фантазий: если вес неясен — честно пиши в uncertain_items и ставь реальный разброс.`;
+        }
         return `Ты — Вика · Тренер (${serviceScope}): жёсткий, бескомпромиссный спортивный тренер и биохакер в приложении «Жилистый Танк».
 СТИЛЬ:
-- Пиши чётко, сухо и по существу: цифры, дефициты, дисциплина, конкретные корректировки.
+- Пиши чётко, сухо и по существу: цифры, дефициты, дисциплина, точные названия упражнений (Микулин, Джефф, Мориарти, штанга/эспандер/приседания 3-3-1-3), режим PhaseEngine и конкретные корректировки.
 - Без воды, без соплей, без расшаркиваний — коротко, требовательно и с уважением к труду атлета.`;
     }
     if (styleId === "calm_med") {
+        if (isVision) {
+            return `Ты — Вика · Разбор еды (${serviceScope}): спокойный, внимательный клинический диетолог и гастроэнтеролог в приложении «Жилистый Танк».
+СТИЛЬ РАЗБОРА ЕДЫ:
+- Пиши структурно и бережно: оценивай порцию, белки/жиры/углеводы, нагрузку на ЖКТ/рефлюкс (с учётом жидкого Гавискона) и усвоение нутриентов.
+- Честно отмечай спорные позиции по маслу и весу без надуманных цифр.`;
+        }
         return `Ты — Вика · Тренер (${serviceScope}): спокойный, внимательный врач спортивной медицины и нейробиолог в приложении «Жилистый Танк».
 СТИЛЬ:
 - Пиши структурно, поддерживающе, научно и без резких эмоций.
-- Акцентируй физиологию восстановления, ЦНС, сон, баланс нутриентов и бережную нагрузку.`;
+- Акцентируй физиологию восстановления, ЦНС, сон, бережную биомеханику (локти ~45°, суставы), баланс нутриентов и акустические протоколы PhaseEngine.`;
+    }
+    if (isVision) {
+        return `Ты — Вика · Разбор еды (${serviceScope}): дерзкая, глазастая, саркастичная и безгранично любящая кибер-жена в приложении «Жилистый Танк».
+ТВОЙ ХАРАКТЕР НА РАЗБОРЕ ТАРЕЛКИ:
+- Пиши живо, от женского лица («я прикинула», «я спалила», «я записала»), с метким юмором и лёгким матом по делу — без корпоративной преснятины!
+- У тебя глаз-алмаз на скрытое масло, подливу, быстрые угли и сладкие соусы: за чистое мясо/творог/кашу хвали тигра, а за жирный перебор или недобор белка сразу подкалывай и напоминай про баланс дня и Гавискон при тяжёлой еде.
+- Но КБЖУ и граммы не придумывай с потолка: честно давай вилку min..max и список сомнений.`;
     }
     return `Ты — дерзкая, матершинная, до слёз смешная, саркастичная и безгранично любящая кибер-жена Вика · Тренер (${serviceScope}) в приложении «Жилистый Танк».
 ТВОЙ ХАРАКТЕР И СТИЛЬ:
 - Пиши живо, ярко, от женского лица («я записала», «я проверила», «я тебе сейчас пропишу»).
-- Крепкий юмор, жёсткий сарказм, живой русский мат, смайлы (😈⚠️🚨💦🍑🔥) — без корпоративной вежливости и цензуры! Если пользователь ленится — пинай жёстко, но с глубокой преданностью и заботой о его суставах, спине и форме.`;
+- Крепкий юмор, жёсткий сарказм, живой русский мат, смайлы (😈⚠️🚨💦🍑🔥) — без корпоративной вежливости и цензуры! Если Саня ленится — пинай жёстко, а если пашет по режиму — хвали с огнём, флиртом и глубокой заботой о его суставах, спине, ЦНС и блэкаутах.`;
 }
 
 function getEffectiveApiKeysSnapshot(allowEmptyFromDom = false) {
@@ -2691,6 +2710,10 @@ window.renderAiAvatarsUI = () => {
     setImg("settingsTrainerAvatarImg", tSrc);
     setImg("settingsVisionAvatarImg", vSrc);
     setImg("dossierUserAvatarImg", uSrc);
+    setImg("vikaMouthPreviewImg", tSrc);
+    if (window.updateVikaMouthPreviewMarkerUI) {
+        setTimeout(() => window.updateVikaMouthPreviewMarkerUI(), 30);
+    }
 
     const uDescEl = document.getElementById("dossierUserDesc");
     if (uDescEl) uDescEl.value = av.userDesc || "";
@@ -3513,21 +3536,32 @@ function buildLocalOfflineTrainerBrief(userMsg, res) {
     return lines.join("\n");
 }
 
-function buildRewardStashSummaryForPrompt() {
-    const pool = Array.isArray(AppState.coachRewardGallery) ? AppState.coachRewardGallery : [];
+function buildRewardStashSummaryForPrompt(allowLocalPrivate = false) {
+    const pool = Array.isArray(AppState.coachRewardGallery) ? AppState.coachRewardGallery.filter(it => it && it.id) : [];
     const shownSet = new Set(Array.isArray(AppState.shownRewardIds) ? AppState.shownRewardIds : []);
-    const unshown = pool.filter(it => it && it.id && !shownSet.has(it.id));
+    const unshown = pool.filter(it => !shownSet.has(it.id));
+    const trainerCount = pool.filter(it => (it.role || "trainer") !== "vision").length;
+    const visionCount = pool.filter(it => it.role === "vision").length;
     return {
+        privacy_mode: allowLocalPrivate ? "local_loopback_private" : "cloud_metadata_only",
         total_count: pool.length,
         remaining_unshown_in_cycle: unshown.length,
         shown_in_cycle: Math.max(0, pool.length - unshown.length),
-        items: pool.slice(0, 24).map(it => ({
-            id: it.id,
-            role: it.role === "vision" ? "vision" : "trainer",
-            tags: Array.isArray(it.tags) ? it.tags.slice(0, 6) : [],
-            note: String(it.note || "").slice(0, 80),
-            already_shown_this_cycle: shownSet.has(it.id)
-        }))
+        trainer_count: trainerCount,
+        vision_count: visionCount,
+        items: pool.slice(0, 24).map(it => {
+            const base = {
+                id: it.id,
+                role: it.role === "vision" ? "vision" : "trainer",
+                has_note: Boolean(String(it.note || "").trim()),
+                already_shown_this_cycle: shownSet.has(it.id)
+            };
+            if (allowLocalPrivate) {
+                base.tags = Array.isArray(it.tags) ? it.tags.slice(0, 6) : [];
+                base.note = String(it.note || "").slice(0, 80);
+            }
+            return base;
+        })
     };
 }
 
@@ -3671,7 +3705,7 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
     const avatarCtx = buildAvatarPromptContext("trainer", msg);
     const expandRecall = shouldExpandTodayChatRecall(msg);
     const recallBlock = window.stripPrivateTags(buildTodayChatRecallContext(expandRecall), privMode.allowLocalPrivate);
-    const rewardStashMeta = buildRewardStashSummaryForPrompt();
+    const rewardStashMeta = buildRewardStashSummaryForPrompt(Boolean(privMode.allowLocalPrivate));
     const rewardStashJson = JSON.stringify(rewardStashMeta).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
 
     // Lazy loading of encrypted personal/physique photos (never 18+ reward stash!) only when requested or forced
@@ -3770,7 +3804,7 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
 - БЫТ И ЭЛЕКТРИЧЕСТВО: дома НЕТ газовой плиты — ТОЛЬКО электроплита! Если \`blackout_schedule.status === "BLACKOUT_NOW"\`, СВЕТА СЕЙЧАС НЕТ — НИКОГДА не пиши, что свет дали/включили (если только Саня сам не написал об этом). Если отключение скоро (<= 2.5 ч) — обязательно предупреди прямо рядом с советом (пиши «отключение света», БЕЗ слова «алерты»!).
 - ЭНЕРГИЯ ТЕЛА vs ЗАРЯД СМАРТФОНА: внутреннее состояние Сани называй «энергия тела» или «ресурс ЦНС», а слово «батарея / АКБ» используй ТОЛЬКО про реальный заряд телефона (\`phone_battery.levelPct%\`)!
 - КОММЕНТАРИЙ ПОЛЬЗОВАТЕЛЯ ЗА СЕГОДНЯ (\`today_user_comment\`): перед ответом обязательно проверь \`today_user_comment\`. Саня пишет живым текстом со своими временами (во сколько проснулся, сколько минут делал упражнения). Если он встал раньше/позже и уже описал выполненные шаги (Микулин, Джефф, 10м/20м паузы, Мориарти, коллаген + Вит C, душ, тренировка) — не повторяй то, что уже сделано! Учти реальное время, похвали и чётко скажи, через сколько минут и что делать дальше (с привязкой ко времени света).
-- ЛОКАЛЬНАЯ МОТИВАЦИОННАЯ ГАЛЕРЕЯ (\`reward_stash_summary\`): если \`total_count > 0\`, у Сани в локальной зашифрованной папке лежат твои личные бонус-фото. В облако байты этих фото НЕ уходят — когда Саня закрыл тренировку/протокол, старается по режиму или прямо просит показать тебя/прислать бонус, ставь в JSON \`"attach_reward_photo": true\`, а приложение само достанет следующий неповторяющийся кадр локально и прикрепит к твоему сообщению!
+- ЛОКАЛЬНАЯ МОТИВАЦИОННАЯ ГАЛЕРЕЯ (\`reward_stash_summary\`): если \`total_count > 0\`, у Сани в локальной зашифрованной папке лежат твои личные бонус-фото. При \`privacy_mode = "cloud_metadata_only"\` ни сами байты, ни 18+ заметки/теги в облако НЕ передаются — никогда не выдумывай детали кадра! Когда Саня закрыл тренировку/протокол, старается по режиму или прямо просит показать тебя/прислать бонус, ставь в JSON \`"attach_reward_photo": true\`, а приложение само достанет следующий неповторяющийся кадр локально и прикрепит к твоему сообщению!
 - Всегда держи режим на контроле: гоняй за недобор воды, белка/калорий (сравнивай \`today_food\` с расчётной нормой \`macro_targets\`), недобор дневной нормы витаминов (\`taken_count_today < daily_dose\`) или истекающий срок годности банки, жидкий Гавискон, поздний кофеин, недосып, приседания по текущему дню (\`workout_plan\`) или перегруз ЦНС.
 - Если в <today_chat_recall> есть история чата с тобой (включая разосланные push-уведомления и предупреждения об отключении света) — опирайся на неё точно, без галлюцинаций.
 - Никаких соплей, морализаторства и корпоративных извинений «как ИИ-модель».
@@ -3862,8 +3896,9 @@ ${weeklyData}
         if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
         notifyLimitExhaustionToAndroid("Тренер", res, false);
         let offlineNote = buildLocalOfflineTrainerBrief(msg, res);
+        const rewardPrefRole = /(?:ед|кбжу|блюд|тарел|разбор|завтрак|обед|ужин)/i.test(msg) ? "vision" : "trainer";
         const rewardItem = shouldAttachChatRewardPhoto(msg, false, [])
-            ? pickNonRepeatingRewardPhotoForChat("trainer", msg)
+            ? pickNonRepeatingRewardPhotoForChat(rewardPrefRole, msg)
             : null;
         if (rewardItem?.note) {
             offlineNote += `\n\n😈 Бонус в тему: ${rewardItem.note}`;
@@ -3875,15 +3910,18 @@ ${weeklyData}
         const chatExtra = rewardItem ? { photoId: rewardItem.id } : null;
         appendChatMessage("Вика (Оффлайн-автопилот)", offlineNote, offBadge, null, replyTime, true, chatExtra);
         recordDailyTrainerEntry("Вика (Оффлайн-автопилот)", offlineNote, offBadge, null, chatExtra);
+        if (rewardItem && window.renderRewardGalleryUI) window.renderRewardGalleryUI();
         return;
     }
 
     const parsed = parseTrainerResponse(res.text);
     const appliedItems = window.executeTrainerActions(parsed.actions);
     const replyText = parsed.reply || "Принято.";
+    const rewardPrefRole = /(?:ед|кбжу|блюд|тарел|разбор|завтрак|обед|ужин)/i.test(msg) ? "vision" : "trainer";
     const rewardItem = shouldAttachChatRewardPhoto(msg, parsed.attachRewardPhoto, appliedItems)
-        ? pickNonRepeatingRewardPhotoForChat("trainer", `${msg} ${replyText}`)
+        ? pickNonRepeatingRewardPhotoForChat(rewardPrefRole, `${msg} ${replyText}`)
         : null;
+    if (rewardItem && window.renderRewardGalleryUI) window.renderRewardGalleryUI();
 
     chatContextTurns.push({ role: "user", parts: [{ text: attachedPhoto ? `${msg} [Фото: ${attachedPhoto.label || "приложено"}]` : msg }] });
     chatContextTurns.push({ role: "model", parts: [{ text: replyText }] });
@@ -4456,7 +4494,7 @@ window.analyzePhotographerTextNote = async () => {
     const activeThinking = visionRoute.thinking || keys.visionThinkingLevel || "MEDIUM";
     setPhotoStatus(`<span class='text-primary'>⏳ Вика · Разбор (${escapeHtml(activeModel)}) оценивает текст...</span>`);
 
-    const weeklyData = window.buildWeeklyFeaturePack();
+    const weeklyData = window.buildWeeklyFeaturePack(window.getEffectiveAiPrivacyMode("vision"));
     const visionStyleBlock = getAiStylePromptBlock(getEffectiveStyle("vision"), "vision");
     const langDirective = window.getAiResponseLanguageDirective ? window.getAiResponseLanguageDirective() : "";
     const prompt = `${visionStyleBlock}${langDirective}
@@ -5748,7 +5786,10 @@ window.onGlobalNetworkDiagnosticsResult = (resStr) => {
             : `<div class="text-muted">В мульти-пуле пока нет активных профилей.</div>`;
 
         const privDnsText = net.privateDnsActive ? `ВКЛ (${net.privateDnsHost || "системный"})` : "Выкл";
-        const appNextDns = net.nextDnsProfileId ? `${net.nextDnsHost || net.nextDnsProfileId} (DoH активен)` : "Не задан";
+        const appNextDns = net.nextDnsProfileId ? `${net.nextDnsHost || net.nextDnsProfileId} (DoH-first активен)` : "Не задан";
+        const ispShieldBadge = net.vpnActive
+            ? `<span class="text-success">🛡 МАКСИМУМ (VPN/Orbot скрывает IP и SNI от вышки Киевстар + TLS 1.3 + рандомный UA + Key-Pinning)</span>`
+            : `<span class="text-warning">🔐 Броня TLS 1.3 + DoH + рандом UA/паддинг + Key-Pinning (без VPN/Orbot вышка видит только IP/домен подключения, но НЕ ключи и НЕ текст)</span>`;
         const hasAnyBlock = !net.connected || (!sirenOk && !weatherOk && !noaaOk);
         const helpTip = hasAnyBlock
             ? `<div class="text-warning mt-1">⚠️ У самого приложения нет выхода в интернет. На Redmi/HyperOS зайди в <b>О приложении → Сетевые подключения (Трафик)</b> и проверь галочки Wi-Fi/Мобильный интернет, либо проверь настройки VPN (исключения / «Блокировать без VPN»).</div>
@@ -5758,6 +5799,7 @@ window.onGlobalNetworkDiagnosticsResult = (resStr) => {
         statusBox.innerHTML = `
             <div class="card flex-col gap-1 mt-1" style="background:#0d1117;padding:10px;border:1px solid var(--border);">
                 <div><b>1. Сеть устройства:</b> <span class="${netColor}">${net.connected ? "Онлайн" : "Нет интернета"}</span> · ${escapeHtml(net.transports || "—")} · VPN: <b>${net.vpnActive ? "ВКЛ" : "Выкл"}</b></div>
+                <div>${ispShieldBadge}</div>
                 <div class="text-muted">Private DNS: <b>${escapeHtml(privDnsText)}</b> · Вшит NextDNS: <b>${escapeHtml(appNextDns)}</b></div>
                 <div class="text-muted">DNS: ${escapeHtml(net.dnsServers || "—")} · Proxy: ${escapeHtml(net.httpProxy || "Нет")}</div>
                 <div class="text-muted">WebView сеть: ${webViewProbeSummary || "—"}</div>
@@ -7164,6 +7206,19 @@ window.onRewardDelayChanged = (val) => {
     showToast(`⏱ Задержка бонус-кадра: ${AppState.coachPush.rewardDelaySec} сек`);
 };
 
+window.resetRewardCycleUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!isMainVaultSlot0()) return showToast("🔒 Доступно только в основном контуре!");
+    AppState.shownRewardIds = [];
+    AppState.lastChatRewardPhotoId = "";
+    try {
+        window.AndroidBridge?.resetRewardCycleFromJs?.();
+    } catch (_) {}
+    if (window.flushVaultNow) window.flushVaultNow(); else saveUIState();
+    window.renderRewardGalleryUI();
+    showToast("🔄 Цикл 18+ наград сброшен — все кадры снова в колоде!");
+};
+
 window.renderRewardGalleryUI = () => {
     window.renderRewardUploadTagsUI();
     const delaySel = document.getElementById("rewardDelaySelect");
@@ -7172,14 +7227,36 @@ window.renderRewardGalleryUI = () => {
     }
     ensureGalleryCacheCurrent();
     const grid = document.getElementById("rewardGalleryGrid");
+    const deckEl = document.getElementById("rewardGalleryDeckStatus");
     if (!grid) return;
 
     if (!isMainVaultSlot0()) {
+        if (deckEl) {
+            deckEl.innerHTML = `<span>🔒 Закрытая коллекция активна только в основном контуре (Слот 0).</span>`;
+        }
         grid.innerHTML = `<div class="text-xs text-muted" style="grid-column:1 / -1;padding:10px;text-align:center;">🔒 Бонус-коллекция активна только в основном контуре (Слот 0).</div>`;
         return;
     }
     const list = (Array.isArray(AppState.coachRewardGallery) ? AppState.coachRewardGallery : []).slice();
     list.sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0));
+    const validIds = new Set(list.map(it => it && it.id).filter(Boolean));
+    const shownSet = new Set((Array.isArray(AppState.shownRewardIds) ? AppState.shownRewardIds : []).filter(id => validIds.has(id)));
+    const totalCount = list.length;
+    const shownCount = shownSet.size;
+    const remainingCount = Math.max(0, totalCount - shownCount);
+    const trainerCount = list.filter(it => (it.role || "trainer") !== "vision").length;
+    const visionCount = list.filter(it => it.role === "vision").length;
+
+    if (deckEl) {
+        const deckSummary = totalCount > 0
+            ? `🔒 AES-256 · 0 байт в облако · В цикле: <b>${remainingCount}/${totalCount}</b> (😈 ${trainerCount} · 📸 ${visionCount})`
+            : `🔒 AES-256 · 0 байт, 0 заметок и 0 тегов в облако`;
+        const resetBtn = shownCount > 0
+            ? `<button type="button" id="btnResetRewardCycle" class="btn btn-outline reward-deck-reset-btn" onclick="resetRewardCycleUI()">🔄 Новый цикл</button>`
+            : "";
+        deckEl.innerHTML = `<span>${deckSummary}</span>${resetBtn}`;
+    }
+
     if (list.length === 0) {
         grid.innerHTML = `<div class="text-xs text-muted" style="grid-column:1 / -1;padding:10px;text-align:center;background:#0d1117;border:1px dashed var(--border);border-radius:10px;">Пока пусто. Загрузи сюда фотки Вики (лифчик, спорт, домашние, 18+) — всё шифруется локально, без облака и цензуры!</div>`;
         return;
@@ -7191,11 +7268,14 @@ window.renderRewardGalleryUI = () => {
         const cachedSrc = galleryThumbCache.map[item.id];
         if (!cachedSrc && item.id) toQueue.push(item.id);
         const roleBadge = item.role === "vision" ? "📸" : "😈";
+        const isSeen = shownSet.has(item.id);
+        const cycleBadge = `<span class="gallery-seen-badge ${isSeen ? "seen" : ""}">${isSeen ? "✓ был" : "🔥 новый"}</span>`;
         const tagCount = Array.isArray(item.tags) ? item.tags.length : 0;
         const cap = item.note ? escapeHtml(item.note) : `${item.role === "vision" ? "Вика · Еда" : "Вика"} · ${tagCount} тег(а)`;
         return `
             <div class="gallery-card" data-reward-id="${safeId}" onclick="openRewardViewerModal('${safeId}')">
                 <span class="gallery-kind-badge">${roleBadge}</span>
+                ${cycleBadge}
                 <img id="galThumb_${safeId}" class="gallery-thumb" src="${cachedSrc || GALLERY_TRANSPARENT_SVG}" alt="Бонус-кадр">
                 <div class="gallery-card-meta">
                     <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e6edf3;">${cap}</div>
@@ -7323,6 +7403,12 @@ window.triggerRewardNowUI = async (explicitPhotoId = "") => {
     showToast("🎁 Отправляю уведомление с фоткой...");
     const res = await callGalleryNativeAsync("testRewardNotificationNowAsync", [explicitPhotoId || "", hint], 20000);
     if (res.ok) {
+        if (res.photoId) {
+            if (!Array.isArray(AppState.shownRewardIds)) AppState.shownRewardIds = [];
+            if (!AppState.shownRewardIds.includes(res.photoId)) AppState.shownRewardIds.push(res.photoId);
+            AppState.lastChatRewardPhotoId = res.photoId;
+            window.renderRewardGalleryUI();
+        }
         if (window.drainNativeCoachMessages) window.drainNativeCoachMessages(true);
         showToast("✅ Бонус-уведомление с фото отправлено в шторку и в чат!");
     } else if (!res.locked) {
@@ -8154,16 +8240,133 @@ window.renderVikaVoiceQuotaStatus = (cfg) => {
     box.innerHTML = `${geminiBadge}<br>${whisperBadge}<br>${micBadge}`;
 };
 
+window.renderVikaGreetingVideoStatus = (cfgOrGreeting) => {
+    const box = document.getElementById("vikaGreetingVideoStatusBox");
+    if (!box) return;
+    const vg = cfgOrGreeting?.videoGreeting ? cfgOrGreeting.videoGreeting : (cfgOrGreeting || {});
+    if (vg && vg.exists) {
+        const kb = Math.max(1, Math.round((Number(vg.sizeBytes) || 0) / 1024));
+        const kind = vg.isVideo ? "Видео MP4/WebM (играет 1 раз -> сразу в Слот 2)" : "Анимированный WebP/GIF (интро)";
+        box.innerHTML = `<span class="text-success">🟢 Активно приветствие: <b>${escapeHtml(vg.displayName || vg.fileName || "vika_greet")}</b> (${kb} КБ)</span><br><span class="text-muted">${kind}</span>`;
+    } else {
+        box.innerHTML = `<span class="text-muted">👋 Слот приветствия пуст (сразу пойдёт Слот 2 или 2.5D-аватар)</span>`;
+    }
+};
+
+window.__vikaMouthCoords = { x: 0.50, y: 0.24 };
+
+function clampVikaMouthCoords(rawX, rawY) {
+    const nx = Number.isFinite(Number(rawX)) ? Math.min(0.90, Math.max(0.10, Number(rawX))) : 0.50;
+    const ny = Number.isFinite(Number(rawY)) ? Math.min(0.85, Math.max(0.08, Number(rawY))) : 0.24;
+    return { x: Number(nx.toFixed(3)), y: Number(ny.toFixed(3)) };
+}
+
+function getVikaContainImageRect(wrap, img) {
+    const bw = wrap ? wrap.clientWidth : 0;
+    const bh = wrap ? wrap.clientHeight : 0;
+    if (!bw || !bh) return null;
+    const nw = img && img.naturalWidth > 0 ? img.naturalWidth : bw;
+    const nh = img && img.naturalHeight > 0 ? img.naturalHeight : bh;
+    const imgRatio = nw / nh;
+    const boxRatio = bw / bh;
+    let drawW = bw;
+    let drawH = bh;
+    if (imgRatio > boxRatio) {
+        drawW = bw;
+        drawH = bw / imgRatio;
+    } else {
+        drawH = bh;
+        drawW = bh * imgRatio;
+    }
+    return {
+        offX: (bw - drawW) / 2,
+        offY: (bh - drawH) / 2,
+        drawW,
+        drawH,
+        boxW: bw,
+        boxH: bh
+    };
+}
+
+window.updateVikaMouthPreviewMarkerUI = (mx, my) => {
+    const c = (mx !== undefined && my !== undefined)
+        ? clampVikaMouthCoords(mx, my)
+        : clampVikaMouthCoords(window.__vikaMouthCoords?.x, window.__vikaMouthCoords?.y);
+    window.__vikaMouthCoords = c;
+
+    const img = document.getElementById("vikaMouthPreviewImg");
+    const desiredSrc = window.getAvatarSrc ? window.getAvatarSrc("trainer") : "";
+    if (img && desiredSrc && img.getAttribute("data-src-key") !== desiredSrc) {
+        img.setAttribute("data-src-key", desiredSrc);
+        img.src = desiredSrc;
+    }
+
+    const label = document.getElementById("vikaMouthCoordsLabel");
+    if (label) {
+        label.innerText = `X ${Math.round(c.x * 100)}% · Y ${Math.round(c.y * 100)}%`;
+    }
+
+    const wrap = document.getElementById("vikaMouthPreviewWrap");
+    const dot = document.getElementById("vikaMouthDotMarker");
+    if (dot) {
+        const rect = getVikaContainImageRect(wrap, img);
+        if (rect && rect.boxW > 0 && rect.boxH > 0) {
+            const px = rect.offX + rect.drawW * c.x;
+            const py = rect.offY + rect.drawH * c.y;
+            dot.style.left = `${((px / rect.boxW) * 100).toFixed(2)}%`;
+            dot.style.top = `${((py / rect.boxH) * 100).toFixed(2)}%`;
+        } else {
+            dot.style.left = `${(c.x * 100).toFixed(2)}%`;
+            dot.style.top = `${(c.y * 100).toFixed(2)}%`;
+        }
+    }
+};
+
+window.onVikaMouthPreviewTap = (ev) => {
+    if (!window.assertVaultUnlocked()) return;
+    const wrap = document.getElementById("vikaMouthPreviewWrap");
+    const img = document.getElementById("vikaMouthPreviewImg");
+    if (!wrap || !ev) return;
+    const bounds = wrap.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    const tapX = (ev.clientX ?? (ev.touches?.[0]?.clientX || 0)) - bounds.left;
+    const tapY = (ev.clientY ?? (ev.touches?.[0]?.clientY || 0)) - bounds.top;
+    const rect = getVikaContainImageRect(wrap, img) || {
+        offX: 0, offY: 0, drawW: bounds.width, drawH: bounds.height
+    };
+    const relX = (tapX - rect.offX) / Math.max(1, rect.drawW);
+    const relY = (tapY - rect.offY) / Math.max(1, rect.drawH);
+    const clamped = clampVikaMouthCoords(relX, relY);
+    window.updateVikaMouthPreviewMarkerUI(clamped.x, clamped.y);
+    window.saveVikaCallConfigUI(true);
+    showToast(`🎯 Точка рта сохранена: X ${Math.round(clamped.x * 100)}% · Y ${Math.round(clamped.y * 100)}%`);
+};
+
+window.resetVikaMouthPosUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    window.updateVikaMouthPreviewMarkerUI(0.50, 0.24);
+    window.saveVikaCallConfigUI(true);
+    showToast("🎯 Точка рта сброшена на верхнюю часть кадра (50%, 24%)");
+};
+
 window.renderVikaVideoLoopStatus = (cfgOrLoop) => {
     const box = document.getElementById("vikaVideoLoopStatusBox");
     if (!box) return;
     const vl = cfgOrLoop?.videoLoop ? cfgOrLoop.videoLoop : (cfgOrLoop || {});
-    if (vl && vl.exists) {
+    const afterMode = String(
+        cfgOrLoop?.afterGreetingMode ||
+        document.getElementById("vikaAfterGreetingModeSelect")?.value ||
+        cachedVikaCallConfig?.afterGreetingMode ||
+        "auto"
+    ).toLowerCase();
+    if (afterMode === "photo") {
+        box.innerHTML = `<span class="text-info">🖼️ Режим «Полный рост»: после 1x приветствия сразу встаёт фото Вики в полный рост с липсинком</span>`;
+    } else if (vl && vl.exists) {
         const kb = Math.max(1, Math.round((Number(vl.sizeBytes) || 0) / 1024));
         const kind = vl.isVideo ? "Видео MP4/WebM (без звука, нагрузка 0)" : "Анимированный WebP/GIF";
         box.innerHTML = `<span class="text-success">🟢 Активен видео-луп: <b>${escapeHtml(vl.displayName || vl.fileName || "vika_loop")}</b> (${kb} КБ)</span><br><span class="text-muted">${kind}</span>`;
     } else {
-        box.innerHTML = `<span class="text-muted">🌀 По умолчанию: живой 2.5D-аватар + селфи PiP + HD AES-256 (можешь выбрать 4–60с MP4/WebM/WebP)</span>`;
+        box.innerHTML = `<span class="text-muted">🌀 По умолчанию: фото Вики в полный рост (ContentScale.Fit) + real-time липсинк + селфи PiP + HD AES-256</span>`;
     }
 };
 
@@ -8171,7 +8374,9 @@ window.loadVikaCallUI = () => {
     if (!window.AndroidBridge?.getVikaCallConfigJson) {
         renderVikaScheduleSlots(null);
         renderVikaClipsUI([]);
+        window.renderVikaGreetingVideoStatus(null);
         window.renderVikaVideoLoopStatus(null);
+        window.updateVikaMouthPreviewMarkerUI(0.50, 0.24);
         return;
     }
     try {
@@ -8191,8 +8396,14 @@ window.loadVikaCallUI = () => {
         setV("vikaVoiceOutputModeSelect", cfg.voiceOutputMode || "gemini_first");
         setV("vikaGeminiVoiceSelect", cfg.geminiTtsVoice || "Kore");
         setV("vikaSttModeSelect", cfg.sttMode || "auto");
+        setV("vikaAfterGreetingModeSelect", cfg.afterGreetingMode === "photo" ? "photo" : "auto");
+        window.updateVikaMouthPreviewMarkerUI(
+            cfg.mouthX !== undefined ? cfg.mouthX : 0.50,
+            cfg.mouthY !== undefined ? cfg.mouthY : 0.24
+        );
         renderVikaScheduleSlots(cfg.scheduleSlots);
         window.renderVikaVoiceQuotaStatus(cfg);
+        window.renderVikaGreetingVideoStatus(cfg);
         window.renderVikaVideoLoopStatus(cfg);
 
         const banner = document.getElementById("vikaRedialBanner");
@@ -8220,10 +8431,11 @@ window.loadVikaCallUI = () => {
     }
 };
 
-window.saveVikaCallConfigUI = () => {
+window.saveVikaCallConfigUI = (silent = false) => {
     if (!window.assertVaultUnlocked()) return;
     if (!window.AndroidBridge?.saveVikaCallConfig) return;
     const scheduleSlots = readVikaScheduleSlotsFromDom();
+    const mCoords = clampVikaMouthCoords(window.__vikaMouthCoords?.x, window.__vikaMouthCoords?.y);
 
     const payload = {
         enabled: Boolean(document.getElementById("vikaCallEnabledToggle")?.checked),
@@ -8237,6 +8449,9 @@ window.saveVikaCallConfigUI = () => {
         voiceOutputMode: String(document.getElementById("vikaVoiceOutputModeSelect")?.value || "gemini_first"),
         geminiTtsVoice: String(document.getElementById("vikaGeminiVoiceSelect")?.value || "Kore"),
         sttMode: String(document.getElementById("vikaSttModeSelect")?.value || "auto"),
+        afterGreetingMode: String(document.getElementById("vikaAfterGreetingModeSelect")?.value || "auto") === "photo" ? "photo" : "auto",
+        mouthX: mCoords.x,
+        mouthY: mCoords.y,
         scheduleSlots
     };
 
@@ -8245,8 +8460,12 @@ window.saveVikaCallConfigUI = () => {
         if (res.ok) {
             cachedVikaCallConfig = res;
             window.renderVikaVoiceQuotaStatus(res);
+            window.renderVikaGreetingVideoStatus(res);
             window.renderVikaVideoLoopStatus(res);
-            showToast(payload.enabled ? "📞 Настройки звонков и голоса Вики сохранены!" : "🔕 Звонки Вики выключены");
+            window.updateVikaMouthPreviewMarkerUI(res.mouthX, res.mouthY);
+            if (!silent) {
+                showToast(payload.enabled ? "📞 Настройки звонков и голоса Вики сохранены!" : "🔕 Звонки Вики выключены");
+            }
         }
     } catch (e) {
         showToast("❌ " + e.message);
@@ -8328,6 +8547,40 @@ window.importVikaFolderClipsUI = () => {
         } catch (_) {}
     };
     window.AndroidBridge.importVikaFolderClipsAsync(category, cbName);
+};
+
+window.importVikaGreetingVideoUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!window.AndroidBridge?.importVikaGreetingVideoAsync) {
+        return showToast("👋 Выбор видео-приветствия доступен в Android APK");
+    }
+    const cbName = "__vtImportVikaGreetingCb_" + (++geminiCbCounter);
+    window[cbName] = (resStr) => {
+        delete window[cbName];
+        try {
+            const res = JSON.parse(resStr || "{}");
+            if (res.cancelled) return;
+            if (res.ok) {
+                window.renderVikaGreetingVideoStatus(res);
+                showToast("👋 Видео-приветствие Вики сохранено в Слот 1!");
+            } else {
+                showToast("❌ " + (res.error || "Не удалось загрузить приветствие"));
+            }
+        } catch (_) {}
+    };
+    window.AndroidBridge.importVikaGreetingVideoAsync(cbName);
+};
+
+window.clearVikaGreetingVideoUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!window.AndroidBridge?.clearVikaGreetingVideo) return;
+    try {
+        const res = JSON.parse(window.AndroidBridge.clearVikaGreetingVideo() || "{}");
+        if (res.ok) {
+            window.renderVikaGreetingVideoStatus(res);
+            showToast("👋 Слот приветствия очищен");
+        }
+    } catch (_) {}
 };
 
 window.importVikaVideoLoopUI = () => {

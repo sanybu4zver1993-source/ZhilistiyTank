@@ -979,6 +979,14 @@ object CoachScheduler {
             .commit()
     }
 
+    @Synchronized
+    fun resetRewardCycle(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(PREF_SHOWN_REWARD_IDS)
+            .remove(PREF_LAST_REWARD_ID)
+            .commit()
+    }
+
     fun pickRewardPhotoCandidate(
         ctx: Context,
         contextHint: String = "",
@@ -1005,7 +1013,15 @@ object CoachScheduler {
         val hintLow = contextHint.lowercase()
 
         val desiredRole = when {
-            hintLow.contains("фотограф") || hintLow.contains("ед") || hintLow.contains("кбжу") -> "vision"
+            hintLow.contains("фотограф") ||
+                hintLow.contains("разбор") ||
+                hintLow.contains("блюд") ||
+                hintLow.contains("тарел") ||
+                hintLow.contains("завтрак") ||
+                hintLow.contains("обед") ||
+                hintLow.contains("ужин") ||
+                hintLow.contains("ед") ||
+                hintLow.contains("кбжу") -> "vision"
             else -> ""
         }
         val rolePool = if (desiredRole.isNotEmpty()) {
@@ -2439,7 +2455,8 @@ object CoachScheduler {
     ): AiPushAttemptResult {
         val isLoopback = cfg.trainerCustomUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
             cfg.trainerCustomUrl.startsWith("https://127.0.0.1", ignoreCase = true)
-        if (!isLoopback && cfg.trainerCustomKey.isBlank()) {
+        val isAnonymousOvh = cfg.trainerCustomUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
+        if (!isLoopback && !isAnonymousOvh && cfg.trainerCustomKey.isBlank()) {
             return AiPushAttemptResult()
         }
         val prompt = buildAiPushPrompt(

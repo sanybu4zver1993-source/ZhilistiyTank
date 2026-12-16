@@ -104,6 +104,7 @@ class MainActivity : ComponentActivity() {
     private var pendingVikaFolderCategory: String = "auto"
     private var pendingVikaFolderSessionGen: Long = -1L
     private var pendingVikaVideoCallbackName: String? = null
+    private var pendingVikaVideoSlot: String = VikaCallManager.SLOT_VIDEO_LOOP
     private var pendingVikaVideoSessionGen: Long = -1L
     private var pendingMicCallbackName: String? = null
     private var pendingPvtCallbackName: String? = null
@@ -485,7 +486,8 @@ class MainActivity : ComponentActivity() {
         vikaVideoLoopPickerLauncher = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             clearExternalFlowGrace()
             val cbName = pendingVikaVideoCallbackName
-            val capturedGen = pendingVikaVideoVideoSessionGenSafe(pendingVikaVideoSessionGen)
+            val targetSlot = pendingVikaVideoSlot
+            val capturedGen = pendingVikaVideoSessionGen
             clearPendingVikaAudioState()
             if (cbName == null) return@registerForActivityResult
 
@@ -502,11 +504,13 @@ class MainActivity : ComponentActivity() {
                 val res = try {
                     if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
                         JSONObject().put("ok", false).put("locked", true).toString()
+                    } else if (targetSlot == VikaCallManager.SLOT_VIDEO_GREETING) {
+                        VikaCallManager.importVideoGreetingFromUri(applicationContext, uri).toString()
                     } else {
                         VikaCallManager.importVideoLoopFromUri(applicationContext, uri).toString()
                     }
                 } catch (t: Throwable) {
-                    JSONObject().put("ok", false).put("error", t.message ?: "Ошибка импорта видео-лупа").toString()
+                    JSONObject().put("ok", false).put("error", t.message ?: "Ошибка импорта видео").toString()
                 }
                 invokeJsCallback(cbName, res)
             }
@@ -924,8 +928,6 @@ class MainActivity : ComponentActivity() {
         pendingTankgalMetaJson = null
     }
 
-    private fun pendingVikaVideoVideoSessionGenSafe(v: Long): Long = v
-
     fun clearPendingVikaAudioState() {
         pendingVikaAudioCallbackName = null
         pendingVikaAudioCategory = "general"
@@ -934,6 +936,7 @@ class MainActivity : ComponentActivity() {
         pendingVikaFolderCategory = "auto"
         pendingVikaFolderSessionGen = -1L
         pendingVikaVideoCallbackName = null
+        pendingVikaVideoSlot = VikaCallManager.SLOT_VIDEO_LOOP
         pendingVikaVideoSessionGen = -1L
     }
 
@@ -1015,6 +1018,14 @@ class MainActivity : ComponentActivity() {
     }
 
     fun launchVikaVideoLoopPicker(callbackName: String) {
+        launchVikaVideoSlotPicker(VikaCallManager.SLOT_VIDEO_LOOP, callbackName)
+    }
+
+    fun launchVikaGreetingVideoPicker(callbackName: String) {
+        launchVikaVideoSlotPicker(VikaCallManager.SLOT_VIDEO_GREETING, callbackName)
+    }
+
+    private fun launchVikaVideoSlotPicker(slot: String, callbackName: String) {
         mainHandler.post {
             if (!VaultManager.hasActiveSession() || VaultManager.getActiveSlot() != 0) {
                 clearPendingVikaAudioState()
@@ -1022,6 +1033,7 @@ class MainActivity : ComponentActivity() {
                 return@post
             }
             pendingVikaVideoCallbackName = callbackName
+            pendingVikaVideoSlot = slot
             pendingVikaVideoSessionGen = VaultManager.getSessionGeneration()
             try {
                 launchExternalSystemFlow(ttlMs = 120_000L) {
@@ -2039,6 +2051,13 @@ class WebAppInterface(
         val cleanId = photoId.trim().take(64)
         if (cleanId.isBlank()) return false
         CoachScheduler.markRewardPhotoShown(context, cleanId)
+        return true
+    }
+
+    @JavascriptInterface
+    fun resetRewardCycleFromJs(): Boolean {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
+        CoachScheduler.resetRewardCycle(context)
         return true
     }
 
@@ -3793,6 +3812,35 @@ class WebAppInterface(
             return JSONObject().put("ok", false).put("locked", true).toString()
         }
         return VikaCallManager.getVideoLoopStatusJson(context).put("ok", true).toString()
+    }
+
+    @JavascriptInterface
+    fun importVikaGreetingVideoAsync(callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        activity.launchVikaGreetingVideoPicker(callbackName)
+    }
+
+    @JavascriptInterface
+    fun clearVikaGreetingVideo(): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        VikaCallManager.clearVideoGreeting(context)
+        return JSONObject()
+            .put("ok", true)
+            .put("videoGreeting", VikaCallManager.getVideoGreetingStatusJson(context))
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun getVikaGreetingVideoStatusJson(): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        return VikaCallManager.getVideoGreetingStatusJson(context).put("ok", true).toString()
     }
 
     @JavascriptInterface

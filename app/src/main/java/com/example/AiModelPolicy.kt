@@ -163,7 +163,12 @@ object AiModelPolicy {
             "google" -> when (normRole) {
                 ROLE_TTS -> listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts")
                 ROLE_STT -> listOf("gemini-3.5-transcribe", "gemini-transcribe-1")
-                ROLE_CALL, ROLE_PUSH -> listOf(
+                ROLE_CALL -> listOf(
+                    "gemini-3.5-flash",
+                    "gemini-3-flash-preview",
+                    "gemini-3.5-flash-lite"
+                )
+                ROLE_PUSH -> listOf(
                     "gemini-3.5-flash",
                     "gemini-3.5-flash-lite",
                     "gemini-3.1-flash-lite-preview",
@@ -189,8 +194,7 @@ object AiModelPolicy {
                 ROLE_CALL -> listOf(
                     "nvidia/nemotron-3.5-lightning-30b-a3b",
                     "z-ai/glm-5.3-flash",
-                    "minimaxai/minimax-m3.1-flash",
-                    "google/gemma-3-12b-it"
+                    "minimaxai/minimax-m3.1-flash"
                 )
                 ROLE_VISION -> listOf(
                     "stepfun-ai/step-5-preview",
@@ -211,9 +215,7 @@ object AiModelPolicy {
             "cloudflare" -> when (normRole) {
                 ROLE_CALL -> listOf(
                     "@cf/daily-co/phonellm-mini-alpha-2",
-                    "@cf/openai/gpt-oss-20b",
-                    "@cf/meta/llama-3.2-3b-instruct",
-                    "@cf/ibm-granite/granite-4.0-h-micro"
+                    "@cf/openai/gpt-oss-20b"
                 )
                 ROLE_VISION -> listOf(
                     "@cf/meta/llama-3.2-11b-vision-instruct",
@@ -232,6 +234,7 @@ object AiModelPolicy {
             }
             "zai" -> when (normRole) {
                 ROLE_VISION -> listOf("glm-4.6v-flash")
+                ROLE_CALL -> listOf("glm-4.7-flash", "glm-4.5-flash")
                 else -> listOf("glm-4.7-flash", "glm-4.5-flash")
             }
             "openrouter" -> when (normRole) {

@@ -25,6 +25,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -67,6 +68,9 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         val isMuted: Boolean = false,
         val isSpeakerOn: Boolean = true,
         val isVideoMode: Boolean = false,
+        val afterGreetingMode: String = "auto",
+        val mouthX: Float = 0.50f,
+        val mouthY: Float = 0.24f,
         val isSelfCamEnabled: Boolean = true,
         val isSpeakingOrPlaying: Boolean = false,
         val isListening: Boolean = false,
@@ -215,6 +219,9 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 isMuted = false,
                 isSpeakerOn = true,
                 isVideoMode = false,
+                afterGreetingMode = VikaCallManager.normalizeAfterGreetingMode(cfg.afterGreetingMode),
+                mouthX = VikaCallManager.clampMouthX(cfg.mouthX),
+                mouthY = VikaCallManager.clampMouthY(cfg.mouthY),
                 isSelfCamEnabled = true,
                 isSpeakingOrPlaying = false,
                 isListening = false,
@@ -331,6 +338,33 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 out
             }.getOrDefault(FloatArray(0))
         }
+
+        /**
+         * Estimates real-time mouth-opening energy [0.18f..0.98f] from a spoken word/syllable slice
+         * delivered by Android TextToSpeech.UtteranceProgressListener.onRangeStart().
+         */
+        fun computeWordSpeechEnergy(wordSlice: String): Float {
+            val raw = wordSlice.trim()
+            if (raw.isEmpty()) return 0.18f
+            val trimmedPunct = raw.trim('.', ',', '!', '?', ';', ':', '-', '—', '(', ')', '"', '\'', '«', '»')
+            if (trimmedPunct.isEmpty()) return 0.20f
+            var vowels = 0
+            var openVowels = 0
+            for (ch in trimmedPunct.lowercase()) {
+                when (ch) {
+                    'а', 'о', 'у', 'я', 'ю', 'э', 'a', 'o', 'u' -> {
+                        vowels++
+                        openVowels++
+                    }
+                    'е', 'ё', 'и', 'ы', 'e', 'i', 'y' -> vowels++
+                }
+            }
+            val lenFactor = (trimmedPunct.length.coerceAtMost(8) / 8f) * 0.18f
+            val vowelRatio = (vowels.toFloat() / trimmedPunct.length.coerceAtLeast(1)).coerceIn(0f, 1f)
+            val openBoost = if (openVowels > 0) 0.14f else 0.04f
+            val energy = 0.42f + vowelRatio * 0.28f + lenFactor + openBoost
+            return energy.coerceIn(0.24f, 0.98f)
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -371,6 +405,13 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     }
 
     private var syntheticLipPhase = 0.0
+    @Volatile
+    private var currentTtsText: String = ""
+    @Volatile
+    private var ttsWordEnergyTarget: Float = 0f
+    @Volatile
+    private var ttsWordBurstUntilMs: Long = 0L
+
     private val mouthEnvelopeRunnable = object : Runnable {
         override fun run() {
             val st = _uiState.value
@@ -380,15 +421,24 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 }
                 return
             }
+            val nowUptime = SystemClock.uptimeMillis()
+            syntheticLipPhase += 0.54
             val energy = when {
                 voicePlayer != null && currentWavEnvelope.isNotEmpty() -> {
                     val posMs = runCatching { voicePlayer?.currentPosition ?: 0 }.getOrDefault(0)
                     val idx = (posMs / 50).coerceIn(0, currentWavEnvelope.lastIndex)
                     currentWavEnvelope[idx]
                 }
+                voicePlayer == null && ttsWordBurstUntilMs > 0L -> {
+                    val ripple = 0.85f + 0.15f * sin(syntheticLipPhase * 1.4).toFloat()
+                    if (nowUptime <= ttsWordBurstUntilMs) {
+                        (ttsWordEnergyTarget * ripple).coerceIn(0.18f, 1.0f)
+                    } else {
+                        (ttsWordEnergyTarget * 0.36f + 0.10f * (0.5f + 0.5f * sin(syntheticLipPhase).toFloat())).coerceIn(0.12f, 0.45f)
+                    }
+                }
                 else -> {
-                    syntheticLipPhase += 0.48
-                    val wave = 0.50 + 0.34 * sin(syntheticLipPhase) + 0.16 * sin(syntheticLipPhase * 2.3)
+                    val wave = 0.48 + 0.34 * sin(syntheticLipPhase) + 0.16 * sin(syntheticLipPhase * 2.3)
                     wave.toFloat().coerceIn(0.12f, 0.96f)
                 }
             }
@@ -443,7 +493,15 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     }
                 }
                 ACTION_TOGGLE_AUTO_LISTEN -> toggleAutoListen()
-                ACTION_TOGGLE_VIDEO_MODE -> _uiState.value = _uiState.value.copy(isVideoMode = !_uiState.value.isVideoMode)
+                ACTION_TOGGLE_VIDEO_MODE -> {
+                    val freshCfg = VikaCallManager.loadConfig(this)
+                    _uiState.value = _uiState.value.copy(
+                        isVideoMode = !_uiState.value.isVideoMode,
+                        afterGreetingMode = VikaCallManager.normalizeAfterGreetingMode(freshCfg.afterGreetingMode),
+                        mouthX = VikaCallManager.clampMouthX(freshCfg.mouthX),
+                        mouthY = VikaCallManager.clampMouthY(freshCfg.mouthY)
+                    )
+                }
                 ACTION_TOGGLE_SELF_CAM -> _uiState.value = _uiState.value.copy(isSelfCamEnabled = !_uiState.value.isSelfCamEnabled)
                 ACTION_ENABLE_SELF_CAM -> _uiState.value = _uiState.value.copy(isSelfCamEnabled = true)
                 ACTION_SET_SCREEN_VISIBLE -> {
@@ -719,13 +777,21 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         mainHandler.removeCallbacks(ringTimeoutRunnable)
         VikaCallManager.cancelRedial(this)
 
+        val freshCfg = VikaCallManager.loadConfig(this)
+        currentConfig = freshCfg
+        val mode = VikaCallManager.normalizeAfterGreetingMode(freshCfg.afterGreetingMode)
         val openTurn = VikaCallManager.DialogueTurn(
             role = "assistant",
             text = st.phraseText,
             badge = if (st.clipId.isNotEmpty()) "🎵 ${VikaCallManager.prettifyClipTitle(st.clipTitle)}" else "Старт звонка"
         )
+        val autoVideo = st.isVideoMode || mode == "photo" || VikaCallManager.hasAnyCallVideo(this)
         _uiState.value = st.copy(
             phase = CallPhase.ACTIVE,
+            isVideoMode = autoVideo,
+            afterGreetingMode = mode,
+            mouthX = VikaCallManager.clampMouthX(freshCfg.mouthX),
+            mouthY = VikaCallManager.clampMouthY(freshCfg.mouthY),
             startedAtMs = System.currentTimeMillis(),
             elapsedSec = 0,
             transcriptTurns = listOf(openTurn)
@@ -1482,6 +1548,9 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     private fun onSpeechOrAudioFinished(autoListenAfter: Boolean) {
         mainHandler.removeCallbacks(mouthEnvelopeRunnable)
         currentWavEnvelope = FloatArray(0)
+        currentTtsText = ""
+        ttsWordEnergyTarget = 0f
+        ttsWordBurstUntilMs = 0L
         _uiState.value = _uiState.value.copy(isSpeakingOrPlaying = false, speechMouthEnergy = 0f)
         if (autoListenAfter &&
             _uiState.value.phase == CallPhase.ACTIVE &&
@@ -1626,6 +1695,8 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     mainHandler.post {
                         currentWavEnvelope = FloatArray(0)
                         syntheticLipPhase = 0.0
+                        ttsWordEnergyTarget = 0.44f
+                        ttsWordBurstUntilMs = 0L
                         _uiState.value = _uiState.value.copy(
                             isSpeakingOrPlaying = true,
                             speechMouthEnergy = if (_uiState.value.isMuted) 0f else 0.42f
@@ -1633,6 +1704,16 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                         mainHandler.removeCallbacks(mouthEnvelopeRunnable)
                         mainHandler.post(mouthEnvelopeRunnable)
                     }
+                }
+
+                override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                    val txt = currentTtsText
+                    if (txt.isEmpty()) return
+                    val safeStart = start.coerceIn(0, txt.length)
+                    val safeEnd = end.coerceIn(safeStart, txt.length)
+                    val slice = txt.substring(safeStart, safeEnd)
+                    ttsWordEnergyTarget = computeWordSpeechEnergy(slice)
+                    ttsWordBurstUntilMs = SystemClock.uptimeMillis() + 210L
                 }
 
                 override fun onDone(utteranceId: String?) {
@@ -1664,8 +1745,12 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
 
     private fun enqueueTtsUtterance(text: String) {
         val engine = tts ?: return
+        currentTtsText = text
+        ttsWordEnergyTarget = 0.40f
+        ttsWordBurstUntilMs = 0L
         val res = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "vika_call_${System.currentTimeMillis()}")
         if (res == TextToSpeech.ERROR) {
+            currentTtsText = ""
             triggerTier3ClipOrChimeFallback(text, shouldAutoListenAfterSpeech)
         }
     }
@@ -1674,6 +1759,9 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         mainHandler.removeCallbacks(autoListenRunnable)
         mainHandler.removeCallbacks(mouthEnvelopeRunnable)
         currentWavEnvelope = FloatArray(0)
+        currentTtsText = ""
+        ttsWordEnergyTarget = 0f
+        ttsWordBurstUntilMs = 0L
         runCatching {
             voicePlayer?.stop()
             voicePlayer?.release()

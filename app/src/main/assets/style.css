@@ -936,6 +936,44 @@ textarea {
     border: 1px solid rgba(255, 255, 255, 0.16);
 }
 
+.gallery-seen-badge {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    padding: 1px 5px;
+    border-radius: 6px;
+    font-size: 9px;
+    font-weight: 700;
+    background: rgba(13, 17, 23, 0.85);
+    color: #7ee787;
+    border: 1px solid rgba(126, 231, 135, 0.35);
+}
+
+.gallery-seen-badge.seen {
+    color: #9ca3af;
+    border-color: rgba(156, 163, 175, 0.3);
+}
+
+.reward-deck-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 7px 10px;
+    border-radius: 10px;
+    background: rgba(13, 17, 23, 0.9);
+    border: 1px solid rgba(244, 114, 182, 0.28);
+    line-height: 1.35;
+}
+
+.reward-deck-reset-btn {
+    min-height: 36px;
+    padding: 4px 10px;
+    font-size: 11px;
+    width: auto;
+}
+
 .chat-reward-photo {
     width: 100%;
     max-width: 240px;

@@ -8,18 +8,26 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import okhttp3.Call
+import okhttp3.ConnectionPool
+import okhttp3.ConnectionSpec
+import okhttp3.CookieJar
 import okhttp3.Dns
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.TlsVersion
 import org.json.JSONObject
 import java.io.File
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URLEncoder
 import java.net.UnknownHostException
+import java.security.SecureRandom
 import java.util.Arrays
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
@@ -32,8 +40,84 @@ import java.util.concurrent.TimeUnit
 
 object ResilientNetwork {
     private const val TAG = "VeinyTankNet"
-    private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     private val zaiSemaphore = Semaphore(1, true)
+    private val secureRng = SecureRandom()
+
+    private val STEALTH_USER_AGENTS = listOf(
+        "Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36",
+        "Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36",
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
+    )
+
+    private val STRICT_MODERN_TLS_SPEC = ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
+        .tlsVersions(TlsVersion.TLS_1_3, TlsVersion.TLS_1_2)
+        .build()
+
+    private val providerPools = ConcurrentHashMap<String, ConnectionPool>()
+    private val lastProviderShieldUa = ConcurrentHashMap<String, String>()
+
+    fun pickStealthUserAgent(providerTag: String = "", host: String = ""): String {
+        val prov = AiModelPolicy.resolveProviderFromUrlOrTag(host, providerTag)
+        val rawMix = secureRng.nextInt(Int.MAX_VALUE) xor prov.hashCode() xor (System.nanoTime().toInt())
+        val idx = ((rawMix and Int.MAX_VALUE) % STEALTH_USER_AGENTS.size)
+        val ua = STEALTH_USER_AGENTS[idx]
+        if (prov.isNotEmpty()) {
+            lastProviderShieldUa[prov] = ua
+        }
+        return ua
+    }
+
+    /**
+     * Appends 16..160 random ASCII spaces to valid JSON bodies so encrypted TLS frame lengths vary per request
+     * without breaking strict RFC-8259 JSON schema validation on Groq/Google/OpenAI-compat servers.
+     */
+    fun padJsonBodyRandomly(jsonBody: String): String {
+        val trimmed = jsonBody.trimEnd()
+        if (trimmed.isEmpty()) return jsonBody
+        val looksJson = (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+            (trimmed.startsWith("[") && trimmed.endsWith("]"))
+        if (!looksJson) return jsonBody
+        val padLen = 16 + secureRng.nextInt(145)
+        return buildString(trimmed.length + padLen) {
+            append(trimmed)
+            repeat(padLen) { append(' ') }
+        }
+    }
+
+    private fun getOrCreateProviderPool(providerKey: String): ConnectionPool {
+        val norm = providerKey.trim().lowercase().ifEmpty { "default" }
+        return providerPools.computeIfAbsent(norm) {
+            ConnectionPool(2, 45, TimeUnit.SECONDS)
+        }
+    }
+
+    private fun isCellularWithoutVpn(): Boolean {
+        val ctx = appContext ?: return false
+        return runCatching {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return@runCatching false
+            val net = cm.activeNetwork ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(net) ?: return@runCatching false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        }.getOrDefault(false)
+    }
+
+    private fun isLocalOrbotSocksReachable(): Boolean {
+        return runCatching {
+            Socket().use { s ->
+                s.connect(InetSocketAddress("127.0.0.1", 9050), 80)
+                true
+            }
+        }.getOrDefault(false)
+    }
+
+    fun resetAllProviderConnectionPools() {
+        runCatching { httpClient.connectionPool.evictAll() }
+        providerPools.values.forEach { pool -> runCatching { pool.evictAll() } }
+    }
     private const val DOH_CACHE_TTL_MS = 10 * 60 * 1000L
     private const val SYSTEM_DNS_TIMEOUT_MS = 2_000L
     private const val DOH_RACE_TIMEOUT_MS = 4_200L
@@ -117,7 +201,7 @@ object ResilientNetwork {
                     override fun onLost(network: Network) {
                         lastNetworkSignature = null
                         clearDnsCache()
-                        runCatching { httpClient.connectionPool.evictAll() }
+                        resetAllProviderConnectionPools()
                     }
                 })
                 networkCallbackRegistered = true
@@ -142,7 +226,7 @@ object ResilientNetwork {
         if (prev != null && prev != sig) {
             Log.d(TAG, "Network changed ($prev -> $sig); resetting DNS cache & connection pool")
             clearDnsCache()
-            runCatching { httpClient.connectionPool.evictAll() }
+            resetAllProviderConnectionPools()
         }
     }
 
@@ -188,6 +272,8 @@ object ResilientNetwork {
     private val dohBootstrapClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .dns(nextDnsBootstrapDns)
+            .cookieJar(CookieJar.NO_COOKIES)
+            .connectionSpecs(listOf(STRICT_MODERN_TLS_SPEC))
             .followRedirects(false)
             .followSslRedirects(false)
             .connectTimeout(3, TimeUnit.SECONDS)
@@ -340,7 +426,8 @@ object ResilientNetwork {
         val req = Request.Builder()
             .url(url)
             .header("Accept", "application/dns-message")
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", pickStealthUserAgent("nextdns", "dns.nextdns.io"))
+            .header("Cache-Control", "no-store")
             .post(wireBody.toRequestBody(mediaType))
             .build()
         val call = dohBootstrapClient.newCall(req)
@@ -375,7 +462,8 @@ object ResilientNetwork {
         val req = Request.Builder()
             .url(url)
             .header("Accept", "application/dns-json")
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", pickStealthUserAgent("doh", label))
+            .header("Cache-Control", "no-store")
             .get()
             .build()
         val call = dohBootstrapClient.newCall(req)
@@ -579,6 +667,18 @@ object ResilientNetwork {
                 throw UnknownHostException(reason)
             }
 
+            // On Kyivstar/cellular without VPN or when personal NextDNS profile is set,
+            // prefer encrypted DoH FIRST so plain UDP DNS never reveals AI hostnames to the cell tower.
+            val preferEncryptedDnsFirst = configuredNextDnsProfileId.isNotEmpty() || isCellularWithoutVpn()
+            if (preferEncryptedDnsFirst) {
+                runCatching {
+                    val (dohAddrs, source) = resolveViaDohOnly(cleanHost)
+                    dnsCache[cleanHost] = CachedDnsEntry(dohAddrs, source, now + DOH_CACHE_TTL_MS)
+                    lastResolutionSource[cleanHost] = source
+                    return dohAddrs
+                }
+            }
+
             try {
                 val sysAddrs = resolveSystemDnsOnly(cleanHost)
                 dnsCache[cleanHost] = CachedDnsEntry(sysAddrs, "system", now + DOH_CACHE_TTL_MS)
@@ -607,6 +707,8 @@ object ResilientNetwork {
     val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .dns(resilientDns)
+            .cookieJar(CookieJar.NO_COOKIES)
+            .connectionSpecs(listOf(STRICT_MODERN_TLS_SPEC, ConnectionSpec.CLEARTEXT))
             .followRedirects(false)
             .followSslRedirects(false)
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -614,6 +716,36 @@ object ResilientNetwork {
             .writeTimeout(30, TimeUnit.SECONDS)
             .pingInterval(20, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    private fun buildClientForProvider(
+        providerKey: String,
+        host: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        callTimeoutMs: Int = 0
+    ): OkHttpClient {
+        val isLocalLoop = host == "127.0.0.1"
+        val resolvedProv = AiModelPolicy.resolveProviderFromUrlOrTag(host, providerKey)
+        val specList = if (isLocalLoop) {
+            listOf(ConnectionSpec.CLEARTEXT, STRICT_MODERN_TLS_SPEC)
+        } else {
+            listOf(STRICT_MODERN_TLS_SPEC)
+        }
+        return httpClient.newBuilder()
+            .cookieJar(CookieJar.NO_COOKIES)
+            .connectionPool(getOrCreateProviderPool(resolvedProv))
+            .connectionSpecs(specList)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .apply {
+                if (callTimeoutMs > 0) {
+                    callTimeout(callTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                }
+            }
             .build()
     }
 
@@ -625,19 +757,14 @@ object ResilientNetwork {
     ): HttpResponse {
         val started = SystemClock.elapsedRealtime()
         val host = runCatching { java.net.URL(urlString).host.lowercase() }.getOrDefault("")
-        val client = if (connectTimeoutMs == 20_000 && readTimeoutMs == 90_000) {
-            httpClient
-        } else {
-            httpClient.newBuilder()
-                .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
-                .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
-                .build()
-        }
+        val client = buildClientForProvider("get_$host", host, connectTimeoutMs, readTimeoutMs)
 
         val builder = Request.Builder()
             .url(urlString)
             .header("Accept", "application/json")
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", pickStealthUserAgent("get", host))
+            .header("Cache-Control", "no-store")
+            .header("Pragma", "no-cache")
             .get()
         headers.forEach { (k, v) -> builder.header(k, v) }
 
@@ -690,28 +817,18 @@ object ResilientNetwork {
                 )
             }
         }
-        val client = if (connectTimeoutMs == 20_000 && readTimeoutMs == 90_000 && callTimeoutMs <= 0) {
-            httpClient
-        } else {
-            httpClient.newBuilder()
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
-                .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
-                .apply {
-                    if (callTimeoutMs > 0) {
-                        callTimeout(callTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
-                    }
-                }
-                .build()
-        }
+        val provKey = AiModelPolicy.resolveProviderFromUrlOrTag(host, expectedProvider)
+        val client = buildClientForProvider(provKey, host, connectTimeoutMs, readTimeoutMs, callTimeoutMs)
+        val paddedBody = if (!isLocalLoop) padJsonBodyRandomly(jsonBody) else jsonBody
 
         val mediaType = "application/json; charset=UTF-8".toMediaType()
         val builder = Request.Builder()
             .url(urlString)
             .header("Accept", "application/json")
-            .header("User-Agent", USER_AGENT)
-            .post(jsonBody.toRequestBody(mediaType))
+            .header("User-Agent", pickStealthUserAgent(provKey, host))
+            .header("Cache-Control", "no-store")
+            .header("Pragma", "no-cache")
+            .post(paddedBody.toRequestBody(mediaType))
         applyHeadersAndWipe(builder, headers)
 
         return executeCall(client, builder.build(), host, urlString, started)
@@ -794,8 +911,25 @@ object ResilientNetwork {
                 out.put("privateDnsActive", false)
                 out.put("privateDnsHost", "N/A")
             }
+            val vpnOn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            val cellOn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+            val privDnsOn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && links?.isPrivateDnsActive == true
+            val nextDnsSet = configuredNextDnsProfileId.isNotEmpty()
+            val orbotLocalSocks = isLocalOrbotSocksReachable()
+
+            val ispPrivacyMode = when {
+                vpnOn -> "VPN_TUNNEL_MASKED"
+                orbotLocalSocks -> "ORBOT_LISTENING_USE_VPN"
+                nextDnsSet || privDnsOn || cellOn -> "TLS13_DOH_SHIELD_SNI_VISIBLE"
+                else -> "STANDARD_HTTPS"
+            }
+
             out.put("nextDnsHost", configuredNextDnsHost)
             out.put("nextDnsProfileId", configuredNextDnsProfileId)
+            out.put("cellularActive", cellOn)
+            out.put("orbotSocksReachable", orbotLocalSocks)
+            out.put("ispPrivacyMode", ispPrivacyMode)
+            out.put("perProviderPoolsCount", providerPools.size)
         } catch (e: Exception) {
             out.put("connected", false)
             out.put("error", e.message ?: "Ошибка чтения сети")
@@ -1040,7 +1174,7 @@ object ResilientNetwork {
             val builder = Request.Builder()
                 .url(cleanUrl)
                 .header("Accept", "application/json")
-                .header("User-Agent", USER_AGENT)
+                .header("User-Agent", pickStealthUserAgent("termux_local", "127.0.0.1"))
                 .post(finalBody.toRequestBody(mediaType))
             applyHeadersAndWipe(builder, headers)
             lastResolutionSource["127.0.0.1"] = "termux-loopback"
@@ -1164,10 +1298,13 @@ object ResilientNetwork {
             multipart.addFormDataPart(k, v)
         }
 
+        val provKey = AiModelPolicy.resolveProviderFromUrlOrTag(host, expectedProvider)
         val builder = Request.Builder()
             .url(cleanUrl)
             .header("Accept", "application/json")
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", pickStealthUserAgent(provKey, host))
+            .header("Cache-Control", "no-store")
+            .header("Pragma", "no-cache")
             .post(multipart.build())
         if (cleanKey.isNotEmpty()) {
             applyHeadersAndWipe(builder, mapOf("Authorization" to "Bearer $cleanKey"))
@@ -1175,6 +1312,7 @@ object ResilientNetwork {
 
         val client = if (isLocalLoop) {
             OkHttpClient.Builder()
+                .cookieJar(CookieJar.NO_COOKIES)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
@@ -1183,14 +1321,7 @@ object ResilientNetwork {
                 .callTimeout(callTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .build()
         } else {
-            httpClient.newBuilder()
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
-                .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
-                .writeTimeout(15, TimeUnit.SECONDS)
-                .callTimeout(callTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
-                .build()
+            buildClientForProvider(provKey, host, connectTimeoutMs, readTimeoutMs, callTimeoutMs)
         }
         return executeCall(client, builder.build(), host, cleanUrl, started)
     }

@@ -115,6 +115,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.theme.MyApplicationTheme
+import kotlinx.coroutines.delay
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.sin
@@ -470,7 +471,7 @@ private fun IncomingCallScreen(
             ) {
                 if (isActive && state.isVideoMode) {
                     val videoW = minOf(availW - 20.dp, 340.dp)
-                    val videoH = (availH * 0.34f).coerceIn(184.dp, 248.dp)
+                    val videoH = (availH * 0.38f).coerceIn(196.dp, 286.dp)
                     Spacer(modifier = Modifier.height(6.dp))
                     Vika25DVideoStage(
                         avatarBmp = avatarBmp,
@@ -480,6 +481,9 @@ private fun IncomingCallScreen(
                         isThinking = state.isThinking,
                         speechMouthEnergy = state.speechMouthEnergy,
                         micLevel = state.micLevel,
+                        afterGreetingMode = state.afterGreetingMode,
+                        mouthX = state.mouthX,
+                        mouthY = state.mouthY,
                         hasCameraPermission = hasCameraPermission,
                         isSelfCamEnabled = state.isSelfCamEnabled,
                         onToggleSelfCam = onToggleSelfCam,
@@ -1046,6 +1050,9 @@ private fun Vika25DVideoStage(
     isThinking: Boolean,
     speechMouthEnergy: Float,
     micLevel: Float,
+    afterGreetingMode: String,
+    mouthX: Float,
+    mouthY: Float,
     hasCameraPermission: Boolean,
     isSelfCamEnabled: Boolean,
     onToggleSelfCam: () -> Unit,
@@ -1056,8 +1063,29 @@ private fun Vika25DVideoStage(
 ) {
     val ctx = LocalContext.current
     val density = LocalDensity.current.density
+    val greetingEntry = remember(ctx) { VikaCallManager.resolveVideoGreetingFile(ctx) }
     val videoLoopEntry = remember(ctx) { VikaCallManager.resolveVideoLoopFile(ctx) }
-    var videoPlaybackFailed by remember(videoLoopEntry?.first?.absolutePath) { mutableStateOf(false) }
+
+    var greetingCompleted by remember(greetingEntry?.first?.absolutePath) { mutableStateOf(false) }
+    var greetingPlaybackFailed by remember(greetingEntry?.first?.absolutePath) { mutableStateOf(false) }
+    var loopPlaybackFailed by remember(videoLoopEntry?.first?.absolutePath) { mutableStateOf(false) }
+
+    val forcePhotoStage = afterGreetingMode == "photo"
+    val showGreeting = greetingEntry != null && !greetingCompleted && !greetingPlaybackFailed
+    val showLoop = !showGreeting && !forcePhotoStage && videoLoopEntry != null && !loopPlaybackFailed
+    val activeEntry = when {
+        showGreeting -> greetingEntry
+        showLoop -> videoLoopEntry
+        else -> null
+    }
+
+    // If Slot 1 Greeting is an animated WebP/GIF (not MP4), transition into Slot 2 / 2.5D portrait after ~3.8s
+    LaunchedEffect(showGreeting, greetingEntry?.first?.absolutePath, greetingEntry?.second?.isVideo) {
+        if (showGreeting && greetingEntry?.second?.isVideo == false) {
+            delay(3800L)
+            greetingCompleted = true
+        }
+    }
 
     val anim = rememberInfiniteTransition(label = "vika_video_25d")
     val swayPhase by anim.animateFloat(
@@ -1080,7 +1108,7 @@ private fun Vika25DVideoStage(
     )
     val smoothSpeech by animateFloatAsState(
         targetValue = if (isSpeaking) speechMouthEnergy.coerceIn(0f, 1f) else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "video_speech"
     )
     val smoothMic by animateFloatAsState(
@@ -1090,14 +1118,15 @@ private fun Vika25DVideoStage(
     )
     val activeEnergy = if (isSpeaking) smoothSpeech else smoothMic
     val accentTint = when {
+        showGreeting -> Color(0xFFF472B6)
         isListening -> Color(0xFF10B981)
         isThinking -> Color(0xFFF59E0B)
         isSpeaking -> neonCyan
         else -> neonMagenta
     }
-    val zoomPulse = 1.03f + activeEnergy * 0.04f + sin(swayPhase) * 0.015f
-    val rotY = sin(swayPhase) * (if (isSpeaking) 4.8f else 2.8f)
-    val rotX = sin(swayPhase * 0.8f) * 2.2f
+    val zoomPulse = 1.00f + activeEnergy * 0.014f + sin(swayPhase) * 0.006f
+    val rotY = sin(swayPhase) * (if (isSpeaking) 4.2f else 2.5f)
+    val rotX = sin(swayPhase * 0.8f) * 1.8f + (if (isSpeaking) sin(swayPhase * 3.1f) * smoothSpeech * 1.8f else 0f)
     val selfCamActive = hasCameraPermission && isSelfCamEnabled
 
     Box(
@@ -1105,7 +1134,11 @@ private fun Vika25DVideoStage(
             .width(boxWidth)
             .height(boxHeight)
             .clip(RoundedCornerShape(22.dp))
-            .background(Color(0xFF0A111D))
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(Color(0xFF142033), Color(0xFF0A111D), Color(0xFF060911))
+                )
+            )
             .border(
                 width = (1.6f + activeEnergy * 1.6f).dp,
                 brush = Brush.linearGradient(listOf(accentTint, neonMagenta)),
@@ -1113,12 +1146,12 @@ private fun Vika25DVideoStage(
             )
             .testTag("vika_25d_avatar")
     ) {
-        // Always keep 2.5D avatar underneath as zero-flicker base / offline fallback
+        // Always keep 2.5D full-body portrait underneath with ContentScale.Fit so head & full pose never clip
         if (avatarBmp != null) {
             Image(
                 bitmap = avatarBmp.asImageBitmap(),
                 contentDescription = callerName,
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -1126,7 +1159,7 @@ private fun Vika25DVideoStage(
                         rotationY = rotY
                         rotationX = rotX
                         scaleX = zoomPulse
-                        scaleY = zoomPulse
+                        scaleY = zoomPulse + smoothSpeech * 0.008f
                     }
             )
         } else {
@@ -1140,25 +1173,39 @@ private fun Vika25DVideoStage(
             }
         }
 
-        // Hardware-accelerated muted Video Loop (MP4/WebM) or Animated WebP/GIF
-        if (videoLoopEntry != null && !videoPlaybackFailed) {
-            val (loopFile, loopInfo) = videoLoopEntry
-            if (loopInfo.isVideo) {
-                VikaLoopingVideoPlayer(
-                    file = loopFile,
-                    onPlaybackError = { videoPlaybackFailed = true },
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                VikaAnimatedLoopImage(
-                    file = loopFile,
-                    callerName = callerName,
-                    modifier = Modifier.fillMaxSize()
-                )
+        // Single-decoder video stage: Slot 1 Greeting plays 1x -> releases -> transitions into Slot 2 Loop or Full-Body Photo
+        if (activeEntry != null) {
+            val (slotFile, slotInfo) = activeEntry
+            androidx.compose.runtime.key(slotFile.absolutePath, showGreeting) {
+                if (slotInfo.isVideo) {
+                    VikaVideoSlotPlayer(
+                        file = slotFile,
+                        isLooping = !showGreeting,
+                        onCompleted = {
+                            if (showGreeting) {
+                                greetingCompleted = true
+                            }
+                        },
+                        onPlaybackError = {
+                            if (showGreeting) {
+                                greetingPlaybackFailed = true
+                            } else {
+                                loopPlaybackFailed = true
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    VikaAnimatedLoopImage(
+                        file = slotFile,
+                        callerName = callerName,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
 
-        // Bottom vignette + cyber scanline + speech equalizer bars
+        // Bottom vignette + cyber scanline + calibrated real-time lip-sync mouth (full-body portrait mode) + equalizer bars
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawRect(
                 brush = Brush.verticalGradient(
@@ -1174,6 +1221,39 @@ private fun Vika25DVideoStage(
                 end = Offset(size.width, scanY),
                 strokeWidth = 1.4f * density
             )
+
+            // Holographic reactive lip-aperture anchored to calibrated (mouthX, mouthY) on ContentScale.Fit portrait
+            if (activeEntry == null && (isSpeaking || isListening)) {
+                val imgW = avatarBmp?.width?.toFloat()?.coerceAtLeast(1f) ?: size.width
+                val imgH = avatarBmp?.height?.toFloat()?.coerceAtLeast(1f) ?: size.height
+                val imgRatio = imgW / imgH
+                val boxRatio = size.width / size.height.coerceAtLeast(1f)
+                val (drawW, drawH) = if (imgRatio > boxRatio) {
+                    size.width to (size.width / imgRatio)
+                } else {
+                    (size.height * imgRatio) to size.height
+                }
+                val offX = (size.width - drawW) / 2f
+                val offY = (size.height - drawH) / 2f
+                val cx = offX + drawW * mouthX.coerceIn(0.10f, 0.90f)
+                val cy = offY + drawH * mouthY.coerceIn(0.08f, 0.85f)
+                val mouthW = (drawW * 0.145f).coerceIn(16f * density, 46f * density) * (0.90f + activeEnergy * 0.24f)
+                val mouthH = (3.6f + activeEnergy * 10.5f) * density
+                val mx = cx - mouthW / 2f
+                val my = cy - mouthH / 2f
+                drawOval(
+                    color = Color(0xCC060A12),
+                    topLeft = Offset(mx, my),
+                    size = Size(mouthW, mouthH)
+                )
+                drawOval(
+                    color = accentTint.copy(alpha = 0.65f + activeEnergy * 0.35f),
+                    topLeft = Offset(mx, my),
+                    size = Size(mouthW, mouthH),
+                    style = Stroke(width = (1.5f + activeEnergy * 1.0f) * density)
+                )
+            }
+
             val bars = 11
             val pillW = size.width * 0.58f
             val pillH = 22f * density
@@ -1203,7 +1283,7 @@ private fun Vika25DVideoStage(
             }
         }
 
-        // Top-left encrypted HD badge + live stream indicator
+        // Top-left encrypted HD badge + live slot status indicator
         Column(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
@@ -1233,18 +1313,44 @@ private fun Vika25DVideoStage(
             ) {
                 Text(
                     text = when {
+                        showGreeting -> "● ПРИВЕТСТВИЕ"
                         isListening -> "● СЛУШАЮ"
-                        isSpeaking -> "● LIVE"
-                        videoLoopEntry != null && !videoPlaybackFailed -> "● ВИДЕО-ЛУП"
-                        else -> "● 2.5D АВАТАР"
+                        isSpeaking -> "● ГОВОРЮ"
+                        showLoop -> "● ОЖИДАНИЕ"
+                        else -> "● 2.5D ЛИПСИНК"
                     },
                     color = accentTint,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    modifier = Modifier
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                        .testTag("video_slot_stage_badge")
                 )
+            }
+        }
+
+        // Optional 1-tap replay chip if Greeting slot is configured and finished
+        if (greetingEntry != null && greetingCompleted && !greetingPlaybackFailed) {
+            Surface(
+                onClick = { greetingCompleted = false },
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0xC8070B12),
+                border = BorderStroke(1.dp, Color(0xFFF472B6).copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp)
+                    .size(width = 52.dp, height = 48.dp)
+                    .testTag("video_replay_greeting_btn")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "🔁",
+                        color = Color(0xFFF9A8D4),
+                        fontSize = 14.sp
+                    )
+                }
             }
         }
 
@@ -1292,16 +1398,29 @@ private fun Vika25DVideoStage(
 }
 
 @Composable
-private fun VikaLoopingVideoPlayer(
+private fun VikaVideoSlotPlayer(
     file: File,
+    isLooping: Boolean,
+    onCompleted: () -> Unit,
     onPlaybackError: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var mediaPlayerRef by remember(file.absolutePath) { mutableStateOf<MediaPlayer?>(null) }
-    var surfaceRef by remember(file.absolutePath) { mutableStateOf<Surface?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var mediaPlayerRef by remember(file.absolutePath, isLooping) { mutableStateOf<MediaPlayer?>(null) }
+    var surfaceRef by remember(file.absolutePath, isLooping) { mutableStateOf<Surface?>(null) }
 
-    DisposableEffect(file.absolutePath) {
+    DisposableEffect(lifecycleOwner, file.absolutePath, isLooping) {
+        val observer = LifecycleEventObserver { _, event ->
+            val mp = mediaPlayerRef
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> runCatching { if (mp?.isPlaying == true) mp.pause() }
+                Lifecycle.Event.ON_RESUME -> runCatching { mp?.start() }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             runCatching { mediaPlayerRef?.stop() }
             runCatching { mediaPlayerRef?.release() }
             mediaPlayerRef = null
@@ -1343,7 +1462,7 @@ private fun VikaLoopingVideoPlayer(
                             val mp = MediaPlayer().apply {
                                 setDataSource(file.absolutePath)
                                 setSurface(s)
-                                isLooping = true
+                                this.isLooping = isLooping
                                 setVolume(0f, 0f)
                                 setOnVideoSizeChangedListener { _, vw, vh ->
                                     videoW = vw
@@ -1353,12 +1472,24 @@ private fun VikaLoopingVideoPlayer(
                                 setOnPreparedListener { player ->
                                     videoW = player.videoWidth
                                     videoH = player.videoHeight
-                                    player.isLooping = true
+                                    player.isLooping = isLooping
                                     player.setVolume(0f, 0f)
                                     post { applyCenterCrop(width, height) }
                                     player.start()
                                 }
-                                setOnErrorListener { _, _, _ ->
+                                setOnCompletionListener { player ->
+                                    if (!isLooping) {
+                                        runCatching { player.stop() }
+                                        runCatching { player.release() }
+                                        if (mediaPlayerRef === player) mediaPlayerRef = null
+                                        runCatching { surfaceRef?.release() }
+                                        surfaceRef = null
+                                        post { onCompleted() }
+                                    }
+                                }
+                                setOnErrorListener { player, _, _ ->
+                                    runCatching { player.release() }
+                                    if (mediaPlayerRef === player) mediaPlayerRef = null
                                     post { onPlaybackError() }
                                     true
                                 }
@@ -1674,6 +1805,24 @@ private fun Vika25DPortraitAvatar(
                 }
 
                 if (isSpeaking || isListening || isThinking) {
+                    if (isSpeaking && activeEnergy > 0.08f) {
+                        val mouthW = (size.width * 0.24f) * (0.88f + activeEnergy * 0.22f)
+                        val mouthH = size.height * (0.04f + activeEnergy * 0.09f)
+                        val mx = (size.width - mouthW) / 2f
+                        val my = size.height * 0.63f - mouthH / 2f
+                        drawOval(
+                            color = Color(0xBB070B12),
+                            topLeft = Offset(mx, my),
+                            size = Size(mouthW, mouthH)
+                        )
+                        drawOval(
+                            color = accentTint.copy(alpha = 0.65f + activeEnergy * 0.35f),
+                            topLeft = Offset(mx, my),
+                            size = Size(mouthW, mouthH),
+                            style = Stroke(width = (1.3f + activeEnergy * 0.9f) * density)
+                        )
+                    }
+
                     val bars = 7
                     val pillW = size.width * 0.52f
                     val pillH = size.height * 0.14f
