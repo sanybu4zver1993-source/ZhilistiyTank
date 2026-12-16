@@ -530,6 +530,7 @@ textarea {
     overflow-y: auto;
 }
 
+.badge,
 .badge-pill {
     display: inline-block;
     padding: 2px 8px;

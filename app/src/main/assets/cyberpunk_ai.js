@@ -415,10 +415,90 @@ window.syncApiKeysFromInputs = (persist = true) => {
     window.refreshAiBadgesOnly();
 };
 
+window.isKeylessCustomEndpoint = (url) => {
+    const u = String(url || "").trim();
+    return /kepler\.ai\.cloud\.ovh\.net/i.test(u) || /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(\/|$)/i.test(u);
+};
+
+window.getActiveAiRouteSummary = (role = "trainer") => {
+    const k = AppState.apiKeys || {};
+    const pool = Array.isArray(k.aiPool) ? k.aiPool : [];
+    const hasPoolEntryAuth = (p) => Boolean(
+        p && p.enabled !== false &&
+        p.provider !== "cerebras" &&
+        p.provider !== "sambanova" &&
+        (
+            p.hasKey ||
+            (typeof p.apiKeyMasked === "string" && p.apiKeyMasked.trim().length > 0) ||
+            (typeof p.apiKey === "string" && p.apiKey.trim().length > 0) ||
+            p.allowLoopback ||
+            p.provider === "termux_local" ||
+            window.isKeylessCustomEndpoint(p.endpointUrl)
+        )
+    );
+    const isPoolTrainerCapable = (p) => hasPoolEntryAuth(p) && (!Array.isArray(p.roles) || p.roles.length === 0 || p.roles.includes("trainer_chat"));
+    const isPoolVisionCapable = (p) => hasPoolEntryAuth(p) &&
+        p.provider !== "groq" && (
+            (Array.isArray(p.roles) && p.roles.includes("vision")) ||
+            Boolean(p.supportsVision) ||
+            ((!Array.isArray(p.roles) || p.roles.length === 0) && /(?:vision|gpt-4o|gpt-4\.1|gemini|claude-3|claude-sonnet-4|qwen.*vl|pixtral|llama-3\.2.*vision|llama-4|mistral-small-3)/i.test(String(p.modelId || "")))
+        );
+    const poolTrainerObj = pool.find(isPoolTrainerCapable) || null;
+    const poolVisionObj = pool.find(isPoolVisionCapable) || null;
+    const hasPoolTrainer = Boolean(poolTrainerObj);
+    const hasPoolVision = Boolean(poolVisionObj);
+    const hasCustomTrainer = Boolean(
+        k.trainerCustomUrl &&
+        k.trainerCustomModel &&
+        (k.hasTrainerCustomKey || (k.trainerCustomKey || "").trim() || window.isKeylessCustomEndpoint(k.trainerCustomUrl))
+    );
+    const hasCustomTrainerForVision = hasCustomTrainer && !String(k.trainerCustomUrl || "").toLowerCase().includes("api.groq.com");
+    const hasCustomVision = Boolean(
+        (k.visionCustomUrl &&
+            k.visionCustomModel &&
+            (k.hasVisionCustomKey || (k.visionCustomKey || "").trim() || window.isKeylessCustomEndpoint(k.visionCustomUrl))) ||
+        hasCustomTrainerForVision
+    );
+    const hasGoogle = Boolean(
+        k.hasTrainerKey || k.hasTrainerBackupKey || k.hasVisionKey || k.hasVisionBackupKey ||
+        (k.trainerKey || "").trim() || (k.trainerBackupKey || "").trim() ||
+        (k.visionKey || "").trim() || (k.visionBackupKey || "").trim()
+    );
+    const isVision = role === "vision";
+    const hasCustom = isVision ? hasCustomVision : hasCustomTrainer;
+    const hasPool = isVision ? hasPoolVision : hasPoolTrainer;
+    const hasAny = Boolean(hasGoogle || hasCustom || hasPool);
+    const model = isVision
+        ? (hasGoogle
+            ? (k.visionModel || k.trainerModel || "gemini-4-hydrogen")
+            : (k.visionCustomModel || (hasCustomTrainerForVision ? k.trainerCustomModel : "") || poolVisionObj?.modelId || k.visionModel || "OpenAI Vision"))
+        : (hasGoogle
+            ? (k.trainerModel || "gemini-4-hydrogen")
+            : (k.trainerCustomModel || poolTrainerObj?.modelId || k.trainerModel || "OpenAI-резерв"));
+    const thinking = isVision ? (k.visionThinkingLevel || "MEDIUM") : (k.thinkingLevel || "MEDIUM");
+    return {
+        hasAny,
+        hasGoogle,
+        hasCustom,
+        hasPool,
+        hasCustomTrainer,
+        hasCustomTrainerForVision,
+        hasPoolTrainer,
+        hasPoolVision,
+        poolTrainerObj,
+        poolVisionObj,
+        model,
+        thinking
+    };
+};
+
+window.hasAnyConfiguredAiRoute = (role = "trainer") => window.getActiveAiRouteSummary(role).hasAny;
+
 function updateSecretStatusHints() {
     const k = AppState.apiKeys || {};
     const hasTKey = Boolean(k.hasTrainerKey || (k.trainerKey || "").trim());
     const hasVKey = Boolean(k.hasVisionKey || (k.visionKey || "").trim());
+    const routeVision = window.getActiveAiRouteSummary("vision");
     const setHint = (id, hasVal, masked, okMsg, emptyMsg) => {
         const el = document.getElementById(id);
         if (!el) return;
@@ -431,8 +511,10 @@ function updateSecretStatusHints() {
         if (!el) return;
         const cleanUrl = String(url || "").trim();
         const cleanModel = String(model || "").trim();
-        if (hasKey && cleanUrl && cleanModel) {
-            el.innerHTML = `<span class="text-success">✅ Резерв активен: ${escapeHtml(cleanModel)} (${escapeHtml(masked || "сохранён")}).</span>`;
+        const isKeyless = window.isKeylessCustomEndpoint(cleanUrl);
+        if ((hasKey || isKeyless) && cleanUrl && cleanModel) {
+            const suffix = hasKey ? escapeHtml(masked || "сохранён") : "без ключа";
+            el.innerHTML = `<span class="text-success">✅ Резерв активен: ${escapeHtml(cleanModel)} (${suffix}).</span>`;
         } else if (hasKey) {
             el.innerHTML = `<span class="text-warning">⚠️ Ключ сохранён (${escapeHtml(masked || "••••")}), осталось указать Endpoint URL и Model ID.</span>`;
         } else if (cleanUrl || cleanModel) {
@@ -453,8 +535,10 @@ function updateSecretStatusHints() {
             visionEl.innerHTML = `<span class="text-success">✅ Отдельный Vision ключ сохранён (${escapeHtml(k.visionKeyMasked || "активен")}).</span>`;
         } else if (hasTKey) {
             visionEl.innerHTML = `<span class="text-success">ℹ️ Используется ключ Тренера (${escapeHtml(k.trainerKeyMasked || "активен")}).</span>`;
+        } else if (routeVision.hasCustom || routeVision.hasPool) {
+            visionEl.innerHTML = `<span class="text-success">✅ Активен OpenAI-резерв / Пул AI (${escapeHtml(routeVision.model)}) — Gemini ключ не обязателен.</span>`;
         } else {
-            visionEl.innerHTML = `<span class="text-muted">Отдельный ключ не задан — нужен ключ Тренера или Фотографа.</span>`;
+            visionEl.innerHTML = `<span class="text-muted">Отдельный ключ не задан — используется ключ Тренера, OpenAI-резерв или Пул AI.</span>`;
         }
     }
 
@@ -505,7 +589,7 @@ window.onAiStyleChanged = (role, newStyle) => {
         calm_med: "Спокойный врач"
     };
     const title = labels[clean] || clean;
-    showToast(sync ? `🎭 Стиль «${title}» синхронизирован (Фотограф + Тренер + Пуши)` : `🎭 Стиль (${role === "vision" ? "Фотограф" : "Тренер"}): ${title}`);
+    showToast(sync ? `🎭 Стиль «${title}» синхронизирован (Разбор еды + Тренер + Пуши)` : `🎭 Стиль (${role === "vision" ? "Разбор еды" : "Тренер"}): ${title}`);
 };
 
 window.onSyncAiStylesChanged = (checked) => {
@@ -522,60 +606,18 @@ window.onSyncAiStylesChanged = (checked) => {
     window.syncAiStyleControlsUI();
     if (window.saveUIState) window.saveUIState();
     if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
-    showToast(isOn ? "🔗 Стиль Фотографа, Тренера и Пушей синхронизирован" : "🔓 Стили Фотографа и Тренера разделены");
+    showToast(isOn ? "🔗 Стиль Разбора еды, Тренера и Пушей синхронизирован" : "🔓 Стили Разбора еды и Тренера разделены");
 };
 
 window.refreshAiBadgesOnly = () => {
-    const k = AppState.apiKeys || {};
-    const pool = Array.isArray(k.aiPool) ? k.aiPool : [];
-    const hasPoolEntryAuth = (p) => Boolean(
-        p && p.enabled !== false && (
-            p.hasKey ||
-            (typeof p.apiKeyMasked === "string" && p.apiKeyMasked.trim().length > 0) ||
-            (typeof p.apiKey === "string" && p.apiKey.trim().length > 0) ||
-            p.allowLoopback ||
-            p.provider === "termux_local" ||
-            /kepler\.ai\.cloud\.ovh\.net/i.test(String(p.endpointUrl || ""))
-        )
-    );
-    const isPoolTrainerCapable = (p) => hasPoolEntryAuth(p) && (!Array.isArray(p.roles) || p.roles.length === 0 || p.roles.includes("trainer_chat"));
-    const isPoolVisionCapable = (p) => hasPoolEntryAuth(p) && (
-        (Array.isArray(p.roles) && p.roles.includes("vision")) ||
-        Boolean(p.supportsVision) ||
-        ((!Array.isArray(p.roles) || p.roles.length === 0) && /(?:vision|gpt-4o|gpt-4\.1|gemini|claude-3|claude-sonnet-4|qwen.*vl|pixtral|llama-3\.2.*vision|llama-4|mistral-small-3)/i.test(String(p.modelId || "")))
-    );
-    const poolTrainerObj = pool.find(isPoolTrainerCapable) || null;
-    const poolVisionObj = pool.find(isPoolVisionCapable) || null;
-    const hasPoolTrainer = Boolean(poolTrainerObj);
-    const hasPoolVision = Boolean(poolVisionObj);
-    const isKeylessCustomEndpoint = (url) => {
-        const u = String(url || "").trim();
-        return /kepler\.ai\.cloud\.ovh\.net/i.test(u) || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(u);
-    };
-    const hasCustomTrainer = Boolean(
-        k.trainerCustomUrl &&
-        k.trainerCustomModel &&
-        (k.hasTrainerCustomKey || (k.trainerCustomKey || "").trim() || isKeylessCustomEndpoint(k.trainerCustomUrl))
-    );
-    const hasCustomTrainerForVision = hasCustomTrainer && !String(k.trainerCustomUrl || "").toLowerCase().includes("api.groq.com");
-    const hasCustomVision = Boolean(
-        (k.visionCustomUrl &&
-            k.visionCustomModel &&
-            (k.hasVisionCustomKey || (k.visionCustomKey || "").trim() || isKeylessCustomEndpoint(k.visionCustomUrl))) ||
-        hasCustomTrainerForVision
-    );
-    const hasGoogleTrainer = Boolean(k.hasTrainerKey || k.hasTrainerBackupKey || k.hasVisionKey || k.hasVisionBackupKey || (k.trainerKey || "").trim());
-    const hasGoogleVision = Boolean(k.hasVisionKey || k.hasVisionBackupKey || k.hasTrainerKey || k.hasTrainerBackupKey || (k.visionKey || "").trim() || (k.trainerKey || "").trim());
-    const hasTrainerActive = Boolean(hasGoogleTrainer || hasCustomTrainer || hasPoolTrainer);
-    const hasVisionActive = Boolean(hasGoogleVision || hasCustomVision || hasPoolVision);
-    const trainerModel = hasGoogleTrainer
-        ? (k.trainerModel || "gemini-4-hydrogen")
-        : (k.trainerCustomModel || poolTrainerObj?.modelId || k.trainerModel || "OpenAI-резерв");
-    const visionModel = hasGoogleVision
-        ? (k.visionModel || k.trainerModel || "gemini-4-hydrogen")
-        : (k.visionCustomModel || (hasCustomTrainerForVision ? k.trainerCustomModel : "") || poolVisionObj?.modelId || k.visionModel || "OpenAI Vision");
-    const thinking = k.thinkingLevel || "MEDIUM";
-    const visionThinking = k.visionThinkingLevel || "MEDIUM";
+    const trainerRoute = window.getActiveAiRouteSummary("trainer");
+    const visionRoute = window.getActiveAiRouteSummary("vision");
+    const hasTrainerActive = trainerRoute.hasAny;
+    const hasVisionActive = visionRoute.hasAny;
+    const trainerModel = trainerRoute.model;
+    const visionModel = visionRoute.model;
+    const thinking = trainerRoute.thinking;
+    const visionThinking = visionRoute.thinking;
 
     const chatBadge = document.getElementById("chatModelBadge");
     if (chatBadge) {
@@ -950,7 +992,8 @@ window.AIRouter = {
             ? hasNativeKey
             : String(isVision ? (keys.visionCustomKey || (!keys.visionCustomUrl ? keys.trainerCustomKey : "")) : keys.trainerCustomKey || "").trim();
 
-        if (!url || !model || !keyToken) return null;
+        const isKeyless = window.isKeylessCustomEndpoint(url);
+        if (!url || !model || (!keyToken && !isKeyless)) return null;
         if (isVision && url.toLowerCase().includes("api.groq.com")) {
             return { ok: false, status: 400, error: "Groq исключён для Vision", model };
         }
@@ -1306,18 +1349,28 @@ window.AIRouter = {
             ? (keys.visionModel || keys.trainerModel || "gemini-4-hydrogen")
             : (keys.trainerModel || keys.visionModel || "gemini-4-hydrogen")) || "").trim();
 
-        const hasCustom = Boolean(
-            (role === "vision" ? (keys.visionCustomUrl || keys.trainerCustomUrl) : keys.trainerCustomUrl) &&
-            (role === "vision" ? (keys.visionCustomModel || keys.trainerCustomModel) : keys.trainerCustomModel) &&
-            (role === "vision"
-                ? (keys.hasVisionCustomKey || keys.visionCustomKey || (!keys.visionCustomUrl && (keys.hasTrainerCustomKey || keys.trainerCustomKey)))
-                : (keys.hasTrainerCustomKey || keys.trainerCustomKey))
+        const hasCustomTrainer = Boolean(
+            keys.trainerCustomUrl &&
+            keys.trainerCustomModel &&
+            (keys.hasTrainerCustomKey || (keys.trainerCustomKey || "").trim() || window.isKeylessCustomEndpoint(keys.trainerCustomUrl))
         );
+        const hasCustom = role === "vision"
+            ? Boolean(
+                (keys.visionCustomUrl &&
+                    keys.visionCustomModel &&
+                    (keys.hasVisionCustomKey || (keys.visionCustomKey || "").trim() || window.isKeylessCustomEndpoint(keys.visionCustomUrl))) ||
+                (hasCustomTrainer && !String(keys.trainerCustomUrl || "").toLowerCase().includes("api.groq.com"))
+            )
+            : hasCustomTrainer;
 
+        const targetPoolRole = role === "vision" ? "vision" : "trainer_chat";
         const hasPool = Array.isArray(keys.aiPool) && keys.aiPool.some(p =>
             p && p.enabled !== false && p.modelId &&
-            (p.hasKey || p.apiKey || p.allowLoopback || p.provider === "termux_local" || String(p.endpointUrl || "").toLowerCase().includes("kepler.ai.cloud.ovh.net")) &&
-            (!Array.isArray(p.roles) || p.roles.includes(role === "vision" ? "vision" : "trainer_chat"))
+            p.provider !== "cerebras" &&
+            p.provider !== "sambanova" &&
+            !(targetPoolRole === "vision" && p.provider === "groq") &&
+            (p.hasKey || p.apiKey || p.allowLoopback || p.provider === "termux_local" || window.isKeylessCustomEndpoint(p.endpointUrl)) &&
+            (!Array.isArray(p.roles) || p.roles.length === 0 || p.roles.includes(targetPoolRole))
         );
 
         if (!keyToken && !hasCustom && !hasPool) {
@@ -2539,7 +2592,7 @@ window.attachPhotoForChatUI = () => {
             label: lastPhotoAnalysisMeta?.name ? `Тарелка: ${lastPhotoAnalysisMeta.name}` : "Последнее фото"
         };
         renderChatPhotoAttachBar();
-        showToast("📷 Прикреплено последнее фото из Фотографа");
+        showToast("📷 Прикреплено последнее фото из Разбора еды");
     } else {
         showToast("Выбор фото из галереи доступен в Android APK");
     }
@@ -2567,15 +2620,15 @@ window.discussLastPhotoWithTrainer = () => {
     renderChatPhotoAttachBar();
 
     const promptText = lastPhotoPayload?.base64
-        ? `Глянь мою тарелку (${dishName}, Фотограф насчитал ~${kcal} ккал · Б:${b} Ж:${f} У:${u}). Как она заходит в мой сегодняшний баланс и режим?`
-        : `Разобрали в Фотографе: ${dishName} (~${kcal} ккал · Б:${b} Ж:${f} У:${u}). Оцени, как это заходит в мой сегодняшний баланс и план!`;
+        ? `Глянь мою тарелку (${dishName}, Вика в Разборе еды насчитала ~${kcal} ккал · Б:${b} Ж:${f} У:${u}). Как она заходит в мой сегодняшний баланс и режим?`
+        : `Разобрали в модуле еды: ${dishName} (~${kcal} ккал · Б:${b} Ж:${f} У:${u}). Оцени, как это заходит в мой сегодняшний баланс и план!`;
 
     const inputEl = document.getElementById("chatInput");
     if (inputEl) inputEl.value = promptText;
     window.sendChatMessage(promptText);
 };
 
-// --- Circular Avatars (Вика-Тренер, Фотограф, Пользователь) + Push Avatar Sync + AI Awareness ---
+// --- Circular Avatars (Вика-Тренер, Разбор еды, Пользователь) + Push Avatar Sync + AI Awareness ---
 window.DEFAULT_USER_AVATAR_SVG = "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Crect width='80' height='80' rx='40' fill='%23161b22'/%3E%3Ccircle cx='40' cy='30' r='13' fill='%23bb86fc'/%3E%3Cpath d='M16 70c4-14 14-20 24-20s20 6 24 20' fill='%2303dac6'/%3E%3C/svg%3E";
 const avatarNoticePending = { trainer: false, vision: false, user: false };
 
@@ -2776,7 +2829,7 @@ window.resetAvatarToDefault = (role) => {
     const av = ensureAvatarsState();
     if (role === "vision") {
         av.visionCustom = "";
-        av.visionDesc = "Фотограф: платиновая блондинка с каре в бело-циановом кибер-бомбере с голографической камерой";
+        av.visionDesc = "Вика (сервис разбора еды): кибер-ассистент с голографическим сканером КБЖУ и порций";
     } else if (role === "user") {
         av.userCustom = "";
         av.userDesc = "Атлет: тренируется по плану, следит за ЦНС, режимом и суставами";
@@ -2815,13 +2868,13 @@ window.openAvatarPickerModal = (role = "trainer") => {
     if (!window.assertVaultUnlocked()) return;
     const isVision = role === "vision";
     const isUser = role === "user";
-    const title = isUser ? "🎨 Мой аватар" : (isVision ? "🎨 Аватар ИИ-Фотографа" : "🎨 Аватар Вики-Тренера");
+    const title = isUser ? "🎨 Мой аватар" : (isVision ? "🎨 Аватар Разбора еды (Вика)" : "🎨 Аватар Вики-Тренера");
     const src = window.getAvatarSrc(role);
     const desc = window.getAvatarDesc(role);
     window.openAppModal(title, `
         <div class="flex-col gap-2 align-center text-center">
             <img id="avatarModalPreviewImg" src="${escapeHtml(src)}" alt="Аватар" style="width:112px;height:112px;border-radius:50%;object-fit:cover;border:2px solid var(--primary);box-shadow:0 0 18px rgba(187,134,252,0.35);">
-            <p class="text-xs text-muted">Круглая аватарка отображается в пузырях чата, заголовках и ${isVision ? "вердиктах Фотографа" : (isUser ? "твоём досье" : "пушах Вики")}.</p>
+            <p class="text-xs text-muted">Круглая аватарка отображается в пузырях чата, заголовках и ${isVision ? "разборах еды Вики" : (isUser ? "твоём досье" : "пушах Вики")}.</p>
             <div class="grid-2 gap-2 w-100">
                 <button type="button" class="btn btn-primary btn-sm" onclick="pickCustomAvatar('${escapeHtml(role)}')">🖼 Своё фото</button>
                 <button type="button" class="btn btn-outline btn-sm" onclick="resetAvatarToDefault('${escapeHtml(role)}')">🔄 Стандарт</button>
@@ -3113,7 +3166,7 @@ ${msg}
     } catch (e) {
         res = { ok: false, error: e?.message || "Ошибка сети" };
     } finally {
-        if (btn) { btn.disabled = false; btn.innerText = "📤 Уточнить"; }
+        if (btn) { btn.disabled = false; btn.innerText = "💬 Уточнить по блюдам сегодня"; }
     }
     if (!VaultSession.unlocked || VaultSession.gen !== reqGen) return;
     if (!res.ok) {
@@ -3219,7 +3272,7 @@ window.restoreTodayChatsFromState = () => {
     chatContextTurns = [];
 
     if (list.length === 0) {
-        hist.innerHTML = `<div class="text-muted text-sm text-center">Укажи свой Gemini API ключ в ⚙️ Настройки. Пиши, диктуй 🎤 или прикрепляй фото 📷 — всё учту и запишу в статистику.</div>`;
+        hist.innerHTML = `<div class="text-muted text-sm text-center">Укажи Gemini API ключ, OpenAI-резерв или профиль Пула AI в ⚙️ Настройки. Пиши, диктуй 🎤 или прикрепляй фото 📷 — всё учту и запишу в статистику.</div>`;
         return;
     }
 
@@ -3331,8 +3384,9 @@ function notifyLimitExhaustionToAndroid(sourceLabel, res, force = false) {
             const reason = Number(res?.status) === 429
                 ? `HTTP 429 (${sourceLabel})`
                 : `Лимиты (${sourceLabel})`;
-            const hint = sourceLabel === "Фотограф"
-                ? "Фотограф и запасные ключи упёрлись в лимит — включён оффлайн-парсер и план Танка"
+            const isVisionSource = sourceLabel === "Вика Vision" || sourceLabel === "Разбор еды" || sourceLabel === "Фотограф";
+            const hint = isVisionSource
+                ? "Модуль разбора еды и запасные ключи упёрлись в лимит — включён оффлайн-парсер и план Танка"
                 : "Тренер и запасные ключи упёрлись в лимит — работает автопилот по твоему досье и графику";
             window.AndroidBridge.notifyTrainerLimitOfflineFallback(reason, hint, Boolean(force));
         }
@@ -4110,18 +4164,18 @@ window.analyzeFoodImageBase64 = async (base64data, mimeType = "image/jpeg", extr
         setVal("photoFoodU", Math.round(Math.max(0, off.u100g)));
     }
 
-    const hasAnyKey = Boolean(keys.hasVisionKey || keys.hasTrainerKey || (keys.visionKey || "").trim() || (keys.trainerKey || "").trim());
-    if (!hasAnyKey) {
-        setPhotoStatus("<span class='text-warning'>🧠 Локальный скан готов. Для точной оценки КБЖУ добавь Gemini API ключ в ⚙️ Настройки.</span>");
-        return showToast("Укажи Gemini API ключ в ⚙️ Настройки!");
+    const visionRoute = window.getActiveAiRouteSummary("vision");
+    if (!visionRoute.hasAny) {
+        setPhotoStatus("<span class='text-warning'>🧠 Локальный скан готов. Для точной оценки КБЖУ добавь Gemini API ключ, OpenAI-резерв или Пул AI в ⚙️ Настройки.</span>");
+        return showToast("Укажи Gemini API ключ, OpenAI-резерв или Пул AI в ⚙️ Настройки!");
     }
 
     if ((AppState.foodEditErrors || 0) > 3) {
         showToast("⚠️ Ранее ИИ мазал с порцией — перепроверь граммы руками!");
     }
 
-    const activeVisionModel = keys.visionModel || keys.trainerModel || "gemini-4-hydrogen";
-    const activeVisionThinking = keys.visionThinkingLevel || "MEDIUM";
+    const activeVisionModel = visionRoute.model || keys.visionModel || keys.trainerModel || "gemini-4-hydrogen";
+    const activeVisionThinking = visionRoute.thinking || keys.visionThinkingLevel || "MEDIUM";
     setPhotoStatus(`<span class='text-primary'>⏳ Вика · Vision (${escapeHtml(activeVisionModel)} · ${escapeHtml(activeVisionThinking)}) объединяет локальный ML-скан и тарелку...</span>`);
 
     const userHint = (document.getElementById("photoContextInput")?.value || "").trim().slice(0, 240);
@@ -4374,9 +4428,8 @@ window.analyzePhotographerTextNote = async () => {
         return showToast("Напиши или надиктуй текст описания еды!");
     }
 
-    const keys = AppState.apiKeys || {};
-    const hasAnyKey = Boolean(keys.hasVisionKey || keys.hasTrainerKey || (keys.visionKey || "").trim() || (keys.trainerKey || "").trim());
-    if (!hasAnyKey) {
+    const visionRoute = window.getActiveAiRouteSummary("vision");
+    if (!visionRoute.hasAny) {
         if (window.OfflineFoodParser) {
             const parsed = window.OfflineFoodParser.parseMealText(queryText);
             if (parsed.count > 0) {
@@ -4386,11 +4439,11 @@ window.analyzePhotographerTextNote = async () => {
                 setVal("photoFoodB", Math.round(parsed.totalB));
                 setVal("photoFoodF", Math.round(parsed.totalF));
                 setVal("photoFoodU", Math.round(parsed.totalU));
-                setPhotoStatus("<span class='text-success'>⚡ Посчитано оффлайн-парсером (для полного разбора укажи Gemini ключ).</span>");
+                setPhotoStatus("<span class='text-success'>⚡ Посчитано оффлайн-парсером (для полного разбора укажи Gemini ключ, OpenAI-резерв или Пул AI).</span>");
                 return;
             }
         }
-        return showToast("Укажи Gemini API ключ в ⚙️ Настройки или заполни КБЖУ вручную!");
+        return showToast("Укажи Gemini ключ, OpenAI-резерв или Пул AI в ⚙️ Настройки или заполни КБЖУ вручную!");
     }
 
     const btn = document.getElementById("btnAnalyzePhotoText");
@@ -4399,8 +4452,8 @@ window.analyzePhotographerTextNote = async () => {
         btn.innerText = "⏳ Считаю по тексту...";
     }
 
-    const activeModel = keys.visionModel || keys.trainerModel || "gemini-4-hydrogen";
-    const activeThinking = keys.visionThinkingLevel || "MEDIUM";
+    const activeModel = visionRoute.model || keys.visionModel || keys.trainerModel || "gemini-4-hydrogen";
+    const activeThinking = visionRoute.thinking || keys.visionThinkingLevel || "MEDIUM";
     setPhotoStatus(`<span class='text-primary'>⏳ Вика · Разбор (${escapeHtml(activeModel)}) оценивает текст...</span>`);
 
     const weeklyData = window.buildWeeklyFeaturePack();
@@ -5390,7 +5443,8 @@ window.testCustomProviderUI = (role = "trainer") => {
     const keyToken = hasNativeSecretStore()
         ? (isVision ? (k.hasVisionCustomKey ? "__NATIVE_VISION_CUSTOM__" : "") : (k.hasTrainerCustomKey ? "__NATIVE_TRAINER_CUSTOM__" : ""))
         : ((isVision ? k.visionCustomKey : k.trainerCustomKey) || "").trim();
-    if (!url || !model || !keyToken) {
+    const isKeyless = window.isKeylessCustomEndpoint(url);
+    if (!url || !model || (!keyToken && !isKeyless)) {
         return showToast("⚠️ Заполни Endpoint URL, API Key и Model ID!");
     }
     if (!(window.AndroidBridge && window.AndroidBridge.testOpenAiCompatAsync)) {
@@ -5411,7 +5465,15 @@ window.testCustomProviderUI = (role = "trainer") => {
         try {
             const res = JSON.parse(resStr || "{}");
             if (res.ok) {
-                showToast(`✅ ${model} отвечает (${res.ms || 0}мс): ${String(res.reply || "").slice(0, 40)}`);
+                let replyTxt = String(res.reply || "").trim();
+                if (!replyTxt && res.body) {
+                    try {
+                        const parsed = JSON.parse(res.body);
+                        replyTxt = String(parsed?.choices?.[0]?.message?.content || "").trim();
+                    } catch (_) {}
+                }
+                const ms = Number(res.ms ?? res.elapsedMs ?? 0);
+                showToast(`✅ ${model} отвечает (${ms}мс): ${(replyTxt || "ОК").slice(0, 40)}`);
             } else {
                 showToast(`❌ HTTP ${res.status || 0}: ${String(res.error || "Ошибка").slice(0, 120)}`);
             }
@@ -5598,7 +5660,7 @@ function renderKeyDiagLine(label, testObj) {
     }
     const status = Number(testObj.status) || 0;
     if (status === 429) {
-        return `<div>• <b>${escapeHtml(label)} (${escapeHtml(testObj.keyTag || "")}):</b> <span class="text-warning">⚠️ Ключ принят, лимит/квота (HTTP 429)</span><div class="text-xs text-muted" style="padding-left:10px;">На бесплатном тире лимит запросов в минуту/день на эту модель исчерпан — в чате/фотографе сработает авто-каскад на резервные модели и Ключ #2.</div></div>`;
+        return `<div>• <b>${escapeHtml(label)} (${escapeHtml(testObj.keyTag || "")}):</b> <span class="text-warning">⚠️ Ключ принят, лимит/квота (HTTP 429)</span><div class="text-xs text-muted" style="padding-left:10px;">На бесплатном тире лимит запросов в минуту/день на эту модель исчерпан — в чате и разборе еды сработает авто-каскад на резервные модели и Ключ #2.</div></div>`;
     }
     if (status === 503) {
         return `<div>• <b>${escapeHtml(label)} (${escapeHtml(testObj.keyTag || "")}):</b> <span class="text-warning">⚠️ Ключ принят, перегруз Google (HTTP 503)</span><div class="text-xs text-muted" style="padding-left:10px;">Временный всплеск нагрузки на модель (${escapeHtml(testObj.model || "")}) — авто-каскад подхватит соседнюю модель.</div></div>`;
@@ -5667,7 +5729,8 @@ window.onGlobalNetworkDiagnosticsResult = (resStr) => {
                 ? `<span class="text-success">✅ ОК (${t.ms || 0}мс · ${escapeHtml(t.via || "")})</span>`
                 : `<span class="text-danger">❌ HTTP ${t.status || 0} ${escapeHtml((t.error || "").slice(0, 90))}</span>`;
             const hint400 = (t.status === 400 || t.status === 404) ? ` <span class="text-warning">(проверь URL и Model ID)</span>` : "";
-            return `<div>• <b>${escapeHtml(label)}</b> (${escapeHtml(t.model || "")} · <span class="text-muted">${escapeHtml((t.endpointUrl || "").slice(0, 48))}</span>): ${badge}${hint400}</div>`;
+            const urlPreview = String(t.endpointUrl || t.url || "").slice(0, 48);
+            return `<div>• <b>${escapeHtml(label)}</b> (${escapeHtml(t.model || "")} · <span class="text-muted">${escapeHtml(urlPreview)}</span>): ${badge}${hint400}</div>`;
         };
         const trainerCustomHtml = renderCustomDiagLine("OpenAI-резерв Тренера", d.trainerCustomTest);
         const visionCustomHtml = renderCustomDiagLine("OpenAI-резерв Vision", d.visionCustomTest);
@@ -5773,10 +5836,8 @@ window.runGlobalNetworkDiagnosticsUI = async () => {
                 keys.visionModel || keys.trainerModel || "gemini-4-hydrogen",
                 keys.trainerCustomUrl || "",
                 keys.trainerCustomModel || "",
-                keys.hasTrainerCustomKey ? "__NATIVE_TRAINER_CUSTOM__" : "",
                 keys.visionCustomUrl || "",
                 keys.visionCustomModel || "",
-                keys.hasVisionCustomKey ? "__NATIVE_VISION_CUSTOM__" : "",
                 "onGlobalNetworkDiagnosticsResult"
             );
         } else {
@@ -7547,18 +7608,8 @@ window.maybeRunWeeklyGalleryDigests = () => {
     weeklyAutoDigestCheckedGen = VaultSession.gen;
 
     const pol = AppState.galleryAiPolicy || {};
-    const keys = AppState.apiKeys || {};
-    const hasPoolTrainer = Array.isArray(keys.aiPool) && keys.aiPool.some(p => p && p.enabled !== false && (p.hasKey || p.apiKey || p.allowLoopback));
-    const hasTrainerKey = Boolean(keys.hasTrainerKey || (keys.trainerKey || "").trim() || (keys.trainerCustomUrl && keys.trainerCustomModel) || hasPoolTrainer);
-    const poolArr = Array.isArray(keys.aiPool) ? keys.aiPool : [];
-    const hasVisionKey = Boolean(
-        keys.hasVisionKey ||
-        hasTrainerKey ||
-        (keys.visionKey || "").trim() ||
-        (keys.visionCustomUrl && keys.visionCustomModel) ||
-        (keys.trainerCustomUrl && keys.trainerCustomModel && !String(keys.trainerCustomUrl).toLowerCase().includes("api.groq.com")) ||
-        poolArr.some(p => p && p.enabled !== false && (p.hasKey || p.apiKeyMasked || p.allowLoopback))
-    );
+    const hasTrainerKey = window.hasAnyConfiguredAiRoute("trainer");
+    const hasVisionKey = window.hasAnyConfiguredAiRoute("vision");
     const weekMs = 7 * 24 * 60 * 60 * 1000;
     const now = Date.now();
     const gallery = Array.isArray(AppState.dossierGallery) ? AppState.dossierGallery : [];

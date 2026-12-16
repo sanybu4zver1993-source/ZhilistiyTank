@@ -3527,6 +3527,69 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(css.contains("@media (max-width: 390px)"))
     org.junit.Assert.assertTrue(css.contains("appearance: none"))
   }
+
+  @Test
+  fun `Part Zh unified AI route checks keyless OVH loopback reserves Photographer cleanup and badge CSS work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    val foodJs = context.assets.open("food_pots.js").bufferedReader().use { it.readText() }
+    val i18nJs = context.assets.open("i18n.js").bufferedReader().use { it.readText() }
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val css = context.assets.open("style.css").bufferedReader().use { it.readText() }
+
+    // 1. Unified AI route helpers & keyless OVHcloud / loopback support
+    listOf(
+      "window.getActiveAiRouteSummary",
+      "window.hasAnyConfiguredAiRoute",
+      "window.isKeylessCustomEndpoint",
+      "const isKeyless = window.isKeylessCustomEndpoint(url);",
+      "const visionRoute = window.getActiveAiRouteSummary(\"vision\");",
+      "sourceLabel === \"Вика Vision\"",
+      "btn.innerText = \"💬 Уточнить по блюдам сегодня\""
+    ).forEach { token ->
+      org.junit.Assert.assertTrue("cyberpunk_ai.js missing Part Zh token: $token", aiJs.contains(token))
+    }
+
+    // 2. food_pots.js uses unified route check instead of Gemini-only gate
+    org.junit.Assert.assertTrue(foodJs.contains("window.hasAnyConfiguredAiRoute(\"vision\")"))
+    org.junit.Assert.assertFalse(foodJs.contains("Сначала вставь Gemini API ключ в ⚙️ Настройки!"))
+
+    // 3. No residual user-facing "Фотограф" strings in UX copy or Belarusian i18n
+    org.junit.Assert.assertFalse(html.contains("Фотограф"))
+    org.junit.Assert.assertFalse(foodJs.contains("Фотограф"))
+    org.junit.Assert.assertFalse(i18nJs.contains("Фатограф"))
+    org.junit.Assert.assertTrue(i18nJs.contains("📷 Разбор ежы"))
+    listOf(
+      "Фотограф + Тренер",
+      "Стиль Фотографа",
+      "Стили Фотографа",
+      "или Фотографа",
+      "из Фотографа",
+      "Фотограф насчитал",
+      "Разобрали в Фотографе",
+      "Аватар ИИ-Фотографа",
+      "вердиктах Фотографа",
+      "в чате/фотографе",
+      "Фотограф: платиновая блондинка",
+      "btn.innerText = \"📤 Уточнить\""
+    ).forEach { stale ->
+      org.junit.Assert.assertFalse("Stale UX token still present in cyberpunk_ai.js: $stale", aiJs.contains(stale))
+    }
+    // Preserve bundled default asset path
+    org.junit.Assert.assertTrue(aiJs.contains("avatars/avatar_photographer.jpg"))
+
+    // 4. .badge styled alongside .badge-pill for RAM audit & Security codes cards
+    org.junit.Assert.assertTrue(css.contains(".badge,\n.badge-pill") || css.contains(".badge,\r\n.badge-pill"))
+
+    // 5. Native SSRF allowlist validates both keyless OVHcloud and 127.0.0.1 loopback when permitted
+    org.junit.Assert.assertNull(
+      ResilientNetwork.checkCustomAiEndpoint("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", allowLoopback = false)
+    )
+    org.junit.Assert.assertNull(
+      ResilientNetwork.checkCustomAiEndpoint("http://127.0.0.1:11434/v1/chat/completions", allowLoopback = true)
+    )
+  }
 }
 
 

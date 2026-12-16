@@ -2619,6 +2619,8 @@ class WebAppInterface(
             val resultJson = try {
                 val cleanKey = resolveGeminiSecret(keyOrRole)
                 val cleanUrl = endpointUrl.trim()
+                val isLoop = cleanUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
+                    cleanUrl.startsWith("https://127.0.0.1", ignoreCase = true)
                 val resolvedProv = AiModelPolicy.resolveProviderFromUrlOrTag(cleanUrl)
                 val startedAt = SystemClock.elapsedRealtime()
                 val maxCap = if (resolvedProv == "nvidia") 8_000L else 60_000L
@@ -2627,9 +2629,10 @@ class WebAppInterface(
                     endpointUrl = cleanUrl,
                     bearerKey = cleanKey,
                     jsonBody = payloadJson,
-                    connectTimeoutMs = minOf(10_000, budget - 500).coerceAtLeast(1_500),
+                    connectTimeoutMs = if (isLoop) 3_000 else minOf(10_000, budget - 500).coerceAtLeast(1_500),
                     readTimeoutMs = budget,
                     callTimeoutMs = budget,
+                    allowLoopback = isLoop,
                     expectedProvider = resolvedProv
                 )
                 val elapsed = SystemClock.elapsedRealtime() - startedAt
@@ -3126,7 +3129,8 @@ class WebAppInterface(
         val cleanModel = modelId.trim()
         val isLoop = cleanUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
             cleanUrl.startsWith("https://127.0.0.1", ignoreCase = true)
-        if (cleanUrl.isEmpty() || cleanModel.isEmpty() || (!isLoop && apiKey.isEmpty())) {
+        val isAnonymousOvh = cleanUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
+        if (cleanUrl.isEmpty() || cleanModel.isEmpty() || (!isLoop && !isAnonymousOvh && apiKey.isEmpty())) {
             return JSONObject().put("configured", false)
         }
         val tStart = SystemClock.elapsedRealtime()
@@ -3134,8 +3138,9 @@ class WebAppInterface(
             .put("configured", true)
             .put("label", roleLabel)
             .put("url", cleanUrl)
+            .put("endpointUrl", cleanUrl)
             .put("model", cleanModel)
-            .put("keyTag", if (apiKey.isNotEmpty()) VaultManager.maskSecret(apiKey) else "127.0.0.1")
+            .put("keyTag", if (apiKey.isNotEmpty()) VaultManager.maskSecret(apiKey) else if (isLoop) "127.0.0.1" else "без ключа")
         val secErr = ResilientNetwork.checkCustomAiEndpoint(cleanUrl, allowLoopback = isLoop)
         if (secErr != null) {
             return out.put("ok", false).put("status", 0).put("ms", 0).put("error", secErr)

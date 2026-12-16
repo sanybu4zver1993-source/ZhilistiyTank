@@ -1000,10 +1000,17 @@ window.startVoiceChat = () => {
 // --- Native Compressed Food Photo Picker & Camera Capture (1024px RGB_565 JPEG 80%) ---
 function ensureVisionKeyReadyOrWarn() {
     if (window.syncApiKeysFromInputs) window.syncApiKeysFromInputs(false);
+    if (window.hasAnyConfiguredAiRoute && window.hasAnyConfiguredAiRoute("vision")) {
+        return true;
+    }
     const keys = AppState.apiKeys || {};
-    const hasKey = Boolean(keys.hasVisionKey || keys.hasTrainerKey || (keys.visionKey || "").trim() || (keys.trainerKey || "").trim());
-    if (!hasKey) {
-        showToast("🔑 Сначала вставь Gemini API ключ в ⚙️ Настройки!");
+    const fallbackOk = Boolean(
+        keys.hasVisionKey || keys.hasTrainerKey || (keys.visionKey || "").trim() || (keys.trainerKey || "").trim() ||
+        (keys.visionCustomUrl && keys.visionCustomModel) ||
+        (keys.trainerCustomUrl && keys.trainerCustomModel && !String(keys.trainerCustomUrl).toLowerCase().includes("api.groq.com"))
+    );
+    if (!fallbackOk) {
+        showToast("🔑 Сначала настрой Gemini ключ, OpenAI-резерв или Пул AI в ⚙️ Настройки!");
         return false;
     }
     return true;

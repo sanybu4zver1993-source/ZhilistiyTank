@@ -211,7 +211,7 @@ window.TankI18n = (() => {
             nav_dashboard: "🎛 Галоўная",
             nav_dossier: "🗃 Дасье",
             nav_nutrition: "🍗 БЖВ",
-            nav_photographer: "📷 Фатограф",
+            nav_photographer: "📷 Разбор ежы",
             nav_water: "💧 Вада",
             nav_sleep: "🛌 Сон і ЦНС",
             nav_workout: "🏋️ Трэніроўкі",
