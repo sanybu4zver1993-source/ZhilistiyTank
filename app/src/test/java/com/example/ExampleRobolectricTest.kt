@@ -4317,5 +4317,167 @@ class ExampleRobolectricTest {
       VikaCallManager.clearAll(context)
     }
   }
+
+  @Test
+  fun `Part 3 mic FGS gate anti-echo filter briefing race safety 25D mouth geometry and JS load recalibration work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val app = context as android.app.Application
+    VikaCallManager.clearAll(context)
+    VikaCallService.testForceForegroundStartFail = false
+    VikaCallService.testForceMicForegroundFail = false
+
+    try {
+      // 1. Fail-closed microphone FGS gate invariants
+      org.junit.Assert.assertFalse(VikaCallService.canProceedWithMicrophoneCapture(hasRecordPerm = false, micFgsPromoted = true))
+      org.junit.Assert.assertFalse(VikaCallService.canProceedWithMicrophoneCapture(hasRecordPerm = true, micFgsPromoted = false))
+      org.junit.Assert.assertFalse(VikaCallService.canProceedWithMicrophoneCapture(hasRecordPerm = false, micFgsPromoted = false))
+      org.junit.Assert.assertTrue(VikaCallService.canProceedWithMicrophoneCapture(hasRecordPerm = true, micFgsPromoted = true))
+
+      // Grant RECORD_AUDIO, put service into ACTIVE, and simulate Android 15 mic-FGS denial
+      org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+      VikaCallManager.saveConfig(
+        context,
+        VikaCallManager.CallConfig(voiceOutputMode = "offline_only", autoListenAfterReply = false)
+      )
+      val startIntent = android.content.Intent(context, VikaCallService::class.java).apply {
+        action = VikaCallService.ACTION_START_INCOMING
+        putExtra(VikaCallService.EXTRA_SCENARIO, "morning")
+        putExtra(VikaCallService.EXTRA_PHRASE, "Подъём, Саня! Вода и зарядка ждут.")
+      }
+      val answerIntent = android.content.Intent(context, VikaCallService::class.java).apply {
+        action = VikaCallService.ACTION_ANSWER
+      }
+      val svcCtrl = org.robolectric.Robolectric.buildService(VikaCallService::class.java, startIntent)
+        .create()
+        .startCommand(0, 1)
+      val svc = svcCtrl.get()
+      svc.onStartCommand(answerIntent, 0, 2)
+      org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+      VikaCallService.testForceMicForegroundFail = true
+      svc.startListeningFlow()
+      org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+      val stAfterDeny = VikaCallService.uiState.value
+      assertEquals(VikaCallService.CallPhase.ACTIVE, stAfterDeny.phase)
+      org.junit.Assert.assertFalse("STT/AudioRecord must stay OFF when mic FGS fails", stAfterDeny.isListening)
+      org.junit.Assert.assertTrue(
+        "Expected clear user guidance hint on mic FGS failure, got: ${stAfterDeny.voiceStatusHint}",
+        stAfterDeny.voiceStatusHint.contains("ОС запретила") || stAfterDeny.voiceStatusHint.contains("микрофон")
+      )
+
+      val hangupIntent = android.content.Intent(context, VikaCallService::class.java).apply {
+        action = VikaCallService.ACTION_HANGUP
+      }
+      svc.onStartCommand(hangupIntent, 0, 3)
+      svcCtrl.destroy()
+      org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+      // 2. Anti-echo transcript filter blocks Vika's own recent TTS output but allows genuine user replies
+      val lastSpoken = "Саня, проверь воду и добирай белок после силовой тренировки!"
+      org.junit.Assert.assertTrue(
+        VikaCallService.isEchoOfLastSpokenText(
+          transcript = "проверь воду и добирай белок",
+          lastSpoken = lastSpoken,
+          elapsedSinceEndMs = 1_200L
+        )
+      )
+      org.junit.Assert.assertTrue(
+        VikaCallService.isEchoOfLastSpokenText(
+          transcript = "добирай белок после силовой",
+          lastSpoken = lastSpoken,
+          elapsedSinceEndMs = 2_500L
+        )
+      )
+      org.junit.Assert.assertFalse(
+        VikaCallService.isEchoOfLastSpokenText(
+          transcript = "проверь воду и добирай белок",
+          lastSpoken = lastSpoken,
+          elapsedSinceEndMs = 18_000L
+        )
+      )
+      org.junit.Assert.assertFalse(
+        VikaCallService.isEchoOfLastSpokenText(
+          transcript = "Я уже выпил полтора литра и сварил гречку",
+          lastSpoken = lastSpoken,
+          elapsedSinceEndMs = 1_500L
+        )
+      )
+
+      // 3. VikaBriefingManager generation parsing & terminal state race safety
+      assertEquals(42, VikaBriefingManager.extractUtteranceSeq("vt_brief_42"))
+      assertEquals(null, VikaBriefingManager.extractUtteranceSeq("other_12"))
+
+      VikaBriefingManager.setStateForTest(speaking = true, engine = "ANDROID_TTS", label = "🗣️ Тест")
+      org.junit.Assert.assertTrue(VikaBriefingManager.isSpeaking)
+      org.junit.Assert.assertTrue(VikaBriefingManager.stopSpeech())
+      org.junit.Assert.assertFalse(VikaBriefingManager.isSpeaking)
+      assertEquals("IDLE", VikaBriefingManager.activeEngine)
+
+      var blankOk: Boolean? = null
+      VikaBriefingManager.speakViaCascade(context, "   ", onComplete = { res ->
+        blankOk = res.optBoolean("ok", true)
+      })
+      assertEquals(false, blankOk)
+      org.junit.Assert.assertFalse(VikaBriefingManager.isSpeaking)
+
+      // 4. Unified 2.5D mouth geometry preserves ContentScale.Fit letterbox offset
+      val portraitGeom = IncomingCallActivity.computeFittedMouthOvalGeometry(
+        boxWidth = 400f,
+        boxHeight = 400f,
+        imageWidth = 1000f,
+        imageHeight = 2000f,
+        mouthX = 0.50f,
+        mouthY = 0.24f,
+        density = 2f,
+        activeEnergy = 0.5f
+      )
+      // drawW = 200, drawH = 400, offX = 100, offY = 0 -> cx = 200, cy = 96
+      assertEquals(200f, portraitGeom.cx, 0.01f)
+      assertEquals(96f, portraitGeom.cy, 0.01f)
+      org.junit.Assert.assertTrue(portraitGeom.width > 20f && portraitGeom.height > 10f)
+
+      val landscapeGeom = IncomingCallActivity.computeFittedMouthOvalGeometry(
+        boxWidth = 400f,
+        boxHeight = 400f,
+        imageWidth = 1600f,
+        imageHeight = 900f,
+        mouthX = 0.50f,
+        mouthY = 0.20f,
+        density = 2f,
+        activeEnergy = 0f
+      )
+      // drawW = 400, drawH = 225, offX = 0, offY = 87.5 -> cy = 87.5 + 45 = 132.5
+      assertEquals(200f, landscapeGeom.cx, 0.01f)
+      assertEquals(132.5f, landscapeGeom.cy, 0.01f)
+
+      // 5. JS preview auto-recalibrates dot on natural image load + uses getBoundingClientRect
+      val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+      listOf(
+        "img.dataset.mouthLoadBound",
+        "img.addEventListener(\"load\", () => window.updateVikaMouthPreviewMarkerUI())",
+        "wrap.getBoundingClientRect()",
+        "img.getBoundingClientRect()"
+      ).forEach { token ->
+        org.junit.Assert.assertTrue("cyberpunk_ai.js missing Part 3 mouth calibration token: $token", aiJs.contains(token))
+      }
+
+      // 6. Manifest includes MODIFY_AUDIO_SETTINGS
+      val pkgInfo = context.packageManager.getPackageInfo(
+        context.packageName,
+        android.content.pm.PackageManager.GET_PERMISSIONS
+      )
+      val requested = pkgInfo.requestedPermissions?.toList().orEmpty()
+      org.junit.Assert.assertTrue(
+        "AndroidManifest must declare MODIFY_AUDIO_SETTINGS",
+        requested.contains(android.Manifest.permission.MODIFY_AUDIO_SETTINGS)
+      )
+    } finally {
+      VikaCallService.testForceMicForegroundFail = false
+      VikaCallService.testForceForegroundStartFail = false
+      VikaBriefingManager.stopSpeech()
+      VikaCallManager.clearAll(context)
+    }
+  }
 }
 

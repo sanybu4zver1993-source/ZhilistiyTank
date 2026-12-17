@@ -44,8 +44,23 @@ object VikaBriefingManager {
     private var ttsReady = false
     private var ttsFailed = false
     private var pendingTtsText: String? = null
+    private var pendingTtsSeq: Int = 0
+    private var pendingTtsCfg: VikaCallManager.CallConfig? = null
     private var pendingCallback: ((JSONObject) -> Unit)? = null
     private var stateBroadcastHook: ((JSONObject) -> Unit)? = null
+    private var prepareTimeoutRunnable: Runnable? = null
+
+    internal fun extractUtteranceSeq(utteranceId: String?): Int? {
+        if (utteranceId.isNullOrBlank()) return null
+        if (!utteranceId.startsWith("vt_brief_")) return null
+        return utteranceId.removePrefix("vt_brief_").toIntOrNull()
+    }
+
+    internal fun setStateForTest(speaking: Boolean, engine: String, label: String) {
+        isSpeaking = speaking
+        activeEngine = engine
+        activeLabel = label
+    }
 
     fun formatModeLabelRu(mode: String): String = when (mode.trim().lowercase()) {
         "morning" -> "☀️ Старт утра"
@@ -117,6 +132,38 @@ object VikaBriefingManager {
         mainHandler.post { hook?.invoke(payload) }
     }
 
+    private fun cancelPrepareWatchdog() {
+        prepareTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        prepareTimeoutRunnable = null
+    }
+
+    private fun finishBriefing(
+        expectedSeq: Int,
+        ok: Boolean,
+        engine: String,
+        label: String = "Готов",
+        error: String? = null,
+        fallbackCb: ((JSONObject) -> Unit)? = null
+    ) {
+        if (seqGen.get() != expectedSeq) return
+        cancelPrepareWatchdog()
+        pendingTtsText = null
+        pendingTtsCfg = null
+        isSpeaking = false
+        activeEngine = "IDLE"
+        activeLabel = label
+        emitState()
+        val cb = pendingCallback ?: fallbackCb
+        pendingCallback = null
+        val payload = JSONObject().put("ok", ok)
+        if (ok) {
+            payload.put("engine", engine)
+        } else {
+            payload.put("error", error ?: "Ошибка озвучки")
+        }
+        cb?.invoke(payload)
+    }
+
     fun speakViaCascade(
         ctx: Context,
         rawText: String,
@@ -134,7 +181,11 @@ object VikaBriefingManager {
         }
 
         val mySeq = seqGen.incrementAndGet()
+        cancelPrepareWatchdog()
         stopMediaOnly(deleteFile = true)
+        pendingTtsText = null
+        pendingTtsCfg = null
+        pendingCallback = onComplete
 
         val cfg = VikaCallManager.loadConfig(appCtx)
         val tryGeminiFirst = !preferLocalOnly &&
@@ -197,8 +248,14 @@ object VikaBriefingManager {
         mySeq: Int,
         onComplete: ((JSONObject) -> Unit)?
     ) {
+        var localMp: MediaPlayer? = null
         try {
             currentWavFile = wavFile
+            isSpeaking = true
+            activeEngine = "PREPARING"
+            activeLabel = "🧠 Буферизация Gemini TTS..."
+            emitState()
+
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
@@ -207,20 +264,45 @@ object VikaBriefingManager {
                         .build()
                 )
                 setDataSource(wavFile.absolutePath)
+                setOnPreparedListener { p ->
+                    cancelPrepareWatchdog()
+                    if (seqGen.get() != mySeq) {
+                        runCatching { p.release() }
+                        if (player === p) player = null
+                        runCatching { wavFile.delete() }
+                        if (currentWavFile === wavFile) currentWavFile = null
+                        return@setOnPreparedListener
+                    }
+                    player = p
+                    isSpeaking = true
+                    activeEngine = "GEMINI_TTS"
+                    activeLabel = "🧠 Gemini TTS ($voiceName)"
+                    emitState()
+                    runCatching { p.start() }.onFailure { err ->
+                        Log.w(TAG, "Gemini WAV start() failed: ${err.message}")
+                        runCatching { p.release() }
+                        if (player === p) player = null
+                        runCatching { wavFile.delete() }
+                        if (currentWavFile === wavFile) currentWavFile = null
+                        val cfg = VikaCallManager.loadConfig(ctx)
+                        speakViaAndroidTts(ctx, fallbackText, "🗣️ Android TTS", mySeq, cfg, onComplete)
+                    }
+                }
                 setOnCompletionListener { p ->
+                    cancelPrepareWatchdog()
                     runCatching { p.release() }
                     if (player === p) player = null
                     runCatching { wavFile.delete() }
                     if (currentWavFile === wavFile) currentWavFile = null
-                    if (seqGen.get() == mySeq) {
-                        isSpeaking = false
-                        activeEngine = "IDLE"
-                        activeLabel = "Готов"
-                        emitState()
-                        onComplete?.invoke(JSONObject().put("ok", true).put("engine", "GEMINI_TTS"))
-                    }
+                    finishBriefing(
+                        expectedSeq = mySeq,
+                        ok = true,
+                        engine = "GEMINI_TTS",
+                        fallbackCb = onComplete
+                    )
                 }
                 setOnErrorListener { p, _, _ ->
+                    cancelPrepareWatchdog()
                     runCatching { p.release() }
                     if (player === p) player = null
                     runCatching { wavFile.delete() }
@@ -231,20 +313,35 @@ object VikaBriefingManager {
                     }
                     true
                 }
-                prepare()
-                start()
+                localMp = this
+                player = this
+                prepareAsync()
             }
-            player = mp
-            isSpeaking = true
-            activeEngine = "GEMINI_TTS"
-            activeLabel = "🧠 Gemini TTS ($voiceName)"
-            emitState()
+
+            val watchdog = Runnable {
+                if (seqGen.get() == mySeq && player === mp && activeEngine == "PREPARING") {
+                    Log.w(TAG, "Gemini WAV prepareAsync() timed out after 6000ms")
+                    runCatching { mp.release() }
+                    if (player === mp) player = null
+                    runCatching { wavFile.delete() }
+                    if (currentWavFile === wavFile) currentWavFile = null
+                    val cfg = VikaCallManager.loadConfig(ctx)
+                    speakViaAndroidTts(ctx, fallbackText, "🗣️ Android TTS", mySeq, cfg, onComplete)
+                }
+            }
+            prepareTimeoutRunnable = watchdog
+            mainHandler.postDelayed(watchdog, 6_000L)
         } catch (t: Throwable) {
-            Log.w(TAG, "Gemini WAV playback failed: ${t.message}")
+            Log.w(TAG, "Gemini WAV playback setup failed: ${t.message}")
+            cancelPrepareWatchdog()
+            runCatching { localMp?.release() }
+            if (player === localMp) player = null
             runCatching { wavFile.delete() }
             currentWavFile = null
-            val cfg = VikaCallManager.loadConfig(ctx)
-            speakViaAndroidTts(ctx, fallbackText, "🗣️ Android TTS", mySeq, cfg, onComplete)
+            if (seqGen.get() == mySeq) {
+                val cfg = VikaCallManager.loadConfig(ctx)
+                speakViaAndroidTts(ctx, fallbackText, "🗣️ Android TTS", mySeq, cfg, onComplete)
+            }
         }
     }
 
@@ -256,12 +353,16 @@ object VikaBriefingManager {
         cfg: VikaCallManager.CallConfig,
         onComplete: ((JSONObject) -> Unit)?
     ) {
+        if (seqGen.get() != mySeq) return
         if (ttsFailed) {
-            isSpeaking = false
-            activeEngine = "IDLE"
-            activeLabel = "TTS недоступен"
-            emitState()
-            onComplete?.invoke(JSONObject().put("ok", false).put("error", "TTS движок недоступен на устройстве"))
+            finishBriefing(
+                expectedSeq = mySeq,
+                ok = false,
+                engine = "ANDROID_TTS",
+                label = "TTS недоступен",
+                error = "TTS движок недоступен на устройстве",
+                fallbackCb = onComplete
+            )
             return
         }
         isSpeaking = true
@@ -270,61 +371,94 @@ object VikaBriefingManager {
         emitState()
 
         pendingTtsText = text
-        pendingCallback = onComplete
+        pendingTtsSeq = mySeq
+        pendingTtsCfg = cfg
+        if (onComplete != null) pendingCallback = onComplete
 
         if (tts == null) {
             tts = TextToSpeech(ctx.applicationContext) { status ->
-                val engine = tts ?: return@TextToSpeech
-                if (status == TextToSpeech.SUCCESS) {
-                    ttsFailed = false
-                    val ru = engine.setLanguage(Locale.Builder().setLanguage("ru").setRegion("RU").build())
-                    if (ru == TextToSpeech.LANG_MISSING_DATA || ru == TextToSpeech.LANG_NOT_SUPPORTED) {
-                        engine.setLanguage(Locale.getDefault())
+                mainHandler.post {
+                    val engine = tts
+                    if (engine == null) {
+                        ttsFailed = true
+                        finishBriefing(
+                            expectedSeq = pendingTtsSeq,
+                            ok = false,
+                            engine = "ANDROID_TTS",
+                            label = "TTS недоступен",
+                            error = "Android TTS engine null"
+                        )
+                        return@post
                     }
-                    engine.setSpeechRate(cfg.ttsRate)
-                    engine.setPitch(cfg.ttsPitch)
-                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) {}
-                        override fun onDone(utteranceId: String?) {
-                            mainHandler.post {
-                                isSpeaking = false
-                                activeEngine = "IDLE"
-                                activeLabel = "Готов"
-                                emitState()
-                                val cb = pendingCallback
-                                pendingCallback = null
-                                cb?.invoke(JSONObject().put("ok", true).put("engine", "ANDROID_TTS"))
-                            }
+                    if (status == TextToSpeech.SUCCESS) {
+                        ttsFailed = false
+                        val activeCfg = pendingTtsCfg ?: cfg
+                        val ru = engine.setLanguage(Locale.Builder().setLanguage("ru").setRegion("RU").build())
+                        if (ru == TextToSpeech.LANG_MISSING_DATA || ru == TextToSpeech.LANG_NOT_SUPPORTED) {
+                            engine.setLanguage(Locale.getDefault())
                         }
+                        engine.setSpeechRate(activeCfg.ttsRate)
+                        engine.setPitch(activeCfg.ttsPitch)
+                        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) {}
+                            override fun onDone(utteranceId: String?) {
+                                val doneSeq = extractUtteranceSeq(utteranceId) ?: seqGen.get()
+                                mainHandler.post {
+                                    finishBriefing(
+                                        expectedSeq = doneSeq,
+                                        ok = true,
+                                        engine = "ANDROID_TTS"
+                                    )
+                                }
+                            }
 
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
-                            mainHandler.post {
-                                isSpeaking = false
-                                activeEngine = "IDLE"
-                                activeLabel = "Готов"
-                                emitState()
-                                val cb = pendingCallback
-                                pendingCallback = null
-                                cb?.invoke(JSONObject().put("ok", false).put("error", "Ошибка Android TTS"))
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) {
+                                val errSeq = extractUtteranceSeq(utteranceId) ?: seqGen.get()
+                                mainHandler.post {
+                                    finishBriefing(
+                                        expectedSeq = errSeq,
+                                        ok = false,
+                                        engine = "ANDROID_TTS",
+                                        error = "Ошибка Android TTS"
+                                    )
+                                }
                             }
+                        })
+                        ttsReady = true
+                        val queued = pendingTtsText
+                        val targetSeq = pendingTtsSeq
+                        pendingTtsText = null
+                        pendingTtsCfg = null
+                        if (!queued.isNullOrBlank() && seqGen.get() == targetSeq) {
+                            val rc = engine.speak(queued, TextToSpeech.QUEUE_FLUSH, null, "vt_brief_${targetSeq}")
+                            if (rc == TextToSpeech.ERROR) {
+                                finishBriefing(
+                                    expectedSeq = targetSeq,
+                                    ok = false,
+                                    engine = "ANDROID_TTS",
+                                    error = "Android TTS queue error"
+                                )
+                            }
+                        } else if (seqGen.get() == targetSeq) {
+                            finishBriefing(
+                                expectedSeq = targetSeq,
+                                ok = false,
+                                engine = "ANDROID_TTS",
+                                error = "Пустой текст после инициализации TTS"
+                            )
                         }
-                    })
-                    ttsReady = true
-                    val queued = pendingTtsText
-                    pendingTtsText = null
-                    if (!queued.isNullOrBlank() && seqGen.get() == mySeq) {
-                        engine.speak(queued, TextToSpeech.QUEUE_FLUSH, null, "vt_brief_${mySeq}")
+                    } else {
+                        ttsFailed = true
+                        ttsReady = false
+                        finishBriefing(
+                            expectedSeq = pendingTtsSeq,
+                            ok = false,
+                            engine = "ANDROID_TTS",
+                            label = "TTS недоступен",
+                            error = "Android TTS init error ($status)"
+                        )
                     }
-                } else {
-                    ttsFailed = true
-                    isSpeaking = false
-                    activeEngine = "IDLE"
-                    activeLabel = "TTS недоступен"
-                    emitState()
-                    val cb = pendingCallback
-                    pendingCallback = null
-                    cb?.invoke(JSONObject().put("ok", false).put("error", "Android TTS init error ($status)"))
                 }
             }
             return
@@ -333,23 +467,34 @@ object VikaBriefingManager {
         if (ttsReady) {
             val engine = tts
             pendingTtsText = null
-            if (engine != null) {
-                engine.setSpeechRate(cfg.ttsRate)
-                engine.setPitch(cfg.ttsPitch)
-                val rc = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "vt_brief_${mySeq}")
-                if (rc == TextToSpeech.ERROR) {
-                    isSpeaking = false
-                    activeEngine = "IDLE"
-                    activeLabel = "Готов"
-                    emitState()
-                    pendingCallback = null
-                    onComplete?.invoke(JSONObject().put("ok", false).put("error", "Android TTS queue error"))
-                }
+            pendingTtsCfg = null
+            if (engine == null) {
+                finishBriefing(
+                    expectedSeq = mySeq,
+                    ok = false,
+                    engine = "ANDROID_TTS",
+                    error = "TTS движок не инициализирован",
+                    fallbackCb = onComplete
+                )
+                return
+            }
+            engine.setSpeechRate(cfg.ttsRate)
+            engine.setPitch(cfg.ttsPitch)
+            val rc = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "vt_brief_${mySeq}")
+            if (rc == TextToSpeech.ERROR) {
+                finishBriefing(
+                    expectedSeq = mySeq,
+                    ok = false,
+                    engine = "ANDROID_TTS",
+                    error = "Android TTS queue error",
+                    fallbackCb = onComplete
+                )
             }
         }
     }
 
     private fun stopMediaOnly(deleteFile: Boolean) {
+        cancelPrepareWatchdog()
         runCatching {
             player?.stop()
             player?.release()
@@ -366,6 +511,7 @@ object VikaBriefingManager {
         val wasSpeaking = isSpeaking
         seqGen.incrementAndGet()
         pendingTtsText = null
+        pendingTtsCfg = null
         pendingCallback = null
         stopMediaOnly(deleteFile = true)
         isSpeaking = false
@@ -380,6 +526,7 @@ object VikaBriefingManager {
         runCatching { tts?.shutdown() }
         tts = null
         ttsReady = false
+        ttsFailed = false
         stateBroadcastHook = null
     }
 }

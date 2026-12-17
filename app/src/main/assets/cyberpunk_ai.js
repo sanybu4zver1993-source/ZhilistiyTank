@@ -8331,9 +8331,18 @@ function clampVikaMouthCoords(rawX, rawY) {
 }
 
 function getVikaContainImageRect(wrap, img) {
-    const bw = wrap ? wrap.clientWidth : 0;
-    const bh = wrap ? wrap.clientHeight : 0;
-    if (!bw || !bh) return null;
+    if (!wrap) return null;
+    const wrapBounds = wrap.getBoundingClientRect ? wrap.getBoundingClientRect() : null;
+    const imgBounds = img && img.getBoundingClientRect ? img.getBoundingClientRect() : null;
+    const bw = (imgBounds && imgBounds.width > 0)
+        ? imgBounds.width
+        : (wrapBounds && wrapBounds.width > 0 ? wrapBounds.width : (wrap.clientWidth || 0));
+    const bh = (imgBounds && imgBounds.height > 0)
+        ? imgBounds.height
+        : (wrapBounds && wrapBounds.height > 0 ? wrapBounds.height : (wrap.clientHeight || 0));
+    const boxW = wrapBounds && wrapBounds.width > 0 ? wrapBounds.width : (wrap.clientWidth || bw);
+    const boxH = wrapBounds && wrapBounds.height > 0 ? wrapBounds.height : (wrap.clientHeight || bh);
+    if (!bw || !bh || !boxW || !boxH) return null;
     const nw = img && img.naturalWidth > 0 ? img.naturalWidth : bw;
     const nh = img && img.naturalHeight > 0 ? img.naturalHeight : bh;
     const imgRatio = nw / nh;
@@ -8347,13 +8356,20 @@ function getVikaContainImageRect(wrap, img) {
         drawH = bh;
         drawW = bh * imgRatio;
     }
+    const baseOffX = (wrapBounds && imgBounds && imgBounds.width > 0)
+        ? (imgBounds.left - wrapBounds.left)
+        : 0;
+    const baseOffY = (wrapBounds && imgBounds && imgBounds.height > 0)
+        ? (imgBounds.top - wrapBounds.top)
+        : 0;
     return {
-        offX: (bw - drawW) / 2,
-        offY: (bh - drawH) / 2,
+        offX: baseOffX + (bw - drawW) / 2,
+        offY: baseOffY + (bh - drawH) / 2,
         drawW,
         drawH,
-        boxW: bw,
-        boxH: bh
+        boxW,
+        boxH,
+        hasNaturalSize: Boolean(img && img.naturalWidth > 0 && img.naturalHeight > 0)
     };
 }
 
@@ -8364,6 +8380,10 @@ window.updateVikaMouthPreviewMarkerUI = (mx, my) => {
     window.__vikaMouthCoords = c;
 
     const img = document.getElementById("vikaMouthPreviewImg");
+    if (img && !img.dataset.mouthLoadBound) {
+        img.dataset.mouthLoadBound = "1";
+        img.addEventListener("load", () => window.updateVikaMouthPreviewMarkerUI());
+    }
     const desiredSrc = window.getAvatarSrc ? window.getAvatarSrc("trainer") : "";
     if (img && desiredSrc && img.getAttribute("data-src-key") !== desiredSrc) {
         img.setAttribute("data-src-key", desiredSrc);
@@ -8398,8 +8418,10 @@ window.onVikaMouthPreviewTap = (ev) => {
     if (!wrap || !ev) return;
     const bounds = wrap.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
-    const tapX = (ev.clientX ?? (ev.touches?.[0]?.clientX || 0)) - bounds.left;
-    const tapY = (ev.clientY ?? (ev.touches?.[0]?.clientY || 0)) - bounds.top;
+    const clientX = ev.clientX ?? ev.touches?.[0]?.clientX ?? ev.changedTouches?.[0]?.clientX ?? bounds.left;
+    const clientY = ev.clientY ?? ev.touches?.[0]?.clientY ?? ev.changedTouches?.[0]?.clientY ?? bounds.top;
+    const tapX = clientX - bounds.left;
+    const tapY = clientY - bounds.top;
     const rect = getVikaContainImageRect(wrap, img) || {
         offX: 0, offY: 0, drawW: bounds.width, drawH: bounds.height
     };

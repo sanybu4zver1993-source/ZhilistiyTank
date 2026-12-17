@@ -122,6 +122,46 @@ import kotlin.math.sin
 
 class IncomingCallActivity : ComponentActivity() {
 
+    internal data class MouthOvalGeometry(
+        val cx: Float,
+        val cy: Float,
+        val width: Float,
+        val height: Float
+    )
+
+    companion object {
+        internal fun computeFittedMouthOvalGeometry(
+            boxWidth: Float,
+            boxHeight: Float,
+            imageWidth: Float,
+            imageHeight: Float,
+            mouthX: Float,
+            mouthY: Float,
+            density: Float,
+            activeEnergy: Float
+        ): MouthOvalGeometry {
+            val safeBoxW = boxWidth.coerceAtLeast(1f)
+            val safeBoxH = boxHeight.coerceAtLeast(1f)
+            val imgW = imageWidth.coerceAtLeast(1f)
+            val imgH = imageHeight.coerceAtLeast(1f)
+            val imgRatio = imgW / imgH
+            val boxRatio = safeBoxW / safeBoxH
+            val (drawW, drawH) = if (imgRatio > boxRatio) {
+                safeBoxW to (safeBoxW / imgRatio)
+            } else {
+                (safeBoxH * imgRatio) to safeBoxH
+            }
+            val offX = (safeBoxW - drawW) / 2f
+            val offY = (safeBoxH - drawH) / 2f
+            val cx = offX + drawW * mouthX.coerceIn(0.10f, 0.90f)
+            val cy = offY + drawH * mouthY.coerceIn(0.08f, 0.85f)
+            val clampedEnergy = activeEnergy.coerceIn(0f, 1f)
+            val mouthW = (drawW * 0.145f).coerceIn(16f * density, 46f * density) * (0.90f + clampedEnergy * 0.24f)
+            val mouthH = (3.6f + clampedEnergy * 10.5f) * density
+            return MouthOvalGeometry(cx = cx, cy = cy, width = mouthW, height = mouthH)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         TankCrashLogger.installGlobalHandler(applicationContext)
@@ -1146,30 +1186,65 @@ private fun Vika25DVideoStage(
             )
             .testTag("vika_25d_avatar")
     ) {
-        // Always keep 2.5D full-body portrait underneath with ContentScale.Fit so head & full pose never clip
-        if (avatarBmp != null) {
-            Image(
-                bitmap = avatarBmp.asImageBitmap(),
-                contentDescription = callerName,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        cameraDistance = 16f * density
-                        rotationY = rotY
-                        rotationX = rotX
-                        scaleX = zoomPulse
-                        scaleY = zoomPulse + smoothSpeech * 0.008f
-                    }
-            )
-        } else {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.radialGradient(listOf(Color(0xFF1F2D45), Color(0xFF0A101B))))
-            ) {
-                Text("В", color = accentTint, fontSize = 54.sp, fontWeight = FontWeight.ExtraBold)
+        // Unified 2.5D stage box: portrait + calibrated mouth overlay share the exact same graphicsLayer matrix
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    cameraDistance = 16f * density
+                    rotationY = rotY
+                    rotationX = rotX
+                    scaleX = zoomPulse
+                    scaleY = zoomPulse + smoothSpeech * 0.008f
+                }
+        ) {
+            if (avatarBmp != null) {
+                Image(
+                    bitmap = avatarBmp.asImageBitmap(),
+                    contentDescription = callerName,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.radialGradient(listOf(Color(0xFF1F2D45), Color(0xFF0A101B))))
+                ) {
+                    Text("В", color = accentTint, fontSize = 54.sp, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+
+            // Holographic reactive lip-aperture anchored inside the same transformed 2.5D coordinate space
+            if (activeEntry == null && (isSpeaking || isListening)) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val imgW = avatarBmp?.width?.toFloat()?.coerceAtLeast(1f) ?: size.width
+                    val imgH = avatarBmp?.height?.toFloat()?.coerceAtLeast(1f) ?: size.height
+                    val geom = IncomingCallActivity.computeFittedMouthOvalGeometry(
+                        boxWidth = size.width,
+                        boxHeight = size.height,
+                        imageWidth = imgW,
+                        imageHeight = imgH,
+                        mouthX = mouthX,
+                        mouthY = mouthY,
+                        density = density,
+                        activeEnergy = activeEnergy
+                    )
+                    val mx = geom.cx - geom.width / 2f
+                    val my = geom.cy - geom.height / 2f
+                    drawOval(
+                        color = Color(0xCC060A12),
+                        topLeft = Offset(mx, my),
+                        size = Size(geom.width, geom.height)
+                    )
+                    drawOval(
+                        color = accentTint.copy(alpha = 0.65f + activeEnergy * 0.35f),
+                        topLeft = Offset(mx, my),
+                        size = Size(geom.width, geom.height),
+                        style = Stroke(width = (1.5f + activeEnergy * 1.0f) * density)
+                    )
+                }
             }
         }
 
@@ -1205,7 +1280,7 @@ private fun Vika25DVideoStage(
             }
         }
 
-        // Bottom vignette + cyber scanline + calibrated real-time lip-sync mouth (full-body portrait mode) + equalizer bars
+        // Bottom vignette + cyber scanline + equalizer bars (untransformed outer HUD layer)
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawRect(
                 brush = Brush.verticalGradient(
@@ -1221,38 +1296,6 @@ private fun Vika25DVideoStage(
                 end = Offset(size.width, scanY),
                 strokeWidth = 1.4f * density
             )
-
-            // Holographic reactive lip-aperture anchored to calibrated (mouthX, mouthY) on ContentScale.Fit portrait
-            if (activeEntry == null && (isSpeaking || isListening)) {
-                val imgW = avatarBmp?.width?.toFloat()?.coerceAtLeast(1f) ?: size.width
-                val imgH = avatarBmp?.height?.toFloat()?.coerceAtLeast(1f) ?: size.height
-                val imgRatio = imgW / imgH
-                val boxRatio = size.width / size.height.coerceAtLeast(1f)
-                val (drawW, drawH) = if (imgRatio > boxRatio) {
-                    size.width to (size.width / imgRatio)
-                } else {
-                    (size.height * imgRatio) to size.height
-                }
-                val offX = (size.width - drawW) / 2f
-                val offY = (size.height - drawH) / 2f
-                val cx = offX + drawW * mouthX.coerceIn(0.10f, 0.90f)
-                val cy = offY + drawH * mouthY.coerceIn(0.08f, 0.85f)
-                val mouthW = (drawW * 0.145f).coerceIn(16f * density, 46f * density) * (0.90f + activeEnergy * 0.24f)
-                val mouthH = (3.6f + activeEnergy * 10.5f) * density
-                val mx = cx - mouthW / 2f
-                val my = cy - mouthH / 2f
-                drawOval(
-                    color = Color(0xCC060A12),
-                    topLeft = Offset(mx, my),
-                    size = Size(mouthW, mouthH)
-                )
-                drawOval(
-                    color = accentTint.copy(alpha = 0.65f + activeEnergy * 0.35f),
-                    topLeft = Offset(mx, my),
-                    size = Size(mouthW, mouthH),
-                    style = Stroke(width = (1.5f + activeEnergy * 1.0f) * density)
-                )
-            }
 
             val bars = 11
             val pillW = size.width * 0.58f
@@ -1458,8 +1501,10 @@ private fun VikaVideoSlotPlayer(
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
                         val s = Surface(st)
                         surfaceRef = s
+                        var localPlayer: MediaPlayer? = null
                         runCatching {
                             val mp = MediaPlayer().apply {
+                                localPlayer = this
                                 setDataSource(file.absolutePath)
                                 setSurface(s)
                                 this.isLooping = isLooping
@@ -1490,13 +1535,20 @@ private fun VikaVideoSlotPlayer(
                                 setOnErrorListener { player, _, _ ->
                                     runCatching { player.release() }
                                     if (mediaPlayerRef === player) mediaPlayerRef = null
+                                    runCatching { surfaceRef?.release() }
+                                    surfaceRef = null
                                     post { onPlaybackError() }
                                     true
                                 }
+                                mediaPlayerRef = this
                                 prepareAsync()
                             }
-                            mediaPlayerRef = mp
+                            localPlayer = mp
                         }.onFailure {
+                            runCatching { localPlayer?.release() }
+                            if (mediaPlayerRef === localPlayer) mediaPlayerRef = null
+                            runCatching { surfaceRef?.release() }
+                            surfaceRef = null
                             onPlaybackError()
                         }
                     }
@@ -1582,11 +1634,16 @@ private fun CameraXSelfPipPreview(modifier: Modifier = Modifier) {
     var cameraFailed by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner, previewView) {
+        var disposed = false
         var boundProvider: ProcessCameraProvider? = null
         val future = ProcessCameraProvider.getInstance(ctx)
         future.addListener({
             runCatching {
                 val provider = future.get()
+                if (disposed) {
+                    runCatching { provider.unbindAll() }
+                    return@addListener
+                }
                 boundProvider = provider
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
@@ -1599,11 +1656,14 @@ private fun CameraXSelfPipPreview(modifier: Modifier = Modifier) {
                 provider.unbindAll()
                 provider.bindToLifecycle(lifecycleOwner, selector, preview)
             }.onFailure {
-                cameraFailed = true
+                if (!disposed) {
+                    cameraFailed = true
+                }
             }
         }, ContextCompat.getMainExecutor(ctx))
 
         onDispose {
+            disposed = true
             runCatching { boundProvider?.unbindAll() }
         }
     }
