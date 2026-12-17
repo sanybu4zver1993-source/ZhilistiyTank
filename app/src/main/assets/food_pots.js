@@ -912,7 +912,9 @@ function launchUnifiedVoiceInput(promptText, targetConfig) {
         return showToast("Голосовой ввод недоступен на этом устройстве (используй микрофон клавиатуры)");
     }
     const recognition = new SpeechRec();
-    recognition.lang = "ru-RU";
+    recognition.lang = (window.TankI18n && window.TankI18n.getSpeechLocale)
+        ? window.TankI18n.getSpeechLocale()
+        : "ru-RU";
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
     recognition.onresult = (event) => {

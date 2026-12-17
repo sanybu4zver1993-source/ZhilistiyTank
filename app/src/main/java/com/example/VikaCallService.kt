@@ -1399,10 +1399,12 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
 
+                val savedLoc = getSharedPreferences("TankUiLocale", Context.MODE_PRIVATE)
+                    .getString("speech_locale", "ru-RU")?.takeIf { it.isNotBlank() } ?: "ru-RU"
                 val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, savedLoc)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, savedLoc)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 }

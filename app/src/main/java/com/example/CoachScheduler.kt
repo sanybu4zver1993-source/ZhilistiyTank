@@ -1,5 +1,6 @@
 package com.example
 
+import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -25,6 +27,8 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -34,6 +38,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlin.math.abs
 
 object CoachScheduler {
     private const val TAG = "VeinyTankCoachPush"
@@ -52,6 +57,7 @@ object CoachScheduler {
     const val CUSTOM_ALARM_BASE_ID = 2131
     const val MAX_CUSTOM_ALARMS = 3
     const val BLACKOUT_ALARM_BASE_ID = 2301
+    const val BLACKOUT_NOTIF_BASE_ID = 2320
     const val MAX_BLACKOUT_ALARMS = 12
     const val REWARD_ALARM_ID = 2401
     const val LIMIT_NOTIF_ID = 2198
@@ -63,6 +69,29 @@ object CoachScheduler {
     private const val PREF_LAST_REWARD_MS = "last_reward_push_ms"
     private const val PREF_SHOWN_REWARD_IDS = "shown_reward_ids_json"
     private const val LIMIT_ALERT_COOLDOWN_MS = 10 * 60 * 1000L
+
+    private const val PRIORITY_REWARD = 1
+    private const val PRIORITY_COACH = 2
+    private const val PRIORITY_BLACKOUT = 3
+
+    @Volatile
+    private var lastSoundPostedElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastSoundPriority: Int = 0
+
+    @Volatile
+    internal var testForceNotificationsDisabled: Boolean = false
+
+    data class BlackoutScheduleStatus(
+        val scheduledCount: Int,
+        val allExact: Boolean
+    )
+
+    data class RewardAlarmScheduleResult(
+        val scheduled: Boolean,
+        val exact: Boolean
+    )
 
     // Verified Dec 2026 free-tier fast-to-smart cascade
     val AUTONOMOUS_MODEL_CASCADE = listOf(
@@ -508,12 +537,19 @@ object CoachScheduler {
         sp.edit().putString(PREF_WARNED_BLACKOUT_KEYS, nextArr.toString()).commit()
     }
 
-    fun scheduleBlackoutWarnings(ctx: Context, nowMillis: Long = System.currentTimeMillis()): Int {
+    fun computeBlackoutNotificationId(startMs: Long, offsetMinutes: Int): Int {
+        val minuteBucket = abs(startMs / 60_000L)
+        val offsetBucket = if (offsetMinutes <= 35) 1L else 0L
+        return BLACKOUT_NOTIF_BASE_ID + (((minuteBucket * 2L + offsetBucket) % 80L).toInt())
+    }
+
+    fun scheduleBlackoutWarningsDetailed(ctx: Context, nowMillis: Long = System.currentTimeMillis()): BlackoutScheduleStatus {
         cancelBlackoutWarnings(ctx)
         val st = BlackoutManager.getStatusJson(ctx, nowMillis)
-        val arr = st.optJSONArray("intervals") ?: return 0
+        val arr = st.optJSONArray("intervals") ?: return BlackoutScheduleStatus(0, true)
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         var scheduledCount = 0
+        var allExact = true
         var alarmSlot = 0
         var catchUpDispatched = false
 
@@ -544,20 +580,41 @@ object CoachScheduler {
                 val triggerAt = startMs - offsetMin * 60_000L
                 if (triggerAt > nowMillis + 15_000L) {
                     val pi = buildBlackoutWarningPendingIntent(ctx, alarmSlot, startMs, endMs, offsetMin)
-                    runCatching {
+                    var exactAttempted = false
+                    val armed = try {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && am.canScheduleExactAlarms()) {
+                            exactAttempted = true
                             am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                            true
                         } else {
+                            exactAttempted = false
                             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                            true
                         }
+                    } catch (sec: SecurityException) {
+                        Log.w(TAG, "Exact alarm denied for blackout warning, trying inexact: ${sec.message}")
+                        exactAttempted = false
+                        runCatching { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi) }.isSuccess
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Blackout warning schedule failed: ${t.message}")
+                        exactAttempted = false
+                        false
+                    }
+                    if (armed) {
                         scheduledCount++
+                        if (!exactAttempted) allExact = false
+                    } else {
+                        allExact = false
                     }
                     alarmSlot++
                 }
             }
         }
-        return scheduledCount
+        return BlackoutScheduleStatus(scheduledCount = scheduledCount, allExact = allExact)
     }
+
+    fun scheduleBlackoutWarnings(ctx: Context, nowMillis: Long = System.currentTimeMillis()): Int =
+        scheduleBlackoutWarningsDetailed(ctx, nowMillis).scheduledCount
 
     fun dispatchBlackoutWarningAlarm(
         ctx: Context,
@@ -599,7 +656,7 @@ object CoachScheduler {
             else -> "Саня, тигр! ⚡ Свет рубят $timeWord (до $endStr)! $stoveTip $planPart 😈🚨"
         }
 
-        val notifId = BLACKOUT_ALARM_BASE_ID + (if (offsetMinutes <= 35) 1 else 0)
+        val notifId = computeBlackoutNotificationId(startMs, offsetMinutes)
         postCoachNotification(
             ctx = ctx,
             notifId = notifId,
@@ -747,6 +804,16 @@ object CoachScheduler {
         return arr
     }
 
+    fun canPostOsNotifications(ctx: Context): Boolean {
+        if (testForceNotificationsDisabled) return false
+        val enabledByOs = runCatching { NotificationManagerCompat.from(ctx).areNotificationsEnabled() }.getOrDefault(true)
+        if (!enabledByOs) return false
+        if (!isRobolectricRuntime() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        }
+        return true
+    }
+
     fun postCoachNotification(
         ctx: Context,
         notifId: Int,
@@ -760,64 +827,89 @@ object CoachScheduler {
         inboxPhotoId: String = "",
         openModule: String = "chat",
         recordToInbox: Boolean = true
-    ) {
-        ensureCoachChannel(ctx)
-        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val launchIntent = Intent(ctx, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            if (openModule.isNotBlank()) {
-                putExtra("open_module", openModule)
+    ): Boolean {
+        val safeTitle = compactNotificationTitle(title, 30)
+        var postedToOs = false
+        if (canPostOsNotifications(ctx)) {
+            ensureCoachChannel(ctx)
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val launchIntent = Intent(ctx, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                if (openModule.isNotBlank()) {
+                    putExtra("open_module", openModule)
+                }
+            }
+            val contentPi = PendingIntent.getActivity(
+                ctx,
+                notifId,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val visibility = if (lockscreenVisible) {
+                NotificationCompat.VISIBILITY_PUBLIC
+            } else {
+                NotificationCompat.VISIBILITY_PRIVATE
+            }
+            val priorityLevel = when {
+                useBlackoutSound -> PRIORITY_BLACKOUT
+                notifId == REWARD_ALARM_ID -> PRIORITY_REWARD
+                else -> PRIORITY_COACH
+            }
+            val elapsedNow = SystemClock.elapsedRealtime()
+            val suppressSoundByCoalesce = lastSoundPostedElapsedMs > 0L && (
+                (elapsedNow - lastSoundPostedElapsedMs < 12_000L && priorityLevel < lastSoundPriority) ||
+                    (elapsedNow - lastSoundPostedElapsedMs < 4_500L && priorityLevel <= lastSoundPriority)
+                )
+
+            val channelId = if (useBlackoutSound) CHANNEL_BLACKOUT_ID else CHANNEL_ID
+            val soundRes = if (useBlackoutSound) "tank_blackout_alert" else "tank_chime"
+            val soundUri = Uri.parse("android.resource://${ctx.packageName}/raw/$soundRes")
+            val vibPattern = if (useBlackoutSound) {
+                longArrayOf(0L, 120L, 80L, 150L, 80L, 200L)
+            } else {
+                longArrayOf(0L, 90L, 70L, 120L)
+            }
+            val builder = NotificationCompat.Builder(ctx, channelId)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setSubText(if (useBlackoutSound) "⚡ График света" else "Режим дня")
+                .setContentTitle(safeTitle)
+                .setContentText(body)
+                .setContentIntent(contentPi)
+                .setVisibility(visibility)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+            if (suppressSoundByCoalesce) {
+                builder.setSilent(true)
+            } else {
+                builder.setSound(soundUri).setVibrate(vibPattern)
+                lastSoundPostedElapsedMs = elapsedNow
+                lastSoundPriority = priorityLevel
+            }
+            val coachAvatar = loadCircularCoachAvatar(ctx)
+            if (bigPictureBitmap != null) {
+                builder.setStyle(
+                    NotificationCompat.BigPictureStyle()
+                        .bigPicture(bigPictureBitmap)
+                        .setBigContentTitle(safeTitle)
+                        .setSummaryText(body.take(180))
+                )
+                builder.setLargeIcon(coachAvatar ?: bigPictureBitmap)
+            } else {
+                builder.setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .setBigContentTitle(safeTitle)
+                        .bigText(body)
+                )
+                coachAvatar?.let { builder.setLargeIcon(it) }
+            }
+            postedToOs = try {
+                nm.notify(notifId, builder.build())
+                true
+            } catch (se: SecurityException) {
+                TankCrashLogger.recordNonFatal(ctx, "CoachScheduler.postNotification", se)
+                false
             }
         }
-        val contentPi = PendingIntent.getActivity(
-            ctx,
-            notifId,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val visibility = if (lockscreenVisible) {
-            NotificationCompat.VISIBILITY_PUBLIC
-        } else {
-            NotificationCompat.VISIBILITY_PRIVATE
-        }
-        val channelId = if (useBlackoutSound) CHANNEL_BLACKOUT_ID else CHANNEL_ID
-        val soundRes = if (useBlackoutSound) "tank_blackout_alert" else "tank_chime"
-        val soundUri = Uri.parse("android.resource://${ctx.packageName}/raw/$soundRes")
-        val vibPattern = if (useBlackoutSound) {
-            longArrayOf(0L, 120L, 80L, 150L, 80L, 200L)
-        } else {
-            longArrayOf(0L, 90L, 70L, 120L)
-        }
-        val safeTitle = compactNotificationTitle(title, 30)
-        val builder = NotificationCompat.Builder(ctx, channelId)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setSubText(if (useBlackoutSound) "⚡ График света" else "Режим дня")
-            .setContentTitle(safeTitle)
-            .setContentText(body)
-            .setContentIntent(contentPi)
-            .setSound(soundUri)
-            .setVibrate(vibPattern)
-            .setVisibility(visibility)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-        val coachAvatar = loadCircularCoachAvatar(ctx)
-        if (bigPictureBitmap != null) {
-            builder.setStyle(
-                NotificationCompat.BigPictureStyle()
-                    .bigPicture(bigPictureBitmap)
-                    .setBigContentTitle(safeTitle)
-                    .setSummaryText(body.take(180))
-            )
-            builder.setLargeIcon(coachAvatar ?: bigPictureBitmap)
-        } else {
-            builder.setStyle(
-                NotificationCompat.BigTextStyle()
-                    .setBigContentTitle(safeTitle)
-                    .bigText(body)
-            )
-            coachAvatar?.let { builder.setLargeIcon(it) }
-        }
-        nm.notify(notifId, builder.build())
 
         if (recordToInbox) {
             recordSentPushToInbox(ctx, notifId, inboxSender, safeTitle, body, inboxBadge, photoId = inboxPhotoId)
@@ -825,6 +917,7 @@ object CoachScheduler {
                 ctx.sendBroadcast(Intent(ACTION_COACH_PUSH_POSTED).setPackage(ctx.packageName))
             }
         }
+        return postedToOs
     }
 
     data class RewardPhotoMeta(
@@ -913,15 +1006,15 @@ object CoachScheduler {
         pi.cancel()
     }
 
-    fun scheduleDelayedRewardPhoto(
+    fun scheduleDelayedRewardPhotoDetailed(
         ctx: Context,
         contextHint: String,
         delaySeconds: Int = 150,
         explicitPhotoId: String = "",
         nowMillis: Long = System.currentTimeMillis()
-    ): Boolean {
+    ): RewardAlarmScheduleResult {
         val catalog = loadRewardCatalog(ctx)
-        if (catalog.isEmpty()) return false
+        if (catalog.isEmpty()) return RewardAlarmScheduleResult(scheduled = false, exact = false)
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pi = buildRewardPendingIntent(ctx, contextHint, explicitPhotoId)
         val safeDelayMs = delaySeconds.coerceIn(5, 3600) * 1000L
@@ -929,15 +1022,26 @@ object CoachScheduler {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && am.canScheduleExactAlarms()) {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                RewardAlarmScheduleResult(scheduled = true, exact = true)
             } else {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                RewardAlarmScheduleResult(scheduled = true, exact = false)
             }
-            true
         } catch (_: SecurityException) {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
-            true
+            val fallbackOk = runCatching {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            }.isSuccess
+            RewardAlarmScheduleResult(scheduled = fallbackOk, exact = false)
         }
     }
+
+    fun scheduleDelayedRewardPhoto(
+        ctx: Context,
+        contextHint: String,
+        delaySeconds: Int = 150,
+        explicitPhotoId: String = "",
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean = scheduleDelayedRewardPhotoDetailed(ctx, contextHint, delaySeconds, explicitPhotoId, nowMillis).exact
 
     @Synchronized
     internal fun loadShownRewardIds(ctx: Context): MutableList<String> {
@@ -1210,7 +1314,7 @@ object CoachScheduler {
         val senderName = if (chosen.role == "vision") "Вика · Награда (Еда)" else "Вика · Награда 💋"
         val badge = if (onlinePair != null) "🎁 Бонус-кадр · Онлайн ИИ" else "🎁 Закрытая коллекция (0 токенов)"
 
-        postCoachNotification(
+        val osNotifPosted = postCoachNotification(
             ctx = ctx,
             notifId = REWARD_ALARM_ID,
             title = title,
@@ -1224,6 +1328,7 @@ object CoachScheduler {
         )
         return JSONObject()
             .put("ok", true)
+            .put("osNotifPosted", osNotifPosted)
             .put("photoId", chosen.id)
             .put("role", chosen.role)
             .put("sender", senderName)

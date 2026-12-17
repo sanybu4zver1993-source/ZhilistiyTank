@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.File
+import java.security.MessageDigest
 
 object AirAlertHelper {
 
@@ -184,14 +185,51 @@ object AirAlertHelper {
     @Volatile
     private var lastAlertsInUaBody: String? = null
 
+    private fun isValidSirenEntry(obj: JSONObject?): Boolean {
+        if (obj == null) return false
+        if (obj.has("error") && !obj.has("regionId") && !obj.has("regionName") && !obj.has("activeAlerts") && !obj.has("active")) {
+            return false
+        }
+        val nested = obj.optJSONArray("activeAlerts")
+        if (nested != null) {
+            for (i in 0 until nested.length()) {
+                val sub = nested.optJSONObject(i) ?: return false
+                if (!isValidSirenEntry(sub)) return false
+            }
+        }
+        return obj.has("regionId") ||
+            obj.has("regionName") ||
+            obj.has("regionType") ||
+            obj.has("activeAlerts") ||
+            obj.has("active") ||
+            obj.has("lastUpdate") ||
+            obj.has("changed")
+    }
+
     fun isValidSirenAlertsPayload(raw: String): Boolean {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return false
         return try {
             val parsed = JSONTokener(trimmed).nextValue()
             when (parsed) {
-                is JSONArray -> true // empty [] = valid "no active alerts"
-                is JSONObject -> parsed.has("activeAlerts") || parsed.has("alerts")
+                is JSONArray -> {
+                    for (i in 0 until parsed.length()) {
+                        val item = parsed.optJSONObject(i) ?: return false
+                        if (!isValidSirenEntry(item)) return false
+                    }
+                    true
+                }
+                is JSONObject -> {
+                    if (parsed.has("error") && !parsed.has("activeAlerts") && !parsed.has("alerts")) {
+                        return false
+                    }
+                    val arr = parsed.optJSONArray("activeAlerts") ?: parsed.optJSONArray("alerts") ?: return false
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: return false
+                        if (!isValidSirenEntry(item)) return false
+                    }
+                    true
+                }
                 else -> false
             }
         } catch (_: Exception) {
@@ -204,7 +242,15 @@ object AirAlertHelper {
         if (trimmed.isEmpty()) return false
         return try {
             val obj = JSONObject(trimmed)
-            obj.has("alerts") && obj.optJSONArray("alerts") != null
+            if (obj.has("error") && !obj.has("alerts")) return false
+            val arr = obj.optJSONArray("alerts") ?: return false
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: return false
+                if (item.has("error") && !item.has("location_title") && !item.has("location_uid")) {
+                    return false
+                }
+            }
+            true
         } catch (_: Exception) {
             false
         }
@@ -247,6 +293,7 @@ object AirAlertHelper {
                         return diskObj
                     }
                 } catch (_: Exception) {
+                    runCatching { cacheFile.delete() }
                 }
             }
             val res = httpGet("https://siren.pp.ua/api/v3/regions", null, 6_000, 8_000)
@@ -255,9 +302,15 @@ object AirAlertHelper {
                 if (parsed.length() > 0) {
                     cachedRegionsIndex = parsed
                     cachedRegionsAtMs = System.currentTimeMillis()
-                    try {
-                        cacheFile?.writeText(parsed.toString(), Charsets.UTF_8)
-                    } catch (_: Exception) {
+                    if (cacheFile != null) {
+                        runCatching {
+                            val tmpFile = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
+                            tmpFile.writeText(parsed.toString(), Charsets.UTF_8)
+                            if (!tmpFile.renameTo(cacheFile)) {
+                                cacheFile.writeText(parsed.toString(), Charsets.UTF_8)
+                                tmpFile.delete()
+                            }
+                        }
                     }
                     return parsed
                 }
@@ -266,18 +319,28 @@ object AirAlertHelper {
         }
     }
 
+    internal fun sha256Prefix(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return digest.take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    internal fun isResponseOk(raw: String?): Boolean {
+        if (raw.isNullOrBlank()) return false
+        return runCatching { JSONObject(raw).optBoolean("ok", false) }.getOrDefault(false)
+    }
+
     fun fetchAlertsWithFallback(alertsInUaToken: String, context: Context? = null): String {
         val token = alertsInUaToken.trim()
-        val tokenKey = if (token.isEmpty()) "" else token.hashCode().toString()
+        val tokenKey = if (token.isEmpty()) "" else sha256Prefix(token)
         synchronized(fetchLock) {
             val now = System.currentTimeMillis()
             val prev = lastResultJson
-            if (prev != null && prev.contains("\"ok\":true") && tokenKey == lastTokenHash && (now - lastFetchAtMs) < ALERTS_COALESCE_MS) {
+            if (prev != null && isResponseOk(prev) && tokenKey == lastTokenHash && (now - lastFetchAtMs) < ALERTS_COALESCE_MS) {
                 return prev
             }
 
             val fresh = fetchAlertsUncoalesced(token, context)
-            if (fresh.contains("\"ok\":true")) {
+            if (isResponseOk(fresh)) {
                 lastResultJson = fresh
                 lastTokenHash = tokenKey
                 lastFetchAtMs = System.currentTimeMillis()

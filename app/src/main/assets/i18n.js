@@ -4,12 +4,14 @@
 window.TankI18n = (() => {
     const STORAGE_KEY = "vt_lang";
 
+    const OVERRIDE_KEY = "vt_lang_pending_override";
+
     const LANGUAGES = [
         { code: "ru", name: "Русский", flag: "🌐", dir: "ltr", locale: "ru-RU", fallback: [], aiName: "Russian (Русский)" },
-        { code: "uk", name: "Українська", flag: "🇺🇦", dir: "ltr", locale: "uk-UA", fallback: ["ru"], aiName: "Ukrainian (Українська мова)" },
-        { code: "uk-gal", name: "Українська (Галицький)", flag: "🇺🇦", dir: "ltr", locale: "uk-UA", fallback: ["uk", "ru"], aiName: "Western Ukrainian / Galician dialect (Галицький діалект: природна львівська говірка з помірними діалектизмами як 'файно', 'філіжанка', 'канапка', 'мешти', 'горнятко')" },
-        { code: "uk-slob", name: "Українська (Слобожанський)", flag: "🇺🇦", dir: "ltr", locale: "uk-UA", fallback: ["uk", "ru"], aiName: "Slobozhanshchyna Ukrainian (Слобожанська українська, жива харківсько-сумська говірка)" },
-        { code: "be", name: "Беларуская", flag: "⚪", dir: "ltr", locale: "be-BY", fallback: ["ru"], aiName: "Belarusian (Беларуская мова)" },
+        { code: "uk", name: "Українська", flag: "🇺🇦", dir: "ltr", locale: "uk-UA", fallback: ["en-US"], aiName: "Ukrainian (Українська мова)" },
+        { code: "uk-gal", name: "Українська (Галицький)", flag: "🇺🇦", dir: "ltr", locale: "uk-UA", fallback: ["uk", "en-US"], aiName: "Western Ukrainian / Galician dialect (Галицький діалект: природна львівська говірка з помірними діалектизмами як 'файно', 'філіжанка', 'канапка', 'мешти', 'горнятко')" },
+        { code: "uk-slob", name: "Українська (Слобожанський)", flag: "🇺🇦", dir: "ltr", locale: "uk-UA", fallback: ["uk", "en-US"], aiName: "Slobozhanshchyna Ukrainian (Слобожанська українська, жива харківсько-сумська говірка)" },
+        { code: "be", name: "Беларуская", flag: "⚪", dir: "ltr", locale: "be-BY", fallback: ["uk", "en-US"], aiName: "Belarusian (Беларуская мова)" },
         { code: "en-US", name: "English (US)", flag: "🇺🇸", dir: "ltr", locale: "en-US", fallback: [], aiName: "American English" },
         { code: "en-GB", name: "English (UK)", flag: "🇬🇧", dir: "ltr", locale: "en-GB", fallback: ["en-US"], aiName: "British English (UK spelling and idioms)" },
         { code: "en-AU", name: "English (Australia)", flag: "🇦🇺", dir: "ltr", locale: "en-AU", fallback: ["en-GB", "en-US"], aiName: "Australian English (Aussie slang where appropriate)" },
@@ -111,7 +113,10 @@ window.TankI18n = (() => {
             wiz_back: "← Назад",
             wiz_next: "Далее →",
             wiz_skip: "Пропустить",
-            wiz_finish: "✅ Завершить настройку"
+            wiz_finish: "✅ Завершить настройку",
+            water_tracker_title: "💧 Трекер Воды (Глотки)",
+            water_daily_goal_label: "Суточная цель:",
+            water_reminder_toggle: "🔔 Оффлайн-пиналка по глоткам (звук капли воды)"
         },
         uk: {
             app_title: "Жилистий Танк v4.2 🦾",
@@ -186,7 +191,10 @@ window.TankI18n = (() => {
             wiz_back: "← Назад",
             wiz_next: "Далі →",
             wiz_skip: "Пропустити",
-            wiz_finish: "✅ Завершити"
+            wiz_finish: "✅ Завершити",
+            water_tracker_title: "💧 Трекер Води (Ковтки)",
+            water_daily_goal_label: "Добова ціль:",
+            water_reminder_toggle: "🔔 Оффлайн-нагадувач по ковтках (звук краплі води)"
         },
         "uk-gal": {
             lock_hide_btn: "🔒 Сховатисі",
@@ -206,6 +214,9 @@ window.TankI18n = (() => {
             app_title: "Жылісты Танк v4.2 🦾",
             lock_hide_btn: "🔒 Схаваць",
             vault_setup_title: "🔐 Стварэнне Крыпта-Сейфа",
+            vault_setup_desc: "AES-256-GCM + TrustZone TEE. Задай PIN або формулу для калькулятара (ад 4 сімвалаў, напр.: 4815 або 35+17).",
+            vault_pin_label: "PIN-код доступу",
+            vault_pin_ph: "Напр: 4815 або 35+17",
             vault_create_btn: "Стварыць і ўвайсці",
             calc_hold_sos: "Трымай '=' для афлайн SOS-пратакола",
             nav_dashboard: "🎛 Галоўная",
@@ -220,18 +231,62 @@ window.TankI18n = (() => {
             nav_chat: "💬 Трэнер",
             nav_stegano: "🖼 Стэга і QR",
             nav_settings: "⚙️ Налады",
-            nav_sos: "🆘 SOS Пратаколы",
+            nav_sos: "🆘 SOS Пратаколы (Паніка / Зрыў / Адыходняк)",
             dash_title: "🎛 Аператыўная зводка",
             air_alert_title: "🚨 Паветраная трывога",
-            blackout_title: "⚡ Графік святла",
+            blackout_title: "⚡ Графік святла (ЧАЭ / ДТЭК / тэкст)",
             meteo_title: "🌦 Надвор'е і Магнітныя буры",
+            cns_title_prefix: "🔋 Рэсурс ЦНС:",
+            activity_14d_title: "Актыўнасць (14 дзён)",
+            supps_today_title: "💊 Стэк БАДаў на сёння",
             btn_refresh: "🔄 Абнавіць",
             dossier_title: "🗃 Асабістае Дасье",
+            export_med_btn: "📄 Выгрузіць мед. справаздачу (.txt)",
+            dossier_city_label: "Горад / Гадзінны пояс (Увесь свет + Радар UA)",
+            city_search_ph: "Пошук горада (Мінск, Чарнігаў, Warsaw...)",
+            btn_search_city: "🔍 Знайсці",
+            btn_save_dossier: "💾 Захаваць дасье",
+            gallery_title: "📸 Крыпта-галерэя прагрэсу і страў",
+            chat_title: "💬 ІІ-Трэнер",
+            stegano_title: "🖼 Стэганаграфія, Бэкап і QR",
+            presets_title: "📦 Прэсеты без ключоў (.tankpreset.json)",
+            presets_desc: "Экспарт і імпарт трэніровак, рэцэптаў рондаляў, схем БАДаў і стылю ІІ — строга БЕЗ API-ключоў, токенаў, фота і дасье.",
+            btn_export_preset: "📤 Спампаваць прэсет",
+            btn_copy_preset: "📋 Капіяваць JSON",
+            btn_import_preset: "📥 Файл прэсета",
+            btn_paste_preset: "📝 Уставіць JSON",
+            tankgal_title: "🖼 Партатыўны бэкап галерэі (.tankgal)",
+            tankgal_desc: "Перанос зашыфраваных фота формы і страў на іншую прыладу (Слот 0 · струменевы AES-256-GCM з паролем).",
+            tankgal_pass_ph: "Пароль архіва .tankgal (мін. 4 сімвалы)",
+            btn_export_tankgal: "📦 Экспарт .tankgal",
+            btn_import_tankgal: "📂 Імпарт .tankgal",
             settings_title: "⚙️ Налады і Бяспека",
-            lang_card_title: "🌍 Мова і Майстар уваходу",
+            lang_card_title: "🌍 Мова, Лакаль і Майстар уваходу",
+            lang_select_label: "Мова інтэрфейсу і адказаў ІІ",
             wizard_launch_btn: "🧭 Запусціць майстар налад",
+            coach_push_title: "📣 Аўтаномная AI-піналка і HyperOS 2.0",
+            privacy_title: "🛡 Прыватнасць і блакіроўка",
+            pin_change_title: "🔐 Змяніць PIN-код доступу",
+            sos_title: "🆘 SOS Пратаколы (Афлайн)",
+            radar_intl_pill: "🌍 Свет (без UA)",
+            radar_intl_detail: "Міжнародны рэжым: радар трывог працуе для гарадоў Украіны. Надвор'е, ціск і буры NOAA працуюць поўнасцю!",
+            radar_pick_city: "📡 Горад?",
             wiz_title: "🧭 Майстар першага ўваходу",
-            wiz_finish: "✅ Завяршыць"
+            wiz_step_1_title: "1/4 · Абяры мову і дыялект",
+            wiz_step_1_desc: "Інтэрфейс, даты і адказы Вікі · Трэнера (уключна з разборам ежы) адразу падладжваюцца пад абраную мову.",
+            wiz_step_2_title: "2/4 · Горад і гадзінны пояс",
+            wiz_step_2_desc: "Для дакладнага надвор'я, мясцовага часу і ўкраінскага радара трывог (для свету — тэлеметрыя надвор'я).",
+            wiz_step_3_title: "3/4 · Базавыя параметры і мэта",
+            wiz_step_3_desc: "Выкарыстоўваюцца лакальна для разліку нормы вады, БЖВ і парад па ЦНС.",
+            wiz_step_4_title: "4/4 · Прыватнасць і аўтаномка",
+            wiz_step_4_desc: "Ключы захоўваюцца толькі ў тваім крыпта-сейфе. Наладзь фільтры прыватнасці перад стартам.",
+            wiz_back: "← Назад",
+            wiz_next: "Далей →",
+            wiz_skip: "Прапусціць",
+            wiz_finish: "✅ Завяршыць",
+            water_tracker_title: "💧 Трэкер Вады (Глыткі)",
+            water_daily_goal_label: "Сутачная мэта:",
+            water_reminder_toggle: "🔔 Афлайн-піналка па глытках (гук кроплі вады)"
         },
         "en-US": {
             app_title: "Veiny Tank v4.2 🦾",
@@ -306,7 +361,10 @@ window.TankI18n = (() => {
             wiz_back: "← Back",
             wiz_next: "Next →",
             wiz_skip: "Skip",
-            wiz_finish: "✅ Finish Setup"
+            wiz_finish: "✅ Finish Setup",
+            water_tracker_title: "💧 Water Tracker (Sips)",
+            water_daily_goal_label: "Daily target:",
+            water_reminder_toggle: "🔔 Offline sip reminders (water drop chime)"
         },
         "en-GB": {
             app_title: "Veiny Tank v4.2 🦾",
@@ -816,17 +874,31 @@ window.TankI18n = (() => {
         });
     }
 
-    function setLanguage(code, persistInVault = true) {
+    function getSpeechLocale() {
+        return getMeta(getLanguage()).locale || "ru-RU";
+    }
+
+    function setLanguage(code, persistInVault = true, fromUserAction = false) {
         const clean = LANGUAGES.some(l => l.code === code) ? code : "ru";
         activeLang = clean;
+        const meta = getMeta(clean);
         try {
             localStorage.setItem(STORAGE_KEY, clean);
+            if (fromUserAction && !(window.AppState && window.VaultSession?.unlocked)) {
+                localStorage.setItem(OVERRIDE_KEY, clean);
+            }
         } catch (_) {}
         if (persistInVault && window.AppState && window.VaultSession?.unlocked) {
             window.AppState.i18nLang = clean;
+            try { localStorage.removeItem(OVERRIDE_KEY); } catch (_) {}
             if (window.saveUIState) window.saveUIState();
             if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
         }
+        try {
+            if (window.AndroidBridge && window.AndroidBridge.setActiveSpeechLocale) {
+                window.AndroidBridge.setActiveSpeechLocale(meta.locale || "ru-RU");
+            }
+        } catch (_) {}
         applyToDom(clean);
     }
 
@@ -842,6 +914,7 @@ window.TankI18n = (() => {
         LANGUAGES,
         getMeta,
         getLanguage,
+        getSpeechLocale,
         setLanguage,
         t,
         applyToDom,
@@ -853,7 +926,7 @@ window.TankI18n = (() => {
 window.t = (key, fb) => window.TankI18n.t(key, fb);
 window.getAiResponseLanguageDirective = () => window.TankI18n.getAiDirective();
 window.onLanguageChanged = (code, fromStealth = false) => {
-    window.TankI18n.setLanguage(code, !fromStealth || Boolean(window.VaultSession?.unlocked));
+    window.TankI18n.setLanguage(code, !fromStealth || Boolean(window.VaultSession?.unlocked), true);
     if (!fromStealth && window.VaultSession?.unlocked) {
         if (window.refreshAirAlerts) window.refreshAirAlerts(false);
         const meta = window.TankI18n.getMeta(window.TankI18n.getLanguage());

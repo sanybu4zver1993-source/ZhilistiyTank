@@ -1,12 +1,17 @@
 package com.example
 
 import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.net.Uri
 import android.os.Build
 import android.service.quicksettings.TileService
+import androidx.core.app.NotificationCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -14,6 +19,9 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 object WaterSyncBus {
     private const val PREFS = "TankWaterLedger"
@@ -22,16 +30,235 @@ object WaterSyncBus {
     private const val KEY_CACHE_ML = "cache_ml"
     private const val KEY_WATER_REMINDER_ENABLED = "water_reminder_enabled"
     private const val KEY_NEXT_WATER_ALARM_TS = "next_water_alarm_ts"
+    private const val KEY_HYDRATION_GOAL = "water_hydration_goal"
+    private const val KEY_BODY_WEIGHT_KG = "water_body_weight_kg"
+    private const val KEY_NORM_ML = "water_norm_ml"
+    private const val KEY_INTERVAL_MIN = "water_interval_min"
+    private const val KEY_SIP_ML = "water_sip_ml"
+
+    const val WATER_CHANNEL_ID = "tank_water_sip"
+    const val WATER_NOTIF_ID = 102
+    const val ACTION_WATER_SIP_LOG = "com.example.action.WATER_SIP_LOG"
+    const val EXTRA_SIP_DELTA_ML = "sip_delta_ml"
+    const val EXTRA_IS_WATER_SIP_ALARM = "is_water_sip_alarm"
+    const val DEFAULT_SIP_ML = 25
 
     private const val MAX_QUEUE_EVENTS = 100
+
+    data class HydrationProfile(
+        val weightKg: Double,
+        val goal: String,
+        val normMl: Int,
+        val intervalMin: Int,
+        val enabled: Boolean,
+        val sipMl: Int
+    )
+
+    data class WaterSipPrompt(
+        val title: String,
+        val body: String,
+        val recommendedSips: Int,
+        val recommendedMl: Int,
+        val nextDelaySec: Long
+    )
 
     @Volatile
     var activeListener: (() -> Unit)? = null
 
     private fun todayKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
+    fun calcScientificNormMl(weightKg: Double, goal: String, trainingDay: Boolean = false): Int {
+        val cleanGoal = goal.lowercase(Locale.US).trim()
+        val mlPerKg = when (cleanGoal) {
+            "cut" -> if (trainingDay) 36.0 else 34.0
+            "bulk" -> if (trainingDay) 34.0 else 32.0
+            else -> if (trainingDay) 33.0 else 30.0
+        }
+        if (!weightKg.isFinite() || weightKg < 35.0 || weightKg > 250.0) {
+            return if (cleanGoal == "cut") 3000 else 2700
+        }
+        val raw = weightKg * mlPerKg
+        val rounded50 = ((raw / 50.0).roundToInt() * 50)
+        return rounded50.coerceIn(1800, 4800)
+    }
+
+    fun mlToSips(ml: Int, sipMl: Int = DEFAULT_SIP_ML): Int {
+        val unit = sipMl.coerceIn(15, 40)
+        return max(1, ceil(ml.toDouble() / unit.toDouble()).toInt())
+    }
+
+    fun loadProfile(ctx: Context): HydrationProfile {
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val goal = sp.getString(KEY_HYDRATION_GOAL, "cut") ?: "cut"
+        val weightKg = sp.getFloat(KEY_BODY_WEIGHT_KG, 0f).toDouble()
+        val savedNorm = sp.getInt(KEY_NORM_ML, 0)
+        val normMl = if (savedNorm >= 1000) savedNorm else calcScientificNormMl(weightKg, goal)
+        return HydrationProfile(
+            weightKg = weightKg,
+            goal = goal,
+            normMl = normMl,
+            intervalMin = sp.getInt(KEY_INTERVAL_MIN, 0).coerceIn(0, 240),
+            enabled = sp.getBoolean(KEY_WATER_REMINDER_ENABLED, true),
+            sipMl = sp.getInt(KEY_SIP_ML, DEFAULT_SIP_ML).coerceIn(15, 40)
+        )
+    }
+
+    fun updateHydrationProfile(
+        ctx: Context,
+        weightKg: Double,
+        goal: String,
+        normMl: Int,
+        intervalMin: Int,
+        enabled: Boolean
+    ): HydrationProfile {
+        val cleanGoal = when (goal.lowercase(Locale.US).trim()) {
+            "cut", "maintenance", "bulk" -> goal.lowercase(Locale.US).trim()
+            else -> "cut"
+        }
+        val effectiveNorm = if (normMl >= 1000) normMl.coerceIn(1000, 6000) else calcScientificNormMl(weightKg, cleanGoal)
+        val cleanInterval = intervalMin.coerceIn(0, 240)
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_HYDRATION_GOAL, cleanGoal)
+            .putFloat(KEY_BODY_WEIGHT_KG, if (weightKg.isFinite() && weightKg > 0) weightKg.toFloat() else 0f)
+            .putInt(KEY_NORM_ML, effectiveNorm)
+            .putInt(KEY_INTERVAL_MIN, cleanInterval)
+            .putBoolean(KEY_WATER_REMINDER_ENABLED, enabled)
+            .commit()
+
+        if (enabled) {
+            val todayMl = getDisplayTotalMl(ctx)
+            val cal = Calendar.getInstance()
+            val prompt = buildSipReminderCopy(
+                todayMl = todayMl,
+                normMl = effectiveNorm,
+                goal = cleanGoal,
+                hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
+                intervalOverrideMin = cleanInterval,
+                sipMl = DEFAULT_SIP_ML
+            )
+            scheduleWaterReminderWithQuietHours(ctx, prompt.nextDelaySec)
+        } else {
+            cancelWaterAlarm(ctx)
+        }
+        return loadProfile(ctx)
+    }
+
+    fun buildSipReminderCopy(
+        todayMl: Int,
+        normMl: Int,
+        goal: String,
+        hourOfDay: Int,
+        intervalOverrideMin: Int = 0,
+        sipMl: Int = DEFAULT_SIP_ML
+    ): WaterSipPrompt {
+        val safeNorm = normMl.coerceAtLeast(1500)
+        val safeToday = todayMl.coerceAtLeast(0)
+        val remaining = (safeNorm - safeToday).coerceAtLeast(0)
+        val pct = ((safeToday * 100.0) / safeNorm).roundToInt().coerceIn(0, 999)
+        val sipsLeft = if (remaining > 0) mlToSips(remaining, sipMl) else 0
+        val isCut = goal == "cut"
+
+        val baseDelaySec: Long = when {
+            remaining == 0 -> 180L * 60L
+            intervalOverrideMin > 0 -> intervalOverrideMin.toLong() * 60L
+            hourOfDay >= 21 -> 90L * 60L
+            isCut && pct < 55 && hourOfDay in 12..20 -> 50L * 60L
+            isCut -> 60L * 60L
+            else -> 75L * 60L
+        }
+
+        if (remaining == 0) {
+            return WaterSipPrompt(
+                title = "💧 Норма воды закрыта ($pct%)",
+                body = "Выпито $safeToday / $safeNorm мл! Дальше без перелива — только 1–2 глотка, если сухо во рту.",
+                recommendedSips = 2,
+                recommendedMl = 2 * sipMl,
+                nextDelaySec = baseDelaySec
+            )
+        }
+
+        return when {
+            hourOfDay in 6..10 && safeToday < 450 -> {
+                val recSips = 8
+                val recMl = recSips * sipMl
+                WaterSipPrompt(
+                    title = "💧 Утренний запуск · $recSips–10 глотков",
+                    body = "После сна всасывание пиковое: сделай $recSips–10 спокойных глотков (~$recMl мл), без весов. Осталось ~$sipsLeft глотков до цели ($pct%).",
+                    recommendedSips = recSips,
+                    recommendedMl = recMl,
+                    nextDelaySec = baseDelaySec
+                )
+            }
+            hourOfDay >= 21 -> {
+                val recSips = 3
+                val recMl = recSips * sipMl
+                WaterSipPrompt(
+                    title = "💧 Вечерний микро-глоток · 2–$recSips глотка",
+                    body = "За 1–2 ч до сна — лишь 2–$recSips глотка (~$recMl мл), чтобы не будить мочевой ночью. Сегодня уже $pct% ($safeToday/$safeNorm мл).",
+                    recommendedSips = recSips,
+                    recommendedMl = recMl,
+                    nextDelaySec = baseDelaySec
+                )
+            }
+            isCut -> {
+                val recSips = if (remaining < 150) mlToSips(remaining, sipMl).coerceIn(2, 5) else 6
+                val recMl = recSips * sipMl
+                WaterSipPrompt(
+                    title = "💧 Режим сушки · $recSips глотков",
+                    body = "По науке (малыми порциями 少量多次): выпей 5–$recSips глотков (~$recMl мл) — ровный липолиз и ноль отёка. Прогресс: $pct%, до нормы ~$sipsLeft глотков.",
+                    recommendedSips = recSips,
+                    recommendedMl = recMl,
+                    nextDelaySec = baseDelaySec
+                )
+            }
+            else -> {
+                val recSips = 6
+                val recMl = recSips * sipMl
+                WaterSipPrompt(
+                    title = "💧 Пора промочить горло · 5–$recSips глотков",
+                    body = "Сделай 5–$recSips обычных глотков (~$recMl мл) — это идеально усваивается без тяжести. Выпито $pct% ($safeToday/$safeNorm мл).",
+                    recommendedSips = recSips,
+                    recommendedMl = recMl,
+                    nextDelaySec = baseDelaySec
+                )
+            }
+        }
+    }
+
+    fun getHydrationStatusJson(ctx: Context): String {
+        val prof = loadProfile(ctx)
+        val todayMl = getDisplayTotalMl(ctx)
+        val nextTs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_NEXT_WATER_ALARM_TS, 0L)
+        val cal = Calendar.getInstance()
+        val prompt = buildSipReminderCopy(
+            todayMl = todayMl,
+            normMl = prof.normMl,
+            goal = prof.goal,
+            hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
+            intervalOverrideMin = prof.intervalMin,
+            sipMl = prof.sipMl
+        )
+        return JSONObject()
+            .put("enabled", prof.enabled)
+            .put("goal", prof.goal)
+            .put("weightKg", prof.weightKg)
+            .put("normMl", prof.normMl)
+            .put("intervalMin", prof.intervalMin)
+            .put("sipMl", prof.sipMl)
+            .put("todayMl", todayMl)
+            .put("todaySips", if (todayMl > 0) mlToSips(todayMl, prof.sipMl) else 0)
+            .put("remainingMl", (prof.normMl - todayMl).coerceAtLeast(0))
+            .put("remainingSips", if (prof.normMl > todayMl) mlToSips(prof.normMl - todayMl, prof.sipMl) else 0)
+            .put("recommendedSips", prompt.recommendedSips)
+            .put("recommendedMl", prompt.recommendedMl)
+            .put("nextAlarmTs", nextTs)
+            .put("channelId", WATER_CHANNEL_ID)
+            .toString()
+    }
+
     @Synchronized
     fun clearAll(ctx: Context) {
+        cancelWaterAlarm(ctx)
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
         try {
             TileService.requestListeningState(ctx, ComponentName(ctx, WaterTileService::class.java))
@@ -51,7 +278,9 @@ object WaterSyncBus {
         }
     }
 
-    fun enqueueFromTile(ctx: Context, deltaMl: Int): Int {
+    fun enqueueFromTile(ctx: Context, deltaMl: Int): Int = enqueueFromSource(ctx, deltaMl, "qs_tile")
+
+    fun enqueueFromSource(ctx: Context, deltaMl: Int, source: String = "qs_tile"): Int {
         val updatedTotal: Int
         val listenerSnapshot: (() -> Unit)?
         synchronized(this) {
@@ -70,7 +299,8 @@ object WaterSyncBus {
                 put("ts", System.currentTimeMillis())
                 put("day", today)
                 put("deltaMl", deltaMl)
-                put("source", "qs_tile")
+                put("source", source)
+                put("slot", 0)
             }
             arr.put(evt)
 
@@ -93,31 +323,63 @@ object WaterSyncBus {
             listenerSnapshot = activeListener
         }
 
-        scheduleWaterReminderWithQuietHours(ctx, 2 * 3600L)
+        val prof = loadProfile(ctx)
+        if (prof.enabled) {
+            val cal = Calendar.getInstance()
+            val prompt = buildSipReminderCopy(
+                todayMl = updatedTotal,
+                normMl = prof.normMl,
+                goal = prof.goal,
+                hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
+                intervalOverrideMin = prof.intervalMin,
+                sipMl = prof.sipMl
+            )
+            scheduleWaterReminderWithQuietHours(ctx, prompt.nextDelaySec)
+        }
+        try {
+            TileService.requestListeningState(ctx, ComponentName(ctx, WaterTileService::class.java))
+        } catch (_: Exception) {
+        }
         listenerSnapshot?.invoke()
         return updatedTotal
     }
 
     @Synchronized
-    fun peekPendingJson(ctx: Context): String {
-        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_QUEUE, "[]") ?: "[]"
+    fun peekPendingJson(ctx: Context, slot: Int = 0): String {
+        if (slot != 0) return "[]"
+        val arr = try {
+            JSONArray(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_QUEUE, "[]") ?: "[]")
+        } catch (_: Exception) {
+            JSONArray()
+        }
+        val filtered = JSONArray()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            if (item.optInt("slot", 0) == 0) {
+                filtered.put(item)
+            }
+        }
+        return filtered.toString()
     }
 
     @Synchronized
-    fun ackEventsAndSyncDisplay(ctx: Context, ackIdsJson: String, authoritativeTodayMl: Int) {
+    fun ackEventsAndSyncDisplay(ctx: Context, ackIdsJson: String, authoritativeTodayMl: Int, slot: Int = 0) {
+        if (slot != 0) return
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val ackSet = mutableSetOf<String>()
         val ackArr = try { JSONArray(ackIdsJson) } catch (_: Exception) { JSONArray() }
         for (i in 0 until ackArr.length()) {
-            ackSet.add(ackArr.getString(i))
+            val id = ackArr.optString(i, "").trim()
+            if (id.isNotEmpty()) ackSet.add(id)
         }
 
-        val currentArr = try { JSONArray(sp.getString(KEY_QUEUE, "[]")) } catch (_: Exception) { JSONArray() }
+        val currentArr = try { JSONArray(sp.getString(KEY_QUEUE, "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
         val remaining = JSONArray()
         for (i in 0 until currentArr.length()) {
             val item = currentArr.optJSONObject(i) ?: continue
-            if (item.optString("id") !in ackSet) remaining.put(item)
+            val itemSlot = item.optInt("slot", 0)
+            val itemId = item.optString("id")
+            if (itemSlot != 0 || itemId !in ackSet) remaining.put(item)
         }
 
         sp.edit()
@@ -130,6 +392,121 @@ object WaterSyncBus {
             TileService.requestListeningState(ctx, ComponentName(ctx, WaterTileService::class.java))
         } catch (_: Exception) {
         }
+    }
+
+    fun getWaterDropSoundUri(ctx: Context): Uri {
+        return Uri.parse("android.resource://${ctx.packageName}/${R.raw.tank_water_drop}")
+    }
+
+    fun ensureWaterChannel(ctx: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        val ch = NotificationChannel(
+            WATER_CHANNEL_ID,
+            "Гидратация (капля воды)",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Оффлайн-напоминания по глоткам воды со звуком капли"
+            setSound(getWaterDropSoundUri(ctx), audioAttrs)
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 45L, 70L, 45L)
+            lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
+        }
+        nm.createNotificationChannel(ch)
+    }
+
+    fun dispatchWaterSipNotification(ctx: Context, isTest: Boolean = false): Boolean {
+        val prof = loadProfile(ctx)
+        val todayMl = getDisplayTotalMl(ctx)
+        val cal = Calendar.getInstance()
+        val prompt = buildSipReminderCopy(
+            todayMl = todayMl,
+            normMl = prof.normMl,
+            goal = prof.goal,
+            hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
+            intervalOverrideMin = prof.intervalMin,
+            sipMl = prof.sipMl
+        )
+
+        if (!isTest) {
+            if (!prof.enabled) return false
+            if (todayMl >= prof.normMl) {
+                val tomorrowMorning = computeTomorrowMorningMillis()
+                ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putLong(KEY_NEXT_WATER_ALARM_TS, tomorrowMorning)
+                    .apply()
+                dispatchAlarmAt(ctx, WATER_NOTIF_ID, tomorrowMorning, prompt.title, prompt.body)
+                return false
+            }
+            scheduleWaterReminderWithQuietHours(ctx, prompt.nextDelaySec)
+        }
+
+        if (!CoachScheduler.canPostOsNotifications(ctx)) return false
+
+        ensureWaterChannel(ctx)
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val launchIntent = Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("open_module", "water")
+        }
+        val contentPi = PendingIntent.getActivity(
+            ctx,
+            WATER_NOTIF_ID,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val log3Pi = PendingIntent.getBroadcast(
+            ctx,
+            1021,
+            Intent(ctx, TankAlarmReceiver::class.java).apply {
+                action = ACTION_WATER_SIP_LOG
+                putExtra(EXTRA_SIP_DELTA_ML, 3 * prof.sipMl)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val log6Pi = PendingIntent.getBroadcast(
+            ctx,
+            1022,
+            Intent(ctx, TankAlarmReceiver::class.java).apply {
+                action = ACTION_WATER_SIP_LOG
+                putExtra(EXTRA_SIP_DELTA_ML, 6 * prof.sipMl)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val soundUri = getWaterDropSoundUri(ctx)
+        val notification = NotificationCompat.Builder(ctx, WATER_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle(if (isTest) "${prompt.title} (тест)" else prompt.title)
+            .setContentText(prompt.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(prompt.body))
+            .setSound(soundUri)
+            .setVibrate(longArrayOf(0L, 45L, 70L, 45L))
+            .setContentIntent(contentPi)
+            .addAction(0, "💧 +3 глотка (~${3 * prof.sipMl} мл)", log3Pi)
+            .addAction(0, "🥤 +6 глотков (~${6 * prof.sipMl} мл)", log6Pi)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .build()
+
+        nm.notify(WATER_NOTIF_ID, notification)
+        return true
+    }
+
+    private fun computeTomorrowMorningMillis(): Long {
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_YEAR, 1)
+        cal.set(Calendar.HOUR_OF_DAY, 8)
+        cal.set(Calendar.MINUTE, 30)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
     }
 
     fun computeQuietHoursAwareTriggerMillis(delaySeconds: Long): Long {
@@ -157,31 +534,75 @@ object WaterSyncBus {
     }
 
     fun scheduleWaterReminderWithQuietHours(ctx: Context, delaySeconds: Long): Boolean {
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val enabled = sp.getBoolean(KEY_WATER_REMINDER_ENABLED, true)
         val triggerAt = computeQuietHoursAwareTriggerMillis(delaySeconds)
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putBoolean(KEY_WATER_REMINDER_ENABLED, true)
+        sp.edit()
+            .putBoolean(KEY_WATER_REMINDER_ENABLED, enabled)
             .putLong(KEY_NEXT_WATER_ALARM_TS, triggerAt)
             .apply()
-        return dispatchAlarmAt(ctx, 102, triggerAt, "💧 Таймер гидратации", "Пора сделать пару глотков воды.")
+        if (!enabled) return false
+        val prof = loadProfile(ctx)
+        val cal = Calendar.getInstance().apply { timeInMillis = triggerAt }
+        val prompt = buildSipReminderCopy(
+            todayMl = getDisplayTotalMl(ctx),
+            normMl = prof.normMl,
+            goal = prof.goal,
+            hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
+            intervalOverrideMin = prof.intervalMin,
+            sipMl = prof.sipMl
+        )
+        return dispatchAlarmAt(ctx, WATER_NOTIF_ID, triggerAt, prompt.title, prompt.body)
+    }
+
+    fun cancelWaterAlarm(ctx: Context) {
+        try {
+            val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val intent = Intent(ctx, TankAlarmReceiver::class.java).apply {
+                putExtra("notif_id", WATER_NOTIF_ID)
+                putExtra(EXTRA_IS_WATER_SIP_ALARM, true)
+            }
+            val pi = PendingIntent.getBroadcast(
+                ctx,
+                WATER_NOTIF_ID,
+                intent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (pi != null) {
+                am.cancel(pi)
+                pi.cancel()
+            }
+        } catch (_: Exception) {
+        }
     }
 
     fun rescheduleOnBoot(ctx: Context) {
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (!sp.getBoolean(KEY_WATER_REMINDER_ENABLED, false)) return
+        if (!sp.getBoolean(KEY_WATER_REMINDER_ENABLED, true)) return
         val savedTs = sp.getLong(KEY_NEXT_WATER_ALARM_TS, 0L)
         val now = System.currentTimeMillis()
+        val prof = loadProfile(ctx)
         val triggerAt = if (savedTs > now + 60_000L) {
             savedTs
         } else {
-            computeQuietHoursAwareTriggerMillis(30 * 60L)
+            val prompt = buildSipReminderCopy(
+                todayMl = getDisplayTotalMl(ctx),
+                normMl = prof.normMl,
+                goal = prof.goal,
+                hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+                intervalOverrideMin = prof.intervalMin,
+                sipMl = prof.sipMl
+            )
+            computeQuietHoursAwareTriggerMillis(prompt.nextDelaySec)
         }
-        dispatchAlarmAt(ctx, 102, triggerAt, "💧 Таймер гидратации", "Пора сделать пару глотков воды.")
+        dispatchAlarmAt(ctx, WATER_NOTIF_ID, triggerAt, "💧 Гидратация по глоткам", "Пора сделать 5–6 глотков воды.")
     }
 
     fun dispatchAlarmAt(ctx: Context, alarmId: Int, triggerAt: Long, title: String, body: String): Boolean {
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(ctx, TankAlarmReceiver::class.java).apply {
             putExtra("notif_id", alarmId)
+            putExtra(EXTRA_IS_WATER_SIP_ALARM, alarmId == WATER_NOTIF_ID)
             putExtra("title", title)
             putExtra("body", body)
         }

@@ -31,6 +31,8 @@ object VikaCallManager {
     private const val KEY_LAST_PHRASE_IDX = "last_phrase_idx"
     private const val KEY_REDIAL_AT_MS = "redial_scheduled_at_ms"
     private const val KEY_REDIAL_SCENARIO = "redial_scenario"
+    private const val KEY_REDIAL_PHRASE = "redial_phrase"
+    private const val KEY_REDIAL_CLIP_ID = "redial_clip_id"
     private const val KEY_GEMINI_TTS_DAY = "gemini_tts_day"
     private const val KEY_GEMINI_TTS_COUNT = "gemini_tts_count"
     private const val KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS = "gemini_tts_cooldown_until_ms"
@@ -2013,6 +2015,8 @@ object VikaCallManager {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putLong(KEY_REDIAL_AT_MS, triggerAt)
             .putString(KEY_REDIAL_SCENARIO, normalizeScenario(scenario))
+            .putString(KEY_REDIAL_PHRASE, phrase.take(320))
+            .putString(KEY_REDIAL_CLIP_ID, clipId.take(64))
             .commit()
         return triggerAt
     }
@@ -2026,6 +2030,8 @@ object VikaCallManager {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .remove(KEY_REDIAL_AT_MS)
             .remove(KEY_REDIAL_SCENARIO)
+            .remove(KEY_REDIAL_PHRASE)
+            .remove(KEY_REDIAL_CLIP_ID)
             .commit()
     }
 
@@ -2080,10 +2086,36 @@ object VikaCallManager {
         return allExact
     }
 
-    fun rescheduleOnBoot(ctx: Context) {
+    fun rescheduleOnBoot(ctx: Context, nowMs: Long = System.currentTimeMillis()) {
         val cfg = loadConfig(ctx)
         if (cfg.enabled) {
-            scheduleAutoCallSlots(ctx)
+            scheduleAutoCallSlots(ctx, nowMs)
+        }
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val pendingRedialAt = sp.getLong(KEY_REDIAL_AT_MS, 0L)
+        if (pendingRedialAt > nowMs + 5_000L) {
+            val scenario = normalizeScenario(sp.getString(KEY_REDIAL_SCENARIO, "general") ?: "general")
+            val phrase = sp.getString(KEY_REDIAL_PHRASE, "") ?: ""
+            val clipId = sp.getString(KEY_REDIAL_CLIP_ID, "") ?: ""
+            val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val pi = buildRedialPendingIntent(ctx, scenario, phrase, clipId)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && am.canScheduleExactAlarms()) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, pendingRedialAt, pi)
+                } else {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, pendingRedialAt, pi)
+                }
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Exact alarm denied for boot redial restore, using inexact: ${e.message}")
+                runCatching { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, pendingRedialAt, pi) }
+            }
+        } else if (pendingRedialAt > 0L) {
+            sp.edit()
+                .remove(KEY_REDIAL_AT_MS)
+                .remove(KEY_REDIAL_SCENARIO)
+                .remove(KEY_REDIAL_PHRASE)
+                .remove(KEY_REDIAL_CLIP_ID)
+                .commit()
         }
     }
 

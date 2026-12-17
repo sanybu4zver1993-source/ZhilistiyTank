@@ -12,10 +12,53 @@ import android.service.notification.StatusBarNotification
  * Reads ONLY power-outage schedule text matching ChOE-bot / Oblenergo markers; never logs or uploads notifications.
  */
 class TankNotificationListener : NotificationListenerService() {
+    companion object {
+        private val TRUSTED_PACKAGES = setOf(
+            "org.telegram.messenger",
+            "org.telegram.messenger.web",
+            "org.telegram.messenger.beta",
+            "org.telegram.plus",
+            "org.thunderdog.challegram",
+            "tw.nekomimi.nekogram",
+            "nekox.messenger",
+            "xyz.nextalone.nagram",
+            "com.xta.nagram",
+            "com.radolyn.ayugram",
+            "ua.itaysonlab.messenger",
+            "org.forkclient.messenger",
+            "org.aka.messenger",
+            "ua.energy.dtek",
+            "com.dtek.app",
+            "ua.choe.app",
+            "com.choe.app",
+            "ua.oblenergo.chernihiv",
+            "com.yasno.app",
+            "ua.yasno.app"
+        )
+
+        private val TRUSTED_PACKAGE_PREFIXES = listOf(
+            "org.telegram.",
+            "xyz.nextalone.nagram",
+            "tw.nekomimi.nekogram",
+            "ua.energy.",
+            "com.chernigivoblenergo.",
+            "ua.oblenergo."
+        )
+
+        internal fun isTrustedSourcePackage(pkg: String?, ownPackage: String = ""): Boolean {
+            val clean = pkg?.trim().orEmpty()
+            if (clean.isEmpty()) return false
+            if (ownPackage.isNotEmpty() && clean == ownPackage) return false
+            if (clean in TRUSTED_PACKAGES) return true
+            return TRUSTED_PACKAGE_PREFIXES.any { clean.startsWith(it) }
+        }
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
-        val ctx = applicationContext
+        val ctx = applicationContext ?: return
         if (!BlackoutManager.isAutoNotifCatchEnabled(ctx)) return
+        if (!isTrustedSourcePackage(sbn.packageName, ctx.packageName)) return
 
         val extras = sbn.notification?.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
@@ -25,16 +68,11 @@ class TankNotificationListener : NotificationListenerService() {
         val full = BlackoutManager.sanitizeOutageRawText(rawFull)
         if (full.length < 15) return
 
-        val looksLikeOutage = (
-            full.contains("Початок", ignoreCase = true) &&
-                full.contains("Закінчення", ignoreCase = true)
-            ) || (
-            (full.contains("ГПВ", ignoreCase = true) ||
-                full.contains("відключен", ignoreCase = true) ||
-                full.contains("Чернігівобленерго", ignoreCase = true) ||
-                full.contains("ChOE-bot", ignoreCase = true)) &&
-                Regex("""\d{1,2}:\d{2}""").containsMatchIn(full)
-            )
+        val hasTimeToken = Regex("""\d{1,2}[:.]\d{2}""").containsMatchIn(full)
+        val hasExplicitBotPair = full.contains("Початок", ignoreCase = true) &&
+            full.contains("Закінчення", ignoreCase = true)
+        val looksLikeOutage = (hasExplicitBotPair && hasTimeToken) ||
+            (BlackoutManager.hasOutageContext(full) && hasTimeToken)
         if (!looksLikeOutage) return
 
         val res = BlackoutManager.ingestRawText(ctx, full, "notif_auto", preserveExistingOnEmpty = true)

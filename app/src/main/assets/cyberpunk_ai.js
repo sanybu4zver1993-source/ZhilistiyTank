@@ -22,7 +22,30 @@ const AI_FALLBACK_CASCADE = [
     "gemini-flash-lite-latest"
 ];
 
-const unsupportedReasoningEffortPairs = new Set();
+const REASONING_PAIR_TTL_MS = 6 * 60 * 60 * 1000;
+const REASONING_PAIR_MAX_ENTRIES = 64;
+const unsupportedReasoningEffortPairs = new Map();
+
+function hasUnsupportedReasoningPair(pairKey) {
+    const ts = unsupportedReasoningEffortPairs.get(pairKey);
+    if (!ts) return false;
+    if ((Date.now() - ts) > REASONING_PAIR_TTL_MS) {
+        unsupportedReasoningEffortPairs.delete(pairKey);
+        return false;
+    }
+    return true;
+}
+
+function markUnsupportedReasoningPair(pairKey) {
+    if (!pairKey) return;
+    if (unsupportedReasoningEffortPairs.has(pairKey)) {
+        unsupportedReasoningEffortPairs.delete(pairKey);
+    } else if (unsupportedReasoningEffortPairs.size >= REASONING_PAIR_MAX_ENTRIES) {
+        const oldestKey = unsupportedReasoningEffortPairs.keys().next().value;
+        if (oldestKey) unsupportedReasoningEffortPairs.delete(oldestKey);
+    }
+    unsupportedReasoningEffortPairs.set(pairKey, Date.now());
+}
 
 function stripThinkingBlocks(rawText) {
     let s = String(rawText || "");
@@ -1039,7 +1062,7 @@ window.AIRouter = {
         }
         const pairKey = `${epLow}|${modelStr.toLowerCase()}`;
         const isLocal = typeof window.isLoopbackEndpointUrl === "function" && window.isLoopbackEndpointUrl(epLow);
-        if (!options.thinkingDisabled && !isZaiEndpoint && !isLocal && !unsupportedReasoningEffortPairs.has(pairKey)) {
+        if (!options.thinkingDisabled && !isZaiEndpoint && !isLocal && !hasUnsupportedReasoningPair(pairKey)) {
             const mLow = modelStr.toLowerCase();
             const isFastOrVoice = Boolean(options.voiceCall) || /(?:lite|mini|nano|8b|lightning|fast)/i.test(mLow);
             out.reasoning_effort = isFastOrVoice ? "low" : "medium";
@@ -1103,7 +1126,7 @@ window.AIRouter = {
         let res = await callOnce(payload);
         if (!res.ok && res.status === 400 && (payload.response_format || payload.thinking || payload.reasoning_effort)) {
             if (payload.reasoning_effort) {
-                unsupportedReasoningEffortPairs.add(`${url.toLowerCase()}|${model.toLowerCase()}`);
+                markUnsupportedReasoningPair(`${url.toLowerCase()}|${model.toLowerCase()}`);
                 delete payload.reasoning_effort;
             }
             delete payload.response_format;
@@ -1274,7 +1297,7 @@ window.AIRouter = {
                         changed = true;
                     }
                     if (!isGoogle && payloadObj.reasoning_effort) {
-                        unsupportedReasoningEffortPairs.add(`${epLow}|${candidateModel.toLowerCase()}`);
+                        markUnsupportedReasoningPair(`${epLow}|${candidateModel.toLowerCase()}`);
                         delete payloadObj.reasoning_effort;
                         changed = true;
                     }
@@ -4102,7 +4125,7 @@ async function hydrateChatPhotoElement(imgEl, photoId) {
     if (!VaultSession.unlocked || VaultSession.gen !== reqGen || VaultSession.slot !== 0) return;
     if (res.ok && res.base64) {
         const url = `data:${res.mimeType || "image/jpeg"};base64,${res.base64}`;
-        galleryThumbCache.map[photoId] = url;
+        putGalleryThumbCache(photoId, url);
         if (imgEl.isConnected) imgEl.src = url;
     }
 }
@@ -4804,8 +4827,10 @@ window.clearAiRuntimeState = () => {
     window.lastAiFoodPrediction = null;
     lastAutoFetchedKey.trainer = "";
     lastAutoFetchedKey.vision = "";
+    unsupportedReasoningEffortPairs.clear();
     if (keyEditTimers.trainer) { clearTimeout(keyEditTimers.trainer); keyEditTimers.trainer = null; }
     if (keyEditTimers.vision) { clearTimeout(keyEditTimers.vision); keyEditTimers.vision = null; }
+    if (window.wipeGalleryRamCache) window.wipeGalleryRamCache();
     if (window.AIRouter) {
         window.AIRouter.cache = {};
         window.AIRouter.sessionCooldowns = {};
@@ -6603,6 +6628,8 @@ function isMainVaultSlot0() {
     return Boolean(VaultSession && VaultSession.unlocked && VaultSession.slot === 0);
 }
 
+const MAX_GALLERY_THUMB_CACHE = 48;
+
 function ensureGalleryCacheCurrent() {
     const gen = VaultSession?.gen ?? -1;
     if (!VaultSession?.unlocked || galleryThumbCache.gen !== gen) {
@@ -6610,6 +6637,22 @@ function ensureGalleryCacheCurrent() {
         pendingGalleryThumbIds = [];
         galleryThumbQueueRunning = false;
     }
+}
+
+function putGalleryThumbCache(photoId, dataUrl) {
+    if (!photoId || !dataUrl) return;
+    ensureGalleryCacheCurrent();
+    const map = galleryThumbCache.map;
+    if (Object.prototype.hasOwnProperty.call(map, photoId)) {
+        delete map[photoId];
+    } else {
+        const keys = Object.keys(map);
+        while (keys.length >= MAX_GALLERY_THUMB_CACHE) {
+            const oldest = keys.shift();
+            if (oldest) delete map[oldest];
+        }
+    }
+    map[photoId] = dataUrl;
 }
 
 window.wipeGalleryRamCache = () => {
@@ -6768,7 +6811,7 @@ async function drainGalleryThumbQueue() {
             if (!isMainVaultSlot0() || VaultSession.gen !== reqGen) break;
             if (res.ok && res.base64) {
                 const dataUrl = `data:${res.mimeType || "image/jpeg"};base64,${res.base64}`;
-                galleryThumbCache.map[photoId] = dataUrl;
+                putGalleryThumbCache(photoId, dataUrl);
                 const imgEl = document.getElementById("galThumb_" + photoId);
                 if (imgEl) imgEl.src = dataUrl;
             }
@@ -7036,7 +7079,7 @@ window.captureGalleryPhotoUI = async (kind = "physique", useCamera = true) => {
 
     ensureGalleryCacheCurrent();
     if (res.thumbBase64) {
-        galleryThumbCache.map[photoId] = `data:image/jpeg;base64,${res.thumbBase64}`;
+        putGalleryThumbCache(photoId, `data:image/jpeg;base64,${res.thumbBase64}`);
     }
 
     const meta = buildGalleryDateMeta(Date.now());
@@ -7070,7 +7113,7 @@ window.autoArchiveMealToGallery = async (base64data, noteText = "") => {
 
         ensureGalleryCacheCurrent();
         if (res.thumbBase64) {
-            galleryThumbCache.map[photoId] = `data:image/jpeg;base64,${res.thumbBase64}`;
+            putGalleryThumbCache(photoId, `data:image/jpeg;base64,${res.thumbBase64}`);
         }
 
         const meta = buildGalleryDateMeta(Date.now());
@@ -7382,7 +7425,7 @@ window.captureRewardPhotoUI = async (useCamera = false) => {
 
     ensureGalleryCacheCurrent();
     if (res.thumbBase64) {
-        galleryThumbCache.map[photoId] = `data:image/jpeg;base64,${res.thumbBase64}`;
+        putGalleryThumbCache(photoId, `data:image/jpeg;base64,${res.thumbBase64}`);
     }
 
     if (!Array.isArray(AppState.coachRewardGallery)) AppState.coachRewardGallery = [];
@@ -7828,7 +7871,7 @@ function renderBlackoutStatusObj(st) {
     if (badge) {
         badge.innerText = st.badgeText || "⚡ Свет: —";
         if (st.status === "BLACKOUT_NOW") badge.className = "text-danger font-bold";
-        else if (st.status === "UPCOMING") badge.className = "text-warning font-bold";
+        else if (st.status === "UPCOMING" || st.status === "STALE") badge.className = "text-warning font-bold";
         else if (st.status === "CLEAR") badge.className = "text-success font-bold";
         else badge.className = "";
     }
@@ -7836,14 +7879,24 @@ function renderBlackoutStatusObj(st) {
     const savedRaw = sanitizeBlackoutText(st.rawText || "");
     if (box) {
         const intervals = Array.isArray(st.intervals) ? st.intervals : [];
-        if (VaultSession?.unlocked && AppState) {
+        if (VaultSession?.unlocked && VaultSession?.slot === 0 && AppState) {
             const prevBk = AppState.blackoutBackup || {};
-            if (prevBk.rawText !== savedRaw || prevBk.clearedExplicitly) {
+            if (savedRaw) {
+                if (prevBk.rawText !== savedRaw || prevBk.clearedExplicitly) {
+                    AppState.blackoutBackup = {
+                        rawText: savedRaw.slice(0, 6000),
+                        rawSavedAtMs: Number(st.rawSavedAtMs || st.updatedAtMs || Date.now()),
+                        source: String(st.source || ""),
+                        clearedExplicitly: false
+                    };
+                    if (window.saveUIState) window.saveUIState();
+                }
+            } else if (prevBk.rawText && !prevBk.clearedExplicitly) {
                 AppState.blackoutBackup = {
-                    rawText: savedRaw.slice(0, 6000),
-                    rawSavedAtMs: savedRaw ? Number(st.rawSavedAtMs || st.updatedAtMs || Date.now()) : 0,
-                    source: savedRaw ? String(st.source || "") : "",
-                    clearedExplicitly: !savedRaw && Boolean(prevBk.clearedExplicitly)
+                    rawText: "",
+                    rawSavedAtMs: Date.now(),
+                    source: "",
+                    clearedExplicitly: true
                 };
                 if (window.saveUIState) window.saveUIState();
             }
@@ -7863,6 +7916,8 @@ function renderBlackoutStatusObj(st) {
             const stCls = st.status === "BLACKOUT_NOW" ? "text-danger" : (st.status === "UPCOMING" ? "text-warning" : "text-success");
             const srcNote = st.source ? ` · ${escapeHtml(st.source)}` : "";
             box.innerHTML = `<div class="${stCls} font-bold mb-1">${escapeHtml(st.aiSummary || st.badgeText || "")}</div><div>${chips}</div><div class="text-xs text-muted mt-1">Оффлайн-разбор (0 ток.)${srcNote}</div>${rawAccordion}`;
+        } else if (st.status === "STALE") {
+            box.innerHTML = `<span class="text-warning font-bold">⚠️ График света устарел (> 36ч без обновлений). Вставь свежий график!</span>${rawAccordion}`;
         } else if (st.status === "CLEAR") {
             box.innerHTML = `<span class="text-success font-bold">⚡ Активных отключений сейчас нет.</span>${rawAccordion}`;
         } else if (savedRaw) {
@@ -7943,7 +7998,7 @@ window.ingestBlackoutTextUI = () => {
 
 window.clearBlackoutUI = () => {
     if (!window.assertVaultUnlocked()) return;
-    AppState.blackoutBackup = { rawText: "", rawSavedAtMs: 0, source: "", clearedExplicitly: true };
+    AppState.blackoutBackup = { rawText: "", rawSavedAtMs: Date.now(), source: "", clearedExplicitly: true };
     if (window.flushVaultNow) window.flushVaultNow(); else if (window.saveUIState) window.saveUIState();
     if (window.AndroidBridge && window.AndroidBridge.clearBlackoutSchedule) {
         try {

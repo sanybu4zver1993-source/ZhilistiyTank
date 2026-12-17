@@ -4479,5 +4479,348 @@ class ExampleRobolectricTest {
       VikaCallManager.clearAll(context)
     }
   }
+
+  @Test
+  fun `Part 4 scheduler water transaction blackout parser notification allowlist alerts schema and JS states work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    VikaCallManager.clearAll(context)
+    BlackoutManager.clearSchedule(context)
+    CoachScheduler.clearAll(context)
+    WaterSyncBus.clearAll(context)
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+
+    try {
+      // 1. BlackoutManager: reject office hours without outage context, invalid Feb 31 date, Path B crossing, and >36h STALE
+      val baseCal = java.util.Calendar.getInstance().apply {
+        set(2026, java.util.Calendar.DECEMBER, 16, 8, 0, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+      }
+      val baseMs = baseCal.timeInMillis
+
+      val officeHours = BlackoutManager.parseScheduleIntervals(
+        "График работы офиса 09:00-18:00, обед 13:00-14:00",
+        refNowMs = baseMs
+      )
+      assertEquals(0, officeHours.size)
+
+      val invalidDate = BlackoutManager.parseScheduleIntervals(
+        "Початок: 31-02-2026 10:00\nЗакінчення: 31-02-2026 14:00",
+        refNowMs = baseMs
+      )
+      assertEquals(0, invalidDate.size)
+
+      val nestedPathB = BlackoutManager.parseScheduleIntervals(
+        "Черга 1.1 графік відключень\nПочаток: 16-12-2026 10:00\nПочаток: 16-12-2026 14:00\nЗакінчення: 16-12-2026 18:00",
+        refNowMs = baseMs
+      )
+      assertEquals(1, nestedPathB.size)
+      val hhmmStart = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(nestedPathB[0].startMs))
+      val hhmmEnd = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(nestedPathB[0].endMs))
+      assertEquals("14:00", hhmmStart)
+      assertEquals("18:00", hhmmEnd)
+
+      val dayScoped = BlackoutManager.parseScheduleIntervals(
+        "Графік відключень:\nСьогодні 10:00-12:00\nЗавтра 14:00-16:00",
+        refNowMs = baseMs
+      )
+      assertEquals(2, dayScoped.size)
+      org.junit.Assert.assertTrue(dayScoped[1].startMs - dayScoped[0].startMs >= 24L * 3600_000L)
+
+      val ingested = BlackoutManager.ingestRawText(
+        context,
+        "АТ «Чернігівобленерго» графік відключень: Початок: 16-12-2026 09:00\nЗакінчення: 16-12-2026 11:00",
+        "manual",
+        nowMs = baseMs
+      )
+      assertEquals(1, ingested.getInt("parsedCount"))
+      val staleStatus = BlackoutManager.getStatusJson(context, nowMs = baseMs + 40L * 3600_000L)
+      assertEquals("STALE", staleStatus.getString("status"))
+      org.junit.Assert.assertTrue(staleStatus.optBoolean("scheduleStale", false))
+
+      val restored = BlackoutManager.markPowerRestoredEarly(context, nowMs = baseMs + 2L * 3600_000L)
+      assertEquals("CLEAR", restored.getString("status"))
+      org.junit.Assert.assertFalse(restored.getString("rawText").contains("09:00"))
+
+      // 2. TankNotificationListener trusted package allowlist
+      org.junit.Assert.assertTrue(TankNotificationListener.isTrustedSourcePackage("org.telegram.messenger", context.packageName))
+      org.junit.Assert.assertTrue(TankNotificationListener.isTrustedSourcePackage("xyz.nextalone.nagram", context.packageName))
+      org.junit.Assert.assertTrue(TankNotificationListener.isTrustedSourcePackage("ua.oblenergo.chernihiv", context.packageName))
+      org.junit.Assert.assertFalse(TankNotificationListener.isTrustedSourcePackage("com.evil.spammer", context.packageName))
+      org.junit.Assert.assertFalse(TankNotificationListener.isTrustedSourcePackage(context.packageName, context.packageName))
+
+      // 3. CoachScheduler: distinct blackout notif IDs, exactness tracking, and disabled OS notif suppression
+      val id1 = CoachScheduler.computeBlackoutNotificationId(baseMs + 3_600_000L, 60)
+      val id2 = CoachScheduler.computeBlackoutNotificationId(baseMs + 14_400_000L, 60)
+      org.junit.Assert.assertNotEquals(id1, id2)
+
+      val am = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+      val shadowAlarm = org.robolectric.Shadows.shadowOf(am)
+      val expectedExact = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) am.canScheduleExactAlarms() else true
+      try {
+        CoachScheduler.saveRewardCatalog(
+          context,
+          org.json.JSONArray().put(org.json.JSONObject().put("id", "clip_1").put("role", "trainer"))
+        )
+        val detailedReward = CoachScheduler.scheduleDelayedRewardPhotoDetailed(context, "тест", 5, "clip_1")
+        org.junit.Assert.assertTrue(detailedReward.scheduled)
+        assertEquals(expectedExact, detailedReward.exact)
+      } finally {
+        shadowAlarm.scheduledAlarms.clear()
+      }
+
+      nm.cancelAll()
+      CoachScheduler.testForceNotificationsDisabled = true
+      val postedToOs = CoachScheduler.postCoachNotification(
+        ctx = context,
+        notifId = 4911,
+        title = "Скрытый пинг",
+        body = "Текст только в инбокс",
+        lockscreenVisible = false,
+        openModule = "coach",
+        recordToInbox = true
+      )
+      org.junit.Assert.assertFalse("OS notification must not post when disabled", postedToOs)
+      org.junit.Assert.assertNull(org.robolectric.Shadows.shadowOf(nm).getNotification(4911))
+      val inbox = CoachScheduler.popPendingChatMessages(context).toString()
+      org.junit.Assert.assertTrue("Inbox message should still be recorded", inbox.contains("Текст только в инбокс"))
+      CoachScheduler.testForceNotificationsDisabled = false
+
+      // 4. VikaCallManager.rescheduleOnBoot restores future redial with phrase/clip
+      val triggerRedialAt = VikaCallManager.scheduleFiveMinuteRedial(context, "morning", "Не спи, пора на турник!", "clip_9", System.currentTimeMillis() + 10_000L)
+      org.junit.Assert.assertTrue(triggerRedialAt > System.currentTimeMillis())
+      shadowAlarm.scheduledAlarms.clear()
+      VikaCallManager.rescheduleOnBoot(context, System.currentTimeMillis() + 20_000L)
+      val cfgWithRedial = VikaCallManager.getConfigWithStatusJson(context)
+      org.junit.Assert.assertTrue(cfgWithRedial.optLong("redialScheduledAtMs", 0L) > 0L)
+      org.junit.Assert.assertNotNull(shadowAlarm.nextScheduledAlarm)
+      VikaCallManager.cancelRedial(context)
+
+      // 5. WaterSyncBus slot-0 isolation + TankBootReceiver async executor flush
+      val newTotal = WaterSyncBus.enqueueFromTile(context, 250)
+      assertEquals(250, newTotal)
+      val pendingSlot0 = org.json.JSONArray(WaterSyncBus.peekPendingJson(context, slot = 0))
+      assertEquals(1, pendingSlot0.length())
+      val pushedId = pendingSlot0.getJSONObject(0).getString("id")
+      assertEquals("[]", WaterSyncBus.peekPendingJson(context, slot = 1))
+      WaterSyncBus.ackEventsAndSyncDisplay(context, "[\"$pushedId\"]", 999, slot = 1)
+      org.junit.Assert.assertTrue(WaterSyncBus.peekPendingJson(context, slot = 0).contains(pushedId))
+
+      TankBootReceiver().onReceive(context, android.content.Intent(android.content.Intent.ACTION_BOOT_COMPLETED))
+      org.junit.Assert.assertTrue("Boot async executor should drain cleanly", TankAlarmReceiver.awaitAsyncTasksForTest())
+
+      // 6. AirAlertHelper schema validators, SHA-256 token key, and parsed JSON ok check
+      org.junit.Assert.assertTrue(AirAlertHelper.isValidSirenAlertsPayload("[]"))
+      org.junit.Assert.assertTrue(AirAlertHelper.isValidSirenAlertsPayload("""[{"regionId":"25","regionName":"Чернігівська область","activeAlerts":[]}]"""))
+      org.junit.Assert.assertFalse(AirAlertHelper.isValidSirenAlertsPayload("""[{"error":"rate_limit"}]"""))
+      org.junit.Assert.assertFalse(AirAlertHelper.isValidSirenAlertsPayload("""["unexpected_string"]"""))
+      org.junit.Assert.assertFalse(AirAlertHelper.isValidSirenAlertsPayload("""{"error":"unauthorized"}"""))
+      org.junit.Assert.assertFalse(AirAlertHelper.isValidAlertsInUaPayload("""{"alerts":[{"error":"bad_entry"}]}"""))
+      org.junit.Assert.assertTrue(AirAlertHelper.isValidAlertsInUaPayload("""{"alerts":[{"location_title":"Чернігів"}]}"""))
+
+      assertEquals(16, AirAlertHelper.sha256Prefix("secret-token").length)
+      org.junit.Assert.assertFalse(AirAlertHelper.isResponseOk("""{"note":"\"ok\":true","ok":false}"""))
+      org.junit.Assert.assertTrue(AirAlertHelper.isResponseOk("""{"ok":true,"source":"siren.pp.ua"}"""))
+
+      // 7. WebView JS state & transactional ACK tokens
+      val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+      listOf(
+        "queuedNativeWaterAckIds",
+        "waterAckIds",
+        "restoreWaterAckBatch",
+        "airAlertState",
+        "CLEAR_CONFIRMED",
+        "OFFLINE_UNKNOWN",
+        "clearInterval(alertPollInterval)",
+        "VaultSession.slot === 0 && window.AndroidBridge?.getBlackoutStateJson",
+        "renderWeatherOffline",
+        "renderGeomagOffline"
+      ).forEach { token ->
+        org.junit.Assert.assertTrue("app.js missing Part 4 hardening token: $token", appJs.contains(token))
+      }
+
+      val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(aiJs.contains("""st.status === "STALE""""))
+      org.junit.Assert.assertTrue(aiJs.contains("rawSavedAtMs: Date.now()"))
+    } finally {
+      CoachScheduler.testForceNotificationsDisabled = false
+      nm.cancelAll()
+      WaterSyncBus.clearAll(context)
+      BlackoutManager.clearSchedule(context)
+      CoachScheduler.clearAll(context)
+      VikaCallManager.clearAll(context)
+    }
+  }
+
+  @Test
+  fun `Audit Part 5 WebView performance memory 48px targets safe-area i18n and speech locale work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    // 1. index.html viewport-fit=cover, scalable font/zoom, and unique DOM IDs
+    val indexHtml = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(indexHtml.contains("viewport-fit=cover"))
+    org.junit.Assert.assertFalse(indexHtml.contains("user-scalable=no"))
+    org.junit.Assert.assertFalse(indexHtml.contains("maximum-scale=1.0"))
+
+    val idRegex = Regex("""\bid\s*=\s*"([^"]+)"""")
+    val idCounts = mutableMapOf<String, Int>()
+    idRegex.findAll(indexHtml).forEach { m ->
+      val idVal = m.groupValues[1]
+      idCounts[idVal] = (idCounts[idVal] ?: 0) + 1
+    }
+    val dupIds = idCounts.filterValues { it > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate DOM IDs in index.html: $dupIds", dupIds.isEmpty())
+
+    // 2. style.css safe-area-insets, overflow-x: clip, and >= 48px touch targets
+    val styleCss = context.assets.open("style.css").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(styleCss.contains("env(safe-area-inset-top"))
+    org.junit.Assert.assertTrue(styleCss.contains("env(safe-area-inset-bottom"))
+    org.junit.Assert.assertTrue(styleCss.contains("overflow-x: clip"))
+    org.junit.Assert.assertFalse(styleCss.contains("overflow-x: hidden"))
+
+    val selectorChecks = listOf(
+      ".alert-pill", ".nav-btn.nav-span-full", ".btn {", ".btn-sm {",
+      ".chip-btn {", ".chart-tab-btn {", ".timeline-del-btn {",
+      ".supp-stepper-btn {", ".supp-icon-btn {", ".chat-copy-btn {",
+      ".chat-speak-btn {", ".reward-deck-reset-btn {", ".preset-chip {",
+      ".stealth-lang-select {", ".vika-slot-time {", ".vika-slot-scenario {",
+      ".vika-slot-del {", ".help-dot-btn {", ".help-code-btn {",
+      ".cascade-select {", ".key-paste-btn {"
+    )
+    selectorChecks.forEach { sel ->
+      val idx = styleCss.indexOf(sel)
+      org.junit.Assert.assertTrue("Missing selector $sel in style.css", idx >= 0)
+      val blockEnd = styleCss.indexOf('}', idx)
+      val block = styleCss.substring(idx, blockEnd)
+      org.junit.Assert.assertTrue("Selector $sel must enforce 48px min-height", block.contains("48px"))
+    }
+
+    // 3. i18n.js RU/UK/BE 100% key parity + no "ru" fallback for uk dialects + pending pre-unlock override
+    val i18nJs = context.assets.open("i18n.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(i18nJs.contains("vt_lang_pending_override"))
+    org.junit.Assert.assertTrue(i18nJs.contains("getSpeechLocale"))
+    org.junit.Assert.assertFalse(Regex("""code:\s*"uk(?:-gal|-slob)?"[^\n]*fallback:\s*\[[^\]]*"ru"""").containsMatchIn(i18nJs))
+
+    fun extractDictKeys(langKey: String): Set<String> {
+      val startMarker = Regex("""(?:^|\n)\s+$langKey:\s*\{""")
+      val m = startMarker.find(i18nJs) ?: error("Missing block for $langKey")
+      var depth = 0
+      var pos = m.range.last
+      val sb = StringBuilder()
+      while (pos < i18nJs.length) {
+        val ch = i18nJs[pos]
+        if (ch == '{') depth++
+        else if (ch == '}') {
+          depth--
+          if (depth == 0) break
+        }
+        sb.append(ch)
+        pos++
+      }
+      return Regex("""^\s*([a-z0-9_]+)\s*:""", RegexOption.MULTILINE)
+        .findAll(sb.toString())
+        .map { it.groupValues[1] }
+        .toSet()
+    }
+    val ruKeys = extractDictKeys("ru")
+    val ukKeys = extractDictKeys("uk")
+    val beKeys = extractDictKeys("be")
+    org.junit.Assert.assertTrue("ru dictionary should have >= 65 keys", ruKeys.size >= 65)
+    val missingUk = ruKeys - ukKeys
+    val missingBe = ruKeys - beKeys
+    org.junit.Assert.assertTrue("Missing UK keys vs RU: $missingUk", missingUk.isEmpty())
+    org.junit.Assert.assertTrue("Missing BE keys vs RU: $missingBe", missingBe.isEmpty())
+
+    // 4. app.js lazy compaction, base64 scrubbing, pre-unlock override; cyberpunk_ai.js bounded caches; food_pots.js speech locale
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("__compactionDirty"))
+    org.junit.Assert.assertTrue(appJs.contains("__lastCompactionAtMs"))
+    org.junit.Assert.assertTrue(appJs.contains("vt_lang_pending_override"))
+    org.junit.Assert.assertTrue(appJs.contains("computeScientificWaterNormMl"))
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(aiJs.contains("REASONING_PAIR_MAX_ENTRIES"))
+    org.junit.Assert.assertTrue(aiJs.contains("MAX_GALLERY_THUMB_CACHE"))
+    org.junit.Assert.assertTrue(aiJs.contains("unsupportedReasoningEffortPairs.clear()"))
+    org.junit.Assert.assertTrue(aiJs.contains("wipeGalleryRamCache"))
+
+    val foodJs = context.assets.open("food_pots.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(foodJs.contains("TankI18n.getSpeechLocale"))
+  }
+
+  @Test
+  fun `Audit Part 5 offline scientific water sip reminders sound channel and notification actions work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+    val shadowNm = org.robolectric.Shadows.shadowOf(nm)
+
+    try {
+      WaterSyncBus.clearAll(context)
+      nm.cancelAll()
+
+      // 1. Verify bundled tank_water_drop.wav asset has valid RIFF/WAVE header & size
+      val wavBytes = context.resources.openRawResource(R.raw.tank_water_drop).use { it.readBytes() }
+      org.junit.Assert.assertTrue("tank_water_drop.wav must be > 4 KB", wavBytes.size > 4096)
+      val riff = String(wavBytes.copyOfRange(0, 4), Charsets.US_ASCII)
+      val wave = String(wavBytes.copyOfRange(8, 12), Charsets.US_ASCII)
+      assertEquals("RIFF", riff)
+      assertEquals("WAVE", wave)
+
+      // 2. Scientific norm math (~34 ml/kg cutting vs 30 ml/kg maintenance)
+      assertEquals(2650, WaterSyncBus.calcScientificNormMl(78.0, "cut", trainingDay = false))
+      assertEquals(2350, WaterSyncBus.calcScientificNormMl(78.0, "maintenance", trainingDay = false))
+      assertEquals(3, WaterSyncBus.mlToSips(75))
+      assertEquals(6, WaterSyncBus.mlToSips(150))
+
+      // 3. Sip prompt copy uses sips ("глотк"), adapts by hour & cutting goal
+      val morningPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 0, normMl = 2650, goal = "cut", hourOfDay = 9)
+      org.junit.Assert.assertTrue(morningPrompt.title.contains("глотк"))
+      assertEquals(8, morningPrompt.recommendedSips)
+
+      val dayCutPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 600, normMl = 2650, goal = "cut", hourOfDay = 14)
+      org.junit.Assert.assertTrue(dayCutPrompt.body.contains("глотк"))
+      org.junit.Assert.assertTrue(dayCutPrompt.body.contains("150 мл"))
+      assertEquals(6, dayCutPrompt.recommendedSips)
+      assertEquals(50L * 60L, dayCutPrompt.nextDelaySec)
+
+      val nightPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 2100, normMl = 2650, goal = "cut", hourOfDay = 21)
+      assertEquals(3, nightPrompt.recommendedSips)
+      assertEquals(90L * 60L, nightPrompt.nextDelaySec)
+
+      val donePrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 2700, normMl = 2650, goal = "cut", hourOfDay = 16)
+      org.junit.Assert.assertTrue(donePrompt.title.contains("закрыта"))
+      org.junit.Assert.assertTrue(donePrompt.nextDelaySec >= 180L * 60L)
+
+      // 4. Configure profile & dispatch offline notification with custom sound channel + 2 sip actions
+      WaterSyncBus.updateHydrationProfile(context, weightKg = 78.0, goal = "cut", normMl = 2650, intervalMin = 60, enabled = true)
+      val posted = WaterSyncBus.dispatchWaterSipNotification(context, isTest = true)
+      org.junit.Assert.assertTrue(posted)
+
+      val channel = nm.getNotificationChannel(WaterSyncBus.WATER_CHANNEL_ID)
+      org.junit.Assert.assertNotNull(channel)
+      org.junit.Assert.assertTrue(channel.sound.toString().contains(R.raw.tank_water_drop.toString()))
+
+      val notif = shadowNm.getNotification(WaterSyncBus.WATER_NOTIF_ID)
+      org.junit.Assert.assertNotNull(notif)
+      assertEquals(2, notif.actions.size)
+      org.junit.Assert.assertTrue(notif.actions[0].title.toString().contains("+3 глотка"))
+      org.junit.Assert.assertTrue(notif.actions[1].title.toString().contains("+6 глотков"))
+
+      // 5. Clicking notification "+6 глотков (~150 мл)" logs via TankAlarmReceiver without UI unlock
+      val actionIntent = android.content.Intent(context, TankAlarmReceiver::class.java).apply {
+        action = WaterSyncBus.ACTION_WATER_SIP_LOG
+        putExtra(WaterSyncBus.EXTRA_SIP_DELTA_ML, 150)
+      }
+      TankAlarmReceiver().onReceive(context, actionIntent)
+      assertEquals(150, WaterSyncBus.getDisplayTotalMl(context))
+      org.junit.Assert.assertNull(shadowNm.getNotification(WaterSyncBus.WATER_NOTIF_ID))
+      val queued = org.json.JSONArray(WaterSyncBus.peekPendingJson(context, slot = 0))
+      assertEquals(1, queued.length())
+      assertEquals("notif_sip", queued.getJSONObject(0).getString("source"))
+    } finally {
+      nm.cancelAll()
+      WaterSyncBus.clearAll(context)
+    }
+  }
 }
+
 

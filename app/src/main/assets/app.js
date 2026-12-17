@@ -175,6 +175,11 @@ function createDefaultState() {
         todayFoodItems: [],
         photoMealsLog: [],
         water: 0,
+        waterSettings: {
+            enabled: true,
+            intervalMin: 0,
+            sipMl: 25
+        },
         supps: {
             mag: false, taurine: false, creatine: false, omega: false, d3: false, k2: false,
             multi: false, b2: false, c300: false, gaviscon: false, succinic: false, collagen: false
@@ -342,8 +347,11 @@ window.VaultSession = {
 let saveTimer = null;
 let alertPollInterval = null;
 let lastAirAlertActive = null;
+let airAlertState = "OFFLINE_UNKNOWN"; // "OFFLINE_UNKNOWN" | "ACTIVE" | "CLEAR_CONFIRMED" | "STALE"
+let lastAirAlertBeforeOffline = null;
 let lastSyncedVaultJson = null;
 let pendingVaultSaves = [];
+let queuedNativeWaterAckIds = [];
 
 window.stripApiSecretsForBrowserFallback = (stateObj) => {
     try {
@@ -373,6 +381,7 @@ window.markVaultSynced = (payloadStr) => {
     lastSyncedVaultJson = typeof payloadStr === "string" ? payloadStr : null;
     if (lastSyncedVaultJson === null) {
         pendingVaultSaves = [];
+        queuedNativeWaterAckIds = [];
     }
 };
 
@@ -492,11 +501,22 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.dossier.cityAdmin1 = String(merged.dossier.cityAdmin1 || (presetCity ? presetCity.admin1 : "")).trim();
 
     if (window.TankI18n) {
-        const storedLang = String(safeRaw.i18nLang || localStorage.getItem("vt_lang") || "ru").trim();
-        merged.i18nLang = window.TankI18n.LANGUAGES.some(l => l.code === storedLang) ? storedLang : "ru";
+        let pendingOverride = "";
+        try {
+            pendingOverride = String(localStorage.getItem("vt_lang_pending_override") || "").trim();
+        } catch (_) {}
+        const candidateLang = pendingOverride && window.TankI18n.LANGUAGES.some(l => l.code === pendingOverride)
+            ? pendingOverride
+            : String(safeRaw.i18nLang || localStorage.getItem("vt_lang") || "ru").trim();
+        merged.i18nLang = window.TankI18n.LANGUAGES.some(l => l.code === candidateLang) ? candidateLang : "ru";
     } else {
         merged.i18nLang = String(safeRaw.i18nLang || "ru").trim() || "ru";
     }
+    const defWaterCfg = { enabled: true, intervalMin: 0, sipMl: 25 };
+    merged.waterSettings = safePlainAssign(defWaterCfg, safeRaw.waterSettings);
+    merged.waterSettings.enabled = merged.waterSettings.enabled !== false;
+    merged.waterSettings.intervalMin = Math.max(0, Math.min(240, safeParseInt(merged.waterSettings.intervalMin, 0)));
+    merged.waterSettings.sipMl = Math.max(15, Math.min(40, safeParseInt(merged.waterSettings.sipMl, 25)));
     const looksConfiguredLegacy = Boolean(
         (Array.isArray(safeRaw.events) && safeRaw.events.length > 0) ||
         (safeRaw.dossier && (safeRaw.dossier.region || safeRaw.dossier.weight || safeRaw.dossier.height))
@@ -755,6 +775,9 @@ window.mergeStateWithDefaults = (rawObj) => {
 };
 
 let vaultOverflowWarned = false;
+let __lastCompactionAtMs = 0;
+let __compactionDirty = false;
+window.markVaultCompactionDirty = () => { __compactionDirty = true; };
 
 window.recomputeDay = (dayKey) => {
     if (!dayKey || !/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) return;
@@ -980,6 +1003,27 @@ window.compactAppState = () => {
             updatedAt: Date.now()
         });
     } catch (_) {}
+
+    // Scrub oversized inline data:image base64 blobs from regular AppState containers (media belongs in PhotoVaultManager)
+    try {
+        const isBigDataUrl = (val) => typeof val === "string" && val.startsWith("data:image/") && val.length > 98304;
+        if (AppState.avatars && typeof AppState.avatars === "object") {
+            ["trainerCustom", "visionCustom", "userCustom"].forEach(k => {
+                if (isBigDataUrl(AppState.avatars[k])) AppState.avatars[k] = "";
+            });
+        }
+        if (Array.isArray(AppState.photoMealsLog)) {
+            AppState.photoMealsLog.forEach(item => {
+                if (item && typeof item === "object") {
+                    if (isBigDataUrl(item.dataUrl)) delete item.dataUrl;
+                    if (isBigDataUrl(item.base64)) delete item.base64;
+                }
+            });
+        }
+    } catch (_) {}
+
+    __lastCompactionAtMs = Date.now();
+    __compactionDirty = false;
 };
 
 window.flushVaultNow = (force = false) => {
@@ -988,25 +1032,40 @@ window.flushVaultNow = (force = false) => {
         clearTimeout(saveTimer);
         saveTimer = null;
     }
-    window.compactAppState();
+    const eventsLen = Array.isArray(AppState.events) ? AppState.events.length : 0;
+    const dueByAge = (Date.now() - __lastCompactionAtMs) >= 300000;
+    if (force || eventsLen > 4500 || (__compactionDirty && dueByAge)) {
+        window.compactAppState();
+    }
     const payload = JSON.stringify(AppState);
+    const hasWaterAckBatch = queuedNativeWaterAckIds.length > 0;
     const inFlightSame = pendingVaultSaves.length > 0 && pendingVaultSaves[pendingVaultSaves.length - 1]?.payload === payload;
-    if (!force && ((lastSyncedVaultJson !== null && payload === lastSyncedVaultJson) || inFlightSame)) {
+    if (!force && !hasWaterAckBatch && ((lastSyncedVaultJson !== null && payload === lastSyncedVaultJson) || inFlightSame)) {
         return;
     }
     if (window.AndroidBridge && window.AndroidBridge.saveVaultStateAsync) {
+        const batchWaterAckIds = queuedNativeWaterAckIds.slice();
+        queuedNativeWaterAckIds = [];
         pendingVaultSaves.push({
             slot: VaultSession.slot,
             gen: VaultSession.gen,
-            payload
+            payload,
+            waterAckIds: batchWaterAckIds
         });
-        if (pendingVaultSaves.length > 8) pendingVaultSaves.shift();
+        if (pendingVaultSaves.length > 8) {
+            const dropped = pendingVaultSaves.shift();
+            if (dropped && Array.isArray(dropped.waterAckIds) && dropped.waterAckIds.length > 0) {
+                const merged = new Set([...dropped.waterAckIds, ...queuedNativeWaterAckIds]);
+                queuedNativeWaterAckIds = Array.from(merged);
+            }
+        }
         window.AndroidBridge.saveVaultStateAsync(payload, "onVaultSaveAck");
     } else {
         try {
             const safePayload = window.stripApiSecretsForBrowserFallback(AppState);
             sessionStorage.setItem(`vt_fallback_slot_${VaultSession.slot}`, safePayload);
             lastSyncedVaultJson = payload;
+            queuedNativeWaterAckIds = [];
         } catch (_) {}
     }
     if (AppState.coachPush?.enabled && window.syncCoachPushToNative) {
@@ -1067,23 +1126,40 @@ window.updateVaultUsageUI = (overrideRes = null) => {
 
 window.onVaultSaveAck = (resStr) => {
     const ackEntry = pendingVaultSaves.length > 0 ? pendingVaultSaves.shift() : null;
+    const restoreWaterAckBatch = () => {
+        if (ackEntry && Array.isArray(ackEntry.waterAckIds) && ackEntry.waterAckIds.length > 0) {
+            const merged = new Set([...ackEntry.waterAckIds, ...queuedNativeWaterAckIds]);
+            queuedNativeWaterAckIds = Array.from(merged);
+        }
+    };
     try {
         const res = JSON.parse(resStr);
         if (res.status === "LOCKED") {
             lastSyncedVaultJson = null;
             pendingVaultSaves = [];
+            queuedNativeWaterAckIds = [];
             window.lockToStealth(true);
         } else if (res.status === "OVERFLOW") {
             lastSyncedVaultJson = null;
+            restoreWaterAckBatch();
             showToast("⚠️ Сейф превысил 2 МБ! Экспортируй .tank бэкап и почисти старые логи.");
         } else if (res.status === "ERROR") {
             lastSyncedVaultJson = null;
+            restoreWaterAckBatch();
             showToast("⚠️ Ошибка записи сейфа — проверь свободное место!");
         } else if (res.status === "OK") {
             const resGen = Number(res.sessionGen);
             const genMatches = !Number.isFinite(resGen) || !ackEntry || resGen === ackEntry.gen;
             if (VaultSession.unlocked && ackEntry && genMatches && ackEntry.slot === VaultSession.slot) {
                 lastSyncedVaultJson = ackEntry.payload;
+                if (ackEntry.slot === 0 && Array.isArray(ackEntry.waterAckIds) && ackEntry.waterAckIds.length > 0 &&
+                    window.AndroidBridge && window.AndroidBridge.ackWaterQueue) {
+                    const today = window.todayKey();
+                    const authoritativeToday = (AppState.lastResetDate === today) ? (AppState.water || 0) : 0;
+                    window.AndroidBridge.ackWaterQueue(JSON.stringify(ackEntry.waterAckIds), authoritativeToday);
+                }
+            } else {
+                restoreWaterAckBatch();
             }
             if (window.updateVaultUsageUI) window.updateVaultUsageUI(res);
             if (Number(res.usagePct) >= 75 && !vaultOverflowWarned) {
@@ -1091,7 +1167,9 @@ window.onVaultSaveAck = (resStr) => {
                 showToast(`⚠️ Сейф заполнен на ${res.usagePct}%. Рекомендуется .tank бэкап.`);
             }
         }
-    } catch (_) {}
+    } catch (_) {
+        restoreWaterAckBatch();
+    }
 };
 
 window.saveUIState = () => {
@@ -1187,8 +1265,16 @@ window.hydrateAllUI = () => {
     if (window.syncWaterFromNative) window.syncWaterFromNative();
 
     if (window.TankI18n) {
-        window.TankI18n.setLanguage(AppState.i18nLang || window.TankI18n.getLanguage(), false);
+        const chosenLang = AppState.i18nLang || window.TankI18n.getLanguage();
+        let hadPendingOverride = false;
+        try {
+            hadPendingOverride = Boolean(localStorage.getItem("vt_lang_pending_override"));
+            localStorage.removeItem("vt_lang_pending_override");
+        } catch (_) {}
+        window.TankI18n.setLanguage(chosenLang, hadPendingOverride);
     }
+    if (window.hydrateWaterHydrationUI) window.hydrateWaterHydrationUI();
+    if (window.syncWaterHydrationToNative) window.syncWaterHydrationToNative();
     if (window.populatePresetCitySelect) window.populatePresetCitySelect();
     if (window.loadDossierUI) window.loadDossierUI();
     if (window.renderQuickFoodCatalog) window.renderQuickFoodCatalog();
@@ -1222,11 +1308,17 @@ window.hydrateAllUI = () => {
     if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     if (window.maybeRunWeeklyGalleryDigests) window.maybeRunWeeklyGalleryDigests();
     try {
-        if (window.AndroidBridge?.getBlackoutStateJson && window.AndroidBridge?.ingestBlackoutText) {
+        if (VaultSession.slot === 0 && window.AndroidBridge?.getBlackoutStateJson && window.AndroidBridge?.ingestBlackoutText) {
             const boNative = JSON.parse(window.AndroidBridge.getBlackoutStateJson() || "{}");
             const boBk = AppState.blackoutBackup;
-            if ((!boNative.rawText || !String(boNative.rawText).trim()) &&
-                boBk && boBk.rawText && !boBk.clearedExplicitly) {
+            const nativeRaw = String(boNative.rawText || "").trim();
+            const nativeTs = Number(boNative.rawSavedAtMs || boNative.updatedAtMs || 0);
+            const bkTs = Number(boBk?.rawSavedAtMs || 0);
+            if (boBk && boBk.clearedExplicitly && nativeRaw && bkTs > nativeTs) {
+                if (window.AndroidBridge?.clearBlackoutSchedule) {
+                    window.AndroidBridge.clearBlackoutSchedule();
+                }
+            } else if (boBk && boBk.rawText && !boBk.clearedExplicitly && (!nativeRaw || bkTs > nativeTs)) {
                 window.AndroidBridge.ingestBlackoutText(boBk.rawText, boBk.source || "vault_restore");
             }
         }
@@ -1431,6 +1523,12 @@ window.pinApkSignatureBaselineUI = () => {
 };
 
 window.wipeRuntimeSensitiveDom = () => {
+    if (alertPollInterval) {
+        clearInterval(alertPollInterval);
+        alertPollInterval = null;
+    }
+    airAlertState = "OFFLINE_UNKNOWN";
+    lastAirAlertBeforeOffline = null;
     lastAirAlertActive = null;
     lastWeatherFetchMs = 0;
     lastWeatherCity = "";
@@ -1446,6 +1544,7 @@ window.wipeRuntimeSensitiveDom = () => {
     window.lastBlackoutSnapshot = null;
     lastSyncedVaultJson = null;
     pendingVaultSaves = [];
+    queuedNativeWaterAckIds = [];
     if (window.wipeGalleryRamCache) window.wipeGalleryRamCache();
     if (window.clearTransientPhotoPayload) window.clearTransientPhotoPayload();
     try {
@@ -1711,6 +1810,7 @@ window.logEvent = (type, payload, customWhen = null) => {
         payload: payload || {}
     };
     AppState.events.push(ev);
+    __compactionDirty = true;
     if (AppState.events.length > 5200) {
         window.compactAppState();
     }
@@ -1765,18 +1865,51 @@ window.saveDossier = () => {
     showToast("Досье сохранено!");
 };
 
+window.computeScientificWaterNormMl = (weightKg, goal = "cut") => {
+    const cleanGoal = String(goal || "cut").toLowerCase().trim();
+    const mlPerKg = cleanGoal === "cut" ? 34 : (cleanGoal === "bulk" ? 32 : 30);
+    const w = parseFloat(String(weightKg || "").replace(",", "."));
+    if (!Number.isFinite(w) || w < 35 || w > 250) {
+        return cleanGoal === "cut" ? 3000 : 2700;
+    }
+    return Math.max(1800, Math.min(4800, Math.round((w * mlPerKg) / 50) * 50));
+};
+
 window.autoCalcWaterNormFromWeight = () => {
     if (!window.assertVaultUnlocked()) return;
     const rawW = (document.getElementById("dossierWeight")?.value || AppState.dossier?.weight || "").replace(",", ".");
     const w = parseFloat(rawW);
     if (!Number.isFinite(w) || w < 30 || w > 250) {
-        return showToast("Сначала введи свой реальный вес (кг)!");
+        return showToast("Сначала введи свой реальный вес (кг) в Досье!");
     }
-    const normMl = Math.max(1500, Math.round((w * 30) / 50) * 50);
+    const goal = String(document.getElementById("dossierGoal")?.value || AppState.dossier?.goal || "cut");
+    const normMl = window.computeScientificWaterNormMl(w, goal);
     const normEl = document.getElementById("dossierWaterNorm");
     if (normEl) normEl.value = String(normMl);
     window.saveDossier();
-    showToast(`💧 Норма воды: ${normMl} мл (${Math.round(w)} кг × 30 мл)`);
+    const sips = Math.max(1, Math.ceil(normMl / 25));
+    const rate = goal === "cut" ? 34 : (goal === "bulk" ? 32 : 30);
+    showToast(`💧 По науке: ${normMl} мл (~${sips} глотков · ${Math.round(w)} кг × ${rate} мл)`);
+};
+
+window.calcScientificWaterNormUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const w = parseFloat(String(AppState.dossier?.weight || document.getElementById("dossierWeight")?.value || "").replace(",", "."));
+    const goal = String(AppState.dossier?.goal || document.getElementById("dossierGoal")?.value || "cut");
+    const normMl = window.computeScientificWaterNormMl(w, goal);
+    if (!AppState.dossier) AppState.dossier = {};
+    AppState.dossier.waterNorm = normMl;
+    const normEl = document.getElementById("dossierWaterNorm");
+    if (normEl) normEl.value = String(normMl);
+    window.syncWaterFromNative(true);
+    window.syncWaterHydrationToNative();
+    saveUIState();
+    const sips = Math.max(1, Math.ceil(normMl / 25));
+    if (!Number.isFinite(w) || w < 35) {
+        showToast(`💧 Базовая цель: ${normMl} мл (~${sips} глотков). Уточни вес в Досье!`);
+    } else {
+        showToast(`🧪 Сушка-норма: ${normMl} мл/сутки (~${sips} глотков по 5–6 каждые ~55м)`);
+    }
 };
 
 window.loadDossierUI = () => {
@@ -1802,6 +1935,61 @@ window.loadDossierUI = () => {
 // --- Water & Native Tile Sync ---
 window.getWaterNorm = () => (AppState.dossier && AppState.dossier.waterNorm) ? AppState.dossier.waterNorm : 3000;
 
+window.hydrateWaterHydrationUI = () => {
+    const ws = AppState.waterSettings || { enabled: true, intervalMin: 0, sipMl: 25 };
+    const toggle = document.getElementById("waterReminderEnabledToggle");
+    const sel = document.getElementById("waterReminderIntervalSelect");
+    if (toggle) toggle.checked = ws.enabled !== false;
+    if (sel) sel.value = String(ws.intervalMin || 0);
+};
+
+window.syncWaterHydrationToNative = () => {
+    if (!VaultSession.unlocked || VaultSession.slot !== 0) return;
+    if (!window.AndroidBridge || !window.AndroidBridge.configureWaterHydration) return;
+    try {
+        const w = parseFloat(String(AppState.dossier?.weight || "0").replace(",", ".")) || 0;
+        const goal = String(AppState.dossier?.goal || "cut");
+        const norm = window.getWaterNorm();
+        const ws = AppState.waterSettings || { enabled: true, intervalMin: 0 };
+        window.AndroidBridge.configureWaterHydration(
+            Number.isFinite(w) ? w : 0,
+            goal,
+            norm,
+            safeParseInt(ws.intervalMin, 0),
+            ws.enabled !== false
+        );
+    } catch (_) {}
+};
+
+window.onWaterReminderConfigChanged = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const toggle = document.getElementById("waterReminderEnabledToggle");
+    const sel = document.getElementById("waterReminderIntervalSelect");
+    AppState.waterSettings = Object.assign({}, AppState.waterSettings || {}, {
+        enabled: toggle ? Boolean(toggle.checked) : true,
+        intervalMin: sel ? Math.max(0, safeParseInt(sel.value, 0)) : 0,
+        sipMl: 25
+    });
+    window.syncWaterHydrationToNative();
+    saveUIState();
+    showToast(AppState.waterSettings.enabled
+        ? "💧 Оффлайн-пиналка воды включена (тихие часы 22:30–08:30)"
+        : "🔕 Напоминания по воде выключены");
+};
+
+window.testWaterSipPingUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    window.syncWaterHydrationToNative();
+    if (window.AndroidBridge && window.AndroidBridge.testWaterSipNotification) {
+        const ok = window.AndroidBridge.testWaterSipNotification();
+        showToast(ok
+            ? "💧 Уведомление со звуком капли отправлено в шторку!"
+            : "⚠️ Разреши уведомления для приложения в настройках Android");
+    } else {
+        showToast("🔊 Тест капли воды (на устройстве прозвучит tank_water_drop.wav)");
+    }
+};
+
 window.addWater = (ml) => {
     if (!window.assertVaultUnlocked()) return;
     window.checkDailyReset();
@@ -1809,21 +1997,22 @@ window.addWater = (ml) => {
     AppState.water += ml;
     window.logEvent("water", { ml });
     window.syncWaterFromNative(true);
+    window.syncWaterHydrationToNative();
     saveUIState();
-    if (window.AndroidBridge && window.AndroidBridge.scheduleWaterAlarm) {
-        window.AndroidBridge.scheduleWaterAlarm(2 * 60 * 60);
-    }
 };
 
 window.addCustomWater = () => {
     if (!window.assertVaultUnlocked()) return;
     const input = document.getElementById("customWaterInput");
-    const ml = safeParseInt(input.value, 0);
-    if (ml > 0) {
+    const raw = safeParseInt(input.value, 0);
+    if (raw > 0) {
+        // Если ввели маленькое число (1..20), считаем что пользователь ввёл глотки (~25 мл/глоток), иначе мл!
+        const ml = raw <= 20 ? raw * 25 : raw;
         window.addWater(ml);
         input.value = "";
+        if (raw <= 20) showToast(`💧 +${raw} глотков (~${ml} мл)`);
     } else {
-        showToast("Укажи объём в мл");
+        showToast("Укажи объём в мл или число глотков (1–20)");
     }
 };
 
@@ -1843,12 +2032,11 @@ window.syncWaterFromNative = (pushOnly = false) => {
                 );
                 const ackIds = [];
                 const today = window.todayKey();
-                const currentResetDay = AppState.lastResetDate || today;
                 pending.forEach(evt => {
                     if (!knownIds.has(evt.id)) {
                         const evtDay = evt.day || today;
                         const delta = evt.deltaMl || 0;
-                        if (evtDay === currentResetDay) {
+                        if (evtDay === today) {
                             AppState.water += delta;
                         } else {
                             AppState.dailyHistory[evtDay] = Object.assign({}, AppState.dailyHistory[evtDay] || {}, {
@@ -1865,24 +2053,51 @@ window.syncWaterFromNative = (pushOnly = false) => {
                     }
                     ackIds.push(evt.id);
                 });
-                const authoritativeToday = (AppState.lastResetDate === today) ? AppState.water : 0;
-                window.AndroidBridge.ackWaterQueue(JSON.stringify(ackIds), authoritativeToday);
-                saveUIState();
-            } else if (window.AndroidBridge.ackWaterQueue) {
-                const authoritativeToday = (AppState.lastResetDate === todayKey()) ? AppState.water : 0;
+                const mergedAck = new Set([...queuedNativeWaterAckIds, ...ackIds]);
+                queuedNativeWaterAckIds = Array.from(mergedAck);
+                if (window.AndroidBridge && window.AndroidBridge.saveVaultStateAsync) {
+                    window.flushVaultNow(true);
+                } else {
+                    const authoritativeToday = (AppState.lastResetDate === today) ? (AppState.water || 0) : 0;
+                    if (window.AndroidBridge.ackWaterQueue) {
+                        window.AndroidBridge.ackWaterQueue(JSON.stringify(queuedNativeWaterAckIds), authoritativeToday);
+                    }
+                    queuedNativeWaterAckIds = [];
+                    saveUIState();
+                }
+            } else if (window.AndroidBridge.ackWaterQueue && queuedNativeWaterAckIds.length === 0) {
+                const authoritativeToday = (AppState.lastResetDate === todayKey()) ? (AppState.water || 0) : 0;
                 window.AndroidBridge.ackWaterQueue("[]", authoritativeToday);
             }
+        } catch (_) {}
+    } else if (pushOnly && VaultSession.unlocked && VaultSession.slot === 0 && window.AndroidBridge && window.AndroidBridge.ackWaterQueue) {
+        try {
+            const authoritativeToday = (AppState.lastResetDate === todayKey()) ? (AppState.water || 0) : 0;
+            window.AndroidBridge.ackWaterQueue("[]", authoritativeToday);
         } catch (_) {}
     }
 
     const norm = window.getWaterNorm();
+    const sipMl = Math.max(15, safeParseInt(AppState.waterSettings?.sipMl, 25));
+    const normSips = Math.max(1, Math.ceil(norm / sipMl));
+    const drunkSips = AppState.water > 0 ? Math.max(1, Math.round(AppState.water / sipMl)) : 0;
+    const remMl = Math.max(0, norm - AppState.water);
+    const remSips = remMl > 0 ? Math.max(1, Math.ceil(remMl / sipMl)) : 0;
+
     if (document.getElementById("waterNormLabel")) document.getElementById("waterNormLabel").innerText = norm;
     if (document.getElementById("waterNormDisplay")) document.getElementById("waterNormDisplay").innerText = norm;
+    if (document.getElementById("waterNormSipsLabel")) document.getElementById("waterNormSipsLabel").innerText = `≈ ${normSips} глотков`;
     if (document.getElementById("waterLevel")) document.getElementById("waterLevel").innerText = AppState.water;
+    if (document.getElementById("waterSipsSummary")) {
+        document.getElementById("waterSipsSummary").innerText = remSips > 0
+            ? `≈ ${drunkSips} глотков выпито · осталось ~${remSips} глотков`
+            : `✅ Норма закрыта (${drunkSips} глотков)! Дальше 1–2 глотка по жажде.`;
+    }
     if (document.getElementById("waterBar")) {
         const pct = Math.min(100, (AppState.water / norm) * 100);
         document.getElementById("waterBar").style.width = pct + "%";
     }
+    if (window.hydrateWaterHydrationUI) window.hydrateWaterHydrationUI();
     if (window.renderTodayWaterLog) window.renderTodayWaterLog();
 };
 
@@ -2826,6 +3041,8 @@ window.refreshAirAlerts = (manual = false) => {
         return;
     }
     if (!city.isUkraine) {
+        airAlertState = "CLEAR_CONFIRMED";
+        lastAirAlertBeforeOffline = false;
         lastAirAlertActive = false;
         if (pill) {
             pill.className = "alert-pill alert-safe";
@@ -3026,7 +3243,9 @@ window.onAirAlertsLoaded = (wrapperStr) => {
             ? `<span class="text-danger font-bold">АКТИВНА ТРЕВОГА: ${escapeHtml(scopeLabel)}${threatLine}</span><br><span class="text-xs text-muted">Обновлено: ${escapeHtml(changed)}${sourceLine}</span>${noteLine}`
             : `<span class="text-success font-bold">Тишина: ${escapeHtml(scopeLabel)}</span><br><span class="text-xs text-muted">Проверено: ${escapeHtml(changed)}${sourceLine}</span>${noteLine}`;
 
-        if (isActive && lastAirAlertActive === false) {
+        const wasClearBefore = (airAlertState === "CLEAR_CONFIRMED") ||
+            (airAlertState === "STALE" && lastAirAlertBeforeOffline === false);
+        if (isActive && wasClearBefore) {
             window.haptic([250, 100, 250]);
             const nowMs = Date.now();
             const recentSameAlert = (AppState.events || []).some(e =>
@@ -3044,13 +3263,23 @@ window.onAirAlertsLoaded = (wrapperStr) => {
                 window.AndroidBridge.showNotification("🚨 Воздушная тревога", `${scopeLabel}: перейди в укрытие`);
             }
         }
+        airAlertState = isActive ? "ACTIVE" : "CLEAR_CONFIRMED";
+        lastAirAlertBeforeOffline = isActive;
         lastAirAlertActive = isActive;
     } catch (err) {
-        pill.className = "alert-pill";
-        pill.innerText = "📡 Оффлайн";
+        const hadKnownState = airAlertState === "ACTIVE" || airAlertState === "CLEAR_CONFIRMED" || airAlertState === "STALE";
+        airAlertState = hadKnownState ? "STALE" : "OFFLINE_UNKNOWN";
+        lastAirAlertActive = null;
+        if (pill) {
+            pill.className = hadKnownState ? "alert-pill text-warning" : "alert-pill";
+            pill.innerText = hadKnownState ? "📡 Устарело" : "📡 Оффлайн";
+        }
         if (detail) {
             const reason = err?.message ? ` (${escapeHtml(err.message)})` : "";
-            detail.innerHTML = `<span class="text-danger">Радар тревог недоступен${reason}.</span><br><span class="text-xs text-muted">Проверь в ⚙️ Настройки → 🌐 Проверка связи.</span>`;
+            const staleHint = hadKnownState
+                ? `<br><span class="text-xs text-warning">Последний статус неактуален из-за обрыва сети.</span>`
+                : "";
+            detail.innerHTML = `<span class="text-danger">Радар тревог недоступен${reason}.</span>${staleHint}<br><span class="text-xs text-muted">Проверь в ⚙️ Настройки → 🌐 Проверка связи.</span>`;
         }
     }
 };
@@ -3181,14 +3410,28 @@ window.refreshWeather = (manual = false) => {
 
 window.onWeatherLoaded = (wrapperStr) => {
     if (!VaultSession.unlocked) return;
+    const renderWeatherOffline = (reasonText) => {
+        const det = document.getElementById("meteoDetailBox");
+        const ws = document.getElementById("weatherStatus");
+        const errEsc = escapeHtml(reasonText || "оффлайн");
+        if (lastWeatherDetailHtml && lastWeatherFetchMs > 0) {
+            const ageMin = Math.max(1, Math.round((Date.now() - lastWeatherFetchMs) / 60000));
+            if (ws) {
+                ws.innerHTML = `${lastWeatherSummaryHtml || escapeHtml(lastWeatherSummary)} <span class="text-warning">(оффлайн ${ageMin}м)</span>`;
+            }
+            if (det) {
+                det.innerHTML = `<div class="text-xs text-warning mb-1">⚠️ Оффлайн (${errEsc} · данные ${ageMin} мин назад):</div>${lastWeatherDetailHtml}`;
+            }
+        } else {
+            if (ws) ws.innerText = "🌤 Оффлайн";
+            if (det) det.innerHTML = `<span class="text-danger">Погода недоступна (${errEsc}).</span>`;
+        }
+    };
     try {
         const wrapper = JSON.parse(wrapperStr);
         if (wrapper.locked || (wrapper.sessionGen !== undefined && wrapper.sessionGen !== VaultSession.gen)) return;
         if (!wrapper.ok) {
-            const det = document.getElementById("meteoDetailBox");
-            if (det && !lastWeatherDetailHtml) {
-                det.innerHTML = `<span class="text-danger">Погода недоступна (${escapeHtml(wrapper.error || "оффлайн")}).</span>`;
-            }
+            renderWeatherOffline(wrapper.error || "оффлайн");
             return;
         }
         const data = JSON.parse(wrapper.body);
@@ -3282,8 +3525,12 @@ window.onWeatherLoaded = (wrapperStr) => {
             if (wsEl) wsEl.innerHTML = headerHtml;
             const detEl = document.getElementById("meteoDetailBox");
             if (detEl) detEl.innerHTML = detailHtml;
+        } else {
+            renderWeatherOffline("неверный ответ");
         }
-    } catch (_) {}
+    } catch (e) {
+        renderWeatherOffline(e?.message || "ошибка разбора");
+    }
 };
 
 function parseNoaaUtcTs(rawTimeTag) {
@@ -3408,13 +3655,32 @@ window.onGeomagneticLoaded = (wrapperStr) => {
     if (!VaultSession.unlocked) return;
     const det = document.getElementById("geomagDetailBox");
     const kpBadge = document.getElementById("kpStatusBadge");
+    const renderGeomagOffline = (reasonText) => {
+        const errEsc = escapeHtml(reasonText || "оффлайн");
+        if (lastGeomagDetailHtml && lastGeomagFetchMs > 0) {
+            const ageMin = Math.max(1, Math.round((Date.now() - lastGeomagFetchMs) / 60000));
+            if (kpBadge && lastGeomagBadgeText) {
+                kpBadge.innerText = `${lastGeomagBadgeText} · оффлайн`;
+                kpBadge.className = "text-warning";
+            }
+            if (det) {
+                det.innerHTML = `<div class="text-xs text-warning mb-1">⚠️ NOAA оффлайн (${errEsc} · данные ${ageMin} мин назад):</div>${lastGeomagDetailHtml}`;
+            }
+        } else {
+            if (kpBadge) {
+                kpBadge.innerText = "🧲 Оффлайн";
+                kpBadge.className = "text-warning";
+            }
+            if (det) {
+                det.innerHTML = `<span class="text-danger">Магнитные бури (NOAA SWPC) недоступны (${errEsc}).</span>`;
+            }
+        }
+    };
     try {
         const wrapper = JSON.parse(wrapperStr);
         if (wrapper.locked || (wrapper.sessionGen !== undefined && wrapper.sessionGen !== VaultSession.gen)) return;
         if (!wrapper.ok) {
-            if (det && !lastGeomagDetailHtml) {
-                det.innerHTML = `<span class="text-danger">Магнитные бури (NOAA SWPC) недоступны (${escapeHtml(wrapper.error || "оффлайн")}).</span>`;
-            }
+            renderGeomagOffline(wrapper.error || "оффлайн");
             return;
         }
 
@@ -3500,9 +3766,7 @@ window.onGeomagneticLoaded = (wrapperStr) => {
         }
         if (det) det.innerHTML = detailHtml;
     } catch (e) {
-        if (det && !lastGeomagDetailHtml) {
-            det.innerHTML = `<span class="text-danger">Ошибка данных NOAA SWPC (${escapeHtml(e.message || "разбор")}).</span>`;
-        }
+        renderGeomagOffline(e?.message || "разбор");
     }
 };
 
@@ -3756,8 +4020,8 @@ window.HELP_TOPICS = {
         body: "• Текстовый и голосовой парсер считает бутерброды по слоям, крупы, мясо, молочку и фрукты полностью оффлайн (0 AI-токенов).\n• «МЕГА-ВАРКА (Кастрюля)» считает общую калорийность и КБЖУ всей кастрюли по сырым ингредиентам и точно списывает съеденные граммы готового блюда."
     },
     water: {
-        title: "💧 Трекер Воды и Шторка",
-        body: "Суточная цель берётся из Досье (по умолчанию 30 мл × вес).\n\nПлитка быстрых настроек Quick Settings (+250 мл) в шторке Android синхронизируется с текущим днём. Тихие часы напоминаний: 22:30–08:30."
+        title: "💧 Вода по науке и глоткам (без весов)",
+        body: "• Норма: US NASEM/ACSM + Китайские рекомендации CNS (少量多次 — малыми порциями часто): 1 обычный глоток ≈ 25 мл (3 глотка ≈ 75 мл, 6 глотков ≈ 150 мл, 10 глотков ≈ 250 мл).\n• На сушке (cut): ~34 мл/кг/день порциями по 5–6 глотков каждые 50–60 минут днём — максимум усвоения, ноль отёка и тяжести.\n• Перед сном (21:00–22:30): только 2–3 микро-глотка (~65 мл), тихие часы 22:30–08:30.\n• В оффлайн-уведомлении со звуком капли воды есть кнопки быстрого лога +3 и +6 глотков прямо из шторки Android."
     },
     sleep_mood: {
         title: "🎭 Настроение, Инсайты и Логи",
@@ -3953,7 +4217,9 @@ window.verifyDomContract = () => {
         "addVikaCallSlotUI", "removeVikaCallSlotUI",
         "openHelpTopic", "copyHelpTopicText", "copyAllShizukuCmds", "autoGrowDailyComment",
         "pasteInputFromClipboardUI", "onAiPoolRoleChanged", "onAiPoolModelSelectChanged",
-        "onAiPoolThinkingChanged", "onReserveProviderChanged", "onReserveModelChanged"
+        "onAiPoolThinkingChanged", "onReserveProviderChanged", "onReserveModelChanged",
+        "calcScientificWaterNormUI", "onWaterReminderConfigChanged", "testWaterSipPingUI",
+        "hydrateWaterHydrationUI", "syncWaterHydrationToNative"
     ];
     const missingFns = requiredFns.filter(fn => typeof window[fn] !== "function");
     if (missingFns.length > 0) {

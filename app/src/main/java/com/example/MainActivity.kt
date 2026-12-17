@@ -928,13 +928,46 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    fun launchVoiceFoodRecognizer(callbackName: String, prompt: String = "Назови еду и вес...") {
+    fun getSavedSpeechLocale(): String {
+        val raw = getSharedPreferences("TankUiLocale", Context.MODE_PRIVATE)
+            .getString("speech_locale", "")?.trim().orEmpty()
+        if (raw.isNotBlank()) return raw
+        val lang = CoachScheduler.loadConfig(this).langCode
+        return when {
+            lang.startsWith("uk") -> "uk-UA"
+            lang.startsWith("be") -> "be-BY"
+            lang.startsWith("en-GB") -> "en-GB"
+            lang.startsWith("en-AU") -> "en-AU"
+            lang.startsWith("en") -> "en-US"
+            lang.startsWith("pl") -> "pl-PL"
+            lang.startsWith("de") -> "de-DE"
+            lang.startsWith("fr") -> "fr-FR"
+            lang.startsWith("es") -> "es-ES"
+            lang.startsWith("it") -> "it-IT"
+            lang.startsWith("tr") -> "tr-TR"
+            else -> "ru-RU"
+        }
+    }
+
+    fun saveSpeechLocale(speechLocale: String) {
+        val clean = speechLocale.trim().take(24)
+        if (clean.matches(Regex("^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$"))) {
+            getSharedPreferences("TankUiLocale", Context.MODE_PRIVATE)
+                .edit()
+                .putString("speech_locale", clean)
+                .apply()
+        }
+    }
+
+    fun launchVoiceFoodRecognizer(callbackName: String, prompt: String = "Назови еду и вес...", speechLocaleOverride: String? = null) {
         mainHandler.post {
             pendingVoiceCallbackName = callbackName
             pendingVoiceSessionGen = VaultManager.getSessionGeneration()
+            val localeTag = speechLocaleOverride?.takeIf { it.isNotBlank() } ?: getSavedSpeechLocale()
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
                 putExtra(RecognizerIntent.EXTRA_PROMPT, prompt.ifBlank { "Говори..." })
             }
             try {
@@ -1847,20 +1880,48 @@ class WebAppInterface(
     // --- Water & Alarms ---
     @JavascriptInterface
     fun peekWaterQueue(): String {
-        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return "[]"
-        return WaterSyncBus.peekPendingJson(context)
+        val slot = VaultManager.getActiveSlot()
+        if (!requireActiveSession() || slot != 0) return "[]"
+        return WaterSyncBus.peekPendingJson(context, slot)
     }
 
     @JavascriptInterface
     fun ackWaterQueue(ackIdsJson: String, authoritativeTodayMl: Int) {
-        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return
-        WaterSyncBus.ackEventsAndSyncDisplay(context, ackIdsJson, authoritativeTodayMl)
+        val slot = VaultManager.getActiveSlot()
+        if (!requireActiveSession() || slot != 0) return
+        WaterSyncBus.ackEventsAndSyncDisplay(context, ackIdsJson, authoritativeTodayMl, slot)
     }
 
     @JavascriptInterface
     fun scheduleWaterAlarm(delaySeconds: Long): Boolean {
         if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
         return WaterSyncBus.scheduleWaterReminderWithQuietHours(context, delaySeconds)
+    }
+
+    @JavascriptInterface
+    fun configureWaterHydration(weightKg: Double, goal: String, normMl: Int, intervalMin: Int, enabled: Boolean): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        WaterSyncBus.updateHydrationProfile(context, weightKg, goal, normMl, intervalMin, enabled)
+        return JSONObject(WaterSyncBus.getHydrationStatusJson(context)).put("ok", true).toString()
+    }
+
+    @JavascriptInterface
+    fun getWaterHydrationStatus(): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return "{}"
+        return WaterSyncBus.getHydrationStatusJson(context)
+    }
+
+    @JavascriptInterface
+    fun testWaterSipNotification(): Boolean {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
+        return WaterSyncBus.dispatchWaterSipNotification(context, isTest = true)
+    }
+
+    @JavascriptInterface
+    fun setActiveSpeechLocale(speechLocale: String) {
+        activity.saveSpeechLocale(speechLocale)
     }
 
     @JavascriptInterface
@@ -2138,17 +2199,18 @@ class WebAppInterface(
             return JSONObject().put("ok", false).put("locked", true).toString()
         }
         return try {
-            val armed = CoachScheduler.scheduleDelayedRewardPhoto(
+            val res = CoachScheduler.scheduleDelayedRewardPhotoDetailed(
                 ctx = context,
                 contextHint = contextHint.take(200),
                 delaySeconds = delaySeconds
             )
             JSONObject()
-                .put("ok", armed)
+                .put("ok", res.scheduled)
+                .put("exact", res.exact)
                 .put("delaySeconds", delaySeconds.coerceIn(5, 3600))
                 .toString()
         } catch (e: Exception) {
-            JSONObject().put("ok", false).put("error", e.message ?: "Ошибка таймера награды").toString()
+            JSONObject().put("ok", false).put("exact", false).put("error", e.message ?: "Ошибка таймера награды").toString()
         }
     }
 

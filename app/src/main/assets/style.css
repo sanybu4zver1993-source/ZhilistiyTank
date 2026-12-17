@@ -44,7 +44,7 @@ input, textarea, select {
 }
 
 header {
-    padding: 12px 16px;
+    padding: calc(12px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) 12px calc(16px + env(safe-area-inset-left, 0px));
     background-color: var(--bg-card);
     border-bottom: 1px solid var(--border);
 }
@@ -115,8 +115,9 @@ h4 {
     align-items: center;
     justify-content: center;
     gap: 5px;
-    padding: 4px 9px;
-    min-height: 32px;
+    padding: 8px 12px;
+    min-height: 48px;
+    min-width: 48px;
     max-width: 100%;
     border-radius: 999px;
     font-size: 11.5px;
@@ -150,7 +151,7 @@ h4 {
 main {
     flex: 1;
     overflow-y: auto;
-    padding: 12px 14px 28px;
+    padding: 12px calc(14px + env(safe-area-inset-right, 0px)) calc(28px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px));
     display: flex;
     flex-direction: column;
 }
@@ -197,7 +198,7 @@ main {
 
 .nav-btn.nav-span-full {
     grid-column: 1 / -1;
-    min-height: 44px;
+    min-height: 48px;
 }
 
 .photo-preview-img {
@@ -297,7 +298,7 @@ body:not(.lockscreen-sos-mode) #btnReturnToCalc {
 
 .btn {
     padding: 10px 12px;
-    min-height: 46px;
+    min-height: 48px;
     border-radius: 10px;
     border: none;
     font-size: 13.5px;
@@ -313,7 +314,7 @@ body:not(.lockscreen-sos-mode) #btnReturnToCalc {
 }
 
 .btn:active { transform: scale(0.96); }
-.btn-sm { min-height: 38px; padding: 6px 9px; font-size: 12px; line-height: 1.22; }
+.btn-sm { min-height: 48px; padding: 8px 10px; font-size: 12px; line-height: 1.22; }
 .btn-primary { background-color: var(--primary); color: #000; }
 .btn-success { background-color: var(--success); color: #000; }
 .btn-warning { background-color: var(--warning); color: #000; }
@@ -329,7 +330,7 @@ textarea, input[type="text"], input[type="number"], input[type="password"], inpu
     border: 1px solid var(--border);
     color: var(--text-main);
     padding: 10px 12px;
-    min-height: 46px;
+    min-height: 48px;
     border-radius: 8px;
     width: 100%;
     max-width: 100%;
@@ -395,7 +396,8 @@ textarea {
 
 .chip-btn {
     padding: 8px 12px;
-    min-height: 40px;
+    min-height: 48px;
+    min-width: 48px;
     border-radius: 999px;
     border: 1px solid var(--border);
     background: var(--nav-bg);
@@ -501,7 +503,7 @@ textarea {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 20px;
+    padding: calc(20px + env(safe-area-inset-top, 0px)) calc(20px + env(safe-area-inset-right, 0px)) calc(20px + env(safe-area-inset-bottom, 0px)) calc(20px + env(safe-area-inset-left, 0px));
 }
 
 .modal-backdrop {
@@ -512,7 +514,7 @@ textarea {
     display: none;
     align-items: center;
     justify-content: center;
-    padding: 16px;
+    padding: calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
 }
 
 .modal-backdrop.open {
@@ -563,8 +565,9 @@ textarea {
 }
 
 .chart-tab-btn {
-    padding: 5px 10px;
-    min-height: 32px;
+    padding: 8px 12px;
+    min-height: 48px;
+    min-width: 48px;
     border-radius: 999px;
     border: 1px solid var(--border);
     background: var(--nav-bg);
@@ -582,14 +585,14 @@ textarea {
 
 .timeline-del-btn {
     width: auto;
-    min-height: 28px;
-    min-width: 30px;
-    padding: 2px 7px;
-    border-radius: 6px;
+    min-height: 48px;
+    min-width: 48px;
+    padding: 8px 10px;
+    border-radius: 8px;
     border: 1px solid var(--border);
     background: transparent;
     color: var(--danger);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
     cursor: pointer;
     flex-shrink: 0;
@@ -694,9 +697,9 @@ textarea {
 }
 
 .supp-stepper-btn {
-    min-width: 34px;
-    min-height: 30px;
-    padding: 2px 8px;
+    min-width: 48px;
+    min-height: 48px;
+    padding: 6px 10px;
     border-radius: 8px;
     border: 1px solid rgba(3, 218, 198, 0.5);
     background: rgba(3, 218, 198, 0.12);
@@ -722,9 +725,9 @@ textarea {
 }
 
 .supp-icon-btn {
-    min-width: 32px;
-    min-height: 32px;
-    padding: 2px 6px;
+    min-width: 48px;
+    min-height: 48px;
+    padding: 6px 8px;
     border-radius: 8px;
     border: 1px solid var(--border);
     background: var(--nav-bg);
@@ -799,19 +802,19 @@ textarea {
 }
 
 .chat-copy-btn {
-    width: 28px;
-    height: 28px;
-    min-width: 28px;
-    min-height: 28px;
+    width: 48px;
+    height: 48px;
+    min-width: 48px;
+    min-height: 48px;
     padding: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: 6px;
+    border-radius: 8px;
     border: 1px solid var(--border);
     background: rgba(255, 255, 255, 0.04);
     color: var(--text-muted);
-    font-size: 13px;
+    font-size: 14px;
     line-height: 1;
     cursor: pointer;
     flex-shrink: 0;
@@ -824,13 +827,14 @@ textarea {
 }
 
 .chat-speak-btn {
-    min-width: 30px;
-    height: 28px;
-    padding: 0 7px;
+    min-width: 48px;
+    min-height: 48px;
+    height: 48px;
+    padding: 0 10px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: 6px;
+    border-radius: 8px;
     border: 1px solid rgba(187, 134, 252, 0.35);
     background: rgba(187, 134, 252, 0.10);
     color: var(--primary);
@@ -862,8 +866,8 @@ textarea {
     width: auto;
     flex-shrink: 0;
     white-space: nowrap;
-    min-height: 36px;
-    padding: 4px 10px;
+    min-height: 48px;
+    padding: 8px 12px;
     font-size: 12px;
 }
 
@@ -968,8 +972,8 @@ textarea {
 }
 
 .reward-deck-reset-btn {
-    min-height: 36px;
-    padding: 4px 10px;
+    min-height: 48px;
+    padding: 8px 12px;
     font-size: 11px;
     width: auto;
 }
@@ -994,8 +998,9 @@ textarea {
 }
 
 .preset-chip {
-    padding: 5px 9px;
-    min-height: 32px;
+    padding: 8px 12px;
+    min-height: 48px;
+    min-width: 48px;
     border-radius: 8px;
     border: 1px solid var(--border);
     background: var(--nav-bg);
@@ -1012,20 +1017,20 @@ textarea {
 
 .stealth-lang-bar {
     position: fixed;
-    top: 12px;
-    right: 12px;
+    top: calc(12px + env(safe-area-inset-top, 0px));
+    right: calc(12px + env(safe-area-inset-right, 0px));
     z-index: 30;
 }
 
 [dir="rtl"] .stealth-lang-bar {
     right: auto;
-    left: 12px;
+    left: calc(12px + env(safe-area-inset-left, 0px));
 }
 
 .stealth-lang-select {
-    min-height: 40px;
+    min-height: 48px;
     max-width: 175px;
-    padding: 6px 10px;
+    padding: 8px 12px;
     border-radius: 10px;
     border: 1px solid var(--border);
     background: rgba(22, 27, 34, 0.92);
@@ -1275,7 +1280,7 @@ textarea {
 .vika-slot-time {
     width: 88px;
     min-width: 82px;
-    min-height: 40px;
+    min-height: 48px;
     padding: 6px 4px;
     font-size: 13px;
     flex-shrink: 0;
@@ -1284,15 +1289,15 @@ textarea {
 .vika-slot-scenario {
     flex: 1;
     min-width: 0;
-    min-height: 40px;
+    min-height: 48px;
     padding: 6px 24px 6px 8px;
     font-size: 12.5px;
 }
 
 .vika-slot-del {
-    width: 38px !important;
-    min-width: 38px;
-    min-height: 40px;
+    width: 48px !important;
+    min-width: 48px;
+    min-height: 48px;
     padding: 0;
     flex-shrink: 0;
     color: var(--danger);
@@ -1343,14 +1348,15 @@ details > summary::-webkit-details-marker {
 }
 
 .help-dot-btn {
-    width: 30px;
-    height: 30px;
-    min-width: 30px;
-    min-height: 30px;
+    width: 48px;
+    height: 48px;
+    min-width: 48px;
+    min-height: 48px;
+    margin: -8px -6px;
     padding: 0;
     border-radius: 50%;
-    border: 1px solid rgba(187, 134, 252, 0.45);
-    background: rgba(187, 134, 252, 0.14);
+    border: none;
+    background: radial-gradient(circle, rgba(187, 134, 252, 0.16) 0%, rgba(187, 134, 252, 0.16) 15px, rgba(187, 134, 252, 0.45) 15.5px, transparent 16.5px);
     color: var(--primary);
     font-size: 13px;
     font-weight: 800;
@@ -1360,12 +1366,12 @@ details > summary::-webkit-details-marker {
     justify-content: center;
     cursor: pointer;
     flex-shrink: 0;
-    transition: transform 0.1s, background-color 0.15s;
+    transition: transform 0.1s, opacity 0.15s;
 }
 
 .help-dot-btn:active {
     transform: scale(0.92);
-    background: rgba(187, 134, 252, 0.30);
+    background: radial-gradient(circle, rgba(187, 134, 252, 0.32) 0%, rgba(187, 134, 252, 0.32) 15.5px, transparent 16.5px);
 }
 
 .help-modal-text {
@@ -1389,8 +1395,8 @@ details > summary::-webkit-details-marker {
 
 .help-code-btn {
     width: 100%;
-    min-height: 40px;
-    padding: 6px 10px;
+    min-height: 48px;
+    padding: 8px 10px;
     border-radius: 8px;
     border: 1px solid var(--border);
     background: #0d1117;
@@ -1418,8 +1424,8 @@ details > summary::-webkit-details-marker {
 .chip-grid-3 .daily-stage-btn {
     width: 100%;
     min-width: 0;
-    min-height: 44px;
-    padding: 5px 4px;
+    min-height: 48px;
+    padding: 8px 6px;
     border-radius: 10px;
     font-size: 11.5px;
     line-height: 1.2;
@@ -1498,8 +1504,8 @@ details > summary::-webkit-details-marker {
 }
 
 .supp-checkbox-sm {
-    width: 20px;
-    height: 20px;
+    width: 24px;
+    height: 24px;
     flex-shrink: 0;
     accent-color: var(--success);
     cursor: pointer;
@@ -1513,30 +1519,30 @@ details > summary::-webkit-details-marker {
 }
 
 .supp-compact-card .supp-stepper-btn {
-    min-width: 30px;
-    min-height: 28px;
-    padding: 2px 7px;
+    min-width: 48px;
+    min-height: 48px;
+    padding: 6px 8px;
     font-size: 11.5px;
 }
 
 .supp-compact-card .supp-icon-btn {
-    min-width: 28px;
-    min-height: 28px;
-    padding: 1px 5px;
+    min-width: 48px;
+    min-height: 48px;
+    padding: 6px 8px;
     font-size: 12px;
 }
 
 /* Часть Е: Каскадные кнопки с треугольниками (▼), вставка ключа и 360dp правки */
 html, body, #app-shell, .main-content, .module {
     max-width: 100%;
-    overflow-x: hidden;
+    overflow-x: clip;
     box-sizing: border-box;
 }
 
 .cascade-select {
     border-color: rgba(187, 134, 252, 0.42);
     background-color: #12171f;
-    min-height: 44px;
+    min-height: 48px;
     font-size: 13px;
     font-weight: 700;
     padding: 8px 30px 8px 10px;
@@ -1564,8 +1570,9 @@ html, body, #app-shell, .main-content, .module {
 
 .key-paste-btn {
     width: auto !important;
-    min-width: 44px;
-    padding: 6px 9px !important;
+    min-width: 48px;
+    min-height: 48px;
+    padding: 8px 10px !important;
     flex-shrink: 0;
     white-space: nowrap !important;
 }
@@ -1599,21 +1606,25 @@ html, body, #app-shell, .main-content, .module {
         padding: 6px 26px 6px 7px;
     }
     .vika-slot-del {
-        width: 34px !important;
-        min-width: 34px;
+        width: 48px !important;
+        min-width: 48px;
+        min-height: 48px;
     }
     .btn {
         font-size: 13px;
         padding: 9px 10px;
+        min-height: 48px;
     }
     .btn-sm {
         font-size: 11.5px;
-        padding: 6px 7px;
+        padding: 8px 7px;
+        min-height: 48px;
     }
     select, .cascade-select {
         font-size: 12.5px;
         padding: 8px 26px 8px 8px;
         background-position: right 8px center;
+        min-height: 48px;
     }
 }
 

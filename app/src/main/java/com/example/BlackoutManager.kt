@@ -14,6 +14,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.time.DateTimeException
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.Calendar
 import java.util.Locale
 
@@ -32,6 +38,8 @@ object BlackoutManager {
     private const val KEY_LAST_MACRO_NOTE = "last_macro_note"
     private const val KEY_LAST_MACRO_AT = "last_macro_at"
 
+    const val SCHEDULE_STALE_TTL_MS = 36L * 60L * 60L * 1000L
+
     const val ACTION_INGEST_EVENT = "com.veinytank.app.ACTION_INGEST_EVENT"
     const val ACTION_BLACKOUT_UPDATED = "com.veinytank.app.ACTION_BLACKOUT_UPDATED"
     const val PERM_SHIZUKU = "moe.shizuku.manager.permission.API_V23"
@@ -39,6 +47,14 @@ object BlackoutManager {
     const val PKG_SHIZUKU = "moe.shizuku.privileged.api"
     const val PKG_TERMUX = "com.termux"
     const val PKG_MACRODROID = "com.arlosoft.macrodroid"
+
+    private val OUTAGE_CONTEXT_REGEX = Regex(
+        """(гпв|відключ|отключ|обмеж|огранич|світл|свет|електр|блекаут|blackout|черг|очеред|обленерго|oblenergo|choe|дтек|dtek|знеструм|графік\s+відкл|график\s+откл)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val TOMORROW_WORD_REGEX = Regex("""(?<!\p{L})(завтра|tomorrow)(?!\p{L})""", RegexOption.IGNORE_CASE)
+    private val TODAY_WORD_REGEX = Regex("""(?<!\p{L})(сьогодні|сегодня|today|зараз|сейчас)(?!\p{L})""", RegexOption.IGNORE_CASE)
+    private val EXPLICIT_DATE_REGEX = Regex("""\b(\d{4}-\d{2}-\d{2}|\d{1,2}[-./]\d{1,2}[-./]\d{2,4})\b""")
 
     data class BlackoutInterval(
         val startMs: Long,
@@ -88,17 +104,67 @@ object BlackoutManager {
             .commit()
     }
 
+    fun hasOutageContext(text: String): Boolean =
+        OUTAGE_CONTEXT_REGEX.containsMatchIn(text)
+
+    private fun parseStrictLocalDate(dateRaw: String): LocalDate? {
+        val trimmed = dateRaw.trim()
+        if (trimmed.isEmpty()) return null
+        val dParts = trimmed.split('-', '.', '/')
+        if (dParts.size != 3) return null
+        val a = dParts[0].toIntOrNull() ?: return null
+        val b = dParts[1].toIntOrNull() ?: return null
+        val c = dParts[2].toIntOrNull() ?: return null
+        val (year, month, day) = if (a > 1000) {
+            Triple(a, b, c)
+        } else {
+            val fullYear = if (c < 100) 2000 + c else c
+            Triple(fullYear, b, a)
+        }
+        return try {
+            LocalDate.of(year, month, day)
+        } catch (_: DateTimeException) {
+            null
+        }
+    }
+
+    private fun parseStrictLocalTime(timeRaw: String): LocalTime? {
+        val tmParts = timeRaw.trim().split(':')
+        if (tmParts.size != 2) return null
+        val hh = tmParts[0].toIntOrNull() ?: return null
+        val mm = tmParts[1].toIntOrNull() ?: return null
+        if (hh !in 0..23 || mm !in 0..59) return null
+        return try {
+            LocalTime.of(hh, mm)
+        } catch (_: DateTimeException) {
+            null
+        }
+    }
+
     /**
      * Local 1ms regex/JSON parser (0 AI tokens!) for ChOE-bot / Oblenergo / generic outage text.
      * Supports:
      * 1) `Початок: DD-MM-YYYY HH:MM` ... `Закінчення: DD-MM-YYYY HH:MM` (also DD.MM.YYYY / YYYY-MM-DD / Початок:/Конец:)
-     * 2) Ranges like `09:30 - 13:00` or `с 09:30 до 13:00` or `з 09:30 по 13:00`
+     * 2) Ranges like `09:30 - 13:00` or `с 09:30 до 13:00` or `з 09:30 по 13:00` (ONLY when outage context is present)
      * 3) JSON array `[{"startMs":...,"endMs":...}]` or `[{"start":"09:30","end":"13:00"}]`
      */
     fun parseScheduleIntervals(rawText: String, refNowMs: Long = System.currentTimeMillis()): List<BlackoutInterval> {
         val trimmed = rawText.trim()
         if (trimmed.isEmpty()) return emptyList()
 
+        // If a combined note preserves an [Авто-перехват]: section at the tail, parse the authoritative latest update first.
+        val autoTag = "[Авто-перехват]:"
+        val lastAutoIdx = trimmed.lastIndexOf(autoTag)
+        if (lastAutoIdx > 0) {
+            val tailSlice = trimmed.substring(lastAutoIdx + autoTag.length).trim()
+            if (tailSlice.isNotEmpty()) {
+                val tailIntervals = parseScheduleIntervals(tailSlice, refNowMs)
+                if (tailIntervals.isNotEmpty()) return tailIntervals
+            }
+        }
+
+        val zone = ZoneId.systemDefault()
+        val refDate = Instant.ofEpochMilli(refNowMs).atZone(zone).toLocalDate()
         val collected = mutableListOf<BlackoutInterval>()
 
         // Path A: structured JSON array
@@ -126,10 +192,10 @@ object BlackoutManager {
             }
         }
 
-        // Path B: Oblenergo bot explicit Початок / Закінчення pairs
+        // Path B: Oblenergo bot explicit Початок / Закінчення pairs (never cross another Початок)
         if (collected.isEmpty()) {
             val pairRegex = Regex(
-                """(?:Початок|Начало)\s*:\s*(\d{2,4}[-./]\d{2}[-./]\d{2,4})?\s*(\d{1,2}:\d{2})[\s\S]{0,120}?(?:Закінчення|Конец|Кінець)\s*:\s*(\d{2,4}[-./]\d{2}[-./]\d{2,4})?\s*(\d{1,2}:\d{2})""",
+                """(?:Початок|Начало)\s*:\s*(\d{2,4}[-./]\d{2}[-./]\d{2,4})?\s*(\d{1,2}:\d{2})(?:(?!(?:Початок|Начало)\s*:)[\s\S]){0,120}?(?:Закінчення|Конец|Кінець)\s*:\s*(\d{2,4}[-./]\d{2}[-./]\d{2,4})?\s*(\d{1,2}:\d{2})""",
                 RegexOption.IGNORE_CASE
             )
             for (m in pairRegex.findAll(trimmed)) {
@@ -137,9 +203,17 @@ object BlackoutManager {
                 val t1 = m.groupValues[2].trim()
                 val d2 = m.groupValues[3].trim().ifEmpty { d1 }
                 val t2 = m.groupValues[4].trim()
-                val startMs = parseDateAndTimeToMs(d1, t1, refNowMs) ?: continue
-                var endMs = parseDateAndTimeToMs(d2, t2, refNowMs) ?: continue
-                if (endMs <= startMs) endMs += 24L * 60L * 60L * 1000L
+                val startTime = parseStrictLocalTime(t1) ?: continue
+                val endTime = parseStrictLocalTime(t2) ?: continue
+                val startDate = if (d1.isNotEmpty()) parseStrictLocalDate(d1) ?: continue else refDate
+                val endDateExplicit = if (d2.isNotEmpty()) parseStrictLocalDate(d2) ?: continue else startDate
+                val startZdt = ZonedDateTime.of(startDate, startTime, zone)
+                var endZdt = ZonedDateTime.of(endDateExplicit, endTime, zone)
+                if (!endZdt.isAfter(startZdt)) {
+                    endZdt = ZonedDateTime.of(endDateExplicit.plusDays(1), endTime, zone)
+                }
+                val startMs = startZdt.toInstant().toEpochMilli()
+                val endMs = endZdt.toInstant().toEpochMilli()
                 val prefixSlice = trimmed.substring(maxOf(0, m.range.first - 80), m.range.first).lowercase(Locale.ROOT)
                 val kind = if (prefixSlice.contains("обмежен")) "LIMIT" else "GPV"
                 collected.add(BlackoutInterval(startMs, endMs, kind))
@@ -147,17 +221,56 @@ object BlackoutManager {
         }
 
         // Path C: Generic time ranges (`09:30-13:00`, `09.30-13.00`, `с 16:30 до 20:00`, `з 09:30 по 13:00`)
-        if (collected.isEmpty()) {
-            val tomorrowMention = Regex("""\b(завтра|tomorrow)\b""", RegexOption.IGNORE_CASE)
-                .find(trimmed)?.range?.first ?: Int.MAX_VALUE
+        // Requires explicit outage context to avoid turning office/bus hours into blackouts.
+        if (collected.isEmpty() && hasOutageContext(trimmed)) {
             val rangeRegex = Regex("""(?:^|[\s,;(\[:])(?:[сз]\s+)?(\d{1,2}[:.]\d{2})\s*(?:[-–—]|до|по)\s*(\d{1,2}[:.]\d{2})(?=$|[\s,;.)\]])""")
-            for (m in rangeRegex.findAll(trimmed)) {
-                val isTomorrow = m.range.first > tomorrowMention
-                val baseMs = if (isTomorrow) refNowMs + 24L * 60L * 60L * 1000L else refNowMs
-                val t1 = m.groupValues[1].replace('.', ':')
-                val t2 = m.groupValues[2].replace('.', ':')
-                val pair = parseHhMmPair(t1, t2, "", baseMs) ?: continue
-                collected.add(BlackoutInterval(pair.first, pair.second, "GPV"))
+            var sectionDate: LocalDate = refDate
+            for (rawLine in trimmed.replace("\r\n", "\n").split('\n')) {
+                val line = rawLine.trim()
+                if (line.isEmpty()) continue
+                val lineDates = EXPLICIT_DATE_REGEX.findAll(line).toList()
+                val lineTomorrow = TOMORROW_WORD_REGEX.findAll(line).toList()
+                val lineToday = TODAY_WORD_REGEX.findAll(line).toList()
+
+                // Update section date if line acts as header or sets context
+                var headerDate = sectionDate
+                val firstRangePos = rangeRegex.find(line)?.range?.first ?: Int.MAX_VALUE
+                val headerSlice = if (firstRangePos == Int.MAX_VALUE) line else line.substring(0, firstRangePos)
+                val headerExplicit = EXPLICIT_DATE_REGEX.findAll(headerSlice).lastOrNull()?.let { parseStrictLocalDate(it.groupValues[1]) }
+                val headerTomPos = TOMORROW_WORD_REGEX.findAll(headerSlice).lastOrNull()?.range?.first ?: -1
+                val headerTodPos = TODAY_WORD_REGEX.findAll(headerSlice).lastOrNull()?.range?.first ?: -1
+
+                if (headerExplicit != null) {
+                    headerDate = headerExplicit
+                    sectionDate = headerExplicit
+                } else if (headerTomPos > headerTodPos && headerTomPos >= 0) {
+                    headerDate = refDate.plusDays(1)
+                    sectionDate = headerDate
+                } else if (headerTodPos > headerTomPos && headerTodPos >= 0) {
+                    headerDate = refDate
+                    sectionDate = headerDate
+                }
+
+                for (m in rangeRegex.findAll(line)) {
+                    val pos = m.range.first
+                    val latestExplicit = lineDates.lastOrNull { it.range.first <= pos }?.let {
+                        parseStrictLocalDate(it.groupValues[1]) to it.range.first
+                    }
+                    val latestTomPos = lineTomorrow.lastOrNull { it.range.first <= pos }?.range?.first ?: -1
+                    val latestTodPos = lineToday.lastOrNull { it.range.first <= pos }?.range?.first ?: -1
+
+                    val baseDate = when {
+                        latestExplicit?.first != null && latestExplicit.second > maxOf(latestTomPos, latestTodPos) -> latestExplicit.first!!
+                        latestTomPos > latestTodPos && latestTomPos >= 0 -> refDate.plusDays(1)
+                        latestTodPos > latestTomPos && latestTodPos >= 0 -> refDate
+                        else -> headerDate
+                    }
+                    val t1 = m.groupValues[1].replace('.', ':')
+                    val t2 = m.groupValues[2].replace('.', ':')
+                    val pair = parseHhMmPair(t1, t2, "", refNowMs, baseDate) ?: continue
+                    val lineKind = if (line.lowercase(Locale.ROOT).contains("обмежен")) "LIMIT" else "GPV"
+                    collected.add(BlackoutInterval(pair.first, pair.second, lineKind))
+                }
             }
         }
 
@@ -183,45 +296,39 @@ object BlackoutManager {
     }
 
     private fun parseDateAndTimeToMs(dateRaw: String, timeRaw: String, refNowMs: Long): Long? {
-        val tmParts = timeRaw.split(":")
-        if (tmParts.size != 2) return null
-        val hh = tmParts[0].toIntOrNull() ?: return null
-        val mm = tmParts[1].toIntOrNull() ?: return null
-        if (hh !in 0..23 || mm !in 0..59) return null
-
-        val cal = Calendar.getInstance().apply {
-            timeInMillis = refNowMs
-            set(Calendar.HOUR_OF_DAY, hh)
-            set(Calendar.MINUTE, mm)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
+        val lt = parseStrictLocalTime(timeRaw) ?: return null
+        val zone = ZoneId.systemDefault()
+        val refDate = Instant.ofEpochMilli(refNowMs).atZone(zone).toLocalDate()
+        val targetDate = if (dateRaw.trim().isNotEmpty()) {
+            parseStrictLocalDate(dateRaw) ?: return null
+        } else {
+            refDate
         }
-        if (dateRaw.isNotEmpty()) {
-            val dParts = dateRaw.split('-', '.', '/')
-            if (dParts.size == 3) {
-                val a = dParts[0].toIntOrNull() ?: return null
-                val b = dParts[1].toIntOrNull() ?: return null
-                val c = dParts[2].toIntOrNull() ?: return null
-                val (year, month, day) = if (a > 1000) {
-                    Triple(a, b, c)
-                } else {
-                    val fullYear = if (c < 100) 2000 + c else c
-                    Triple(fullYear, b, a)
-                }
-                if (month !in 1..12 || day !in 1..31) return null
-                cal.set(Calendar.YEAR, year)
-                cal.set(Calendar.MONTH, month - 1)
-                cal.set(Calendar.DAY_OF_MONTH, day)
-            }
-        }
-        return cal.timeInMillis
+        return ZonedDateTime.of(targetDate, lt, zone).toInstant().toEpochMilli()
     }
 
-    private fun parseHhMmPair(startStr: String, endStr: String, dateStr: String, refNowMs: Long): Pair<Long, Long>? {
-        val sMs = parseDateAndTimeToMs(dateStr, startStr.trim(), refNowMs) ?: return null
-        var eMs = parseDateAndTimeToMs(dateStr, endStr.trim(), refNowMs) ?: return null
-        if (eMs <= sMs) eMs += 24L * 60L * 60L * 1000L
-        return sMs to eMs
+    private fun parseHhMmPair(
+        startStr: String,
+        endStr: String,
+        dateStr: String,
+        refNowMs: Long,
+        baseLocalDate: LocalDate? = null
+    ): Pair<Long, Long>? {
+        val st = parseStrictLocalTime(startStr) ?: return null
+        val et = parseStrictLocalTime(endStr) ?: return null
+        val zone = ZoneId.systemDefault()
+        val refDate = baseLocalDate ?: Instant.ofEpochMilli(refNowMs).atZone(zone).toLocalDate()
+        val targetDate = if (dateStr.trim().isNotEmpty()) {
+            parseStrictLocalDate(dateStr) ?: return null
+        } else {
+            refDate
+        }
+        val startZdt = ZonedDateTime.of(targetDate, st, zone)
+        var endZdt = ZonedDateTime.of(targetDate, et, zone)
+        if (!endZdt.isAfter(startZdt)) {
+            endZdt = ZonedDateTime.of(targetDate.plusDays(1), et, zone)
+        }
+        return startZdt.toInstant().toEpochMilli() to endZdt.toInstant().toEpochMilli()
     }
 
     fun sanitizeOutageRawText(raw: String?): String {
@@ -276,16 +383,25 @@ object BlackoutManager {
                 .put("preservedExisting", true)
         }
         val isAutoNotif = source.startsWith("notif", ignoreCase = true)
+        val prevSource = sp.getString(KEY_SOURCE, "") ?: ""
+        val prevWasNotif = prevSource.startsWith("notif", ignoreCase = true)
         val prevRaw = sanitizeOutageRawText(sp.getString(KEY_RAW_TEXT, null) ?: sp.getString(KEY_RAW_PREVIEW, ""))
         val prevSavedAt = sp.getLong(KEY_RAW_SAVED_AT_MS, sp.getLong(KEY_UPDATED_AT_MS, 0L))
         val prevIsFresh = prevSavedAt > 0L && (nowMs - prevSavedAt) in 0L..86_400_000L
-        val finalRawText = if (isAutoNotif && prevIsFresh && prevRaw.length > trimmed.length) {
+
+        // When an auto-notification updates a previous auto-notification and carries concrete intervals,
+        // replace instead of merging cancelled intervals; preserve longer non-notif manual header only once.
+        val shouldAppendToManual = isAutoNotif && !prevWasNotif && prevIsFresh && prevRaw.length > trimmed.length
+        val finalRawText = if (shouldAppendToManual) {
             if (prevRaw.contains(trimmed)) prevRaw
-            else "$prevRaw\n\n[Авто-перехват]: $trimmed".take(6000)
+            else {
+                val baseWithoutOldAuto = prevRaw.substringBefore("\n\n[Авто-перехват]:").trim()
+                "$baseWithoutOldAuto\n\n[Авто-перехват]: $trimmed".take(6000)
+            }
         } else {
             trimmed.take(6000)
         }
-        val finalSavedAt = if (isAutoNotif && prevIsFresh && prevSavedAt > 0L && prevRaw.length > trimmed.length) {
+        val finalSavedAt = if (shouldAppendToManual && prevSavedAt > 0L) {
             prevSavedAt
         } else {
             nowMs
@@ -332,6 +448,11 @@ object BlackoutManager {
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val rawArr = runCatching { JSONArray(sp.getString(KEY_INTERVALS_JSON, "[]") ?: "[]") }.getOrDefault(JSONArray())
         val keptArr = JSONArray()
+        val keptLabels = mutableListOf<String>()
+        val zone = ZoneId.systemDefault()
+        val nowZdt = Instant.ofEpochMilli(nowMs).atZone(zone)
+        val restoredAtStr = String.format("%02d:%02d", nowZdt.hour, nowZdt.minute)
+
         for (i in 0 until rawArr.length()) {
             val o = rawArr.optJSONObject(i) ?: continue
             val sMs = o.optLong("startMs", 0L)
@@ -339,12 +460,29 @@ object BlackoutManager {
             // Keep only strictly upcoming intervals; drop active outage containing nowMs
             if (sMs > nowMs && eMs > sMs) {
                 keptArr.put(o)
+                val sz = Instant.ofEpochMilli(sMs).atZone(zone)
+                val ez = Instant.ofEpochMilli(eMs).atZone(zone)
+                keptLabels.add(
+                    String.format(
+                        "%02d.%02d %02d:%02d-%02d:%02d",
+                        sz.dayOfMonth, sz.monthValue, sz.hour, sz.minute, ez.hour, ez.minute
+                    )
+                )
             }
         }
+        val reconciledRaw = if (keptLabels.isNotEmpty()) {
+            "⚡ Свет дали досрочно в $restoredAtStr · Остались плановые: ${keptLabels.joinToString(", ")}"
+        } else {
+            "⚡ Свет дали досрочно в $restoredAtStr (активных отключений больше нет)."
+        }
+
         sp.edit()
             .putString(KEY_INTERVALS_JSON, keptArr.toString())
             .putLong(KEY_UPDATED_AT_MS, nowMs)
+            .putLong(KEY_RAW_SAVED_AT_MS, nowMs)
             .putString(KEY_SOURCE, "chat_restored")
+            .putString(KEY_RAW_TEXT, reconciledRaw.take(6000))
+            .putString(KEY_RAW_PREVIEW, reconciledRaw.take(400))
             .remove(KEY_AI_WINDOW_LAST_KEY)
             .remove(KEY_AI_WINDOW_LAST_HASH)
             .commit()
@@ -396,6 +534,7 @@ object BlackoutManager {
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val rawArr = runCatching { JSONArray(sp.getString(KEY_INTERVALS_JSON, "[]") ?: "[]") }.getOrDefault(JSONArray())
         val updatedAtMs = sp.getLong(KEY_UPDATED_AT_MS, 0L)
+        val rawSavedAtMs = sp.getLong(KEY_RAW_SAVED_AT_MS, updatedAtMs)
         val source = sp.getString(KEY_SOURCE, "") ?: ""
 
         val intervals = mutableListOf<BlackoutInterval>()
@@ -425,6 +564,9 @@ object BlackoutManager {
             else String.format("%02d.%02d %02d:%02d", c.get(Calendar.DAY_OF_MONTH), c.get(Calendar.MONTH) + 1, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))
         }
 
+        val freshnessRefMs = maxOf(updatedAtMs, rawSavedAtMs)
+        val isFreshSchedule = freshnessRefMs > 0L && (nowMs - freshnessRefMs) <= SCHEDULE_STALE_TTL_MS
+
         val statusCode: String
         val badgeText: String
         var minutesUntilChange = -1L
@@ -437,9 +579,12 @@ object BlackoutManager {
             statusCode = "UPCOMING"
             minutesUntilChange = ((nextUp.startMs - nowMs) / 60_000L).coerceAtLeast(0L)
             badgeText = "⚡ Свет до ${fmtDayTime(nextUp.startMs)}"
-        } else if (updatedAtMs > 0L) {
+        } else if (updatedAtMs > 0L && isFreshSchedule) {
             statusCode = "CLEAR"
             badgeText = "⚡ По графику чисто"
+        } else if (updatedAtMs > 0L) {
+            statusCode = "STALE"
+            badgeText = "⚡ График устарел"
         } else {
             statusCode = "NONE"
             badgeText = ""
@@ -450,6 +595,7 @@ object BlackoutManager {
             "BLACKOUT_NOW" -> "Сейчас ОТКЛЮЧЕНИЕ света (до ${fmtTime(activeNow!!.endMs)}). График: ${summaryLines.joinToString(", ")}"
             "UPCOMING" -> "Свет ЕСТЬ до ${fmtDayTime(nextUp!!.startMs)} (через ${minutesUntilChange} мин откл.). График: ${summaryLines.joinToString(", ")}"
             "CLEAR" -> "По загруженному графику отключений на сегодня/завтра нет."
+            "STALE" -> "Загруженный график света устарел (> 36 ч) — актуальность отключений неизвестна."
             else -> ""
         }
 
@@ -465,12 +611,12 @@ object BlackoutManager {
         }
 
         val savedRawText = sanitizeOutageRawText(sp.getString(KEY_RAW_TEXT, null) ?: sp.getString(KEY_RAW_PREVIEW, ""))
-        val rawSavedAtMs = sp.getLong(KEY_RAW_SAVED_AT_MS, updatedAtMs)
 
         return JSONObject()
             .put("ok", true)
             .put("status", statusCode)
             .put("badgeText", badgeText)
+            .put("scheduleStale", statusCode == "STALE")
             .put("minutesUntilChange", minutesUntilChange)
             .put("activeEndTime", activeNow?.let { fmtTime(it.endMs) } ?: "")
             .put("nextStartTime", nextUp?.let { fmtDayTime(it.startMs) } ?: "")

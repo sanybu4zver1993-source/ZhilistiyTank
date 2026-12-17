@@ -14,10 +14,12 @@ class TankBootReceiver : BroadcastReceiver() {
             action == "android.intent.action.QUICKBOOT_POWERON" ||
             action == "com.htc.intent.action.QUICKBOOT_POWERON"
         ) {
-            val appCtx = context.applicationContext
-            WaterSyncBus.rescheduleOnBoot(appCtx)
-            CoachScheduler.rescheduleOnBootIfEnabled(appCtx)
-            VikaCallManager.rescheduleOnBoot(appCtx)
+            val appCtx = context.applicationContext ?: context
+            TankAlarmReceiver.runBroadcastTaskAsync(this, appCtx, 2, "bootReschedule", wakeTimeoutMs = 15_000L) {
+                WaterSyncBus.rescheduleOnBoot(appCtx)
+                CoachScheduler.rescheduleOnBootIfEnabled(appCtx)
+                VikaCallManager.rescheduleOnBoot(appCtx)
+            }
         }
     }
 }
