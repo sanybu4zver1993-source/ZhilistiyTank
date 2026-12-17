@@ -297,6 +297,7 @@ function createDefaultState() {
             visionStyle: "cheeky_wife",
             syncAiStyles: true,
             nextDnsHost: "",
+            orbotSocksEnabled: false,
             alertsInUaToken: "",
             hasAlertsInUaToken: false,
             alertsInUaTokenMasked: "",
@@ -583,6 +584,7 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.apiKeys.trainerStyle = String(merged.apiKeys.trainerStyle || "cheeky_wife");
     merged.apiKeys.visionStyle = String(merged.apiKeys.visionStyle || merged.apiKeys.trainerStyle || "cheeky_wife");
     merged.apiKeys.syncAiStyles = merged.apiKeys.syncAiStyles !== false;
+    merged.apiKeys.orbotSocksEnabled = Boolean(merged.apiKeys.orbotSocksEnabled);
     merged.apiKeys.cascadeMigratedV4 = true;
     merged.apiKeys.cascadeMigratedV5 = true;
 

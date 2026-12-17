@@ -2,6 +2,8 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -3893,11 +3895,21 @@ class ExampleRobolectricTest {
 
       // 2. Fast ROLE_CALL cascades exact order
       assertEquals(
-        listOf("@cf/daily-co/phonellm-mini-alpha-2", "@cf/openai/gpt-oss-20b"),
+        listOf(
+          "@cf/daily-co/phonellm-mini-alpha-2",
+          "@cf/openai/gpt-oss-20b",
+          "@cf/meta/llama-3.2-3b-instruct",
+          "@cf/ibm-granite/granite-4.0-h-micro"
+        ),
         AiModelPolicy.getCascadeForProvider("cloudflare", AiModelPolicy.ROLE_CALL)
       )
       assertEquals(
-        listOf("nvidia/nemotron-3.5-lightning-30b-a3b", "z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash"),
+        listOf(
+          "nvidia/nemotron-3.5-lightning-30b-a3b",
+          "z-ai/glm-5.3-flash",
+          "minimaxai/minimax-m3.1-flash",
+          "google/gemma-3-12b-it"
+        ),
         AiModelPolicy.getCascadeForProvider("nvidia", AiModelPolicy.ROLE_CALL)
       )
       assertEquals(
@@ -4053,6 +4065,257 @@ class ExampleRobolectricTest {
 
     val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
     org.junit.Assert.assertTrue(html.contains("cancelPendingUnlock"))
+  }
+
+  @Test
+  fun `Part 2 Orbot SOCKS5 fail-closed SSRF bounded streams call deadlines privacy scrubbing and policy align`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    ResilientNetwork.init(context)
+    try {
+      // 1. Fast TCP loopback preflight (< 500ms on closed port, true on live ServerSocket)
+      val probeUnused = java.net.ServerSocket(0).use { it.localPort }
+      val t0 = android.os.SystemClock.elapsedRealtime()
+      org.junit.Assert.assertFalse(
+        ResilientNetwork.isLoopbackEndpointReachable("http://127.0.0.1:$probeUnused/v1/chat/completions", 250)
+      )
+      val deadMs = android.os.SystemClock.elapsedRealtime() - t0
+      org.junit.Assert.assertTrue("Dead loopback probe took too long: ${deadMs}ms", deadMs < 1_500L)
+      org.junit.Assert.assertFalse(
+        ResilientNetwork.isLoopbackEndpointReachable("https://api.openai.com/v1/chat/completions", 250)
+      )
+
+      java.net.ServerSocket(0, 2, java.net.InetAddress.getByName("127.0.0.1")).use { liveSrv ->
+        org.junit.Assert.assertTrue(
+          ResilientNetwork.isLoopbackEndpointReachable("http://127.0.0.1:${liveSrv.localPort}/v1/chat/completions", 250)
+        )
+      }
+
+      // 2. Bounded HTTP response reader enforces strict memory ceiling
+      val plainMedia = "text/plain; charset=utf-8".toMediaType()
+      val okBody = "hello-tank".toResponseBody(plainMedia)
+      assertEquals("hello-tank", ResilientNetwork.readResponseBodyTextBounded(okBody, 64L))
+
+      val hugeBody = ByteArray(128) { 'A'.code.toByte() }.toResponseBody(plainMedia)
+      val declaredTooLarge = runCatching {
+        ResilientNetwork.readResponseBodyTextBounded(hugeBody, 32L)
+      }
+      org.junit.Assert.assertTrue(declaredTooLarge.isFailure)
+      org.junit.Assert.assertTrue(declaredTooLarge.exceptionOrNull() is java.io.IOException)
+
+      // Streaming body with unknown contentLength (-1L) must still abort once > maxBytes
+      val streamTooLargeBody = object : okhttp3.ResponseBody() {
+        override fun contentType() = plainMedia
+        override fun contentLength() = -1L
+        override fun source(): okio.BufferedSource {
+          val buf = okio.Buffer().write(ByteArray(256) { 'B'.code.toByte() })
+          return buf
+        }
+      }
+      val streamOverflow = runCatching {
+        ResilientNetwork.readResponseBodyBytesBounded(streamTooLargeBody, 64L)
+      }
+      org.junit.Assert.assertTrue(streamOverflow.isFailure)
+      org.junit.Assert.assertTrue(streamOverflow.exceptionOrNull() is java.io.IOException)
+
+      // 3. SSRF guards block private/local DNS and direct loopback when allowLoopback = false
+      val blockedHosts = listOf("localhost", "169.254.169.254", "10.0.0.1", "192.168.1.10", "172.16.0.5")
+      blockedHosts.forEach { badHost ->
+        val err = runCatching { ResilientNetwork.resilientDns.lookup(badHost) }
+        org.junit.Assert.assertTrue("Expected SSRF block for $badHost", err.isFailure)
+      }
+      val blockedGet = ResilientNetwork.get("http://127.0.0.1:8080/admin", allowLoopback = false)
+      org.junit.Assert.assertFalse(blockedGet.ok)
+      assertEquals(400, blockedGet.status)
+
+      // 4. Orbot SOCKS5 fail-closed when daemon port is offline
+      val closedOrbotPort = java.net.ServerSocket(0).use { it.localPort }
+      ResilientNetwork.setOrbotSocksEndpointForTest("127.0.0.1", closedOrbotPort)
+      ResilientNetwork.setOrbotSocksEnabled(context, true)
+      org.junit.Assert.assertTrue(ResilientNetwork.isOrbotSocksEnabled(context))
+      org.junit.Assert.assertFalse(ResilientNetwork.isOrbotSocksReachable())
+
+      val netState = ResilientNetwork.inspectDeviceNetworkState(context)
+      org.junit.Assert.assertTrue(netState.getBoolean("orbotSocksEnabled"))
+      org.junit.Assert.assertFalse(netState.getBoolean("orbotSocksReachable"))
+      assertEquals("ORBOT_SOCKS5_OFFLINE_BLOCKED", netState.getString("ispPrivacyMode"))
+
+      val dnsBlocked = runCatching { ResilientNetwork.socks5RemoteDns.lookup("api.openai.com") }
+      org.junit.Assert.assertTrue(dnsBlocked.isFailure)
+      org.junit.Assert.assertTrue(dnsBlocked.exceptionOrNull() is java.net.UnknownHostException)
+
+      val getFailClosed = ResilientNetwork.get("https://api.openai.com/v1/models")
+      org.junit.Assert.assertFalse(getFailClosed.ok)
+      assertEquals(0, getFailClosed.status)
+      org.junit.Assert.assertTrue(getFailClosed.resolvedVia.contains("orbot"))
+
+      val postFailClosed = ResilientNetwork.postOpenAiCompatJson(
+        endpointUrl = "https://api.groq.com/openai/v1/chat/completions",
+        bearerKey = "gsk_test_12345",
+        jsonBody = """{"model":"openai/gpt-oss-20b","messages":[]}"""
+      )
+      org.junit.Assert.assertFalse(postFailClosed.ok)
+      assertEquals(0, postFailClosed.status)
+
+      // 5. Orbot SOCKS5 handshake sends ATYP = 0x03 remote domain name (zero local DNS leak)
+      val capturedDomain = java.util.concurrent.atomic.AtomicReference<String>("")
+      val capturedAtyp = java.util.concurrent.atomic.AtomicInteger(-1)
+      val capturedMethod = java.util.concurrent.atomic.AtomicInteger(-1)
+      val mockErr = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+      java.net.ServerSocket(0, 16, java.net.InetAddress.getByName("127.0.0.1")).use { mockSocks ->
+        mockSocks.soTimeout = 4_000
+        val srvThread = Thread {
+          try {
+            while (capturedDomain.get().isEmpty()) {
+              mockSocks.accept().use { cli ->
+                cli.soTimeout = 2_000
+                val rawIn = cli.getInputStream()
+                val ver = rawIn.read()
+                if (ver == -1) return@use // Ignore empty TCP liveness probes
+                val inp = java.io.DataInputStream(rawIn)
+                val out = cli.getOutputStream()
+                val nMethods = inp.readUnsignedByte()
+                val methods = ByteArray(nMethods)
+                inp.readFully(methods)
+                if (ver == 5 && nMethods >= 1) capturedMethod.set(methods[0].toInt() and 0xFF)
+                out.write(byteArrayOf(0x05, 0x00))
+                out.flush()
+
+                val reqHdr = ByteArray(4)
+                inp.readFully(reqHdr)
+                capturedAtyp.set(reqHdr[3].toInt() and 0xFF)
+                val domLen = inp.readUnsignedByte()
+                val domBytes = ByteArray(domLen)
+                inp.readFully(domBytes)
+                val portBytes = ByteArray(2)
+                inp.readFully(portBytes)
+                capturedDomain.set(String(domBytes, Charsets.UTF_8))
+
+                out.write(byteArrayOf(0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0x01, 0xBB.toByte()))
+                out.flush()
+              }
+            }
+          } catch (t: Throwable) {
+            mockErr.set(t)
+          }
+        }.apply { isDaemon = true; start() }
+
+        ResilientNetwork.setOrbotSocksEndpointForTest("127.0.0.1", mockSocks.localPort)
+        org.junit.Assert.assertTrue(ResilientNetwork.isOrbotSocksReachable())
+        val resolvedSynthetic = ResilientNetwork.socks5RemoteDns.lookup("api.groq.com")
+        assertEquals(1, resolvedSynthetic.size)
+        val sock = ResilientNetwork.torSocketFactory.createSocket()
+        sock.use { s ->
+          s.connect(java.net.InetSocketAddress(resolvedSynthetic[0], 443), 2_000)
+        }
+        srvThread.join(2_500)
+        org.junit.Assert.assertNull(mockErr.get())
+        assertEquals(0x00, capturedMethod.get())
+        assertEquals(0x03, capturedAtyp.get())
+        assertEquals("api.groq.com", capturedDomain.get())
+      }
+      ResilientNetwork.resetOrbotSocksForTest(context)
+
+      // 6. VikaCallManager deadlines + fast loopback preflight fall back quickly to offline
+      val deadPort = java.net.ServerSocket(0).use { it.localPort }
+      val poolJson = org.json.JSONArray().put(
+        org.json.JSONObject()
+          .put("id", "dead_loop")
+          .put("label", "Dead Termux")
+          .put("provider", "termux_local")
+          .put("endpointUrl", "http://127.0.0.1:$deadPort/v1/chat/completions")
+          .put("modelId", "local-model")
+          .put("allowLoopback", true)
+          .put("enabled", true)
+          .put("roles", org.json.JSONArray().put("voice_call"))
+      ).toString()
+      CoachScheduler.saveConfig(
+        context,
+        CoachScheduler.PushConfig(enabled = false, aiEnabled = true, aiPoolJson = poolJson)
+      )
+      VikaCallManager.saveConfig(context, VikaCallManager.CallConfig(ttsOnlineAiEnabled = true))
+
+      val callStart = android.os.SystemClock.elapsedRealtime()
+      val dlg = VikaCallManager.generateDialogueReply(
+        ctx = context,
+        scenario = "morning",
+        history = emptyList(),
+        userUtterance = "что по воде",
+        totalBudgetMs = 1_500L
+      )
+      val dlgElapsed = android.os.SystemClock.elapsedRealtime() - callStart
+      org.junit.Assert.assertFalse(dlg.ok)
+      org.junit.Assert.assertTrue(dlg.fellBackToOffline)
+      org.junit.Assert.assertTrue(dlg.text.isNotBlank())
+      org.junit.Assert.assertTrue("Dead-loopback dialogue took ${dlgElapsed}ms", dlgElapsed < 2_500L)
+
+      val greetStart = android.os.SystemClock.elapsedRealtime()
+      val greetLine = VikaCallManager.tryGenerateAiCallLine(
+        ctx = context,
+        scenario = "morning",
+        fallbackPhrase = "Оффлайн подъём, Саня!",
+        totalBudgetMs = 1_500L
+      )
+      val greetElapsed = android.os.SystemClock.elapsedRealtime() - greetStart
+      assertEquals("Оффлайн подъём, Саня!", greetLine)
+      org.junit.Assert.assertTrue("Dead-loopback greeting took ${greetElapsed}ms", greetElapsed < 2_500L)
+
+      // 7. CoachScheduler.stripPrivateBlocks handles closed, unclosed, and stray tags + allowRawPrivate
+      val rawWithUnclosed = "Публично [PRIVATE]секрет1[/PRIVATE] середина [private]незакрытый хвост"
+      val scrubbed = CoachScheduler.stripPrivateBlocks(rawWithUnclosed, allowRawPrivate = false)
+      org.junit.Assert.assertFalse(scrubbed.contains("секрет1"))
+      org.junit.Assert.assertFalse(scrubbed.contains("незакрытый хвост"))
+      org.junit.Assert.assertTrue(scrubbed.contains("[личное скрыто]"))
+      assertEquals("", CoachScheduler.stripPrivateBlocks("ок [/PRIVATE]", allowRawPrivate = false).replace("ок ", ""))
+      assertEquals(rawWithUnclosed, CoachScheduler.stripPrivateBlocks(rawWithUnclosed, allowRawPrivate = true))
+
+      // 8. AiModelPolicy alignment: blacklist & role cascades
+      org.junit.Assert.assertTrue(AiModelPolicy.isBlacklistedModelForRole("cohere/rerank-v3.5", AiModelPolicy.ROLE_CHAT, "cohere"))
+      org.junit.Assert.assertTrue(AiModelPolicy.isBlacklistedModelForRole("gemini-2.5-pro", AiModelPolicy.ROLE_CHAT, "google"))
+      org.junit.Assert.assertFalse(AiModelPolicy.isBlacklistedModelForRole("gemini-2.5-pro-latest", AiModelPolicy.ROLE_CHAT, "google"))
+      org.junit.Assert.assertTrue(AiModelPolicy.isBlacklistedModelForRole("@cf/meta/llama-3.1-8b-instruct-fast", AiModelPolicy.ROLE_CHAT, "cloudflare"))
+      assertEquals(
+        listOf("openai/gpt-oss-20b", "qwen/qwen3.8-27b"),
+        AiModelPolicy.getCascadeForProvider("groq", AiModelPolicy.ROLE_CALL)
+      )
+      assertEquals(
+        listOf("openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"),
+        AiModelPolicy.getCascadeForProvider("groq", AiModelPolicy.ROLE_PUSH)
+      )
+      assertEquals(
+        listOf("Mistral-Small-3.1-24B-Instruct-2503"),
+        AiModelPolicy.getCascadeForProvider("ovhcloud", AiModelPolicy.ROLE_CHAT)
+      )
+      assertEquals(emptyList<String>(), AiModelPolicy.getCascadeForProvider("ovhcloud", AiModelPolicy.ROLE_VISION))
+
+      // 9. HTML & JS Part 2 contract checks (Orbot UI, centralized scrubbing, non-blocking meal photos, 6000-token estimator)
+      val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+      val idMatches = Regex("""\bid\s*=\s*["']([^"']+)["']""").findAll(html).map { it.groupValues[1] }.toList()
+      val dupIds = idMatches.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+      org.junit.Assert.assertTrue("Duplicate IDs in index.html: $dupIds", dupIds.isEmpty())
+      org.junit.Assert.assertTrue(html.contains("orbotSocksToggle"))
+      org.junit.Assert.assertTrue(html.contains("onOrbotSocksToggleChanged"))
+
+      val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(appJs.contains("orbotSocksEnabled"))
+
+      val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+      listOf(
+        "window.onOrbotSocksToggleChanged",
+        "ORBOT / TOR SOCKS5 АКТИВЕН",
+        "ORBOT SOCKS5 ВКЛЮЧЁН, НО ОРБОТ ОФФЛАЙН",
+        "window.scrubContentsForCloud",
+        "sourceKind: extraOpts.sourceKind || \"meal\"",
+        "isPhysiqueOrPersonalPhoto",
+        "Math.ceil((len + 2) / 3) + 8",
+        "window.scrubContentsForCloud(contents, false)"
+      ).forEach { token ->
+        org.junit.Assert.assertTrue("cyberpunk_ai.js missing Part 2 token: $token", aiJs.contains(token))
+      }
+    } finally {
+      ResilientNetwork.resetOrbotSocksForTest(context)
+      CoachScheduler.clearAll(context)
+      VikaCallManager.clearAll(context)
+    }
   }
 }
 

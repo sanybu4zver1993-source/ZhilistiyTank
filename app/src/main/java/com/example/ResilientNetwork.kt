@@ -19,14 +19,22 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
 import okhttp3.TlsVersion
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.File
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.Socket
+import java.net.SocketAddress
+import java.net.URI
 import java.net.URLEncoder
 import java.net.UnknownHostException
+import javax.net.SocketFactory
 import java.security.SecureRandom
 import java.util.Arrays
 import java.util.concurrent.Callable
@@ -105,17 +113,81 @@ object ResilientNetwork {
         }.getOrDefault(false)
     }
 
-    private fun isLocalOrbotSocksReachable(): Boolean {
+    const val DEFAULT_MAX_RESPONSE_BYTES = 4L * 1024L * 1024L
+    const val MAX_TTS_RESPONSE_BYTES = 16L * 1024L * 1024L
+    private const val MAX_DOH_RESPONSE_BYTES = 512L * 1024L
+    private const val NET_PREFS = "TankNetPrefs"
+    private const val KEY_ORBOT_SOCKS_ENABLED = "orbot_socks_enabled"
+
+    @Volatile
+    private var orbotSocksHost: String = "127.0.0.1"
+
+    @Volatile
+    private var orbotSocksPort: Int = 9050
+
+    @Volatile
+    private var orbotSocksEnabled: Boolean = false
+
+    fun setOrbotSocksEnabled(context: Context?, enabled: Boolean) {
+        val prev = orbotSocksEnabled
+        orbotSocksEnabled = enabled
+        context?.applicationContext?.let { ctx ->
+            runCatching {
+                ctx.getSharedPreferences(NET_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_ORBOT_SOCKS_ENABLED, enabled)
+                    .apply()
+            }
+        }
+        if (prev != enabled) {
+            clearDnsCache()
+            resetAllProviderConnectionPools()
+            Log.d(TAG, "Orbot SOCKS5 tunnel mode=${if (enabled) "STRICT_ON" else "OFF"}")
+        }
+    }
+
+    fun isOrbotSocksEnabled(context: Context? = appContext): Boolean {
+        if (context != null) {
+            runCatching {
+                val saved = context.applicationContext
+                    .getSharedPreferences(NET_PREFS, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_ORBOT_SOCKS_ENABLED, orbotSocksEnabled)
+                orbotSocksEnabled = saved
+            }
+        }
+        return orbotSocksEnabled
+    }
+
+    internal fun setOrbotSocksEndpointForTest(host: String = "127.0.0.1", port: Int = 9050) {
+        orbotSocksHost = host.trim().ifEmpty { "127.0.0.1" }
+        orbotSocksPort = port.coerceIn(1, 65535)
+        clearDnsCache()
+        resetAllProviderConnectionPools()
+    }
+
+    internal fun resetOrbotSocksForTest(context: Context? = null) {
+        orbotSocksHost = "127.0.0.1"
+        orbotSocksPort = 9050
+        setOrbotSocksEnabled(context, false)
+    }
+
+    internal fun isLocalOrbotSocksReachable(): Boolean {
         return runCatching {
             Socket().use { s ->
-                s.connect(InetSocketAddress("127.0.0.1", 9050), 80)
+                s.connect(
+                    InetSocketAddress(InetAddress.getByAddress(orbotSocksHost, byteArrayOf(127, 0, 0, 1)), orbotSocksPort),
+                    120
+                )
                 true
             }
         }.getOrDefault(false)
     }
 
+    fun isOrbotSocksReachable(): Boolean = isLocalOrbotSocksReachable()
+
     fun resetAllProviderConnectionPools() {
         runCatching { httpClient.connectionPool.evictAll() }
+        runCatching { torHttpClient.connectionPool.evictAll() }
         providerPools.values.forEach { pool -> runCatching { pool.evictAll() } }
     }
     private const val DOH_CACHE_TTL_MS = 10 * 60 * 1000L
@@ -168,7 +240,7 @@ object ResilientNetwork {
             configuredNextDnsHost = normalizedHost
             configuredNextDnsProfileId = id
             clearDnsCache()
-            runCatching { httpClient.connectionPool.evictAll() }
+            resetAllProviderConnectionPools()
             Log.d(TAG, "NextDNS profile updated: host=$configuredNextDnsHost id=$configuredNextDnsProfileId")
         }
     }
@@ -179,6 +251,7 @@ object ResilientNetwork {
     fun init(context: Context) {
         val appCtx = context.applicationContext
         appContext = appCtx
+        isOrbotSocksEnabled(appCtx)
         registerNetworkChangeWatcher(appCtx)
     }
 
@@ -250,13 +323,166 @@ object ResilientNetwork {
     private val lastResolutionSource = ConcurrentHashMap<String, String>()
     private val dnsExecutor = Executors.newCachedThreadPool()
 
+    internal fun syntheticSocks5Address(hostname: String): InetAddress {
+        val cleanHost = hostname.trim().lowercase().trimEnd('.')
+        val h = cleanHost.hashCode()
+        val b2 = ((h ushr 8) and 0xFF).let { if (it == 0) 1 else it }.toByte()
+        val b3 = (h and 0xFF).let { if (it == 0 || it == 255) 42 else it }.toByte()
+        return InetAddress.getByAddress(cleanHost, byteArrayOf(10, 250.toByte(), b2, b3))
+    }
+
+    /**
+     * SOCKS5 SocketFactory that ALWAYS passes target domain via ATYP = 0x03 (remote Tor DNS resolution),
+     * preventing OkHttp from ever touching local ISP/system DNS before opening the tunnel socket.
+     */
+    internal class Socks5TorSocketFactory(
+        private val proxyHostProvider: () -> String,
+        private val proxyPortProvider: () -> Int
+    ) : SocketFactory() {
+
+        private inner class Socks5Socket : Socket() {
+            override fun connect(endpoint: SocketAddress) {
+                connect(endpoint, 15_000)
+            }
+
+            override fun connect(endpoint: SocketAddress, timeout: Int) {
+                val isa = endpoint as? InetSocketAddress
+                    ?: throw IOException("Unsupported SocketAddress for SOCKS5")
+                val targetHost = (runCatching { isa.address?.hostName }.getOrNull() ?: isa.hostString)
+                    .trim()
+                    .trimEnd('.')
+                val targetPort = isa.port
+                if (targetHost.isEmpty() || targetPort !in 1..65535) {
+                    throw IOException("Invalid SOCKS5 target $targetHost:$targetPort")
+                }
+                val hostBytes = targetHost.toByteArray(Charsets.UTF_8)
+                if (hostBytes.isEmpty() || hostBytes.size > 255) {
+                    throw IOException("SOCKS5 hostname too long: $targetHost")
+                }
+
+                val pHost = proxyHostProvider()
+                val pPort = proxyPortProvider()
+                val proxyAddr = InetSocketAddress(InetAddress.getByAddress(pHost, byteArrayOf(127, 0, 0, 1)), pPort)
+                val connectTimeoutMs = if (timeout > 0) timeout else 15_000
+                super.connect(proxyAddr, connectTimeoutMs)
+                soTimeout = connectTimeoutMs
+
+                try {
+                    val out = getOutputStream()
+                    val inp = DataInputStream(getInputStream())
+
+                    // RFC 1928 Greeting: VER=5, NMETHODS=1, NO_AUTH=0
+                    out.write(byteArrayOf(0x05, 0x01, 0x00))
+                    out.flush()
+                    val greet = ByteArray(2)
+                    inp.readFully(greet)
+                    if (greet[0] != 0x05.toByte() || greet[1] != 0x00.toByte()) {
+                        throw IOException("Orbot SOCKS5 auth handshake rejected (${greet[1].toInt() and 0xFF})")
+                    }
+
+                    // RFC 1928 CONNECT with ATYP = 0x03 (DOMAINNAME -> Tor exit resolves DNS remotely)
+                    val req = ByteArray(4 + 1 + hostBytes.size + 2)
+                    req[0] = 0x05
+                    req[1] = 0x01 // CONNECT
+                    req[2] = 0x00 // RSV
+                    req[3] = 0x03 // ATYP_DOMAINNAME
+                    req[4] = hostBytes.size.toByte()
+                    System.arraycopy(hostBytes, 0, req, 5, hostBytes.size)
+                    val portOff = 5 + hostBytes.size
+                    req[portOff] = ((targetPort ushr 8) and 0xFF).toByte()
+                    req[portOff + 1] = (targetPort and 0xFF).toByte()
+                    out.write(req)
+                    out.flush()
+
+                    val hdr = ByteArray(4)
+                    inp.readFully(hdr)
+                    if (hdr[0] != 0x05.toByte()) {
+                        throw IOException("Invalid Orbot SOCKS5 reply version")
+                    }
+                    val rep = hdr[1].toInt() and 0xFF
+                    when (hdr[3].toInt() and 0xFF) {
+                        0x01 -> inp.readFully(ByteArray(4 + 2))
+                        0x04 -> inp.readFully(ByteArray(16 + 2))
+                        0x03 -> {
+                            val bLen = inp.readUnsignedByte()
+                            inp.readFully(ByteArray(bLen + 2))
+                        }
+                        else -> throw IOException("Unsupported SOCKS5 reply ATYP")
+                    }
+                    if (rep != 0x00) {
+                        throw IOException("Orbot SOCKS5 CONNECT error code=$rep host=$targetHost")
+                    }
+                    soTimeout = 0
+                } catch (t: Throwable) {
+                    runCatching { close() }
+                    if (t is IOException) throw t
+                    throw IOException("Orbot SOCKS5 tunnel error: ${t.message}", t)
+                }
+            }
+        }
+
+        override fun createSocket(): Socket = Socks5Socket()
+
+        override fun createSocket(host: String, port: Int): Socket =
+            Socks5Socket().apply { connect(InetSocketAddress(syntheticSocks5Address(host), port), 15_000) }
+
+        override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+            Socks5Socket().apply {
+                bind(InetSocketAddress(localHost, localPort))
+                connect(InetSocketAddress(syntheticSocks5Address(host), port), 15_000)
+            }
+
+        override fun createSocket(host: InetAddress, port: Int): Socket =
+            Socks5Socket().apply { connect(InetSocketAddress(host, port), 15_000) }
+
+        override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+            Socks5Socket().apply {
+                bind(InetSocketAddress(localAddress, localPort))
+                connect(InetSocketAddress(address, port), 15_000)
+            }
+    }
+
+    internal val torSocketFactory: SocketFactory = Socks5TorSocketFactory(
+        proxyHostProvider = { orbotSocksHost },
+        proxyPortProvider = { orbotSocksPort }
+    )
+
+    internal val socks5RemoteDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val clean = hostname.trim().lowercase().trimEnd('.')
+            val noBrackets = clean.removePrefix("[").removeSuffix("]")
+            if (noBrackets.isEmpty() ||
+                noBrackets == "localhost" ||
+                noBrackets.endsWith(".localhost") ||
+                noBrackets.endsWith(".local") ||
+                noBrackets.endsWith(".internal") ||
+                noBrackets.endsWith(".lan")
+            ) {
+                throw UnknownHostException("Локальный хост запрещён через Orbot SOCKS5: $clean")
+            }
+            val literalCheck = runCatching {
+                val looksIp = noBrackets.all { it.isDigit() || it == '.' } || noBrackets.contains(':')
+                if (looksIp) isPrivateOrRestrictedAddress(InetAddress.getByName(noBrackets)) else false
+            }.getOrDefault(false)
+            if (literalCheck) {
+                throw UnknownHostException("Приватный IP запрещён через Orbot SOCKS5: $clean")
+            }
+            if (!isLocalOrbotSocksReachable()) {
+                lastResolutionSource[clean] = "orbot-offline-blocked"
+                throw UnknownHostException("Включён строгий Orbot SOCKS5 ($orbotSocksHost:$orbotSocksPort), но Orbot не запущен — открой Orbot или выключи тумблер")
+            }
+            lastResolutionSource[clean] = "orbot-socks5"
+            return listOf(syntheticSocks5Address(clean))
+        }
+    }
+
     // Bootstrap DNS for dns.nextdns.io so NextDNS works even if ISP/HyperOS System DNS is completely down
     private val nextDnsBootstrapDns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
             val clean = hostname.trim().lowercase()
             if (clean == "dns.nextdns.io" || clean.endsWith(".dns.nextdns.io")) {
                 try {
-                    val sys = Dns.SYSTEM.lookup(clean).filterNot { isSinkholeOrInvalid(it) }
+                    val sys = Dns.SYSTEM.lookup(clean).filterNot { isPrivateOrRestrictedAddress(it) }
                     if (sys.isNotEmpty()) return sys
                 } catch (_: Exception) {
                 }
@@ -282,6 +508,25 @@ object ResilientNetwork {
             .retryOnConnectionFailure(false)
             .build()
     }
+
+    private val dohTorClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dns(socks5RemoteDns)
+            .socketFactory(torSocketFactory)
+            .proxy(Proxy.NO_PROXY)
+            .cookieJar(CookieJar.NO_COOKIES)
+            .connectionSpecs(listOf(STRICT_MODERN_TLS_SPEC))
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(7, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(6, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
+    private fun getActiveDohClient(): OkHttpClient =
+        if (orbotSocksEnabled) dohTorClient else dohBootstrapClient
 
     fun clearDnsCache() {
         dnsCache.clear()
@@ -328,9 +573,66 @@ object ResilientNetwork {
         }
     }
 
+    internal fun readResponseBodyBytesBounded(body: ResponseBody?, maxBytes: Long): ByteArray {
+        if (body == null) return ByteArray(0)
+        val declared = body.contentLength()
+        if (declared > maxBytes) {
+            throw IOException("Ответ сервера превысил лимит (${declared} > $maxBytes байт)")
+        }
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0L
+        body.byteStream().use { input ->
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) {
+                    throw IOException("Ответ сервера превысил безопасный лимит (${maxBytes / 1024L} КБ)")
+                }
+                out.write(buf, 0, read)
+            }
+        }
+        return out.toByteArray()
+    }
+
+    internal fun readResponseBodyTextBounded(body: ResponseBody?, maxBytes: Long): String {
+        if (body == null) return ""
+        val bytes = readResponseBodyBytesBounded(body, maxBytes)
+        if (bytes.isEmpty()) return ""
+        val charset = runCatching { body.contentType()?.charset(Charsets.UTF_8) }.getOrNull() ?: Charsets.UTF_8
+        return String(bytes, charset)
+    }
+
+    fun isLoopbackEndpointReachable(urlString: String, timeoutMs: Int = 250): Boolean {
+        val clean = urlString.trim()
+        if (clean.isEmpty()) return false
+        return try {
+            val uri = URI(clean)
+            val host = (uri.host ?: "").trim().lowercase().trim('[', ']')
+            if (host != "127.0.0.1" && host != "localhost" && host != "::1") return false
+            val port = when {
+                uri.port > 0 -> uri.port
+                uri.scheme.equals("https", ignoreCase = true) -> 443
+                else -> 80
+            }
+            val bindHost = if (host == "::1") "::1" else "127.0.0.1"
+            Socket().use { sock ->
+                sock.connect(InetSocketAddress(bindHost, port), timeoutMs.coerceIn(80, 1_500))
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun resolveSystemDnsOnly(hostname: String): List<InetAddress> {
         val future = dnsExecutor.submit(Callable {
-            Dns.SYSTEM.lookup(hostname).filterNot { isSinkholeOrInvalid(it) }
+            val all = Dns.SYSTEM.lookup(hostname)
+            if (all.any { isPrivateOrRestrictedAddress(it) }) {
+                throw UnknownHostException("Private/restricted DNS answer rejected for $hostname")
+            }
+            all.filterNot { isSinkholeOrInvalid(it) }
         })
         return try {
             val res = future.get(SYSTEM_DNS_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -404,7 +706,7 @@ object ResilientNetwork {
                 val rawIp = pkt.copyOfRange(pos, pos + rdLength)
                 try {
                     val addr = InetAddress.getByAddress(rawIp)
-                    if (!isSinkholeOrInvalid(addr)) addrs.add(addr)
+                    if (!isPrivateOrRestrictedAddress(addr)) addrs.add(addr)
                 } catch (_: Exception) {
                 }
             }
@@ -430,19 +732,20 @@ object ResilientNetwork {
             .header("Cache-Control", "no-store")
             .post(wireBody.toRequestBody(mediaType))
             .build()
-        val call = dohBootstrapClient.newCall(req)
+        val call = getActiveDohClient().newCall(req)
         activeCalls.add(call)
         try {
             call.execute().use { resp ->
                 if (!resp.isSuccessful) {
                     throw UnknownHostException("nextdns:$profileId($qType)=HTTP ${resp.code}")
                 }
-                val bytes = resp.body?.bytes() ?: throw UnknownHostException("nextdns:$profileId=empty body")
+                val bytes = readResponseBodyBytesBounded(resp.body, MAX_DOH_RESPONSE_BYTES)
+                if (bytes.isEmpty()) throw UnknownHostException("nextdns:$profileId=empty body")
                 val ips = parseDnsWireResponse(bytes)
                 if (ips.isEmpty()) {
                     throw UnknownHostException("nextdns:$profileId($qType)=empty")
                 }
-                return ips to "nextdns:$profileId"
+                return ips to (if (orbotSocksEnabled) "orbot->nextdns:$profileId" else "nextdns:$profileId")
             }
         } catch (t: Throwable) {
             if (t is UnknownHostException) throw t
@@ -466,14 +769,14 @@ object ResilientNetwork {
             .header("Cache-Control", "no-store")
             .get()
             .build()
-        val call = dohBootstrapClient.newCall(req)
+        val call = getActiveDohClient().newCall(req)
         activeCalls.add(call)
         try {
             call.execute().use { resp ->
                 if (!resp.isSuccessful) {
                     throw UnknownHostException("$label($qType)=HTTP ${resp.code}")
                 }
-                val body = resp.body?.string().orEmpty()
+                val body = readResponseBodyTextBounded(resp.body, MAX_DOH_RESPONSE_BYTES)
                 val json = JSONObject(body)
                 val status = json.optInt("Status", -1)
                 val answers = json.optJSONArray("Answer")
@@ -487,7 +790,7 @@ object ResilientNetwork {
                             if (data.isNotEmpty()) {
                                 try {
                                     val addr = InetAddress.getByName(data)
-                                    if (!isSinkholeOrInvalid(addr)) ips.add(addr)
+                                    if (!isPrivateOrRestrictedAddress(addr)) ips.add(addr)
                                 } catch (_: Exception) {
                                 }
                             }
@@ -497,7 +800,7 @@ object ResilientNetwork {
                 if (ips.isEmpty()) {
                     throw UnknownHostException("$label($qType)=empty(dnsStatus=$status)")
                 }
-                return ips to "DoH $label"
+                return ips to (if (orbotSocksEnabled) "Orbot->DoH $label" else "DoH $label")
             }
         } catch (t: Throwable) {
             if (t is UnknownHostException) throw t
@@ -654,10 +957,15 @@ object ResilientNetwork {
 
     val resilientDns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
-            val cleanHost = hostname.trim().lowercase()
+            val cleanHost = hostname.trim().lowercase().trimEnd('.')
+            if (orbotSocksEnabled) {
+                return socks5RemoteDns.lookup(cleanHost)
+            }
             val now = SystemClock.elapsedRealtime()
             val cached = dnsCache[cleanHost]
-            if (cached != null && now < cached.expiresAtMs && cached.addresses.isNotEmpty()) {
+            if (cached != null && now < cached.expiresAtMs && cached.addresses.isNotEmpty() &&
+                cached.addresses.none { isPrivateOrRestrictedAddress(it) }
+            ) {
                 lastResolutionSource[cleanHost] = "${cached.via}(cached)"
                 return cached.addresses
             }
@@ -667,32 +975,55 @@ object ResilientNetwork {
                 throw UnknownHostException(reason)
             }
 
+            // Reject literal local/private hostnames before any DNS lookup
+            val looksIp = cleanHost.all { it.isDigit() || it == '.' } || cleanHost.contains(':')
+            if (cleanHost == "localhost" || cleanHost.endsWith(".localhost") || cleanHost.endsWith(".local")) {
+                throw UnknownHostException("Локальный хост запрещён ($cleanHost)")
+            }
+            if (looksIp) {
+                val parsed = InetAddress.getByName(cleanHost.removePrefix("[").removeSuffix("]"))
+                if (isPrivateOrRestrictedAddress(parsed)) {
+                    throw UnknownHostException("Приватный/локальный IP запрещён ($cleanHost)")
+                }
+                lastResolutionSource[cleanHost] = "literal-public-ip"
+                return listOf(parsed)
+            }
+
             // On Kyivstar/cellular without VPN or when personal NextDNS profile is set,
             // prefer encrypted DoH FIRST so plain UDP DNS never reveals AI hostnames to the cell tower.
             val preferEncryptedDnsFirst = configuredNextDnsProfileId.isNotEmpty() || isCellularWithoutVpn()
             if (preferEncryptedDnsFirst) {
                 runCatching {
                     val (dohAddrs, source) = resolveViaDohOnly(cleanHost)
-                    dnsCache[cleanHost] = CachedDnsEntry(dohAddrs, source, now + DOH_CACHE_TTL_MS)
-                    lastResolutionSource[cleanHost] = source
-                    return dohAddrs
+                    val safeAddrs = dohAddrs.filterNot { isPrivateOrRestrictedAddress(it) }
+                    if (safeAddrs.isNotEmpty()) {
+                        dnsCache[cleanHost] = CachedDnsEntry(safeAddrs, source, now + DOH_CACHE_TTL_MS)
+                        lastResolutionSource[cleanHost] = source
+                        return safeAddrs
+                    }
                 }
             }
 
             try {
-                val sysAddrs = resolveSystemDnsOnly(cleanHost)
-                dnsCache[cleanHost] = CachedDnsEntry(sysAddrs, "system", now + DOH_CACHE_TTL_MS)
-                lastResolutionSource[cleanHost] = "system"
-                return sysAddrs
+                val sysAddrs = resolveSystemDnsOnly(cleanHost).filterNot { isPrivateOrRestrictedAddress(it) }
+                if (sysAddrs.isNotEmpty()) {
+                    dnsCache[cleanHost] = CachedDnsEntry(sysAddrs, "system", now + DOH_CACHE_TTL_MS)
+                    lastResolutionSource[cleanHost] = "system"
+                    return sysAddrs
+                }
             } catch (sysErr: UnknownHostException) {
                 Log.w(TAG, "System DNS failed for $cleanHost (${sysErr.message}), falling back to parallel DoH...")
             }
 
             val (dohAddrs, source) = resolveViaDohOnly(cleanHost)
-            dnsCache[cleanHost] = CachedDnsEntry(dohAddrs, source, now + DOH_CACHE_TTL_MS)
+            val safeDohAddrs = dohAddrs.filterNot { isPrivateOrRestrictedAddress(it) }
+            if (safeDohAddrs.isEmpty() || safeDohAddrs.size != dohAddrs.size) {
+                throw UnknownHostException("SSRF-блокировка приватного IP в DNS-ответе ($cleanHost)")
+            }
+            dnsCache[cleanHost] = CachedDnsEntry(safeDohAddrs, source, now + DOH_CACHE_TTL_MS)
             lastResolutionSource[cleanHost] = source
-            Log.d(TAG, "Resolved $cleanHost via $source -> ${dohAddrs.firstOrNull()?.hostAddress}")
-            return dohAddrs
+            Log.d(TAG, "Resolved $cleanHost via $source -> ${safeDohAddrs.firstOrNull()?.hostAddress}")
+            return safeDohAddrs
         }
     }
 
@@ -719,6 +1050,23 @@ object ResilientNetwork {
             .build()
     }
 
+    val torHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dns(socks5RemoteDns)
+            .socketFactory(torSocketFactory)
+            .proxy(Proxy.NO_PROXY)
+            .cookieJar(CookieJar.NO_COOKIES)
+            .connectionSpecs(listOf(STRICT_MODERN_TLS_SPEC))
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(22, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .pingInterval(25, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
     private fun buildClientForProvider(
         providerKey: String,
         host: String,
@@ -733,30 +1081,85 @@ object ResilientNetwork {
         } else {
             listOf(STRICT_MODERN_TLS_SPEC)
         }
-        return httpClient.newBuilder()
+        val useTor = !isLocalLoop && orbotSocksEnabled
+        val base = if (useTor) torHttpClient else httpClient
+        val effectiveConnect = if (useTor) maxOf(connectTimeoutMs, 6_500) else connectTimeoutMs
+        return base.newBuilder()
             .cookieJar(CookieJar.NO_COOKIES)
-            .connectionPool(getOrCreateProviderPool(resolvedProv))
+            .connectionPool(getOrCreateProviderPool(if (useTor) "${resolvedProv}_tor" else resolvedProv))
             .connectionSpecs(specList)
             .followRedirects(false)
             .followSslRedirects(false)
-            .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .connectTimeout(effectiveConnect.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .apply {
                 if (callTimeoutMs > 0) {
-                    callTimeout(callTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                    val effectiveCall = if (useTor) maxOf(callTimeoutMs, effectiveConnect + 3_000) else callTimeoutMs
+                    callTimeout(effectiveCall.toLong(), TimeUnit.MILLISECONDS)
                 }
             }
             .build()
+    }
+
+    private fun resolveAndVerifyPublicHostBeforeRequest(host: String): HttpResponse? {
+        if (orbotSocksEnabled) {
+            val check = runCatching { socks5RemoteDns.lookup(host) }
+            if (check.isFailure) {
+                return HttpResponse(
+                    ok = false,
+                    status = 0,
+                    body = "",
+                    error = check.exceptionOrNull()?.message ?: "Orbot SOCKS5 недоступен",
+                    resolvedVia = lastResolutionSource[host] ?: "orbot-offline-blocked"
+                )
+            }
+            return null
+        }
+        val resolved = runCatching { resilientDns.lookup(host) }.getOrElse { err ->
+            return HttpResponse(
+                ok = false,
+                status = 0,
+                body = "",
+                error = err.message ?: "Ошибка DNS для $host",
+                resolvedVia = "dns-failed"
+            )
+        }
+        if (resolved.isEmpty() || resolved.any { isPrivateOrRestrictedAddress(it) }) {
+            return HttpResponse(
+                ok = false,
+                status = 403,
+                body = "",
+                error = "Заблокирован доступ к приватному/локальному IP ($host)",
+                resolvedVia = "ssrf-blocked"
+            )
+        }
+        return null
     }
 
     fun get(
         urlString: String,
         headers: Map<String, String> = emptyMap(),
         connectTimeoutMs: Int = 15_000,
-        readTimeoutMs: Int = 25_000
+        readTimeoutMs: Int = 25_000,
+        allowLoopback: Boolean = false,
+        maxResponseBytes: Long = DEFAULT_MAX_RESPONSE_BYTES
     ): HttpResponse {
         val started = SystemClock.elapsedRealtime()
+        val urlErr = checkCustomAiEndpoint(urlString, allowLoopback = allowLoopback)
+        if (urlErr != null) {
+            return HttpResponse(ok = false, status = 400, body = "", error = urlErr, resolvedVia = "url-blocked")
+        }
         val host = runCatching { java.net.URL(urlString).host.lowercase() }.getOrDefault("")
+        val isLocalLoop = allowLoopback && host == "127.0.0.1"
+        if (!isLocalLoop && host.isNotEmpty()) {
+            val authKey = extractAuthKeyFromHeaders(headers)
+            if (authKey.isNotEmpty()) {
+                AiModelPolicy.validateKeyHostPinning(host, authKey, "")?.let { pinErr ->
+                    return HttpResponse(ok = false, status = 403, body = "", error = pinErr, resolvedVia = "host-pinning-blocked")
+                }
+            }
+            resolveAndVerifyPublicHostBeforeRequest(host)?.let { blocked -> return blocked }
+        }
         val client = buildClientForProvider("get_$host", host, connectTimeoutMs, readTimeoutMs)
 
         val builder = Request.Builder()
@@ -766,9 +1169,9 @@ object ResilientNetwork {
             .header("Cache-Control", "no-store")
             .header("Pragma", "no-cache")
             .get()
-        headers.forEach { (k, v) -> builder.header(k, v) }
+        applyHeadersAndWipe(builder, headers)
 
-        return executeCall(client, builder.build(), host, urlString, started)
+        return executeCall(client, builder.build(), host, urlString, started, maxResponseBytes)
     }
 
     private fun extractAuthKeyFromHeaders(headers: Map<String, String>): String {
@@ -799,11 +1202,17 @@ object ResilientNetwork {
         connectTimeoutMs: Int = 20_000,
         readTimeoutMs: Int = 60_000,
         callTimeoutMs: Int = 0,
-        expectedProvider: String = ""
+        expectedProvider: String = "",
+        allowLoopback: Boolean = false,
+        maxResponseBytes: Long = DEFAULT_MAX_RESPONSE_BYTES
     ): HttpResponse {
         val started = SystemClock.elapsedRealtime()
+        val urlErr = checkCustomAiEndpoint(urlString, allowLoopback = allowLoopback)
+        if (urlErr != null) {
+            return HttpResponse(ok = false, status = 400, body = "", error = urlErr, resolvedVia = "url-blocked")
+        }
         val host = runCatching { java.net.URL(urlString).host.lowercase() }.getOrDefault("")
-        val isLocalLoop = host == "127.0.0.1"
+        val isLocalLoop = allowLoopback && host == "127.0.0.1"
         if (!isLocalLoop && host.isNotEmpty()) {
             val authKey = extractAuthKeyFromHeaders(headers)
             val pinErr = AiModelPolicy.validateKeyHostPinning(host, authKey, expectedProvider)
@@ -816,6 +1225,7 @@ object ResilientNetwork {
                     resolvedVia = "host-pinning-blocked"
                 )
             }
+            resolveAndVerifyPublicHostBeforeRequest(host)?.let { blocked -> return blocked }
         }
         val provKey = AiModelPolicy.resolveProviderFromUrlOrTag(host, expectedProvider)
         val client = buildClientForProvider(provKey, host, connectTimeoutMs, readTimeoutMs, callTimeoutMs)
@@ -831,7 +1241,7 @@ object ResilientNetwork {
             .post(paddedBody.toRequestBody(mediaType))
         applyHeadersAndWipe(builder, headers)
 
-        return executeCall(client, builder.build(), host, urlString, started)
+        return executeCall(client, builder.build(), host, urlString, started, maxResponseBytes)
     }
 
     private fun executeCall(
@@ -839,13 +1249,14 @@ object ResilientNetwork {
         request: Request,
         host: String,
         urlString: String,
-        startedAtMs: Long
+        startedAtMs: Long,
+        maxResponseBytes: Long = DEFAULT_MAX_RESPONSE_BYTES
     ): HttpResponse {
         return try {
             client.newCall(request).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
+                val body = readResponseBodyTextBounded(resp.body, maxResponseBytes)
                 val elapsed = SystemClock.elapsedRealtime() - startedAtMs
-                val via = lastResolutionSource[host] ?: "system"
+                val via = lastResolutionSource[host] ?: if (orbotSocksEnabled && host != "127.0.0.1") "orbot-socks5" else "system"
                 val lastMod = resp.header("Last-Modified").orEmpty()
                 HttpResponse(
                     ok = resp.isSuccessful,
@@ -916,8 +1327,11 @@ object ResilientNetwork {
             val privDnsOn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && links?.isPrivateDnsActive == true
             val nextDnsSet = configuredNextDnsProfileId.isNotEmpty()
             val orbotLocalSocks = isLocalOrbotSocksReachable()
+            val orbotModeOn = isOrbotSocksEnabled(context)
 
             val ispPrivacyMode = when {
+                orbotModeOn && orbotLocalSocks -> "ORBOT_SOCKS5_ACTIVE"
+                orbotModeOn && !orbotLocalSocks -> "ORBOT_SOCKS5_OFFLINE_BLOCKED"
                 vpnOn -> "VPN_TUNNEL_MASKED"
                 orbotLocalSocks -> "ORBOT_LISTENING_USE_VPN"
                 nextDnsSet || privDnsOn || cellOn -> "TLS13_DOH_SHIELD_SNI_VISIBLE"
@@ -927,6 +1341,7 @@ object ResilientNetwork {
             out.put("nextDnsHost", configuredNextDnsHost)
             out.put("nextDnsProfileId", configuredNextDnsProfileId)
             out.put("cellularActive", cellOn)
+            out.put("orbotSocksEnabled", orbotModeOn)
             out.put("orbotSocksReachable", orbotLocalSocks)
             out.put("ispPrivacyMode", ispPrivacyMode)
             out.put("perProviderPoolsCount", providerPools.size)
@@ -940,15 +1355,21 @@ object ResilientNetwork {
     fun probeHostResolution(hostname: String): JSONObject {
         val out = JSONObject().put("host", hostname)
         val sysStart = SystemClock.elapsedRealtime()
-        try {
-            val sysAddrs = resolveSystemDnsOnly(hostname)
-            out.put("systemOk", true)
-            out.put("systemIp", sysAddrs.firstOrNull()?.hostAddress ?: "")
-            out.put("systemMs", SystemClock.elapsedRealtime() - sysStart)
-        } catch (e: Exception) {
+        if (orbotSocksEnabled) {
             out.put("systemOk", false)
-            out.put("systemError", e.message ?: "System DNS failed")
-            out.put("systemMs", SystemClock.elapsedRealtime() - sysStart)
+            out.put("systemError", "Изолировано: включён Orbot SOCKS5")
+            out.put("systemMs", 0L)
+        } else {
+            try {
+                val sysAddrs = resolveSystemDnsOnly(hostname)
+                out.put("systemOk", true)
+                out.put("systemIp", sysAddrs.firstOrNull()?.hostAddress ?: "")
+                out.put("systemMs", SystemClock.elapsedRealtime() - sysStart)
+            } catch (e: Exception) {
+                out.put("systemOk", false)
+                out.put("systemError", e.message ?: "System DNS failed")
+                out.put("systemMs", SystemClock.elapsedRealtime() - sysStart)
+            }
         }
 
         val profileId = configuredNextDnsProfileId
@@ -1115,25 +1536,7 @@ object ResilientNetwork {
                     resolvedVia = "host-pinning-blocked"
                 )
             }
-            // DNS-level SSRF guard: ensure every resolved IP is public before sending Bearer key
-            val resolved = runCatching { resilientDns.lookup(host) }.getOrElse { err ->
-                return HttpResponse(
-                    ok = false,
-                    status = 0,
-                    body = "",
-                    error = err.message ?: "Ошибка DNS для $host",
-                    resolvedVia = "dns-failed"
-                )
-            }
-            if (resolved.any { isPrivateOrRestrictedAddress(it) }) {
-                return HttpResponse(
-                    ok = false,
-                    status = 403,
-                    body = "",
-                    error = "Заблокирован доступ к приватному/локальному IP ($host)",
-                    resolvedVia = "ssrf-blocked"
-                )
-            }
+            resolveAndVerifyPublicHostBeforeRequest(host)?.let { blocked -> return blocked }
         }
 
         val finalBody = if (AiModelPolicy.requiresContextTrim6000(cleanUrl)) {
@@ -1267,24 +1670,7 @@ object ResilientNetwork {
         }
 
         if (!isLocalLoop) {
-            val resolved = runCatching { resilientDns.lookup(host) }.getOrElse { err ->
-                return HttpResponse(
-                    ok = false,
-                    status = 0,
-                    body = "",
-                    error = err.message ?: "Ошибка DNS для $host",
-                    resolvedVia = "dns-failed"
-                )
-            }
-            if (resolved.any { isPrivateOrRestrictedAddress(it) }) {
-                return HttpResponse(
-                    ok = false,
-                    status = 403,
-                    body = "",
-                    error = "Заблокирован доступ к приватному/локальному IP ($host)",
-                    resolvedVia = "ssrf-blocked"
-                )
-            }
+            resolveAndVerifyPublicHostBeforeRequest(host)?.let { blocked -> return blocked }
         }
 
         val multipart = MultipartBody.Builder()

@@ -1139,7 +1139,8 @@ object VikaCallManager {
                     connectTimeoutMs = 3_500,
                     readTimeoutMs = 9_000,
                     callTimeoutMs = 10_000,
-                    expectedProvider = "google"
+                    expectedProvider = "google",
+                    maxResponseBytes = ResilientNetwork.MAX_TTS_RESPONSE_BYTES
                 )
                 lastStatus = resp.status
                 if (!resp.ok) {
@@ -1476,8 +1477,12 @@ object VikaCallManager {
         ctx: Context,
         scenario: String,
         history: List<DialogueTurn>,
-        userUtterance: String
+        userUtterance: String,
+        totalBudgetMs: Long = 14_000L
     ): DialogueAiResult {
+        val hardDeadlineElapsed = SystemClock.elapsedRealtime() + totalBudgetMs.coerceIn(1_500L, 25_000L)
+        fun remainingMs(): Long = hardDeadlineElapsed - SystemClock.elapsedRealtime()
+
         val pushCfg = runCatching { CoachScheduler.loadConfig(ctx) }.getOrDefault(CoachScheduler.PushConfig())
         val cloudSystemPrompt = buildVoiceCallSystemPrompt(
             ctx = ctx,
@@ -1511,6 +1516,10 @@ object VikaCallManager {
             allowLoopback: Boolean,
             thinkingDisabled: Boolean
         ): DialogueAiResult? {
+            if (remainingMs() < 1_200L) return null
+            if (allowLoopback && !ResilientNetwork.isLoopbackEndpointReachable(endpointUrl, 250)) {
+                return null
+            }
             val prov = AiModelPolicy.resolveProviderFromUrlOrTag(endpointUrl, providerTag)
             val candidates = AiModelPolicy.getCascadeForProvider(prov, AiModelPolicy.ROLE_CALL, primaryModel)
                 .ifEmpty {
@@ -1536,9 +1545,15 @@ object VikaCallManager {
                 msgs
             }
             val isNim = prov == "nvidia"
-            val readMs = if (isNim) 8_000 else 8_500
-            val callMs = if (isNim) 8_000 else 9_500
+            val baseReadMs = if (isNim) 8_000 else 8_500
+            val baseCallMs = if (isNim) 8_000 else 9_500
             for (candModel in candidates) {
+                val rem = remainingMs()
+                if (rem < 1_200L) break
+                val effectiveCallMs = rem.coerceIn(1_200L, baseCallMs.toLong()).toInt()
+                val effectiveReadMs = rem.coerceIn(1_000L, baseReadMs.toLong()).toInt()
+                val effectiveConnMs = minOf(if (allowLoopback) 1_800 else 3_500, effectiveCallMs - 300).coerceAtLeast(800)
+
                 val payload = buildCallOpenAiPayloadJson(
                     endpointUrl = endpointUrl,
                     providerTag = prov,
@@ -1553,30 +1568,34 @@ object VikaCallManager {
                     endpointUrl = endpointUrl,
                     bearerKey = bearerKey,
                     jsonBody = payload.toString(),
-                    connectTimeoutMs = if (allowLoopback) 1_800 else 3_500,
-                    readTimeoutMs = readMs,
-                    callTimeoutMs = callMs,
+                    connectTimeoutMs = effectiveConnMs,
+                    readTimeoutMs = effectiveReadMs,
+                    callTimeoutMs = effectiveCallMs,
                     allowLoopback = allowLoopback,
                     expectedProvider = prov
                 )
                 if (!resp.ok && resp.status == 400 && (payload.has("reasoning_effort") || payload.has("thinking"))) {
-                    if (payload.has("reasoning_effort")) {
-                        AiModelPolicy.markReasoningEffortUnsupported(endpointUrl, candModel)
-                        payload.remove("reasoning_effort")
+                    val remRetry = remainingMs()
+                    if (remRetry >= 1_500L) {
+                        if (payload.has("reasoning_effort")) {
+                            AiModelPolicy.markReasoningEffortUnsupported(endpointUrl, candModel)
+                            payload.remove("reasoning_effort")
+                        }
+                        if (payload.has("thinking")) {
+                            payload.remove("thinking")
+                        }
+                        val retryCallMs = remRetry.coerceIn(1_200L, baseCallMs.toLong()).toInt()
+                        resp = ResilientNetwork.postOpenAiCompatJson(
+                            endpointUrl = endpointUrl,
+                            bearerKey = bearerKey,
+                            jsonBody = payload.toString(),
+                            connectTimeoutMs = minOf(effectiveConnMs, retryCallMs - 300).coerceAtLeast(800),
+                            readTimeoutMs = retryCallMs,
+                            callTimeoutMs = retryCallMs,
+                            allowLoopback = allowLoopback,
+                            expectedProvider = prov
+                        )
                     }
-                    if (payload.has("thinking")) {
-                        payload.remove("thinking")
-                    }
-                    resp = ResilientNetwork.postOpenAiCompatJson(
-                        endpointUrl = endpointUrl,
-                        bearerKey = bearerKey,
-                        jsonBody = payload.toString(),
-                        connectTimeoutMs = if (allowLoopback) 1_800 else 3_500,
-                        readTimeoutMs = readMs,
-                        callTimeoutMs = callMs,
-                        allowLoopback = allowLoopback,
-                        expectedProvider = prov
-                    )
                 }
                 if (resp.ok) {
                     val rawOut = AiModelPolicy.extractCleanOpenAiContent(resp.body)
@@ -1592,6 +1611,7 @@ object VikaCallManager {
         }
 
         for (entry in voicePool) {
+            if (remainingMs() < 1_200L) break
             if (entry.provider == "google") continue
             if (entry.endpointUrl.isBlank() || entry.modelId.isBlank()) continue
             val isLoop = entry.allowLoopback && (
@@ -1613,74 +1633,85 @@ object VikaCallManager {
         }
 
         // Custom Trainer endpoint fallback (supports loopback & keyless OVHcloud)
-        val customUrl = pushCfg.trainerCustomUrl
-        val customKey = VaultManager.getNativeSecret("trainerCustomKey").ifBlank { pushCfg.trainerCustomKey }
-        val isLoopCustom = customUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
-            customUrl.startsWith("https://127.0.0.1", ignoreCase = true)
-        val isAnonOvhCustom = customUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
-        if (customUrl.isNotBlank() && pushCfg.trainerCustomModel.isNotBlank() && (isLoopCustom || isAnonOvhCustom || customKey.isNotBlank())) {
-            executeOpenAiVoiceEntry(
-                endpointUrl = customUrl,
-                bearerKey = customKey,
-                primaryModel = pushCfg.trainerCustomModel,
-                providerTag = AiModelPolicy.resolveProviderFromUrlOrTag(customUrl),
-                label = "Custom",
-                allowLoopback = isLoopCustom,
-                thinkingDisabled = false
-            )?.let { return it }
+        if (remainingMs() >= 1_200L) {
+            val customUrl = pushCfg.trainerCustomUrl
+            val customKey = VaultManager.getNativeSecret("trainerCustomKey").ifBlank { pushCfg.trainerCustomKey }
+            val isLoopCustom = customUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
+                customUrl.startsWith("https://127.0.0.1", ignoreCase = true)
+            val isAnonOvhCustom = customUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
+            if (customUrl.isNotBlank() && pushCfg.trainerCustomModel.isNotBlank() && (isLoopCustom || isAnonOvhCustom || customKey.isNotBlank())) {
+                executeOpenAiVoiceEntry(
+                    endpointUrl = customUrl,
+                    bearerKey = customKey,
+                    primaryModel = pushCfg.trainerCustomModel,
+                    providerTag = AiModelPolicy.resolveProviderFromUrlOrTag(customUrl),
+                    label = "Custom",
+                    allowLoopback = isLoopCustom,
+                    thinkingDisabled = false
+                )?.let { return it }
+            }
         }
 
         // Google Gemini text fallback
-        val googleKeys = findGoogleKeysForTts(ctx)
-        val contents = JSONArray()
-        history.takeLast(4).forEach { t ->
+        if (remainingMs() >= 1_200L) {
+            val googleKeys = findGoogleKeysForTts(ctx)
+            val contents = JSONArray()
+            history.takeLast(4).forEach { t ->
+                contents.put(
+                    JSONObject()
+                        .put("role", if (t.role == "user") "user" else "model")
+                        .put("parts", JSONArray().put(JSONObject().put("text", t.text.take(240))))
+                )
+            }
             contents.put(
                 JSONObject()
-                    .put("role", if (t.role == "user") "user" else "model")
-                    .put("parts", JSONArray().put(JSONObject().put("text", t.text.take(240))))
+                    .put("role", "user")
+                    .put("parts", JSONArray().put(JSONObject().put("text", "$cloudSystemPrompt\n\nСаня сказал: $userUtterance")))
             )
-        }
-        contents.put(
-            JSONObject()
-                .put("role", "user")
-                .put("parts", JSONArray().put(JSONObject().put("text", "$cloudSystemPrompt\n\nСаня сказал: $userUtterance")))
-        )
-        val callCascade = AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL)
-        for (gKey in googleKeys) {
-            for (model in callCascade.take(3)) {
-                val enc = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
-                val url = "https://generativelanguage.googleapis.com/v1beta/models/$enc:generateContent"
-                val payload = JSONObject()
-                    .put("contents", contents)
-                    .put("generationConfig", JSONObject().put("temperature", 0.85).put("maxOutputTokens", 180))
-                val resp = ResilientNetwork.postJson(
-                    urlString = url,
-                    jsonBody = payload.toString(),
-                    headers = mapOf("x-goog-api-key" to gKey),
-                    connectTimeoutMs = 3_000,
-                    readTimeoutMs = 7_500,
-                    callTimeoutMs = 8_500,
-                    expectedProvider = "google"
-                )
-                if (resp.ok) {
-                    val rawOut = runCatching {
-                        val parts = JSONObject(resp.body).optJSONArray("candidates")?.optJSONObject(0)
-                            ?.optJSONObject("content")?.optJSONArray("parts")
-                        buildString {
-                            if (parts != null) {
-                                for (i in 0 until parts.length()) {
-                                    val p = parts.optJSONObject(i) ?: continue
-                                    if (!p.optBoolean("thought", false)) append(p.optString("text", ""))
+            val callCascade = AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL)
+            for (gKey in googleKeys) {
+                if (remainingMs() < 1_200L) break
+                for (model in callCascade.take(3)) {
+                    val rem = remainingMs()
+                    if (rem < 1_200L) break
+                    val callMs = rem.coerceIn(1_200L, 8_500L).toInt()
+                    val readMs = rem.coerceIn(1_000L, 7_500L).toInt()
+                    val connMs = minOf(3_000, callMs - 300).coerceAtLeast(800)
+
+                    val enc = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
+                    val url = "https://generativelanguage.googleapis.com/v1beta/models/$enc:generateContent"
+                    val payload = JSONObject()
+                        .put("contents", contents)
+                        .put("generationConfig", JSONObject().put("temperature", 0.85).put("maxOutputTokens", 180))
+                    val resp = ResilientNetwork.postJson(
+                        urlString = url,
+                        jsonBody = payload.toString(),
+                        headers = mapOf("x-goog-api-key" to gKey),
+                        connectTimeoutMs = connMs,
+                        readTimeoutMs = readMs,
+                        callTimeoutMs = callMs,
+                        expectedProvider = "google"
+                    )
+                    if (resp.ok) {
+                        val rawOut = runCatching {
+                            val parts = JSONObject(resp.body).optJSONArray("candidates")?.optJSONObject(0)
+                                ?.optJSONObject("content")?.optJSONArray("parts")
+                            buildString {
+                                if (parts != null) {
+                                    for (i in 0 until parts.length()) {
+                                        val p = parts.optJSONObject(i) ?: continue
+                                        if (!p.optBoolean("thought", false)) append(p.optString("text", ""))
+                                    }
                                 }
                             }
+                        }.getOrDefault("")
+                        val clean = cleanSpeechTextForVoice(rawOut)
+                        if (clean.length >= 4) {
+                            return DialogueAiResult(ok = true, text = clean, providerLabel = model, fellBackToOffline = false)
                         }
-                    }.getOrDefault("")
-                    val clean = cleanSpeechTextForVoice(rawOut)
-                    if (clean.length >= 4) {
-                        return DialogueAiResult(ok = true, text = clean, providerLabel = model, fellBackToOffline = false)
+                    } else if (resp.status == 401 || resp.status == 403 || resp.status == 429) {
+                        break
                     }
-                } else if (resp.status == 401 || resp.status == 403 || resp.status == 429) {
-                    break
                 }
             }
         }
@@ -1693,7 +1724,15 @@ object VikaCallManager {
         )
     }
 
-    fun tryGenerateAiCallLine(ctx: Context, scenario: String, fallbackPhrase: String): String {
+    fun tryGenerateAiCallLine(
+        ctx: Context,
+        scenario: String,
+        fallbackPhrase: String,
+        totalBudgetMs: Long = 11_500L
+    ): String {
+        val hardDeadlineElapsed = SystemClock.elapsedRealtime() + totalBudgetMs.coerceIn(1_500L, 20_000L)
+        fun remainingMs(): Long = hardDeadlineElapsed - SystemClock.elapsedRealtime()
+
         val callCfg = loadConfig(ctx)
         if (!callCfg.ttsOnlineAiEnabled) return fallbackPhrase
         val pushCfg = runCatching { CoachScheduler.loadConfig(ctx) }.getOrNull() ?: return fallbackPhrase
@@ -1716,6 +1755,10 @@ object VikaCallManager {
             allowLoopback: Boolean,
             thinkingDisabled: Boolean
         ): String? {
+            if (remainingMs() < 1_200L) return null
+            if (allowLoopback && !ResilientNetwork.isLoopbackEndpointReachable(endpointUrl, 250)) {
+                return null
+            }
             val prov = AiModelPolicy.resolveProviderFromUrlOrTag(endpointUrl, providerTag)
             val candidates = AiModelPolicy.getCascadeForProvider(prov, AiModelPolicy.ROLE_CALL, primaryModel)
                 .ifEmpty {
@@ -1741,9 +1784,15 @@ object VikaCallManager {
                 msgs
             }
             val isNim = prov == "nvidia"
-            val readMs = if (isNim) 8_000 else 7_500
-            val callMs = if (isNim) 8_000 else 8_000
+            val baseReadMs = if (isNim) 8_000 else 7_500
+            val baseCallMs = if (isNim) 8_000 else 8_000
             for (candModel in candidates) {
+                val rem = remainingMs()
+                if (rem < 1_200L) break
+                val effectiveCallMs = rem.coerceIn(1_200L, baseCallMs.toLong()).toInt()
+                val effectiveReadMs = rem.coerceIn(1_000L, baseReadMs.toLong()).toInt()
+                val effectiveConnMs = minOf(if (allowLoopback) 2_000 else 3_500, effectiveCallMs - 300).coerceAtLeast(800)
+
                 val payload = buildCallOpenAiPayloadJson(
                     endpointUrl = endpointUrl,
                     providerTag = prov,
@@ -1758,30 +1807,34 @@ object VikaCallManager {
                     endpointUrl = endpointUrl,
                     bearerKey = bearerKey,
                     jsonBody = payload.toString(),
-                    connectTimeoutMs = if (allowLoopback) 2_000 else 3_500,
-                    readTimeoutMs = readMs,
-                    callTimeoutMs = callMs,
+                    connectTimeoutMs = effectiveConnMs,
+                    readTimeoutMs = effectiveReadMs,
+                    callTimeoutMs = effectiveCallMs,
                     allowLoopback = allowLoopback,
                     expectedProvider = prov
                 )
                 if (!resp.ok && resp.status == 400 && (payload.has("reasoning_effort") || payload.has("thinking"))) {
-                    if (payload.has("reasoning_effort")) {
-                        AiModelPolicy.markReasoningEffortUnsupported(endpointUrl, candModel)
-                        payload.remove("reasoning_effort")
+                    val remRetry = remainingMs()
+                    if (remRetry >= 1_500L) {
+                        if (payload.has("reasoning_effort")) {
+                            AiModelPolicy.markReasoningEffortUnsupported(endpointUrl, candModel)
+                            payload.remove("reasoning_effort")
+                        }
+                        if (payload.has("thinking")) {
+                            payload.remove("thinking")
+                        }
+                        val retryCallMs = remRetry.coerceIn(1_200L, baseCallMs.toLong()).toInt()
+                        resp = ResilientNetwork.postOpenAiCompatJson(
+                            endpointUrl = endpointUrl,
+                            bearerKey = bearerKey,
+                            jsonBody = payload.toString(),
+                            connectTimeoutMs = minOf(effectiveConnMs, retryCallMs - 300).coerceAtLeast(800),
+                            readTimeoutMs = retryCallMs,
+                            callTimeoutMs = retryCallMs,
+                            allowLoopback = allowLoopback,
+                            expectedProvider = prov
+                        )
                     }
-                    if (payload.has("thinking")) {
-                        payload.remove("thinking")
-                    }
-                    resp = ResilientNetwork.postOpenAiCompatJson(
-                        endpointUrl = endpointUrl,
-                        bearerKey = bearerKey,
-                        jsonBody = payload.toString(),
-                        connectTimeoutMs = if (allowLoopback) 2_000 else 3_500,
-                        readTimeoutMs = readMs,
-                        callTimeoutMs = callMs,
-                        allowLoopback = allowLoopback,
-                        expectedProvider = prov
-                    )
                 }
                 if (resp.ok) {
                     val clean = cleanSpeechTextForVoice(AiModelPolicy.extractCleanOpenAiContent(resp.body))
@@ -1795,6 +1848,7 @@ object VikaCallManager {
 
         val pool = selectOrderedVoicePool(pushCfg)
         for (entry in pool) {
+            if (remainingMs() < 1_200L) break
             if (entry.provider == "google") continue
             if (entry.endpointUrl.isBlank() || entry.modelId.isBlank()) continue
             val isLoop = entry.allowLoopback && (
@@ -1813,64 +1867,75 @@ object VikaCallManager {
             )?.let { return it }
         }
 
-        val customUrl = pushCfg.trainerCustomUrl
-        val customKey = VaultManager.getNativeSecret("trainerCustomKey").ifBlank { pushCfg.trainerCustomKey }
-        val isLoopCustom = customUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
-            customUrl.startsWith("https://127.0.0.1", ignoreCase = true)
-        val isAnonOvhCustom = customUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
-        if (customUrl.isNotBlank() && pushCfg.trainerCustomModel.isNotBlank() && (isLoopCustom || isAnonOvhCustom || customKey.isNotBlank())) {
-            executeOpenAiGreetingEntry(
-                endpointUrl = customUrl,
-                bearerKey = customKey,
-                primaryModel = pushCfg.trainerCustomModel,
-                providerTag = AiModelPolicy.resolveProviderFromUrlOrTag(customUrl),
-                allowLoopback = isLoopCustom,
-                thinkingDisabled = false
-            )?.let { return it }
+        if (remainingMs() >= 1_200L) {
+            val customUrl = pushCfg.trainerCustomUrl
+            val customKey = VaultManager.getNativeSecret("trainerCustomKey").ifBlank { pushCfg.trainerCustomKey }
+            val isLoopCustom = customUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
+                customUrl.startsWith("https://127.0.0.1", ignoreCase = true)
+            val isAnonOvhCustom = customUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
+            if (customUrl.isNotBlank() && pushCfg.trainerCustomModel.isNotBlank() && (isLoopCustom || isAnonOvhCustom || customKey.isNotBlank())) {
+                executeOpenAiGreetingEntry(
+                    endpointUrl = customUrl,
+                    bearerKey = customKey,
+                    primaryModel = pushCfg.trainerCustomModel,
+                    providerTag = AiModelPolicy.resolveProviderFromUrlOrTag(customUrl),
+                    allowLoopback = isLoopCustom,
+                    thinkingDisabled = false
+                )?.let { return it }
+            }
         }
 
-        val googleKeys = findGoogleKeysForTts(ctx)
-        val callCascade = AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL)
-        for (gKey in googleKeys) {
-            for (model in callCascade.take(3)) {
-                val enc = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
-                val url = "https://generativelanguage.googleapis.com/v1beta/models/$enc:generateContent"
-                val payload = JSONObject()
-                    .put(
-                        "contents",
-                        JSONArray().put(
-                            JSONObject()
-                                .put("role", "user")
-                                .put("parts", JSONArray().put(JSONObject().put("text", cloudPrompt)))
+        if (remainingMs() >= 1_200L) {
+            val googleKeys = findGoogleKeysForTts(ctx)
+            val callCascade = AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL)
+            for (gKey in googleKeys) {
+                if (remainingMs() < 1_200L) break
+                for (model in callCascade.take(3)) {
+                    val rem = remainingMs()
+                    if (rem < 1_200L) break
+                    val callMs = rem.coerceIn(1_200L, 8_500L).toInt()
+                    val readMs = rem.coerceIn(1_000L, 7_500L).toInt()
+                    val connMs = minOf(3_000, callMs - 300).coerceAtLeast(800)
+
+                    val enc = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
+                    val url = "https://generativelanguage.googleapis.com/v1beta/models/$enc:generateContent"
+                    val payload = JSONObject()
+                        .put(
+                            "contents",
+                            JSONArray().put(
+                                JSONObject()
+                                    .put("role", "user")
+                                    .put("parts", JSONArray().put(JSONObject().put("text", cloudPrompt)))
+                            )
                         )
+                        .put("generationConfig", JSONObject().put("temperature", 0.9).put("maxOutputTokens", 180))
+                    val resp = ResilientNetwork.postJson(
+                        urlString = url,
+                        jsonBody = payload.toString(),
+                        headers = mapOf("x-goog-api-key" to gKey),
+                        connectTimeoutMs = connMs,
+                        readTimeoutMs = readMs,
+                        callTimeoutMs = callMs,
+                        expectedProvider = "google"
                     )
-                    .put("generationConfig", JSONObject().put("temperature", 0.9).put("maxOutputTokens", 180))
-                val resp = ResilientNetwork.postJson(
-                    urlString = url,
-                    jsonBody = payload.toString(),
-                    headers = mapOf("x-goog-api-key" to gKey),
-                    connectTimeoutMs = 3_000,
-                    readTimeoutMs = 7_500,
-                    callTimeoutMs = 8_500,
-                    expectedProvider = "google"
-                )
-                if (resp.ok) {
-                    val rawOut = runCatching {
-                        val parts = JSONObject(resp.body).optJSONArray("candidates")?.optJSONObject(0)
-                            ?.optJSONObject("content")?.optJSONArray("parts")
-                        buildString {
-                            if (parts != null) {
-                                for (i in 0 until parts.length()) {
-                                    val p = parts.optJSONObject(i) ?: continue
-                                    if (!p.optBoolean("thought", false)) append(p.optString("text", ""))
+                    if (resp.ok) {
+                        val rawOut = runCatching {
+                            val parts = JSONObject(resp.body).optJSONArray("candidates")?.optJSONObject(0)
+                                ?.optJSONObject("content")?.optJSONArray("parts")
+                            buildString {
+                                if (parts != null) {
+                                    for (i in 0 until parts.length()) {
+                                        val p = parts.optJSONObject(i) ?: continue
+                                        if (!p.optBoolean("thought", false)) append(p.optString("text", ""))
+                                    }
                                 }
                             }
-                        }
-                    }.getOrDefault("")
-                    val clean = cleanSpeechTextForVoice(rawOut)
-                    if (clean.length >= 12) return clean.take(280)
-                } else if (resp.status == 401 || resp.status == 403 || resp.status == 429) {
-                    break
+                        }.getOrDefault("")
+                        val clean = cleanSpeechTextForVoice(rawOut)
+                        if (clean.length >= 12) return clean.take(280)
+                    } else if (resp.status == 401 || resp.status == 403 || resp.status == 429) {
+                        break
+                    }
                 }
             }
         }

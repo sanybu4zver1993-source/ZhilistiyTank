@@ -127,7 +127,7 @@ const PROVIDER_ROLE_CASCADES = {
     zai: {
         trainer_chat: ["glm-4.7-flash", "glm-4.5-flash"],
         auto_push: ["glm-4.7-flash", "glm-4.5-flash"],
-        voice_call: ["glm-4.5-flash", "glm-4.7-flash"],
+        voice_call: ["glm-4.7-flash", "glm-4.5-flash"],
         vision: ["glm-4.6v-flash"]
     },
     cohere: {
@@ -147,12 +147,19 @@ const PROVIDER_ROLE_CASCADES = {
 function trimOpenAiMessagesTo6000Tokens(messages, endpointUrl) {
     const ep = String(endpointUrl || "").toLowerCase();
     if (!ep.includes("api.groq.com") && !ep.includes("models.github.ai")) return messages;
-    const estimateContentChars = (c) => {
-        if (typeof c === "string") return c.length;
-        if (Array.isArray(c)) return c.reduce((s, p) => s + (typeof p?.text === "string" ? p.text.length : 120), 0);
-        return 0;
+    const estimateTokens = (text) => {
+        const len = String(text || "").length;
+        return len === 0 ? 0 : Math.ceil((len + 2) / 3) + 8;
     };
-    const totalTokens = (arr) => Math.ceil(arr.reduce((s, m) => s + estimateContentChars(m?.content) + 20, 0) / 3.4);
+    const estimateMessageTokens = (m) => {
+        const c = m?.content;
+        if (typeof c === "string") return estimateTokens(c) + 6;
+        if (Array.isArray(c)) {
+            return c.reduce((s, p) => s + (typeof p?.text === "string" ? estimateTokens(p.text) : 350), 6);
+        }
+        return 6;
+    };
+    const totalTokens = (arr) => arr.reduce((s, m) => s + estimateMessageTokens(m), 0);
     const copy = messages.map(m => ({ ...m }));
     if (totalTokens(copy) <= 6000) return copy;
 
@@ -256,6 +263,8 @@ function getEffectiveApiKeysSnapshot(allowEmptyFromDom = false) {
     const domThinking = getRawInputVal("geminiThinkingSelect").trim();
     const domVisionThinking = getRawInputVal("visionThinkingSelect").trim();
     const domNextDns = getRawInputVal("nextDnsHostInput").trim();
+    const orbotToggleEl = document.getElementById("orbotSocksToggle");
+    const domOrbotSocks = orbotToggleEl ? Boolean(orbotToggleEl.checked) : Boolean(saved.orbotSocksEnabled);
     const domAlertsToken = getRawInputVal("alertsInUaToken").trim();
 
     let hasTrainerKey = Boolean(saved.hasTrainerKey);
@@ -404,6 +413,7 @@ function getEffectiveApiKeysSnapshot(allowEmptyFromDom = false) {
         nextDnsHost: allowEmptyFromDom
             ? domNextDns
             : (domNextDns || saved.nextDnsHost || ""),
+        orbotSocksEnabled: Boolean(domOrbotSocks),
         alertsInUaToken,
         hasAlertsInUaToken,
         alertsInUaTokenMasked,
@@ -421,6 +431,41 @@ function pushNextDnsToNative(hostOrId) {
     } catch (_) {}
 }
 
+function pushOrbotSocksToNative(enabled) {
+    try {
+        if (window.AndroidBridge && window.AndroidBridge.setOrbotSocksEnabled) {
+            window.AndroidBridge.setOrbotSocksEnabled(Boolean(enabled));
+        }
+    } catch (_) {}
+}
+
+window.onOrbotSocksToggleChanged = (checked) => {
+    const isOn = Boolean(checked);
+    if (!window.assertVaultUnlocked()) {
+        const cb = document.getElementById("orbotSocksToggle");
+        if (cb) cb.checked = Boolean(AppState.apiKeys?.orbotSocksEnabled);
+        return;
+    }
+    if (!AppState.apiKeys) AppState.apiKeys = {};
+    AppState.apiKeys.orbotSocksEnabled = isOn;
+    let reachable = false;
+    try {
+        if (window.AndroidBridge && window.AndroidBridge.setOrbotSocksEnabled) {
+            const res = JSON.parse(window.AndroidBridge.setOrbotSocksEnabled(isOn) || "{}");
+            reachable = Boolean(res.orbotSocksReachable);
+        }
+    } catch (_) {}
+    if (window.AIRouter) window.AIRouter.cache = {};
+    if (window.saveUIState) window.saveUIState();
+    if (isOn) {
+        showToast(reachable
+            ? "🧅 Orbot SOCKS5 (127.0.0.1:9050) активен: трафик и DNS идут через Tor!"
+            : "🧅 Orbot SOCKS5 включён (fail-closed): запусти Orbot, без порта 9050 сеть блокируется");
+    } else {
+        showToast("🌐 Режим Orbot SOCKS5 выключен (обычный DoH + VPN)");
+    }
+};
+
 window.syncApiKeysFromInputs = (persist = true) => {
     if (!VaultSession || !VaultSession.unlocked) return;
     const allowEmpty = window.activeModuleId === "settings";
@@ -428,6 +473,7 @@ window.syncApiKeysFromInputs = (persist = true) => {
     const prev = JSON.stringify(AppState.apiKeys || {});
     AppState.apiKeys = next;
     pushNextDnsToNative(next.nextDnsHost);
+    pushOrbotSocksToNative(next.orbotSocksEnabled);
     if (persist && JSON.stringify(next) !== prev) {
         if (window.saveUIState) window.saveUIState();
     }
@@ -939,10 +985,11 @@ window.AIRouter = {
     },
 
     buildOpenAiCompatPayload(model, contents, options = {}) {
-        const mustScrubPrivate = (typeof window.isPublicFreeTierEndpoint === "function") &&
-            window.isPublicFreeTierEndpoint(options.endpointUrl, model);
-        const scrub = (t) => (mustScrubPrivate && typeof window.stripPrivateTags === "function")
-            ? window.stripPrivateTags(String(t || ""), false)
+        const isLoop = (typeof window.isLoopbackEndpointUrl === "function") &&
+            window.isLoopbackEndpointUrl(options.endpointUrl);
+        const allowRawPrivate = Boolean(isLoop && !AppState.privacy?.hideDossierPrivateFromAi);
+        const scrub = (t) => (typeof window.stripPrivateTags === "function")
+            ? window.stripPrivateTags(String(t || ""), allowRawPrivate)
             : String(t || "");
         const messages = [];
         if (options.systemInstruction) {
@@ -1085,13 +1132,19 @@ window.AIRouter = {
 
     buildGeminiRequestPayload(model, role, contents, options = {}) {
         const isGemma = String(model || "").toLowerCase().includes("gemma");
-        let effectiveContents = contents;
-        if (isGemma && options.systemInstruction && Array.isArray(contents) && contents.length > 0) {
-            effectiveContents = contents.map((turn, idx) => {
+        const safeContents = (typeof window.scrubContentsForCloud === "function")
+            ? window.scrubContentsForCloud(contents, false)
+            : contents;
+        const safeSys = (options.systemInstruction && typeof window.stripPrivateTags === "function")
+            ? window.stripPrivateTags(options.systemInstruction, false)
+            : options.systemInstruction;
+        let effectiveContents = safeContents;
+        if (isGemma && safeSys && Array.isArray(safeContents) && safeContents.length > 0) {
+            effectiveContents = safeContents.map((turn, idx) => {
                 if (idx !== 0 || !Array.isArray(turn?.parts)) return turn;
                 const firstParts = turn.parts.map((p, pIdx) => (
                     pIdx === 0 && typeof p.text === "string"
-                        ? { ...p, text: `${options.systemInstruction}\n\nЗАПРОС ПОЛЬЗОВАТЕЛЯ:\n${p.text}` }
+                        ? { ...p, text: `${safeSys}\n\nЗАПРОС ПОЛЬЗОВАТЕЛЯ:\n${p.text}` }
                         : p
                 ));
                 return { ...turn, parts: firstParts };
@@ -1103,8 +1156,8 @@ window.AIRouter = {
         };
         if (!isGemma) {
             payload.safetySettings = this.defaultSafetySettings();
-            if (options.systemInstruction) {
-                payload.systemInstruction = { parts: [{ text: options.systemInstruction }] };
+            if (safeSys) {
+                payload.systemInstruction = { parts: [{ text: safeSys }] };
             }
         }
         return payload;
@@ -1285,31 +1338,7 @@ window.AIRouter = {
     },
 
     async executeSingleAttempt(keyOrRole, model, role, contents, options, attemptBudgetMs = 20000) {
-        const isGemma = String(model || "").toLowerCase().includes("gemma");
-        let effectiveContents = contents;
-
-        if (isGemma && options.systemInstruction && Array.isArray(contents) && contents.length > 0) {
-            effectiveContents = contents.map((turn, idx) => {
-                if (idx !== 0 || !Array.isArray(turn?.parts)) return turn;
-                const firstParts = turn.parts.map((p, pIdx) => (
-                    pIdx === 0 && typeof p.text === "string"
-                        ? { ...p, text: `${options.systemInstruction}\n\nЗАПРОС ПОЛЬЗОВАТЕЛЯ:\n${p.text}` }
-                        : p
-                ));
-                return { ...turn, parts: firstParts };
-            });
-        }
-
-        const payload = {
-            contents: effectiveContents,
-            generationConfig: this.buildGenerationConfig(model, role, options)
-        };
-        if (!isGemma) {
-            payload.safetySettings = this.defaultSafetySettings();
-            if (options.systemInstruction) {
-                payload.systemInstruction = { parts: [{ text: options.systemInstruction }] };
-            }
-        }
+        const payload = this.buildGeminiRequestPayload(model, role, contents, options);
 
         const firstBudget = Math.min(Math.max(4000, attemptBudgetMs), 32000);
         let res = await nativeCallGemini(keyOrRole, model, payload, firstBudget);
@@ -1569,7 +1598,27 @@ window.AIRouter = {
 window.stripPrivateTags = (rawText, allowRawPrivate = false) => {
     const txt = String(rawText || "");
     if (allowRawPrivate) return txt;
-    return txt.replace(/\[PRIVATE\][\s\S]*?\[\/PRIVATE\]/gi, "[личное скрыто]");
+    let out = txt.replace(/\[PRIVATE\][\s\S]*?\[\/PRIVATE\]/gi, "[личное скрыто]");
+    if (/\[PRIVATE\]/i.test(out)) {
+        out = out.replace(/\[PRIVATE\][\s\S]*$/gi, "[личное скрыто]");
+    }
+    return out.replace(/\[\/PRIVATE\]/gi, "");
+};
+
+window.scrubContentsForCloud = (contents, allowRawPrivate = false) => {
+    if (allowRawPrivate || !Array.isArray(contents)) return contents;
+    return contents.map(turn => {
+        if (!turn || !Array.isArray(turn.parts)) return turn;
+        return {
+            ...turn,
+            parts: turn.parts.map(part => {
+                if (part && typeof part.text === "string") {
+                    return { ...part, text: window.stripPrivateTags(part.text, false) };
+                }
+                return part;
+            })
+        };
+    });
 };
 
 window.isLoopbackEndpointUrl = (url) => {
@@ -3150,13 +3199,14 @@ window.askPhotographerFollowUpUI = async () => {
 
     const log = ensureTodayDailyChatLog();
     const ctxLines = (log.photographer || []).slice(-8).map(p =>
-        `[${p.time || ""}] ${p.name || p.source}: ${p.kcal || 0} ккал (Б:${p.b || 0} Ж:${p.f || 0} У:${p.u || 0}) · ${p.verdict || ""}`
+        window.stripPrivateTags(`[${p.time || ""}] ${p.name || p.source}: ${p.kcal || 0} ккал (Б:${p.b || 0} Ж:${p.f || 0} У:${p.u || 0}) · ${p.verdict || ""}`, false)
     ).join("\n");
-    const curDish = (document.getElementById("photoFoodNameInput")?.value || lastPhotoAnalysisMeta?.name || "Блюдо").trim();
+    const curDish = window.stripPrivateTags((document.getElementById("photoFoodNameInput")?.value || lastPhotoAnalysisMeta?.name || "Блюдо").trim(), false);
     const curKcal = Math.round(Number(document.getElementById("photoFoodKcal")?.value || lastPhotoAnalysisMeta?.kcal || 0));
     const curB = Math.round(Number(document.getElementById("photoFoodB")?.value || lastPhotoAnalysisMeta?.b || 0));
     const curF = Math.round(Number(document.getElementById("photoFoodF")?.value || lastPhotoAnalysisMeta?.f || 0));
     const curU = Math.round(Number(document.getElementById("photoFoodU")?.value || lastPhotoAnalysisMeta?.u || 0));
+    const safeMsgForCloud = window.stripPrivateTags(msg, false);
 
     const styleBlock = getAiStylePromptBlock(getEffectiveStyle("vision"), "vision");
     const langDirective = window.getAiResponseLanguageDirective ? window.getAiResponseLanguageDirective() : "";
@@ -3167,7 +3217,7 @@ window.askPhotographerFollowUpUI = async () => {
 ${ctxLines}
 
 УТОЧНЕНИЕ ПОЛЬЗОВАТЕЛЯ:
-${msg}
+${safeMsgForCloud}
 
 Пересчитай КБЖУ с учётом уточнения и верни СТРОГО JSON без markdown:
 {
@@ -3180,8 +3230,15 @@ ${msg}
 }`;
 
     const parts = [{ text: prompt }];
+    const neverCloudPhysique = Boolean(AppState.galleryAiPolicy?.neverSendToCloudAi);
+    const lastPhotoKind = String(lastPhotoPayload?.sourceKind || "meal").toLowerCase();
+    const isPhysiqueOrPersonalPhoto = lastPhotoKind === "physique" || lastPhotoKind === "personal";
     if (lastPhotoPayload?.base64) {
-        parts.push({ inline_data: { mime_type: lastPhotoPayload.mimeType || "image/jpeg", data: lastPhotoPayload.base64 } });
+        if (neverCloudPhysique && isPhysiqueOrPersonalPhoto) {
+            showToast("🔒 Фото тела не отправлено в облако (включена изоляция фото тела)");
+        } else {
+            parts.push({ inline_data: { mime_type: lastPhotoPayload.mimeType || "image/jpeg", data: lastPhotoPayload.base64 } });
+        }
     }
     let res;
     try {
@@ -3852,7 +3909,8 @@ ${weeklyData}
         : "⏳ Думаю, ковыряю твои цифры...");
     let res;
     try {
-        const userParts = [{ text: msg }, ...physiquePhotoParts];
+        const aiSafeMsg = window.stripPrivateTags(msg, Boolean(privMode.allowLocalPrivate));
+        const userParts = [{ text: aiSafeMsg }, ...physiquePhotoParts];
         if (attachedPhoto) {
             userParts.push({ inline_data: { mime_type: attachedPhoto.mimeType || "image/jpeg", data: attachedPhoto.base64 } });
         }
@@ -4167,7 +4225,7 @@ window.analyzeFoodImageBase64 = async (base64data, mimeType = "image/jpeg", extr
     window.syncApiKeysFromInputs(true);
     const keys = AppState.apiKeys || {};
 
-    lastPhotoPayload = { base64: base64data, mimeType };
+    lastPhotoPayload = { base64: base64data, mimeType, sourceKind: extraOpts.sourceKind || "meal" };
 
     if (window.showModule && window.activeModuleId !== "photographer") {
         window.showModule("photographer");
@@ -5787,9 +5845,16 @@ window.onGlobalNetworkDiagnosticsResult = (resStr) => {
 
         const privDnsText = net.privateDnsActive ? `ВКЛ (${net.privateDnsHost || "системный"})` : "Выкл";
         const appNextDns = net.nextDnsProfileId ? `${net.nextDnsHost || net.nextDnsProfileId} (DoH-first активен)` : "Не задан";
-        const ispShieldBadge = net.vpnActive
-            ? `<span class="text-success">🛡 МАКСИМУМ (VPN/Orbot скрывает IP и SNI от вышки Киевстар + TLS 1.3 + рандомный UA + Key-Pinning)</span>`
-            : `<span class="text-warning">🔐 Броня TLS 1.3 + DoH + рандом UA/паддинг + Key-Pinning (без VPN/Orbot вышка видит только IP/домен подключения, но НЕ ключи и НЕ текст)</span>`;
+        const orbotStatusText = net.orbotSocksEnabled
+            ? (net.orbotSocksReachable ? "ВКЛ (127.0.0.1:9050 онлайн)" : "ВКЛ, но ПОРТ 9050 НЕ ОТВЕЧАЕТ (fail-closed)")
+            : "Выкл";
+        const ispShieldBadge = net.orbotSocksEnabled
+            ? (net.orbotSocksReachable
+                ? `<span class="text-success">🧅 ORBOT / TOR SOCKS5 АКТИВЕН (127.0.0.1:9050 · удалённый DNS ATYP=0x03 · 0 утечек в вышку/локальный DNS)</span>`
+                : `<span class="text-danger">🧅 ORBOT SOCKS5 ВКЛЮЧЁН, НО ОРБОТ ОФФЛАЙН — запросы в сеть заблокированы (fail-closed)</span>`)
+            : (net.vpnActive
+                ? `<span class="text-success">🛡 МАКСИМУМ (VPN/Orbot скрывает IP и SNI от вышки Киевстар + TLS 1.3 + рандомный UA + Key-Pinning)</span>`
+                : `<span class="text-warning">🔐 Броня TLS 1.3 + DoH + рандом UA/паддинг + Key-Pinning (без VPN/Orbot вышка видит только IP/домен подключения, но НЕ ключи и НЕ текст)</span>`);
         const hasAnyBlock = !net.connected || (!sirenOk && !weatherOk && !noaaOk);
         const helpTip = hasAnyBlock
             ? `<div class="text-warning mt-1">⚠️ У самого приложения нет выхода в интернет. На Redmi/HyperOS зайди в <b>О приложении → Сетевые подключения (Трафик)</b> и проверь галочки Wi-Fi/Мобильный интернет, либо проверь настройки VPN (исключения / «Блокировать без VPN»).</div>
@@ -5798,7 +5863,7 @@ window.onGlobalNetworkDiagnosticsResult = (resStr) => {
 
         statusBox.innerHTML = `
             <div class="card flex-col gap-1 mt-1" style="background:#0d1117;padding:10px;border:1px solid var(--border);">
-                <div><b>1. Сеть устройства:</b> <span class="${netColor}">${net.connected ? "Онлайн" : "Нет интернета"}</span> · ${escapeHtml(net.transports || "—")} · VPN: <b>${net.vpnActive ? "ВКЛ" : "Выкл"}</b></div>
+                <div><b>1. Сеть устройства:</b> <span class="${netColor}">${net.connected ? "Онлайн" : "Нет интернета"}</span> · ${escapeHtml(net.transports || "—")} · VPN: <b>${net.vpnActive ? "ВКЛ" : "Выкл"}</b> · Orbot: <b>${escapeHtml(orbotStatusText)}</b></div>
                 <div>${ispShieldBadge}</div>
                 <div class="text-muted">Private DNS: <b>${escapeHtml(privDnsText)}</b> · Вшит NextDNS: <b>${escapeHtml(appNextDns)}</b></div>
                 <div class="text-muted">DNS: ${escapeHtml(net.dnsServers || "—")} · Proxy: ${escapeHtml(net.httpProxy || "Нет")}</div>
@@ -5936,6 +6001,9 @@ window.loadApiKeysUI = () => {
     const nextDnsVal = k.nextDnsHost || "";
     if (document.getElementById("nextDnsHostInput")) document.getElementById("nextDnsHostInput").value = nextDnsVal;
     pushNextDnsToNative(nextDnsVal);
+    const orbotOn = Boolean(k.orbotSocksEnabled);
+    if (document.getElementById("orbotSocksToggle")) document.getElementById("orbotSocksToggle").checked = orbotOn;
+    pushOrbotSocksToNative(orbotOn);
     if (document.getElementById("alertsInUaToken")) document.getElementById("alertsInUaToken").value = useNative ? "" : (k.alertsInUaToken || "");
 
     const privCb = document.getElementById("hidePrivateDossierFromAi");
@@ -5982,6 +6050,7 @@ window.saveSettings = () => {
     window.haptic(30);
     AppState.apiKeys = getEffectiveApiKeysSnapshot(true);
     pushNextDnsToNative(AppState.apiKeys.nextDnsHost);
+    pushOrbotSocksToNative(AppState.apiKeys.orbotSocksEnabled);
     const privCb = document.getElementById("hidePrivateDossierFromAi");
     if (privCb) {
         if (!AppState.privacy) AppState.privacy = {};
@@ -5992,7 +6061,7 @@ window.saveSettings = () => {
     window.loadApiKeysUI();
     if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     window.refreshAirAlerts(false);
-    showToast("✅ API, резервы и NextDNS настройки сохранены в Vault!");
+    showToast("✅ API, резервы, NextDNS и Orbot SOCKS5 сохранены в Vault!");
 };
 
 // --- Autonomous Daily AI Push Scheduler (09:00..23:00, Tank Chime + Offline Fallback) ---

@@ -2485,6 +2485,22 @@ class WebAppInterface(
     }
 
     @JavascriptInterface
+    fun setOrbotSocksEnabled(enabled: Boolean): String {
+        if (!requireActiveSession()) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        ResilientNetwork.setOrbotSocksEnabled(context, enabled)
+        return JSONObject()
+            .put("ok", true)
+            .put("orbotSocksEnabled", ResilientNetwork.isOrbotSocksEnabled(context))
+            .put("orbotSocksReachable", ResilientNetwork.isOrbotSocksReachable())
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun getOrbotSocksEnabled(): Boolean = ResilientNetwork.isOrbotSocksEnabled(context)
+
+    @JavascriptInterface
     fun canUseVoiceInput(): Boolean {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         return context.packageManager.queryIntentActivities(intent, 0).isNotEmpty()
@@ -3023,6 +3039,14 @@ class WebAppInterface(
         if (entry.thinkingDisabled) {
             probe.put("thinking", JSONObject().put("type", "disabled"))
         }
+        if (isLoop && !ResilientNetwork.isLoopbackEndpointReachable(entry.endpointUrl, 250)) {
+            return out
+                .put("ok", false)
+                .put("status", 0)
+                .put("via", "loopback_preflight")
+                .put("ms", SystemClock.elapsedRealtime() - tStart)
+                .put("error", "Локальный сервер Termux 127.0.0.1 не отвечает (быстрый preflight)")
+        }
         val resp = ResilientNetwork.postOpenAiCompatJson(
             endpointUrl = entry.endpointUrl,
             bearerKey = entry.apiKey,
@@ -3305,6 +3329,14 @@ class WebAppInterface(
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Ответь словом: ОК")))
             .put("max_tokens", if (isZai) 2400 else 16)
             .put("temperature", 0)
+        if (isLoop && !ResilientNetwork.isLoopbackEndpointReachable(cleanUrl, 250)) {
+            return out
+                .put("ok", false)
+                .put("status", 0)
+                .put("via", "loopback_preflight")
+                .put("ms", SystemClock.elapsedRealtime() - tStart)
+                .put("error", "Локальный сервер Termux 127.0.0.1 не отвечает (быстрый preflight)")
+        }
         val resp = ResilientNetwork.postOpenAiCompatJson(
             endpointUrl = cleanUrl,
             bearerKey = apiKey,

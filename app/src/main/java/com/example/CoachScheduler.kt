@@ -2169,11 +2169,17 @@ object CoachScheduler {
         return "\n            - ЯЗЫК УВЕДОМЛЕНИЯ (ОБЯЗАТЕЛЬНО): пиши и title, и body строго на языке/диалекте $langName (код $code)."
     }
 
-    private val PRIVATE_BLOCK_REGEX = Regex("""(?is)\[private\].*?\[/private\]""")
+    private val PRIVATE_BLOCK_REGEX = Regex("""(?is)\[private\][\s\S]*?\[/private\]""")
+    private val UNCLOSED_PRIVATE_BLOCK_REGEX = Regex("""(?is)\[private\][\s\S]*$""")
+    private val STRAY_PRIVATE_TAG_REGEX = Regex("""(?is)\[/private\]""")
 
     fun stripPrivateBlocks(raw: String, allowRawPrivate: Boolean = false): String {
         if (allowRawPrivate || raw.isBlank()) return raw
-        return PRIVATE_BLOCK_REGEX.replace(raw, "[личное скрыто]")
+        var cleaned = PRIVATE_BLOCK_REGEX.replace(raw, "[личное скрыто]")
+        if (cleaned.contains("[private]", ignoreCase = true)) {
+            cleaned = UNCLOSED_PRIVATE_BLOCK_REGEX.replace(cleaned, "[личное скрыто]")
+        }
+        return STRAY_PRIVATE_TAG_REGEX.replace(cleaned, "")
     }
 
     fun buildPhaseEngineHint(cal: Calendar = Calendar.getInstance()): String {
@@ -2498,6 +2504,9 @@ object CoachScheduler {
         expectedProvider: String = ""
     ): AiPushAttemptResult {
         if (ResilientNetwork.checkCustomAiEndpoint(endpointUrl, allowLoopback = allowLoopback) != null) {
+            return AiPushAttemptResult()
+        }
+        if (allowLoopback && !ResilientNetwork.isLoopbackEndpointReachable(endpointUrl, 250)) {
             return AiPushAttemptResult()
         }
         val prov = AiModelPolicy.resolveProviderFromUrlOrTag(endpointUrl, expectedProvider)

@@ -1634,6 +1634,11 @@
                             <input type="text" id="nextDnsHostInput" placeholder="abcdef.dns.nextdns.io (опц.)" onchange="syncApiKeysFromInputs(true)">
                         </div>
 
+                        <label class="toggle-card flex align-center gap-2 text-xs text-main" style="cursor:pointer; margin:4px 0; min-height:48px;">
+                            <input type="checkbox" id="orbotSocksToggle" class="checkbox" style="width:20px;height:20px;flex-shrink:0;" onchange="onOrbotSocksToggleChanged(this.checked)">
+                            <span>🧅 Режим Orbot / Tor (SOCKS5 127.0.0.1:9050, fail-closed: весь ИИ и DoH строго через Tor без утечки локального DNS)</span>
+                        </label>
+
                         <div class="input-group">
                             <label>Токен alerts.in.ua (опц., приоритет поверх siren.pp.ua)</label>
                             <div class="flex gap-1">

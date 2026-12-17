@@ -42,11 +42,13 @@ object AiModelPolicy {
         "clef",
         "clairic",
         "translate",
-        "-image"
+        "-image",
+        "rerank"
     )
 
     private val CLOUDFLARE_DEPRECATED_OR_PAID = setOf(
         "@cf/meta/llama-3.1-8b-instruct",
+        "@cf/meta/llama-3.1-8b-instruct-fast",
         "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
         "@cf/zai-org/glm-5.3",
         "@cf/thinkingmachines/inkling-2-small",
@@ -119,7 +121,7 @@ object AiModelPolicy {
             return true
         }
 
-        if (BLOCKED_SUBSTRINGS.any { raw.contains(it) }) {
+        if (raw == "gemini-2.5-pro" || BLOCKED_SUBSTRINGS.any { raw.contains(it) }) {
             return true
         }
 
@@ -191,10 +193,11 @@ object AiModelPolicy {
                 )
             }
             "nvidia" -> when (normRole) {
-                ROLE_CALL -> listOf(
+                ROLE_CALL, ROLE_PUSH -> listOf(
                     "nvidia/nemotron-3.5-lightning-30b-a3b",
                     "z-ai/glm-5.3-flash",
-                    "minimaxai/minimax-m3.1-flash"
+                    "minimaxai/minimax-m3.1-flash",
+                    "google/gemma-3-12b-it"
                 )
                 ROLE_VISION -> listOf(
                     "stepfun-ai/step-5-preview",
@@ -213,9 +216,11 @@ object AiModelPolicy {
                 )
             }
             "cloudflare" -> when (normRole) {
-                ROLE_CALL -> listOf(
+                ROLE_CALL, ROLE_PUSH -> listOf(
                     "@cf/daily-co/phonellm-mini-alpha-2",
-                    "@cf/openai/gpt-oss-20b"
+                    "@cf/openai/gpt-oss-20b",
+                    "@cf/meta/llama-3.2-3b-instruct",
+                    "@cf/ibm-granite/granite-4.0-h-micro"
                 )
                 ROLE_VISION -> listOf(
                     "@cf/meta/llama-3.2-11b-vision-instruct",
@@ -245,6 +250,13 @@ object AiModelPolicy {
                     "meta/muse-ember-1.1:free",
                     "openrouter/free"
                 )
+                ROLE_PUSH -> listOf(
+                    "deepseek/deepseek-v4-flash",
+                    "nvidia/nemotron-3.5-lightning:free",
+                    "meta/muse-ember-1.1:free",
+                    "google/gemma-4-26b-a4b-it:free",
+                    "openrouter/free"
+                )
                 ROLE_CALL -> listOf(
                     "nvidia/nemotron-3.5-lightning:free",
                     "meta/muse-ember-1.1:free",
@@ -266,21 +278,23 @@ object AiModelPolicy {
             "groq" -> when (normRole) {
                 ROLE_STT -> listOf("whisper-large-v3-turbo", "whisper-large-v3")
                 ROLE_VISION -> emptyList()
+                ROLE_CALL -> listOf("openai/gpt-oss-20b", "qwen/qwen3.8-27b")
+                ROLE_PUSH -> listOf("openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b")
                 else -> listOf("qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b")
             }
             "mistral" -> when (normRole) {
                 ROLE_VISION -> listOf("pixtral-large-latest")
-                ROLE_CALL -> listOf("mistral-small-latest", "mistral-large-latest")
+                ROLE_CALL, ROLE_PUSH -> listOf("mistral-small-latest", "mistral-large-latest")
                 else -> listOf("mistral-large-latest", "mistral-small-latest")
             }
             "github" -> when (normRole) {
                 ROLE_VISION -> listOf("openai/gpt-4o", "openai/gpt-4.1")
-                ROLE_CALL -> listOf("openai/gpt-4o-mini", "openai/gpt-4o")
+                ROLE_CALL, ROLE_PUSH -> listOf("openai/gpt-4o-mini", "openai/gpt-4o")
                 else -> listOf("openai/gpt-4.1", "openai/gpt-4o", "meta/llama-3.3-70b-instruct")
             }
             "requesty" -> when (normRole) {
                 ROLE_VISION -> listOf("google/gemma-4-31b-it", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning")
-                ROLE_CALL -> listOf("nvidia/nemotron-3.5-lightning-30b-a3b", "google/gemma-4-31b-it")
+                ROLE_CALL, ROLE_PUSH -> listOf("nvidia/nemotron-3.5-lightning-30b-a3b", "google/gemma-4-31b-it")
                 else -> listOf(
                     "nvidia/nemotron-3-ultra-550b-a55b",
                     "nvidia/nemotron-3.5-lightning-30b-a3b",
@@ -290,7 +304,7 @@ object AiModelPolicy {
             }
             "cohere" -> when (normRole) {
                 ROLE_VISION -> listOf("command-a-vision-07-2025", "c4ai-aya-vision-32b")
-                ROLE_CALL -> listOf("command-r7b-12-2024", "command-a-03-2025")
+                ROLE_CALL, ROLE_PUSH -> listOf("command-r7b-12-2024", "command-a-03-2025")
                 else -> listOf(
                     "command-a-plus-05-2026",
                     "command-a-03-2025",
@@ -299,6 +313,10 @@ object AiModelPolicy {
                     "command-r-08-2024",
                     "command-r7b-12-2024"
                 )
+            }
+            "ovhcloud" -> when (normRole) {
+                ROLE_VISION -> emptyList()
+                else -> listOf("Mistral-Small-3.1-24B-Instruct-2503")
             }
             else -> emptyList()
         }
