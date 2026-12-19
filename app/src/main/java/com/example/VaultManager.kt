@@ -214,8 +214,16 @@ class VaultManager(private val context: Context) {
                 val provider = o.optString("provider", "custom").trim().lowercase().take(32).ifEmpty { "custom" }
                 val endpoint = o.optString("endpointUrl", "").trim().take(320)
                 val key = o.optString("apiKey", "").trim().take(512)
-                val model = o.optString("modelId", "").trim().take(160)
-                val label = o.optString("label", "").trim().take(64).ifEmpty { "$provider ($model)".take(64) }
+                val rawModel = o.optString("modelId", "").trim().take(160)
+                val wasLegacyPhoneLlm = provider == "cloudflare" && AiModelPolicy.isLegacyPhoneLlmModel(rawModel)
+                val model = AiModelPolicy.migrateLegacyModelId(provider, rawModel)
+                val rawLabel = o.optString("label", "").trim().take(64)
+                val label = when {
+                    wasLegacyPhoneLlm && (rawLabel.isEmpty() || rawLabel.contains("PhoneLLM", ignoreCase = true) || rawLabel.contains("daily-phone", ignoreCase = true)) ->
+                        "CF Llama 3.3 70B"
+                    rawLabel.isEmpty() -> "$provider ($model)".take(64)
+                    else -> rawLabel
+                }
                 val enabled = o.optBoolean("enabled", true)
                 val priority = o.optInt("priority", (i + 1) * 10).coerceIn(1, 999)
                 val rolesList = mutableListOf<String>()

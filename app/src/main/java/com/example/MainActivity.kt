@@ -4114,7 +4114,8 @@ class WebAppInterface(
     fun testVikaTtsNow(phrase: String, scenario: String): Boolean {
         if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
         val cfg = VikaCallManager.loadConfig(context)
-        val text = phrase.trim().ifBlank { VikaCallManager.buildOfflinePhrase(context, scenario, forceNext = true) }
+        val rawText = phrase.trim().ifBlank { VikaCallManager.buildOfflinePhrase(context, scenario, forceNext = true) }
+        val text = VikaCallManager.cleanSpeechTextForVoice(rawText).ifBlank { rawText }
         mainHandler.post {
             val existing = previewTts
             if (existing != null && previewTtsReady) {

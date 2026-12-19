@@ -126,7 +126,7 @@ object AiModelPolicy {
         }
 
         val prov = resolveProviderFromUrlOrTag(providerOrUrl, providerOrUrl)
-        if (prov == "cloudflare" && raw in CLOUDFLARE_DEPRECATED_OR_PAID) {
+        if (prov == "cloudflare" && (raw in CLOUDFLARE_DEPRECATED_OR_PAID || raw.contains("phonellm") || raw.contains("daily-phone"))) {
             return true
         }
         // Direct Z.AI allows only verified free Flash/Vision models (never paid glm-5.x or bare glm-4.7)
@@ -217,10 +217,10 @@ object AiModelPolicy {
             }
             "cloudflare" -> when (normRole) {
                 ROLE_CALL, ROLE_PUSH -> listOf(
-                    "@cf/daily-co/phonellm-mini-alpha-2",
-                    "@cf/openai/gpt-oss-20b",
-                    "@cf/meta/llama-3.2-3b-instruct",
-                    "@cf/ibm-granite/granite-4.0-h-micro"
+                    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                    "@cf/google/gemma-4-26b-a4b-it",
+                    "@cf/qwen/qwen3.8-27b",
+                    "@cf/openai/gpt-oss-20b"
                 )
                 ROLE_VISION -> listOf(
                     "@cf/meta/llama-3.2-11b-vision-instruct",
@@ -507,9 +507,25 @@ object AiModelPolicy {
         return "medium"
     }
 
+    const val CLOUDFLARE_LEGACY_CALL_REPLACEMENT = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+
+    fun isLegacyPhoneLlmModel(modelId: String?): Boolean {
+        val raw = modelId?.trim()?.lowercase().orEmpty()
+        return raw.contains("phonellm") || raw.contains("daily-phone")
+    }
+
+    fun migrateLegacyModelId(provider: String?, modelId: String?): String {
+        val clean = modelId?.trim().orEmpty()
+        val prov = provider?.trim()?.lowercase().orEmpty()
+        if ((prov == "cloudflare" || prov.isEmpty()) && isLegacyPhoneLlmModel(clean)) {
+            return CLOUDFLARE_LEGACY_CALL_REPLACEMENT
+        }
+        return clean
+    }
+
     fun isFastLowLatencyModel(modelId: String): Boolean {
         val m = modelId.trim().lowercase()
-        return m.contains("lightning") || m.contains("phonellm") || m.contains("granite-4.0-h-micro") ||
+        return m.contains("lightning") || m.contains("granite-4.0-h-micro") ||
             m.contains("llama-3.2-3b") || m.contains("gpt-oss-20b") || m.contains("nano-omni")
     }
 

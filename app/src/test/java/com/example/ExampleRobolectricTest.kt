@@ -3099,7 +3099,7 @@ class ExampleRobolectricTest {
       AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL).first()
     )
     assertEquals(
-      "@cf/daily-co/phonellm-mini-alpha-2",
+      "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
       AiModelPolicy.getCascadeForProvider("cloudflare", AiModelPolicy.ROLE_CALL).first()
     )
 
@@ -3365,7 +3365,7 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertTrue(aiJs.contains("nvidia/nemotron-3.5-lightning-30b-a3b"))
       org.junit.Assert.assertTrue(aiJs.contains("stepfun-ai/step-5-preview"))
       org.junit.Assert.assertTrue(aiJs.contains("z-ai/glm-5.3-flash"))
-      org.junit.Assert.assertTrue(aiJs.contains("@cf/daily-co/phonellm-mini-alpha-2"))
+      org.junit.Assert.assertTrue(aiJs.contains("@cf/meta/llama-3.3-70b-instruct-fp8-fast"))
       org.junit.Assert.assertTrue(aiJs.contains("pixtral-large-latest"))
       org.junit.Assert.assertTrue(aiJs.contains("PHASE_ENGINE_PROTOCOLS"))
       org.junit.Assert.assertTrue(aiJs.contains("applyPhaseEngineCallSlotsUI"))
@@ -3509,7 +3509,7 @@ class ExampleRobolectricTest {
       "onReserveProviderChanged",
       "onReserveModelChanged",
       "refreshReserveCascadeUI",
-      "@cf/daily-co/phonellm-mini-alpha-2",
+      "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
       "nvidia/nemotron-3.5-lightning-30b-a3b",
       "Groq не поддерживает фото еды"
     ).forEach { token ->
@@ -3667,7 +3667,7 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertTrue(cloudVoicePrompt.contains("Встал в 08:10"))
       org.junit.Assert.assertTrue(cloudVoicePrompt.contains("СВЕТА НЕТ"))
       org.junit.Assert.assertTrue(cloudVoicePrompt.contains("PhaseEngine сейчас:"))
-      org.junit.Assert.assertTrue(cloudVoicePrompt.contains("18–32 слова"))
+      org.junit.Assert.assertTrue(cloudVoicePrompt.contains("16–28 слов"))
 
       val localVoicePrompt = VikaCallManager.buildVoiceCallSystemPrompt(
         ctx = context,
@@ -3679,7 +3679,7 @@ class ExampleRobolectricTest {
       )
       org.junit.Assert.assertTrue(localVoicePrompt.contains("секретный адрес дома"))
       org.junit.Assert.assertTrue(localVoicePrompt.contains("личный триггер"))
-      org.junit.Assert.assertTrue(localVoicePrompt.contains("максимум 45 слов"))
+      org.junit.Assert.assertTrue(localVoicePrompt.contains("максимум 42 слова"))
 
       val strictPrompt = VikaCallManager.buildVoiceCallSystemPrompt(
         ctx = context,
@@ -3896,10 +3896,10 @@ class ExampleRobolectricTest {
       // 2. Fast ROLE_CALL cascades exact order
       assertEquals(
         listOf(
-          "@cf/daily-co/phonellm-mini-alpha-2",
-          "@cf/openai/gpt-oss-20b",
-          "@cf/meta/llama-3.2-3b-instruct",
-          "@cf/ibm-granite/granite-4.0-h-micro"
+          "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+          "@cf/google/gemma-4-26b-a4b-it",
+          "@cf/qwen/qwen3.8-27b",
+          "@cf/openai/gpt-oss-20b"
         ),
         AiModelPolicy.getCascadeForProvider("cloudflare", AiModelPolicy.ROLE_CALL)
       )
@@ -4821,6 +4821,135 @@ class ExampleRobolectricTest {
       WaterSyncBus.clearAll(context)
     }
   }
+
+  @Test
+  fun part1_voiceCallMigration_ttsClean_nimPriority_sttNoiseAndPromptGuards() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    try {
+      // 1. One-time CallConfig migration flips legacy clips-first -> AI-first while preserving custom fields
+      val sp = context.getSharedPreferences("TankVikaCallPrefs", Context.MODE_PRIVATE)
+      sp.edit().clear().commit()
+      val legacyCfgJson = org.json.JSONObject()
+        .put("enabled", true)
+        .put("callerLabel", "Моя Вика")
+        .put("preferVoiceClips", true)
+        .put("ttsOnlineAiEnabled", false)
+        .put("geminiTtsVoice", "Aoede")
+      sp.edit().putString("vika_call_config_json", legacyCfgJson.toString()).commit()
+
+      val migrated = VikaCallManager.loadConfig(context)
+      assertEquals(false, migrated.preferVoiceClips)
+      assertEquals(true, migrated.ttsOnlineAiEnabled)
+      assertEquals(true, migrated.enabled)
+      assertEquals("Моя Вика", migrated.callerLabel)
+      assertEquals("Aoede", migrated.geminiTtsVoice)
+      assertEquals(true, sp.getBoolean(VikaCallManager.KEY_CALL_CONFIG_MIGRATION_V2, false))
+
+      // Subsequent manual toggle back to clips MUST be respected (migration runs strictly once)
+      VikaCallManager.saveConfig(context, migrated.copy(preferVoiceClips = true, ttsOnlineAiEnabled = false))
+      val manualChoice = VikaCallManager.loadConfig(context)
+      assertEquals(true, manualChoice.preferVoiceClips)
+      assertEquals(false, manualChoice.ttsOnlineAiEnabled)
+
+      // 2. VaultManager.parseAiPoolJson migrates legacy Cloudflare PhoneLLM IDs with 100% key preservation
+      val rawPool = org.json.JSONArray()
+        .put(
+          org.json.JSONObject()
+            .put("id", "cf_1")
+            .put("label", "CF PhoneLLM Alpha-2")
+            .put("provider", "cloudflare")
+            .put("endpointUrl", "https://api.cloudflare.com/client/v4/accounts/abc/ai/v1/chat/completions")
+            .put("apiKey", "cfut_test_secret_17_keys")
+            .put("modelId", "@cf/daily-co/phonellm-mini-alpha-2")
+            .put("enabled", true)
+            .put("priority", 10)
+            .put("roles", org.json.JSONArray().put("voice_call").put("auto_push"))
+            .put("thinkingDisabled", true)
+        )
+        .put(
+          org.json.JSONObject()
+            .put("id", "cf_2")
+            .put("label", "Daily Phone")
+            .put("provider", "cloudflare")
+            .put("endpointUrl", "https://api.cloudflare.com/client/v4/accounts/abc/ai/v1/chat/completions")
+            .put("apiKey", "cfut_second_secret")
+            .put("modelId", "@cf/daily-phone/llm-mini-alpha-2")
+            .put("enabled", true)
+            .put("priority", 20)
+            .put("roles", org.json.JSONArray().put("voice_call"))
+        )
+        .put(
+          org.json.JSONObject()
+            .put("id", "nv_1")
+            .put("label", "NVIDIA Nemotron Lightning 30B")
+            .put("provider", "nvidia")
+            .put("endpointUrl", "https://integrate.api.nvidia.com/v1/chat/completions")
+            .put("apiKey", "nvapi-keep-me")
+            .put("modelId", "nvidia/nemotron-3.5-lightning-30b-a3b")
+            .put("enabled", true)
+            .put("priority", 10)
+            .put("roles", org.json.JSONArray().put("voice_call"))
+        )
+        .toString()
+
+      val parsedPool = VaultManager.parseAiPoolJson(rawPool)
+      assertEquals(3, parsedPool.size)
+      val cf1 = parsedPool.first { it.id == "cf_1" }
+      assertEquals("@cf/meta/llama-3.3-70b-instruct-fp8-fast", cf1.modelId)
+      assertEquals("CF Llama 3.3 70B", cf1.label)
+      assertEquals("cfut_test_secret_17_keys", cf1.apiKey)
+      assertEquals(true, cf1.thinkingDisabled)
+      val cf2 = parsedPool.first { it.id == "cf_2" }
+      assertEquals("@cf/meta/llama-3.3-70b-instruct-fp8-fast", cf2.modelId)
+      assertEquals("cfut_second_secret", cf2.apiKey)
+      org.junit.Assert.assertTrue(
+        AiModelPolicy.isBlacklistedModelForRole("@cf/daily-co/phonellm-mini-alpha-2", AiModelPolicy.ROLE_CALL, "cloudflare")
+      )
+      org.junit.Assert.assertTrue(
+        AiModelPolicy.isBlacklistedModelForRole("@cf/daily-phone/llm-mini-alpha-2", AiModelPolicy.ROLE_CHAT, "cloudflare")
+      )
+
+      // 3. NVIDIA NIM nemotron-3.5-lightning-30b-a3b strictly ranks #1 ahead of Cloudflare on equal priority
+      val ordered = VikaCallManager.sortVoicePoolProfiles(parsedPool)
+      assertEquals("nv_1", ordered.first().id)
+      assertEquals("nvidia/nemotron-3.5-lightning-30b-a3b", ordered.first().modelId)
+
+      // 4. Clean TTS text strips leftover instruction prefixes and stage directions
+      val dirty = "Прочитай живым, игривым, уверенным русским голосом без лишних пауз: Привет, (смеётся) *пауза* **Саня**!"
+      assertEquals("Привет, Саня!", VikaCallManager.cleanSpeechTextForVoice(dirty))
+      assertEquals(
+        "NVIDIA NIM (nvidia/nemotron-3.5-lightning-30b-a3b)",
+        VikaCallManager.formatProviderModelLabel("NVIDIA NIM", "nvidia/nemotron-3.5-lightning-30b-a3b")
+      )
+
+      // 5. STT noise/silence/hallucination filter blocks garbage and keeps real Russian replies
+      org.junit.Assert.assertTrue(VikaCallManager.isLikelyNoiseOrGarbageTranscript("Включи частоту", heardSpeech = false))
+      org.junit.Assert.assertTrue(VikaCallManager.isLikelyNoiseOrGarbageTranscript("Спасибо за просмотр!", heardSpeech = true))
+      org.junit.Assert.assertTrue(VikaCallManager.isLikelyNoiseOrGarbageTranscript("Редактор субтитров А.Семкин", heardSpeech = true))
+      org.junit.Assert.assertTrue(VikaCallManager.isLikelyNoiseOrGarbageTranscript("а", heardSpeech = true))
+      org.junit.Assert.assertTrue(VikaCallManager.isLikelyNoiseOrGarbageTranscript("хмм", heardSpeech = true))
+      org.junit.Assert.assertFalse(VikaCallManager.isLikelyNoiseOrGarbageTranscript("Да", heardSpeech = true))
+      org.junit.Assert.assertFalse(VikaCallManager.isLikelyNoiseOrGarbageTranscript("Сделал", heardSpeech = true))
+      org.junit.Assert.assertFalse(VikaCallManager.isLikelyNoiseOrGarbageTranscript("Какую частоту включить", heardSpeech = true))
+
+      // 6. Voice prompt locks male-athlete identity, no hallucinated barbell, and PhaseEngine focus for freq calls
+      val freqPrompt = VikaCallManager.buildVoiceCallSystemPrompt(
+        ctx = context,
+        pushCfg = CoachScheduler.PushConfig(dossierSummary = "Рост 178, свой вес"),
+        scenario = "freq",
+        isGreetingLine = true
+      )
+      org.junit.Assert.assertTrue(freqPrompt.contains("МУЖЧИНА-атлет"))
+      org.junit.Assert.assertTrue(freqPrompt.contains("НЕ выдумывай снаряды"))
+      org.junit.Assert.assertTrue(freqPrompt.contains("ГЛАВНАЯ ТЕМА ЭТОГО ЗВОНКА — ЧАСТОТЫ PhaseEngine"))
+      org.junit.Assert.assertFalse(freqPrompt.contains("Утро по порядку (если спрашивает)"))
+
+      // 7. Web defaults flipped to AI-first
+      val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(html.contains("id=\"vikaTtsAiToggle\" class=\"checkbox\" style=\"width:18px;height:18px;flex-shrink:0;\" checked"))
+      org.junit.Assert.assertFalse(html.contains("id=\"vikaPreferClipsToggle\" class=\"checkbox\" style=\"width:18px;height:18px;flex-shrink:0;\" checked"))
+    } finally {
+      VikaCallManager.clearAll(context)
+    }
+  }
 }
-
-

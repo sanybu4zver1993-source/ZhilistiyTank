@@ -143,8 +143,8 @@ const PROVIDER_ROLE_CASCADES = {
     },
     cloudflare: {
         trainer_chat: ["@cf/openai/gpt-oss-120b", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/qwen/qwen3.8-27b", "@cf/mistralai/mistral-small-3.1-24b-instruct", "@cf/google/gemma-4-26b-a4b-it", "@cf/zai-org/glm-4.7-flash", "@cf/qwen/qwen2.5-coder-32b-instruct", "@cf/openai/gpt-oss-20b"],
-        auto_push: ["@cf/daily-co/phonellm-mini-alpha-2", "@cf/openai/gpt-oss-20b", "@cf/meta/llama-3.2-3b-instruct", "@cf/ibm-granite/granite-4.0-h-micro"],
-        voice_call: ["@cf/daily-co/phonellm-mini-alpha-2", "@cf/openai/gpt-oss-20b", "@cf/meta/llama-3.2-3b-instruct", "@cf/ibm-granite/granite-4.0-h-micro"],
+        auto_push: ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/google/gemma-4-26b-a4b-it", "@cf/qwen/qwen3.8-27b", "@cf/openai/gpt-oss-20b"],
+        voice_call: ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/google/gemma-4-26b-a4b-it", "@cf/qwen/qwen3.8-27b", "@cf/openai/gpt-oss-20b"],
         vision: ["@cf/meta/llama-3.2-11b-vision-instruct", "@cf/google/gemma-4-26b-a4b-it"]
     },
     zai: {
@@ -4914,7 +4914,7 @@ const AI_POOL_PRESETS = {
     nvidia_call: { label: "NVIDIA Nemotron Lightning 30B", provider: "nvidia", url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "nvidia/nemotron-3.5-lightning-30b-a3b", roles: ["voice_call", "auto_push", "trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
     nvidia_vision: { label: "NVIDIA Step-5 Preview VL", provider: "nvidia", url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "stepfun-ai/step-5-preview", roles: ["vision", "trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: true },
     cloudflare: { label: "Cloudflare GPT-OSS 120B", provider: "cloudflare", url: "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1/chat/completions", model: "@cf/openai/gpt-oss-120b", roles: ["trainer_chat", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
-    cloudflare_call: { label: "CF PhoneLLM Alpha-2", provider: "cloudflare", url: "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1/chat/completions", model: "@cf/daily-co/phonellm-mini-alpha-2", roles: ["voice_call", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
+    cloudflare_call: { label: "CF Llama 3.3 70B", provider: "cloudflare", url: "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1/chat/completions", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", roles: ["voice_call", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
     cloudflare_vision: { label: "CF Llama 3.2 Vision", provider: "cloudflare", url: "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1/chat/completions", model: "@cf/meta/llama-3.2-11b-vision-instruct", roles: ["vision", "trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: true },
     zai_glm47: { label: "Z.AI GLM-4.7 Flash", provider: "zai", url: "https://api.z.ai/api/paas/v4/chat/completions", model: "glm-4.7-flash", roles: ["trainer_chat", "auto_push", "voice_call"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
     zai_vision: { label: "Z.AI GLM-4.6V Vision", provider: "zai", url: "https://api.z.ai/api/paas/v4/chat/completions", model: "glm-4.6v-flash", roles: ["vision", "trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: true },
@@ -5015,7 +5015,7 @@ const AI_PROVIDER_FRIENDLY_LABELS = {
 function formatCascadeModelLabel(modelId, provider, rolePreset) {
     const id = String(modelId || "");
     if (id === "nvidia/nemotron-3.5-lightning-30b-a3b") return "⭐ Nemotron 3.5 Lightning 30B (Спец. звонок)";
-    if (id === "@cf/daily-co/phonellm-mini-alpha-2") return "⭐ PhoneLLM Mini α2 (Спец. звонок)";
+    if (id === "@cf/meta/llama-3.3-70b-instruct-fp8-fast") return "⭐ Llama 3.3 70B FP8 (Звонок RU)";
     if (id === "stepfun-ai/step-5-preview") return "📷 Step-5 Preview VL (Vision)";
     if (id === "nvidia/nemotron-3.5-super-vl:free") return "📷 Nemotron 3.5 Super VL :free";
     if (id === "pixtral-large-latest") return "📷 Pixtral Large (Vision)";
@@ -8534,9 +8534,9 @@ window.loadVikaCallUI = () => {
         setC("vikaCallEnabledToggle", cfg.enabled);
         setV("vikaCallerLabelInput", cfg.callerLabel || "Вика-тренер 🔥");
         setC("vikaStealthCallerToggle", cfg.stealthCallerName);
-        setC("vikaPreferClipsToggle", cfg.preferVoiceClips !== false);
+        setC("vikaPreferClipsToggle", Boolean(cfg.preferVoiceClips));
         setV("vikaRedialMinutesSelect", cfg.redialOnDeclineMinutes ?? 5);
-        setC("vikaTtsAiToggle", cfg.ttsOnlineAiEnabled);
+        setC("vikaTtsAiToggle", cfg.ttsOnlineAiEnabled !== false);
         setC("vikaLiveDialogueToggle", cfg.liveDialogueEnabled !== false);
         setC("vikaAutoListenToggle", cfg.autoListenAfterReply !== false);
         setV("vikaVoiceOutputModeSelect", cfg.voiceOutputMode || "gemini_first");
@@ -9260,9 +9260,9 @@ window.applyPhaseEngineCallSlotsUI = () => {
             enabled: true,
             callerLabel: cfg.callerLabel || "Вика-тренер 🔥",
             stealthCallerName: Boolean(cfg.stealthCallerName),
-            preferVoiceClips: cfg.preferVoiceClips !== false,
+            preferVoiceClips: Boolean(cfg.preferVoiceClips),
             redialOnDeclineMinutes: Number.isFinite(Number(cfg.redialOnDeclineMinutes)) ? Number(cfg.redialOnDeclineMinutes) : 5,
-            ttsOnlineAiEnabled: Boolean(cfg.ttsOnlineAiEnabled),
+            ttsOnlineAiEnabled: cfg.ttsOnlineAiEnabled !== false,
             liveDialogueEnabled: cfg.liveDialogueEnabled !== false,
             autoListenAfterReply: cfg.autoListenAfterReply !== false,
             voiceOutputMode: cfg.voiceOutputMode || "gemini_first",

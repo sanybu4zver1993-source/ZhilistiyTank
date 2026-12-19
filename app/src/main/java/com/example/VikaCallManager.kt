@@ -39,6 +39,7 @@ object VikaCallManager {
     private const val KEY_GEMINI_TTS_LAST_REASON = "gemini_tts_last_reason"
     private const val KEY_VIDEO_LOOP_META_JSON = "vika_video_loop_meta_json"
     private const val KEY_VIDEO_GREETING_META_JSON = "vika_video_greeting_meta_json"
+    internal const val KEY_CALL_CONFIG_MIGRATION_V2 = "call_cfg_migrated_v2"
 
     const val CALL_SLOT_BASE_ID = 2501
     const val MAX_CALL_SLOTS = 10
@@ -102,8 +103,8 @@ object VikaCallManager {
         val stealthLabel: String = "Входящий таймер",
         val redialOnDeclineMinutes: Int = 5,
         val ringTimeoutSeconds: Int = 35,
-        val preferVoiceClips: Boolean = true,
-        val ttsOnlineAiEnabled: Boolean = false,
+        val preferVoiceClips: Boolean = false,
+        val ttsOnlineAiEnabled: Boolean = true,
         val ttsRate: Float = 1.02f,
         val ttsPitch: Float = 1.06f,
         val liveDialogueEnabled: Boolean = true,
@@ -177,8 +178,8 @@ object VikaCallManager {
                     stealthLabel = obj.optString("stealthLabel", "Входящий таймер").trim().take(48).ifEmpty { "Входящий таймер" },
                     redialOnDeclineMinutes = obj.optInt("redialOnDeclineMinutes", 5).coerceIn(0, 60),
                     ringTimeoutSeconds = obj.optInt("ringTimeoutSeconds", 35).coerceIn(15, 90),
-                    preferVoiceClips = obj.optBoolean("preferVoiceClips", true),
-                    ttsOnlineAiEnabled = obj.optBoolean("ttsOnlineAiEnabled", false),
+                    preferVoiceClips = obj.optBoolean("preferVoiceClips", false),
+                    ttsOnlineAiEnabled = obj.optBoolean("ttsOnlineAiEnabled", true),
                     ttsRate = obj.optDouble("ttsRate", 1.02).toFloat().coerceIn(0.6f, 1.6f),
                     ttsPitch = obj.optDouble("ttsPitch", 1.06).toFloat().coerceIn(0.6f, 1.6f),
                     liveDialogueEnabled = obj.optBoolean("liveDialogueEnabled", true),
@@ -273,15 +274,34 @@ object VikaCallManager {
     @Synchronized
     fun loadConfig(ctx: Context): CallConfig {
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val raw = sp.getString(KEY_CONFIG_JSON, null) ?: return CallConfig()
+        val raw = sp.getString(KEY_CONFIG_JSON, null)
+        if (raw == null) {
+            if (!sp.getBoolean(KEY_CALL_CONFIG_MIGRATION_V2, false)) {
+                sp.edit().putBoolean(KEY_CALL_CONFIG_MIGRATION_V2, true).commit()
+            }
+            return CallConfig()
+        }
         val obj = runCatching { JSONObject(raw) }.getOrNull()
-        return CallConfig.fromJson(obj)
+        val parsed = CallConfig.fromJson(obj)
+        if (!sp.getBoolean(KEY_CALL_CONFIG_MIGRATION_V2, false)) {
+            val migrated = parsed.copy(
+                ttsOnlineAiEnabled = true,
+                preferVoiceClips = false
+            )
+            sp.edit()
+                .putString(KEY_CONFIG_JSON, migrated.toJson().toString())
+                .putBoolean(KEY_CALL_CONFIG_MIGRATION_V2, true)
+                .commit()
+            return migrated
+        }
+        return parsed
     }
 
     @Synchronized
     fun saveConfig(ctx: Context, cfg: CallConfig) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_CONFIG_JSON, cfg.toJson().toString())
+            .putBoolean(KEY_CALL_CONFIG_MIGRATION_V2, true)
             .commit()
     }
 
@@ -1076,10 +1096,57 @@ object VikaCallManager {
     internal fun cleanSpeechTextForVoice(raw: String): String =
         AiModelPolicy.stripThinkingBlocks(raw)
             .replace(Regex("""\[PRIVATE\][\s\S]*?\[/PRIVATE\]""", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("""[*_`#>\[\]]"""), " ")
+            .replace(Regex("""^\s*Прочитай[^:]{0,120}:\s*""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\((?:сме[её]тся|улыбается|пауза|вздыхает|ш[её]потом|игриво|весело|тихо|громко|подмигивает)[^)]{0,40}\)""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""(?<!\*)\*(?!\*)\s*(?:сме[её]тся|улыбается|пауза|вздыхает|ш[её]потом|игриво|весело|тихо|громко|подмигивает)[^*\n]{0,30}\*(?!\*)""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""[*_`#>\[\]]"""), "")
+            .replace(Regex("""\s+([,.!?;:])"""), "$1")
             .replace(Regex("""\s+"""), " ")
             .trim()
             .take(480)
+
+    internal fun isLikelyNoiseOrGarbageTranscript(rawText: String, heardSpeech: Boolean = true): Boolean {
+        if (!heardSpeech) return true
+        val cleaned = rawText.trim()
+        if (cleaned.isEmpty()) return true
+        val alnum = cleaned.replace(Regex("""[^a-zA-Zа-яА-ЯёЁіІїЇєЄґҐ0-9]"""), "")
+        if (alnum.length < 2) return true
+        val norm = cleaned.lowercase()
+            .replace(Regex("""[^a-zа-яёіїєґ0-9\s]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        if (norm.isEmpty()) return true
+        val hallucinationPhrases = listOf(
+            "субтитры",
+            "редактор субтитров",
+            "продолжение следует",
+            "спасибо за просмотр",
+            "подписывайтесь на канал",
+            "подпишитесь на канал",
+            "поставьте лайк",
+            "до скорой встречи в следующем видео",
+            "mbc news",
+            "amara org",
+            "корректор а кулакова"
+        )
+        if (hallucinationPhrases.any { norm.contains(it) }) return true
+        if (norm.length <= 24 && Regex("""^(?:угу|ага|мм+|э+|хм+|а+|о+|oh+|uh+|um+|hmm+)$""").matches(norm)) {
+            return true
+        }
+        return false
+    }
+
+    internal fun formatProviderModelLabel(providerLabel: String, modelId: String): String {
+        val base = providerLabel.trim()
+        val m = modelId.trim()
+        if (m.isEmpty()) return base.ifEmpty { "AI" }
+        val shortBase = when {
+            base.isEmpty() -> ""
+            base.contains(m, ignoreCase = true) -> return base
+            else -> base
+        }
+        return if (shortBase.isNotEmpty()) "$shortBase ($m)" else m
+    }
 
     fun synthesizeGeminiTtsWav(
         ctx: Context,
@@ -1108,7 +1175,7 @@ object VikaCallManager {
                 JSONArray().put(
                     JSONObject().put(
                         "parts",
-                        JSONArray().put(JSONObject().put("text", "Прочитай живым, игривым, уверенным русским голосом без лишних пауз: $cleanText"))
+                        JSONArray().put(JSONObject().put("text", cleanText))
                     )
                 )
             )
@@ -1399,35 +1466,38 @@ object VikaCallManager {
         }
 
         val phaseNow = CoachScheduler.buildPhaseEngineHint(cal)
-        val lengthRule = if (isGreetingLine) {
-            "Дай ОДНУ живую входящую голосовую реплику (18–32 слова) под сценарий «${scenarioLabelRu(scenario)}» — сразу зацепи вниманием, без приветствий-шаблонов и без пересказа уже сделанного."
+        val normScenario = normalizeScenario(scenario)
+        val freqFocusBlock = if (normScenario == "freq") {
+            "ГЛАВНАЯ ТЕМА ЭТОГО ЗВОНКА — ЧАСТОТЫ PhaseEngine СЕЙЧАС ($hhmm): $phaseNow. СРАЗУ говори конкретно про этот протокол (название режима, частоту Гц, длительность в минутах и громкость из 15). НЕ уходи в общие фразы про коврик/утро/разминку, если Саня сам не спросит. Разговор остаётся живым — не прощайся раньше времени."
         } else {
-            "Отвечай в живом диалоге: 1–3 энергичные разговорные фразы (максимум 45 слов), реагируй прямо на последние слова Сани."
+            ""
+        }
+        val lengthRule = if (isGreetingLine) {
+            "Дай ОДНУ живую входящую голосовую реплику (16–28 слов) под сценарий «${scenarioLabelRu(scenario)}» — сразу зацепи вниманием, без приветствий-шаблонов и без пересказа уже сделанного."
+        } else {
+            "Отвечай в живом диалоге: 1–3 энергичные разговорные фразы (максимум 42 слова), реагируй прямо на последние слова Сани."
         }
 
         return listOf(
             personaBlock,
             "Формат: ГОЛОСОВОЙ ЗВОНОК В РЕАЛЬНОМ ВРЕМЕНИ (озвучка TTS). $lengthRule",
-            "СТРОГО: чистый разговорный русский текст БЕЗ markdown, БЕЗ звёздочек, БЕЗ решёток, БЕЗ скобок, БЕЗ буллетов и БЕЗ JSON. Числа/протоколы пиши так, чтобы приятно звучало вслух.",
+            freqFocusBlock,
+            "ЖЁСТКИЙ ФАКТ О ПОЛЬЗОВАТЕЛЕ: пользователь — Саня (Мега Пупсик), МУЖЧИНА-атлет. ВСЕГДА обращайся к нему в мужском роде («ты сделал», «красавчик», «мой тигр»). НИКОГДА не называй его бабулей, женщиной или выдуманным именем. НЕ выдумывай снаряды (штангу, гантели и т.д.), которых нет в списке «Снаряды» или «Досье» ниже.",
+            "СТРОГО: чистый разговорный русский текст БЕЗ markdown, БЕЗ звёздочек, БЕЗ решёток, БЕЗ скобок, БЕЗ ремарок вроде (смеётся), БЕЗ буллетов и БЕЗ JSON. Не пиши инструкции для озвучки — только саму речь Вики.",
             "Сейчас: $hhmm ($todayIso, ${CoachScheduler.dayAbbrev(dow)}). Сценарий: ${scenarioLabelRu(scenario)}.",
-            "План на сегодня: $todayTask.${if (gearHint.isNotBlank()) " Снаряды: $gearHint." else ""}${if (customExSafe.isNotBlank()) " Свои упражнения: $customExSafe." else ""}",
+            "План на сегодня: $todayTask.${if (gearHint.isNotBlank()) " Снаряды: $gearHint." else " Снаряды: строго только собственный вес/то, что есть в Досье."}${if (customExSafe.isNotBlank()) " Свои упражнения: $customExSafe." else ""}",
             userCommentLine,
             liveLine,
             boGuard,
             batLine,
             if (dossierSafe.isNotBlank()) "Досье: $dossierSafe" else "",
-            "Утро по порядку (если спрашивает): вода + 120 ударов Микулина -> Джефф суглобы 5-10м + сколиоз -> 10м пауза -> Джефф пресс 10м -> 20м пауза -> дыхание и медитация с Мориарти -> коллаген + Вит C -> душ 20м -> через ~30м завтрак. На жимах/отжиманиях локти под ~45°, береги плечи. НЕ употребляй слова «Бутейко» и «Огулов».",
+            if (normScenario != "freq") "Утро по порядку (если спрашивает): вода + 120 ударов Микулина -> Джефф суглобы 5-10м + сколиоз -> 10м пауза -> Джефф пресс 10м -> 20м пауза -> дыхание и медитация с Мориарти -> коллаген + Вит C -> душ 20м -> через ~30м завтрак. На жимах/отжиманиях локти под ~45°, береги плечи. НЕ употребляй слова «Бутейко» и «Огулов»." else "",
             "Различай: внутреннее состояние тела — «энергия тела / ресурс ЦНС», а «батарея / АКБ» — ТОЛЬКО про заряд телефона.",
             "PhaseEngine сейчас: $phaseNow. (Паспорт: Утро GENUS 06-11 15-30м 7-9/15; День Flow 11-16 20-45м 6-8/15; Врата Gateway 16-19 15-25м 4-6/15; Эпифиз Gamma PAC 19-21 15-30м 5-7/15 только учёба; Эфир Plasma 20-22 15-20м 3-5/15; Ночь SWS 22-04 30-60м 3-5/15; Титан Legacy 20-40м 6-8/15; Титан Athlete сразу после трени 10-20м 5-7/15 — всегда называй режим, минуты и громкость из 15)."
         ).filter { it.isNotBlank() }.joinToString("\n")
     }
 
-    private fun selectOrderedVoicePool(pushCfg: CoachScheduler.PushConfig): List<VaultManager.Companion.AiPoolProfile> {
-        val poolRaw = if (VaultManager.hasActiveSession() && VaultManager.getActiveSlot() == 0) {
-            VaultManager.getRawAiPoolList()
-        } else {
-            VaultManager.parseAiPoolJson(pushCfg.aiPoolJson)
-        }
+    internal fun sortVoicePoolProfiles(poolRaw: List<VaultManager.Companion.AiPoolProfile>): List<VaultManager.Companion.AiPoolProfile> {
         return poolRaw
             .filter {
                 it.enabled &&
@@ -1436,11 +1506,21 @@ object VikaCallManager {
             }
             .sortedWith(
                 compareByDescending<VaultManager.Companion.AiPoolProfile> { "voice_call" in it.roles }
-                    .thenByDescending {
-                        it.provider == "cloudflare" || it.modelId.contains("phonellm", ignoreCase = true)
-                    }
                     .thenBy { it.priority }
+                    .thenByDescending {
+                        it.provider == "nvidia" && it.modelId.contains("nemotron-3.5-lightning", ignoreCase = true)
+                    }
+                    .thenByDescending { it.provider == "nvidia" }
             )
+    }
+
+    private fun selectOrderedVoicePool(pushCfg: CoachScheduler.PushConfig): List<VaultManager.Companion.AiPoolProfile> {
+        val poolRaw = if (VaultManager.hasActiveSession() && VaultManager.getActiveSlot() == 0) {
+            VaultManager.getRawAiPoolList()
+        } else {
+            VaultManager.parseAiPoolJson(pushCfg.aiPoolJson)
+        }
+        return sortVoicePoolProfiles(poolRaw)
     }
 
     internal fun buildCallOpenAiPayloadJson(
@@ -1562,7 +1642,7 @@ object VikaCallManager {
                     modelId = candModel,
                     messages = finalMsgs,
                     temperature = 0.85,
-                    maxTokens = 320,
+                    maxTokens = 180,
                     allowLoopback = allowLoopback,
                     thinkingDisabled = thinkingDisabled
                 )
@@ -1603,7 +1683,12 @@ object VikaCallManager {
                     val rawOut = AiModelPolicy.extractCleanOpenAiContent(resp.body)
                     val clean = cleanSpeechTextForVoice(rawOut)
                     if (clean.length >= 4) {
-                        return DialogueAiResult(ok = true, text = clean, providerLabel = label, fellBackToOffline = false)
+                        return DialogueAiResult(
+                            ok = true,
+                            text = clean,
+                            providerLabel = formatProviderModelLabel(label, candModel),
+                            fellBackToOffline = false
+                        )
                     }
                 } else if (resp.status == 401 || resp.status == 403) {
                     break
@@ -1731,14 +1816,22 @@ object VikaCallManager {
         scenario: String,
         fallbackPhrase: String,
         totalBudgetMs: Long = 11_500L
-    ): String {
+    ): String = tryGenerateAiCallResult(ctx, scenario, fallbackPhrase, totalBudgetMs).text
+
+    fun tryGenerateAiCallResult(
+        ctx: Context,
+        scenario: String,
+        fallbackPhrase: String,
+        totalBudgetMs: Long = 11_500L
+    ): DialogueAiResult {
         val hardDeadlineElapsed = SystemClock.elapsedRealtime() + totalBudgetMs.coerceIn(1_500L, 20_000L)
         fun remainingMs(): Long = hardDeadlineElapsed - SystemClock.elapsedRealtime()
+        fun offlineFallback() = DialogueAiResult(ok = false, text = fallbackPhrase, providerLabel = "Оффлайн", fellBackToOffline = true)
 
         val callCfg = loadConfig(ctx)
-        if (!callCfg.ttsOnlineAiEnabled) return fallbackPhrase
-        val pushCfg = runCatching { CoachScheduler.loadConfig(ctx) }.getOrNull() ?: return fallbackPhrase
-        if (!pushCfg.aiEnabled) return fallbackPhrase
+        if (!callCfg.ttsOnlineAiEnabled) return offlineFallback()
+        val pushCfg = runCatching { CoachScheduler.loadConfig(ctx) }.getOrNull() ?: return offlineFallback()
+        if (!pushCfg.aiEnabled) return offlineFallback()
 
         val cloudPrompt = buildVoiceCallSystemPrompt(
             ctx = ctx,
@@ -1754,9 +1847,10 @@ object VikaCallManager {
             bearerKey: String,
             primaryModel: String,
             providerTag: String,
+            label: String,
             allowLoopback: Boolean,
             thinkingDisabled: Boolean
-        ): String? {
+        ): DialogueAiResult? {
             if (remainingMs() < 1_200L) return null
             if (allowLoopback && !ResilientNetwork.isLoopbackEndpointReachable(endpointUrl, 250)) {
                 return null
@@ -1800,8 +1894,8 @@ object VikaCallManager {
                     providerTag = prov,
                     modelId = candModel,
                     messages = finalMsgs,
-                    temperature = 0.9,
-                    maxTokens = 280,
+                    temperature = 0.85,
+                    maxTokens = 140,
                     allowLoopback = allowLoopback,
                     thinkingDisabled = thinkingDisabled
                 )
@@ -1840,7 +1934,14 @@ object VikaCallManager {
                 }
                 if (resp.ok) {
                     val clean = cleanSpeechTextForVoice(AiModelPolicy.extractCleanOpenAiContent(resp.body))
-                    if (clean.length >= 12) return clean.take(280)
+                    if (clean.length >= 12) {
+                        return DialogueAiResult(
+                            ok = true,
+                            text = clean.take(280),
+                            providerLabel = formatProviderModelLabel(label, candModel),
+                            fellBackToOffline = false
+                        )
+                    }
                 } else if (resp.status == 401 || resp.status == 403) {
                     break
                 }
@@ -1864,6 +1965,7 @@ object VikaCallManager {
                 bearerKey = entry.apiKey,
                 primaryModel = entry.modelId,
                 providerTag = entry.provider,
+                label = entry.label.ifBlank { entry.provider },
                 allowLoopback = isLoop,
                 thinkingDisabled = entry.thinkingDisabled
             )?.let { return it }
@@ -1881,6 +1983,7 @@ object VikaCallManager {
                     bearerKey = customKey,
                     primaryModel = pushCfg.trainerCustomModel,
                     providerTag = AiModelPolicy.resolveProviderFromUrlOrTag(customUrl),
+                    label = "Custom",
                     allowLoopback = isLoopCustom,
                     thinkingDisabled = false
                 )?.let { return it }
@@ -1934,14 +2037,21 @@ object VikaCallManager {
                             }
                         }.getOrDefault("")
                         val clean = cleanSpeechTextForVoice(rawOut)
-                        if (clean.length >= 12) return clean.take(280)
+                        if (clean.length >= 12) {
+                            return DialogueAiResult(
+                                ok = true,
+                                text = clean.take(280),
+                                providerLabel = formatProviderModelLabel("Google AI", model),
+                                fellBackToOffline = false
+                            )
+                        }
                     } else if (resp.status == 401 || resp.status == 403 || resp.status == 429) {
                         break
                     }
                 }
             }
         }
-        return fallbackPhrase
+        return offlineFallback()
     }
 
     @Synchronized
@@ -2305,10 +2415,11 @@ object VikaCallManager {
     ) {
         val cfg = loadConfig(ctx)
         val norm = normalizeScenario(scenario)
+        val shouldAutoPickClip = (cfg.preferVoiceClips && !cfg.ttsOnlineAiEnabled) || cfg.voiceOutputMode == "offline_only"
         val clip = when {
             explicitClipId.isNotBlank() && resolveClipFile(ctx, explicitClipId) != null ->
                 listClips(ctx).firstOrNull { it.id == explicitClipId }
-            cfg.preferVoiceClips -> pickNextClip(ctx, norm)
+            shouldAutoPickClip -> pickNextClip(ctx, norm)
             else -> null
         }
         val clipId = clip?.id ?: ""
