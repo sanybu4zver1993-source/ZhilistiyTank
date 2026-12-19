@@ -8257,7 +8257,9 @@ function readVikaScheduleSlotsFromDom() {
         const hour = Math.max(0, Math.min(23, Number.isFinite(parsedH) ? parsedH : 9));
         const minute = Math.max(0, Math.min(59, Number.isFinite(parsedM) ? parsedM : 0));
         const scenario = String(row.querySelector(".vika-slot-scenario")?.value || "general");
-        return { hour, minute, scenario, enabled };
+        const rawMode = String(row.querySelector(".vika-slot-mode")?.value || "auto");
+        const mode = (rawMode === "ai" || rawMode === "offline_clip") ? rawMode : "auto";
+        return { hour, minute, scenario, enabled, mode };
     });
 }
 
@@ -8265,9 +8267,9 @@ function renderVikaScheduleSlots(slots) {
     const box = document.getElementById("vikaScheduleSlotsBox");
     if (!box) return;
     const list = (Array.isArray(slots) && slots.length > 0 ? slots : [
-        { hour: 9, minute: 0, scenario: "morning", enabled: true },
-        { hour: 15, minute: 0, scenario: "workout", enabled: true },
-        { hour: 21, minute: 0, scenario: "care", enabled: false }
+        { hour: 9, minute: 0, scenario: "morning", enabled: true, mode: "auto" },
+        { hour: 15, minute: 0, scenario: "workout", enabled: true, mode: "auto" },
+        { hour: 21, minute: 0, scenario: "care", enabled: false, mode: "auto" }
     ]).slice(0, 10);
     const countBadge = document.getElementById("vikaSlotsCountBadge");
     if (countBadge) {
@@ -8278,11 +8280,12 @@ function renderVikaScheduleSlots(slots) {
         const hh = String(Math.max(0, Math.min(23, Number(s.hour) || 0))).padStart(2, "0");
         const mm = String(Math.max(0, Math.min(59, Number(s.minute) || 0))).padStart(2, "0");
         const sc = String(s.scenario || "general");
+        const md = (s.mode === "ai" || s.mode === "offline_clip") ? s.mode : "auto";
         return `
-            <div class="flex align-center gap-1 vika-slot-row" data-slot-idx="${idx}">
-                <input type="checkbox" class="checkbox vika-slot-enabled" style="width:18px;height:18px;flex-shrink:0;" ${s.enabled ? "checked" : ""}>
-                <input type="time" class="vika-slot-time" value="${hh}:${mm}">
-                <select class="vika-slot-scenario" style="flex:1;">
+            <div class="flex align-center gap-1 vika-slot-row" data-slot-idx="${idx}" style="flex-wrap:wrap;">
+                <input type="checkbox" class="checkbox vika-slot-enabled" style="width:18px;height:18px;flex-shrink:0;" aria-label="Включить слот ${hh}:${mm}" ${s.enabled ? "checked" : ""}>
+                <input type="time" class="vika-slot-time" style="min-height:40px;" value="${hh}:${mm}">
+                <select class="vika-slot-scenario" style="flex:1; min-width:100px; min-height:40px;">
                     <option value="morning" ${sc === "morning" ? "selected" : ""}>☀️ Утро</option>
                     <option value="workout" ${sc === "workout" ? "selected" : ""}>💪 Треня</option>
                     <option value="freq" ${sc === "freq" ? "selected" : ""}>🎧 Частоты</option>
@@ -8290,7 +8293,12 @@ function renderVikaScheduleSlots(slots) {
                     <option value="care" ${sc === "care" ? "selected" : ""}>❤️ Забота</option>
                     <option value="general" ${sc === "general" ? "selected" : ""}>📲 Общий</option>
                 </select>
-                <button type="button" class="btn btn-outline btn-sm vika-slot-del" title="Удалить слот" ${canDelete ? "" : "disabled"} onclick="removeVikaCallSlotUI(${idx})">✖</button>
+                <select class="vika-slot-mode" style="min-width:94px; min-height:40px;" aria-label="Режим звонка для слота ${hh}:${mm}">
+                    <option value="auto" ${md === "auto" ? "selected" : ""}>⚡ Авто</option>
+                    <option value="ai" ${md === "ai" ? "selected" : ""}>🧠 ИИ</option>
+                    <option value="offline_clip" ${md === "offline_clip" ? "selected" : ""}>🎵 Оффлайн</option>
+                </select>
+                <button type="button" class="btn btn-outline btn-sm vika-slot-del" style="width:auto; min-width:48px; min-height:48px;" title="Удалить слот" ${canDelete ? "" : "disabled"} onclick="removeVikaCallSlotUI(${idx})">✖</button>
             </div>
         `;
     }).join("");
@@ -8301,7 +8309,7 @@ window.addVikaCallSlotUI = () => {
     if (current.length >= 10) {
         return showToast("⚠️ Достигнут максимум: 10 слотов звонков");
     }
-    const nextSlot = { hour: 12, minute: 0, scenario: "freq", enabled: true };
+    const nextSlot = { hour: 12, minute: 0, scenario: "freq", enabled: true, mode: "auto" };
     current.push(nextSlot);
     renderVikaScheduleSlots(current);
     showToast(`➕ Добавлен слот (${current.length}/10). Нажми «💾 Сохранить настройки звонков»`);

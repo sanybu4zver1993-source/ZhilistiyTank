@@ -99,6 +99,13 @@ class TankAlarmReceiver : BroadcastReceiver() {
                 return
             }
 
+            if (intent.action == WaterSyncBus.ACTION_WATER_SNOOZE) {
+                val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(WaterSyncBus.WATER_NOTIF_ID)
+                WaterSyncBus.scheduleWaterReminderWithQuietHours(appCtx, 30L * 60L)
+                return
+            }
+
             if (intent.action == VikaCallService.ACTION_BROADCAST_DECLINE) {
                 val scenario = intent.getStringExtra(VikaCallService.EXTRA_SCENARIO) ?: "general"
                 val phrase = intent.getStringExtra(VikaCallService.EXTRA_PHRASE) ?: ""
@@ -115,15 +122,16 @@ class TankAlarmReceiver : BroadcastReceiver() {
                 val scenario = intent.getStringExtra("call_scenario") ?: "general"
                 val phrase = intent.getStringExtra("call_phrase") ?: ""
                 val clipId = intent.getStringExtra("call_clip_id") ?: ""
+                val slotMode = VikaCallManager.normalizeSlotMode(intent.getStringExtra("call_slot_mode"))
                 runBroadcastTaskAsync(this, appCtx, PRIO_VIKA_CALL, "vikaCall") {
                     try {
                         val cfg = VikaCallManager.loadConfig(appCtx)
                         if (isRedial) {
                             VikaCallManager.cancelRedial(appCtx)
-                            VikaCallManager.triggerIncomingCall(appCtx, scenario, phrase, clipId, isRedial = true, fromBackground = true)
+                            VikaCallManager.triggerIncomingCall(appCtx, scenario, phrase, clipId, isRedial = true, fromBackground = true, slotMode = slotMode)
                         } else if (cfg.enabled) {
                             VikaCallManager.scheduleAutoCallSlots(appCtx, System.currentTimeMillis() + 60_000L)
-                            VikaCallManager.triggerIncomingCall(appCtx, scenario, phrase, clipId, isRedial = false, fromBackground = true)
+                            VikaCallManager.triggerIncomingCall(appCtx, scenario, phrase, clipId, isRedial = false, fromBackground = true, slotMode = slotMode)
                         }
                     } catch (t: Throwable) {
                         TankCrashLogger.recordCrash(appCtx, "TankAlarmReceiver.vikaCall", t)

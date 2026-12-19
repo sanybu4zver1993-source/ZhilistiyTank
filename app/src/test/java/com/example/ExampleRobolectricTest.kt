@@ -4803,10 +4803,26 @@ class ExampleRobolectricTest {
       val notif = shadowNm.getNotification(WaterSyncBus.WATER_NOTIF_ID)
       org.junit.Assert.assertNotNull(notif)
       assertEquals(2, notif.actions.size)
-      org.junit.Assert.assertTrue(notif.actions[0].title.toString().contains("+3 глотка"))
-      org.junit.Assert.assertTrue(notif.actions[1].title.toString().contains("+6 глотков"))
+      val expectedPrompt = WaterSyncBus.buildSipReminderCopy(
+        todayMl = 0,
+        normMl = 2650,
+        goal = "cut",
+        hourOfDay = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
+        intervalOverrideMin = 60,
+        sipMl = WaterSyncBus.DEFAULT_SIP_ML
+      )
+      org.junit.Assert.assertTrue(
+        "Primary button must match recommended sips (${expectedPrompt.recommendedSips}): ${notif.actions[0].title}",
+        notif.actions[0].title.toString().contains("Выпил ${expectedPrompt.recommendedSips}")
+      )
+      if (expectedPrompt.recommendedSips >= 6) {
+        val half = expectedPrompt.recommendedSips / 2
+        org.junit.Assert.assertTrue(notif.actions[1].title.toString().contains("Половина ($half"))
+      } else {
+        org.junit.Assert.assertTrue(notif.actions[1].title.toString().contains("Позже"))
+      }
 
-      // 5. Clicking notification "+6 глотков (~150 мл)" logs via TankAlarmReceiver without UI unlock
+      // 5. Clicking primary notification action logs via TankAlarmReceiver without UI unlock
       val actionIntent = android.content.Intent(context, TankAlarmReceiver::class.java).apply {
         action = WaterSyncBus.ACTION_WATER_SIP_LOG
         putExtra(WaterSyncBus.EXTRA_SIP_DELTA_ML, 150)
@@ -5515,6 +5531,80 @@ class ExampleRobolectricTest {
       VaultManager.clearSessionInRam()
       vault.executeCryptoShredding()
       VaultGalleryManager.wipeAll(context)
+    }
+  }
+
+  @Test
+  fun audit_waterExactActions_snooze_noChinese_and_callSlotModes() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+    val shadowNm = org.robolectric.Shadows.shadowOf(nm)
+    try {
+      // 1. No stray Chinese characters in water copy / HTML / JS assets
+      val prompts = listOf(
+        WaterSyncBus.buildSipReminderCopy(todayMl = 0, normMl = 2650, goal = "cut", hourOfDay = 8),
+        WaterSyncBus.buildSipReminderCopy(todayMl = 500, normMl = 2650, goal = "cut", hourOfDay = 14),
+        WaterSyncBus.buildSipReminderCopy(todayMl = 1000, normMl = 2650, goal = "maintenance", hourOfDay = 15),
+        WaterSyncBus.buildSipReminderCopy(todayMl = 2200, normMl = 2650, goal = "cut", hourOfDay = 21),
+        WaterSyncBus.buildSipReminderCopy(todayMl = 2700, normMl = 2650, goal = "cut", hourOfDay = 18)
+      )
+      prompts.forEach { p ->
+        org.junit.Assert.assertFalse("Unexpected Chinese chars in water title: ${p.title}", p.title.contains("少量多次"))
+        org.junit.Assert.assertFalse("Unexpected Chinese chars in water body: ${p.body}", p.body.contains("少量多次"))
+        org.junit.Assert.assertFalse("Ambiguous range should be gone from title: ${p.title}", p.title.contains("–"))
+      }
+      val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+      val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+      val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertFalse(html.contains("少量多次"))
+      org.junit.Assert.assertFalse(appJs.contains("少量多次"))
+      org.junit.Assert.assertFalse(html.contains("Фотограф"))
+      org.junit.Assert.assertTrue(html.contains("id=\"waterScienceHint\""))
+      org.junit.Assert.assertTrue(html.contains("openHelpTopic('photo_food')"))
+      org.junit.Assert.assertTrue(appJs.contains("photo_food:"))
+      listOf(
+        "dossierBloodPresetSelect",
+        "customExPresetSelect",
+        "vikaTestPhrasePresetSelect",
+        "termuxScriptPresetSelect",
+        "vikaAudioBankDetails",
+        "vikaVideoCallDetails"
+      ).forEach { id ->
+        org.junit.Assert.assertTrue("Missing UI polish id: $id", html.contains("id=\"$id\""))
+      }
+      org.junit.Assert.assertTrue(aiJs.contains("vika-slot-mode"))
+
+      // 2. Evening/closed notification shows Snooze action & ACTION_WATER_SNOOZE clears notification
+      WaterSyncBus.updateHydrationProfile(context, weightKg = 78.0, goal = "cut", normMl = 2650, intervalMin = 60, enabled = true)
+      WaterSyncBus.enqueueFromSource(context, 2700, "test_seed")
+      org.junit.Assert.assertTrue(WaterSyncBus.dispatchWaterSipNotification(context, isTest = true))
+      val closedNotif = shadowNm.getNotification(WaterSyncBus.WATER_NOTIF_ID)
+      org.junit.Assert.assertNotNull(closedNotif)
+      org.junit.Assert.assertTrue(closedNotif.actions[0].title.toString().contains("Выпил 2"))
+      org.junit.Assert.assertTrue(closedNotif.actions[1].title.toString().contains("Позже"))
+      TankAlarmReceiver().onReceive(
+        context,
+        android.content.Intent(context, TankAlarmReceiver::class.java).apply {
+          action = WaterSyncBus.ACTION_WATER_SNOOZE
+        }
+      )
+      org.junit.Assert.assertNull(shadowNm.getNotification(WaterSyncBus.WATER_NOTIF_ID))
+
+      // 3. CallSlot.mode serialization round-trip + backward compatibility
+      val legacySlot = VikaCallManager.CallSlot.fromJson(
+        org.json.JSONObject().put("hour", 9).put("minute", 0).put("scenario", "morning").put("enabled", true)
+      )
+      org.junit.Assert.assertNotNull(legacySlot)
+      assertEquals("auto", legacySlot!!.mode)
+
+      val aiSlot = VikaCallManager.CallSlot(9, 30, "workout", true, "ai")
+      val clipSlot = VikaCallManager.CallSlot(21, 0, "care", true, "offline_clip")
+      assertEquals("ai", VikaCallManager.CallSlot.fromJson(aiSlot.toJson())?.mode)
+      assertEquals("offline_clip", VikaCallManager.CallSlot.fromJson(clipSlot.toJson())?.mode)
+      assertEquals("auto", VikaCallManager.normalizeSlotMode("weird_value"))
+    } finally {
+      nm.cancelAll()
+      WaterSyncBus.clearAll(context)
     }
   }
 }

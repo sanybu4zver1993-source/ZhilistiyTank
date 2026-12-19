@@ -131,6 +131,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         const val EXTRA_PHRASE = "extra_phrase"
         const val EXTRA_CLIP_ID = "extra_clip_id"
         const val EXTRA_IS_REDIAL = "extra_is_redial"
+        const val EXTRA_SLOT_MODE = "extra_slot_mode"
         const val EXTRA_AUTO_ANSWER = "extra_auto_answer"
         const val EXTRA_USER_TEXT = "extra_user_text"
         const val EXTRA_SCREEN_VISIBLE = "extra_screen_visible"
@@ -762,6 +763,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         val explicitPhrase = intent.getStringExtra(EXTRA_PHRASE)?.trim().orEmpty()
         val clipId = intent.getStringExtra(EXTRA_CLIP_ID)?.trim().orEmpty()
         val isRedial = intent.getBooleanExtra(EXTRA_IS_REDIAL, false)
+        val slotMode = VikaCallManager.normalizeSlotMode(intent.getStringExtra(EXTRA_SLOT_MODE))
         val prepared = prepareIncomingState(this, scenario, explicitPhrase, clipId, isRedial)
 
         val notif = buildActiveServiceNotification(
@@ -777,7 +779,8 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 scenario = prepared.scenario,
                 phrase = prepared.phraseText,
                 clipId = prepared.clipId,
-                isRedial = isRedial
+                isRedial = isRedial,
+                slotMode = slotMode
             )
             stopSelf()
             return
@@ -794,6 +797,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 putExtra(EXTRA_PHRASE, prepared.phraseText.take(320))
                 putExtra(EXTRA_CLIP_ID, prepared.clipId.take(64))
                 putExtra(EXTRA_IS_REDIAL, isRedial)
+                putExtra(EXTRA_SLOT_MODE, slotMode)
             }
             startActivity(activityIntent)
             true
@@ -806,18 +810,26 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         startRingtoneAndVibration()
         mainHandler.postDelayed(ringTimeoutRunnable, currentConfig.ringTimeoutSeconds * 1000L)
 
-        if (currentConfig.ttsOnlineAiEnabled &&
-            prepared.clipId.isEmpty() &&
-            currentConfig.voiceOutputMode != "offline_only"
-        ) {
+        val shouldUseAiGreeting = when (slotMode) {
+            "offline_clip" -> false
+            "ai" -> prepared.clipId.isEmpty()
+            else -> currentConfig.ttsOnlineAiEnabled && prepared.clipId.isEmpty() && currentConfig.voiceOutputMode != "offline_only"
+        }
+        if (shouldUseAiGreeting) {
             val greetGen = ++preloadedGreetingGen
             val voiceModeSnap = VikaCallManager.normalizeVoiceOutputMode(currentConfig.voiceOutputMode)
             val voiceNameSnap = currentConfig.geminiTtsVoice
             val scenarioSnap = prepared.scenario
             val fallbackSnap = prepared.phraseText
+            val forceAiSnap = slotMode == "ai"
             aiExecutor.execute {
                 val aiRes = runCatching {
-                    VikaCallManager.tryGenerateAiCallResult(applicationContext, scenarioSnap, fallbackSnap)
+                    VikaCallManager.tryGenerateAiCallResult(
+                        ctx = applicationContext,
+                        scenario = scenarioSnap,
+                        fallbackPhrase = fallbackSnap,
+                        forceAiOverride = forceAiSnap
+                    )
                 }.getOrElse {
                     VikaCallManager.DialogueAiResult(ok = false, text = fallbackSnap, providerLabel = "Оффлайн", fellBackToOffline = true)
                 }

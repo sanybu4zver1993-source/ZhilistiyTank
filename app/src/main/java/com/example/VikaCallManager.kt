@@ -70,17 +70,28 @@ object VikaCallManager {
     )
     const val GEMINI_TTS_COOLDOWN_MINUTES = 20L
 
+    fun normalizeSlotMode(raw: String?): String {
+        val clean = raw?.trim()?.lowercase().orEmpty()
+        return when (clean) {
+            "ai", "llm", "online" -> "ai"
+            "offline_clip", "clip", "offline" -> "offline_clip"
+            else -> "auto"
+        }
+    }
+
     data class CallSlot(
         val hour: Int,
         val minute: Int,
         val scenario: String,
-        val enabled: Boolean = true
+        val enabled: Boolean = true,
+        val mode: String = "auto"
     ) {
         fun toJson(): JSONObject = JSONObject()
             .put("hour", hour.coerceIn(0, 23))
             .put("minute", minute.coerceIn(0, 59))
             .put("scenario", scenario)
             .put("enabled", enabled)
+            .put("mode", normalizeSlotMode(mode))
 
         companion object {
             fun fromJson(obj: JSONObject?): CallSlot? {
@@ -89,7 +100,8 @@ object VikaCallManager {
                 val m = obj.optInt("minute", -1)
                 if (h !in 0..23 || m !in 0..59) return null
                 val sc = normalizeScenario(obj.optString("scenario", "general"))
-                return CallSlot(h, m, sc, obj.optBoolean("enabled", true))
+                val slotMode = normalizeSlotMode(obj.optString("mode", "auto"))
+                return CallSlot(h, m, sc, obj.optBoolean("enabled", true), slotMode)
             }
         }
     }
@@ -1822,16 +1834,16 @@ object VikaCallManager {
         ctx: Context,
         scenario: String,
         fallbackPhrase: String,
-        totalBudgetMs: Long = 11_500L
+        totalBudgetMs: Long = 11_500L,
+        forceAiOverride: Boolean = false
     ): DialogueAiResult {
         val hardDeadlineElapsed = SystemClock.elapsedRealtime() + totalBudgetMs.coerceIn(1_500L, 20_000L)
         fun remainingMs(): Long = hardDeadlineElapsed - SystemClock.elapsedRealtime()
         fun offlineFallback() = DialogueAiResult(ok = false, text = fallbackPhrase, providerLabel = "Оффлайн", fellBackToOffline = true)
 
         val callCfg = loadConfig(ctx)
-        if (!callCfg.ttsOnlineAiEnabled) return offlineFallback()
-        val pushCfg = runCatching { CoachScheduler.loadConfig(ctx) }.getOrNull() ?: return offlineFallback()
-        if (!pushCfg.aiEnabled) return offlineFallback()
+        if (!forceAiOverride && !callCfg.ttsOnlineAiEnabled) return offlineFallback()
+        val pushCfg = runCatching { CoachScheduler.loadConfig(ctx) }.getOrElse { CoachScheduler.PushConfig() }
 
         val cloudPrompt = buildVoiceCallSystemPrompt(
             ctx = ctx,
@@ -2145,13 +2157,14 @@ object VikaCallManager {
             .commit()
     }
 
-    private fun buildSlotPendingIntent(ctx: Context, idx: Int, scenario: String): PendingIntent {
+    private fun buildSlotPendingIntent(ctx: Context, idx: Int, scenario: String, slotMode: String = "auto"): PendingIntent {
         val alarmId = CALL_SLOT_BASE_ID + idx
         val intent = Intent(ctx, TankAlarmReceiver::class.java).apply {
             putExtra("is_vika_call", true)
             putExtra("is_vika_redial", false)
             putExtra("call_slot_idx", idx)
             putExtra("call_scenario", normalizeScenario(scenario))
+            putExtra("call_slot_mode", normalizeSlotMode(slotMode))
             putExtra("notif_id", alarmId)
         }
         return PendingIntent.getBroadcast(
@@ -2165,7 +2178,7 @@ object VikaCallManager {
     fun cancelAutoCallSlots(ctx: Context) {
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         for (i in 0 until MAX_CALL_SLOTS) {
-            val pi = buildSlotPendingIntent(ctx, i, "general")
+            val pi = buildSlotPendingIntent(ctx, i, "general", "auto")
             am.cancel(pi)
             pi.cancel()
         }
@@ -2180,7 +2193,7 @@ object VikaCallManager {
         cfg.scheduleSlots.take(MAX_CALL_SLOTS).forEachIndexed { idx, slot ->
             if (!slot.enabled) return@forEachIndexed
             val triggerAt = CoachScheduler.computeNextTriggerMillis(slot.hour, slot.minute, nowMs)
-            val pi = buildSlotPendingIntent(ctx, idx, slot.scenario)
+            val pi = buildSlotPendingIntent(ctx, idx, slot.scenario, slot.mode)
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && am.canScheduleExactAlarms()) {
                     am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
@@ -2245,8 +2258,10 @@ object VikaCallManager {
         clipId: String,
         isRedial: Boolean,
         quietForVisibleScreen: Boolean = false,
-        useAlertSoundChannel: Boolean = false
+        useAlertSoundChannel: Boolean = false,
+        slotMode: String = "auto"
     ): android.app.Notification {
+        val normSlotMode = normalizeSlotMode(slotMode)
         VikaCallService.ensureCallChannels(ctx)
         val fullScreenIntent = Intent(ctx, IncomingCallActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
@@ -2254,6 +2269,7 @@ object VikaCallManager {
             putExtra(VikaCallService.EXTRA_PHRASE, phrase.take(320))
             putExtra(VikaCallService.EXTRA_CLIP_ID, clipId.take(64))
             putExtra(VikaCallService.EXTRA_IS_REDIAL, isRedial)
+            putExtra(VikaCallService.EXTRA_SLOT_MODE, normSlotMode)
         }
         val fullScreenPi = PendingIntent.getActivity(
             ctx, VikaCallService.NOTIF_ID, fullScreenIntent,
@@ -2289,6 +2305,7 @@ object VikaCallManager {
             putExtra(VikaCallService.EXTRA_PHRASE, phrase.take(320))
             putExtra(VikaCallService.EXTRA_CLIP_ID, clipId.take(64))
             putExtra(VikaCallService.EXTRA_IS_REDIAL, isRedial)
+            putExtra(VikaCallService.EXTRA_SLOT_MODE, normSlotMode)
             putExtra(VikaCallService.EXTRA_AUTO_ANSWER, true)
         }
         val answerPi = PendingIntent.getActivity(
@@ -2350,10 +2367,12 @@ object VikaCallManager {
         scenario: String,
         phrase: String,
         clipId: String,
-        isRedial: Boolean
+        isRedial: Boolean,
+        slotMode: String = "auto"
     ) {
         val cfg = loadConfig(ctx)
         val norm = normalizeScenario(scenario)
+        val normSlotMode = normalizeSlotMode(slotMode)
         VikaCallService.prepareIncomingState(ctx, norm, phrase, clipId, isRedial)
         val notif = buildIncomingCallNotificationCompat(
             ctx = ctx,
@@ -2363,7 +2382,8 @@ object VikaCallManager {
             clipId = clipId,
             isRedial = isRedial,
             quietForVisibleScreen = false,
-            useAlertSoundChannel = true
+            useAlertSoundChannel = true,
+            slotMode = normSlotMode
         )
         runCatching {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
@@ -2378,6 +2398,7 @@ object VikaCallManager {
                 putExtra(VikaCallService.EXTRA_PHRASE, phrase.take(320))
                 putExtra(VikaCallService.EXTRA_CLIP_ID, clipId.take(64))
                 putExtra(VikaCallService.EXTRA_IS_REDIAL, isRedial)
+                putExtra(VikaCallService.EXTRA_SLOT_MODE, normSlotMode)
             }
             ctx.startActivity(act)
         }
@@ -2427,11 +2448,17 @@ object VikaCallManager {
         explicitPhrase: String = "",
         explicitClipId: String = "",
         isRedial: Boolean = false,
-        fromBackground: Boolean = false
+        fromBackground: Boolean = false,
+        slotMode: String = "auto"
     ) {
         val cfg = loadConfig(ctx)
         val norm = normalizeScenario(scenario)
-        val shouldAutoPickClip = (cfg.preferVoiceClips && !cfg.ttsOnlineAiEnabled) || cfg.voiceOutputMode == "offline_only"
+        val normSlotMode = normalizeSlotMode(slotMode)
+        val shouldAutoPickClip = when (normSlotMode) {
+            "offline_clip" -> true
+            "ai" -> false
+            else -> (cfg.preferVoiceClips && !cfg.ttsOnlineAiEnabled) || cfg.voiceOutputMode == "offline_only"
+        }
         val clip = when {
             explicitClipId.isNotBlank() && resolveClipFile(ctx, explicitClipId) != null ->
                 listClips(ctx).firstOrNull { it.id == explicitClipId }
@@ -2448,7 +2475,7 @@ object VikaCallManager {
         // post FullScreenIntent alert notification immediately instead of risking ForegroundServiceDidNotStartInTimeException;
         // IncomingCallActivity.onStart() upgrades cleanly to live VikaCallService from foreground.
         if (fromBackground && !canStartBackgroundForegroundService(ctx)) {
-            postBackgroundIncomingCallFallback(ctx, norm, phrase, clipId, isRedial)
+            postBackgroundIncomingCallFallback(ctx, norm, phrase, clipId, isRedial, normSlotMode)
             return
         }
 
@@ -2458,13 +2485,14 @@ object VikaCallManager {
             putExtra(VikaCallService.EXTRA_PHRASE, phrase)
             putExtra(VikaCallService.EXTRA_CLIP_ID, clipId)
             putExtra(VikaCallService.EXTRA_IS_REDIAL, isRedial)
+            putExtra(VikaCallService.EXTRA_SLOT_MODE, normSlotMode)
         }
         try {
             ContextCompat.startForegroundService(ctx, svcIntent)
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to start VikaCallService: ${t.message}")
             TankCrashLogger.recordNonFatal(ctx, "VikaCallManager.triggerIncomingCall", t)
-            postBackgroundIncomingCallFallback(ctx, norm, phrase, clipId, isRedial)
+            postBackgroundIncomingCallFallback(ctx, norm, phrase, clipId, isRedial, normSlotMode)
         }
     }
 

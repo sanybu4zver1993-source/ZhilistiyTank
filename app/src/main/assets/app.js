@@ -4066,7 +4066,7 @@ window.HELP_TOPICS = {
     },
     water: {
         title: "💧 Вода по науке и глоткам (без весов)",
-        body: "• Норма: US NASEM/ACSM + Китайские рекомендации CNS (少量多次 — малыми порциями часто): 1 обычный глоток ≈ 25 мл (3 глотка ≈ 75 мл, 6 глотков ≈ 150 мл, 10 глотков ≈ 250 мл).\n• На сушке (cut): ~34 мл/кг/день порциями по 5–6 глотков каждые 50–60 минут днём — максимум усвоения, ноль отёка и тяжести.\n• Перед сном (21:00–22:30): только 2–3 микро-глотка (~65 мл), тихие часы 22:30–08:30.\n• В оффлайн-уведомлении со звуком капли воды есть кнопки быстрого лога +3 и +6 глотков прямо из шторки Android."
+        body: "• Норма: US NASEM/ACSM (малыми порциями часто): 1 обычный глоток ≈ 25 мл (3 глотка ≈ 75 мл, 6 глотков ≈ 150 мл, 8 глотков ≈ 200 мл).\n• Утром: 8 глотков (~200 мл). Днём на сушке (~34 мл/кг/день): ровно 6 глотков (~150 мл) каждые 50–60 минут — максимум усвоения и ноль отёка.\n• Вечером (21:00–22:30): 3 глотка (~75 мл), тихие часы 22:30–08:30.\n• В оффлайн-уведомлении главная кнопка всегда точно совпадает с заголовком (1 нажатие логирует воду и закрывает уведомление), рядом — половина дозы или «Позже (30 мин)»."
     },
     sleep_mood: {
         title: "🎭 Настроение, Инсайты и Логи",
@@ -4101,9 +4101,13 @@ window.HELP_TOPICS = {
         body: "💡 Про звук: вшиты мягкие колокольчики (не бьют по ушам). Свой голос-фразу «Викуля на связи» можно выбрать через «🔊 Звук и канал».\n\nКоманды для Shizuku / ADB (UID 2000) на Redmi 13C (HyperOS 2.0), чтобы пуши и звонок Вики не душились системой — нажми на любую команду для копирования:",
         showShizukuCmds: true
     },
+    photo_food: {
+        title: "📷 Разбор еды · Вика",
+        body: "• Сфоткай тарелку или выбери фото из галереи — ИИ оценит граммовку, белки, жиры, углеводы и скрытые жиры.\n• Внизу можно вручную поправить КБЖУ, надиктовать 🎤 или описать словами («бутер: батон 40г, масло 10г...») и нажать «⚡ Оффлайн (0 токенов)» или разбор через Вику."
+    },
     vika_call: {
         title: "📞 Звонок от Вики · Уровень 2",
-        body: "Входящий полноэкранный вызов поверх блокировки с живым двусторонним голосовым диалогом и автосохранением стенограммы в чат Тренера.\n\n• Голосовой каскад TTS: Gemini TTS → мгновенный откат на Android TTS при 429 → нарезанные .ogg / оффлайн-фразы.\n• Распознавание речи (STT): Android SpeechRecognizer или Groq Whisper без цензуры.\n• Слоты расписания до 10 звонков в сутки и видео-луп 4–60с (MP4/WebP)."
+        body: "Входящий полноэкранный вызов поверх блокировки с живым двусторонним голосовым диалогом и автосохранением стенограммы в чат Тренера.\n\n• В каждом слоте расписания можно задать свой режим: ⚡ Авто, 🧠 ИИ (NVIDIA/Cloudflare) или 🎵 Оффлайн.\n• Голосовой каскад TTS: Gemini TTS → мгновенный откат на Android TTS при 429 → .ogg / оффлайн-фразы.\n• Видео (2 слота): Слот 1 играет 1 раз при ответе (1–60с), затем освобождает память и переходит в Слот 2 (луп или фото в полный рост). Точка рта задаётся тапом по превью."
     },
     privacy_lock: {
         title: "🛡 Приватность, Стелс и Целостность",
@@ -4266,12 +4270,48 @@ window.verifyDomContract = () => {
         "pasteInputFromClipboardUI", "onAiPoolRoleChanged", "onAiPoolModelSelectChanged",
         "onAiPoolThinkingChanged", "onReserveProviderChanged", "onReserveModelChanged",
         "calcScientificWaterNormUI", "onWaterReminderConfigChanged", "testWaterSipPingUI",
-        "hydrateWaterHydrationUI", "syncWaterHydrationToNative"
+        "hydrateWaterHydrationUI", "syncWaterHydrationToNative",
+        "onDossierBloodPresetChanged", "onCustomExPresetChanged",
+        "onVikaTestPhrasePresetChanged", "onTermuxScriptPresetChanged"
     ];
     const missingFns = requiredFns.filter(fn => typeof window[fn] !== "function");
     if (missingFns.length > 0) {
         console.error("JS contract missing functions:", missingFns);
     }
+};
+
+window.onDossierBloodPresetChanged = (val) => {
+    const inp = document.getElementById("dossierBlood");
+    if (!inp) return;
+    if (val) {
+        inp.value = val;
+        if (window.saveDossier) window.saveDossier();
+    }
+};
+
+window.onCustomExPresetChanged = (val) => {
+    if (!val) return;
+    const parts = String(val).split("|");
+    const nameEl = document.getElementById("customExName");
+    const setsEl = document.getElementById("customExSets");
+    const repsEl = document.getElementById("customExReps");
+    if (nameEl) nameEl.value = parts[0] || "";
+    if (setsEl && parts[1]) setsEl.value = parts[1];
+    if (repsEl && parts[2]) repsEl.value = parts[2];
+};
+
+window.onVikaTestPhrasePresetChanged = (val) => {
+    const inp = document.getElementById("vikaTestPhraseInput");
+    if (inp && val) inp.value = val;
+};
+
+window.onTermuxScriptPresetChanged = (val) => {
+    if (!val) return;
+    const [path, args] = String(val).split("|");
+    const pathEl = document.getElementById("termuxScriptPathInput");
+    const argsEl = document.getElementById("termuxScriptArgsInput");
+    if (pathEl && path) pathEl.value = path;
+    if (argsEl) argsEl.value = args || "";
 };
 
 document.addEventListener("DOMContentLoaded", () => {

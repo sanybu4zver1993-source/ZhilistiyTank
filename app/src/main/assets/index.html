@@ -419,7 +419,20 @@
                             </div>
                             <div class="input-group">
                                 <label>Группа крови</label>
-                                <input type="text" id="dossierBlood" placeholder="Напр: II (A)+ " onchange="saveDossier()">
+                                <div class="flex gap-1">
+                                    <select id="dossierBloodPresetSelect" class="cascade-select" style="flex:1;" aria-label="Быстрый выбор группы крови" onchange="onDossierBloodPresetChanged(this.value)">
+                                        <option value="">Выбор ▾</option>
+                                        <option value="I (O)+">I (O)+</option>
+                                        <option value="I (O)-">I (O)-</option>
+                                        <option value="II (A)+">II (A)+</option>
+                                        <option value="II (A)-">II (A)-</option>
+                                        <option value="III (B)+">III (B)+</option>
+                                        <option value="III (B)-">III (B)-</option>
+                                        <option value="IV (AB)+">IV (AB)+</option>
+                                        <option value="IV (AB)-">IV (AB)-</option>
+                                    </select>
+                                    <input type="text" id="dossierBlood" style="flex:1; min-width:0;" placeholder="Напр: II (A)+" onchange="saveDossier()">
+                                </div>
                             </div>
                         </div>
 
@@ -779,9 +792,10 @@
                     </div>
 
                     <div class="card flex-col gap-2 mb-2">
-                        <p class="text-xs text-muted">
-                            Сфоткай тарелку или выбери фото из галереи. ИИ честно оценит граммовку, белки, жиры, углеводы и скажет прямо, если где-то скрытый жир или непонятная каша.
-                        </p>
+                        <div class="card-head">
+                            <h3>📸 Оценка тарелки</h3>
+                            <button type="button" class="help-dot-btn" onclick="openHelpTopic('photo_food')" aria-label="Справка по разбору еды">?</button>
+                        </div>
 
                         <div class="grid-2 gap-2">
                             <button class="btn btn-primary" id="btnCameraFood" onclick="takeFoodCameraPhoto()">📸 Сфоткать</button>
@@ -834,8 +848,10 @@
                     </div>
 
                     <div id="photoManualEntryCard" class="card flex-col gap-2">
-                        <h3 style="margin:0;">✍️ Ручной ввод, текст и голос</h3>
-                        <p class="text-xs text-muted">Можешь сам вбить КБЖУ, подправить данные после фото или надиктовать / дописать текстом дополнительно:</p>
+                        <div class="card-head">
+                            <h3 style="margin:0;">✍️ Ручной ввод, текст и голос</h3>
+                            <button type="button" class="help-dot-btn" onclick="openHelpTopic('photo_food')" aria-label="Справка по ручному вводу еды">?</button>
+                        </div>
 
                         <div class="grid-2 gap-2">
                             <div class="input-group"><label>Название</label><input type="text" id="photoFoodNameInput" placeholder="Блюдо"></div>
@@ -919,7 +935,10 @@
                                 </select>
                                 <button type="button" id="btnTestWaterSipNotif" class="btn btn-outline btn-sm" style="border-color:var(--water); color:var(--water);" onclick="testWaterSipPingUI()">🔊 Тест капли</button>
                             </div>
-                            <p id="waterScienceHint" class="text-xs text-muted" style="line-height:1.4;">🔬 По науке (NASEM + ACSM + CNS 少量多次): на сушке ~34 мл/кг/день, без весов — по 5–6 глотков (~150 мл) каждые 50–60 мин днём и 2–3 глотка за 1–2ч до сна.</p>
+                            <details class="text-xs text-muted">
+                                <summary style="cursor:pointer; min-height:48px; display:flex; align-items:center;">🔬 Научное обоснование расчёта ▾</summary>
+                                <p id="waterScienceHint" class="text-xs text-muted" style="line-height:1.4; margin-top:4px;">По науке (NASEM + ACSM): на сушке ~34 мл/кг/день, без весов — утром 8 глотков (~200 мл), днём ровно 6 глотков (~150 мл) каждые 50–60 мин, вечером 3 глотка (~75 мл). Кнопка в уведомлении всегда совпадает с заголовком.</p>
+                            </details>
                         </div>
 
                         <p id="waterTileSyncInfo" class="text-xs text-muted mt-1" style="display:none;"></p>
@@ -1066,7 +1085,18 @@
                     <div id="customExercisesCard" class="card flex-col gap-2 mb-2" style="border-color:rgba(187,134,252,0.35);">
                         <h3 style="margin:0;">💪 Свои упражнения и подходы</h3>
                         <div class="input-group">
-                            <label>Упражнение</label>
+                            <label>Упражнение (шаблон ▾ или своё)</label>
+                            <select id="customExPresetSelect" class="cascade-select mb-1" aria-label="Выбрать шаблон упражнения" onchange="onCustomExPresetChanged(this.value)">
+                                <option value="">⚡ Быстрый выбор упражнения ▾</option>
+                                <option value="Отжимания от пола|3|15">Отжимания от пола (3×15)</option>
+                                <option value="Подтягивания|3|8">Подтягивания (3×8)</option>
+                                <option value="Планка на локтях|3|45с">Планка на локтях (3×45с)</option>
+                                <option value="Эспандер кистевой|4|30">Эспандер кистевой (4×30)</option>
+                                <option value="Гиробол|3|60с">Гиробол (3×60с)</option>
+                                <option value="Скручивания на пресс|3|20">Скручивания на пресс (3×20)</option>
+                                <option value="Жим гантелей|3|12">Жим гантелей (3×12)</option>
+                                <option value="Махи гантелями в стороны|3|15">Махи в стороны (3×15)</option>
+                            </select>
                             <input type="text" id="customExName" placeholder="Напр: Отжимания / Подтягивания / Планка">
                         </div>
                         <div class="grid-2 gap-2">
@@ -1280,6 +1310,25 @@
                         <input type="checkbox" id="backupIncludeApiKeys" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked>
                         <span>🔑 Включать API-ключи в зашифрованный бэкап (PNG / .tank)</span>
                     </label>
+                    <div class="card flex-col gap-2 mb-2" style="border-color:rgba(255,179,0,0.55);">
+                        <div class="card-head">
+                            <h3>🛡 Единый монолит-бэкап (.tankmon)</h3>
+                            <button type="button" class="help-dot-btn" onclick="openHelpTopic('stegano')" aria-label="Справка по монолит-бэкапу">?</button>
+                        </div>
+                        <details class="text-xs text-muted">
+                            <summary style="cursor:pointer; min-height:48px; display:flex; align-items:center; color:var(--warning);">⚠️ Что внутри архива и правила пароля ▾</summary>
+                            <p class="text-xs text-warning" style="line-height:1.35; margin-top:4px;">
+                                В архив попадут: полное Досье, подписи фото, все фото/видео/клипы, все 17 API-ключей, выбранные модели и настройки рассуждений. Задай сильный пароль (мин. 8 символов) — привязки к этому телефону нет, восстановится на любом новом!
+                            </p>
+                        </details>
+                        <input type="password" id="monolithPassInput" placeholder="Сильный пароль для .tankmon (мин. 8 символов)" autocomplete="new-password">
+                        <div class="grid-2 gap-2">
+                            <button type="button" id="btnExportMonolith" class="btn btn-primary btn-sm" onclick="exportMonolithBackupUI()">🧱 Экспорт .tankmon</button>
+                            <button type="button" id="btnImportMonolith" class="btn btn-success btn-sm" onclick="importMonolithBackupUI()">📥 Импорт .tankmon</button>
+                        </div>
+                        <div id="monolithStatusBox" class="text-xs text-muted"></div>
+                    </div>
+
                     <div class="card flex-col gap-2 mb-2">
                         <div class="card-head">
                             <h3>PNG-Стего (AES-256-GCM + Deflate)</h3>
@@ -1302,22 +1351,6 @@
                             <button class="btn btn-outline btn-sm" onclick="document.getElementById('tankImportInput').click()">📂 Импорт .tank</button>
                         </div>
                         <input type="file" id="tankImportInput" accept=".tank,.json,application/json,application/octet-stream" style="display:none" onchange="importEncryptedJSON(event)">
-                    </div>
-
-                    <div class="card flex-col gap-2 mb-2" style="border-color:rgba(255,179,0,0.55);">
-                        <div class="card-head">
-                            <h3>🛡 Единый монолит-бэкап (.tankmon)</h3>
-                            <button type="button" class="help-dot-btn" onclick="openHelpTopic('stegano')" aria-label="Справка по монолит-бэкапу">?</button>
-                        </div>
-                        <p class="text-xs text-warning" style="line-height:1.35;">
-                            ⚠️ В архив попадут: полное Досье, подписи фото, все фото/видео/клипы, все 17 API-ключей, выбранные модели и настройки рассуждений. Задай сильный пароль (мин. 8 символов) — привязки к этому телефону нет, восстановится на любом новом!
-                        </p>
-                        <input type="password" id="monolithPassInput" placeholder="Сильный пароль для .tankmon (мин. 8 символов)" autocomplete="new-password">
-                        <div class="grid-2 gap-2">
-                            <button type="button" id="btnExportMonolith" class="btn btn-primary btn-sm" onclick="exportMonolithBackupUI()">🧱 Экспорт .tankmon</button>
-                            <button type="button" id="btnImportMonolith" class="btn btn-success btn-sm" onclick="importMonolithBackupUI()">📥 Импорт .tankmon</button>
-                        </div>
-                        <div id="monolithStatusBox" class="text-xs text-muted"></div>
                     </div>
 
                     <div class="card flex-col gap-2 mb-2" style="border-color:rgba(3,218,198,0.4);">
@@ -1348,7 +1381,10 @@
                     </div>
 
                     <div class="card flex-col gap-2 text-center">
-                        <h3>📲 Быстрый QR-Обмен</h3>
+                        <div class="card-head">
+                            <h3>📲 Быстрый QR-Обмен</h3>
+                            <button type="button" class="help-dot-btn" onclick="openHelpTopic('stegano')" aria-label="Справка по QR">?</button>
+                        </div>
                         <input type="text" id="qrInputText" placeholder="Текст для QR (или пусто для экстренной мед-карты)">
                         <label class="flex align-center gap-2 text-xs text-muted text-left" style="cursor:pointer;">
                             <input type="checkbox" id="qrIncludeConditions" class="checkbox" style="width:18px;height:18px;">
@@ -1807,23 +1843,23 @@
                         </div>
 
                         <div class="flex flex-col gap-1 text-xs text-muted">
-                            <label class="flex align-center gap-2" style="cursor:pointer; min-height:40px;">
+                            <label class="flex align-center gap-2" style="cursor:pointer; min-height:48px;">
                                 <input type="checkbox" id="vikaStealthCallerToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" onchange="saveVikaCallConfigUI()">
                                 <span>🕵️ Маскировка звонящего («Будильник · Напоминание»)</span>
                             </label>
-                            <label class="flex align-center gap-2" style="cursor:pointer; min-height:40px;">
+                            <label class="flex align-center gap-2" style="cursor:pointer; min-height:48px;">
                                 <input type="checkbox" id="vikaPreferClipsToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" onchange="saveVikaCallConfigUI()">
                                 <span>🎵 Приоритет нарезанных .ogg / голосовых фраз на старте звонка</span>
                             </label>
-                            <label class="flex align-center gap-2" style="cursor:pointer; min-height:40px;">
+                            <label class="flex align-center gap-2" style="cursor:pointer; min-height:48px;">
                                 <input type="checkbox" id="vikaTtsAiToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="saveVikaCallConfigUI()">
                                 <span>🧠 Генерировать свежую фразу и ответы Вики из ИИ-пула</span>
                             </label>
-                            <label class="flex align-center gap-2 text-primary font-bold" style="cursor:pointer; min-height:40px;">
+                            <label class="flex align-center gap-2 text-primary font-bold" style="cursor:pointer; min-height:48px;">
                                 <input type="checkbox" id="vikaLiveDialogueToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="saveVikaCallConfigUI()">
                                 <span>🎙️ Живой двусторонний диалог (Уровень 2 + запись в чат)</span>
                             </label>
-                            <label class="flex align-center gap-2" style="cursor:pointer; min-height:40px;">
+                            <label class="flex align-center gap-2" style="cursor:pointer; min-height:48px;">
                                 <input type="checkbox" id="vikaAutoListenToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="saveVikaCallConfigUI()">
                                 <span>🔄 Авто-включать микрофон после каждого ответа Вики</span>
                             </label>
@@ -1870,7 +1906,7 @@
                                 <span class="text-xs font-bold text-primary">⏰ Слоты звонков:</span>
                                 <div class="flex align-center gap-2" style="flex-shrink:0;">
                                     <span id="vikaSlotsCountBadge" class="badge-pill text-xs">3 / 10</span>
-                                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:32px; padding:4px 8px;" onclick="addVikaCallSlotUI()">➕ Слот</button>
+                                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:48px; min-width:48px; padding:4px 10px;" onclick="addVikaCallSlotUI()">➕ Слот</button>
                                 </div>
                             </div>
                             <div id="vikaScheduleSlotsBox" class="flex-col gap-1"></div>
@@ -1888,6 +1924,13 @@
                                     <option value="care">❤️ Забота и вода</option>
                                     <option value="general">📲 Общий вызов</option>
                                 </select>
+                                <select id="vikaTestPhrasePresetSelect" class="cascade-select" aria-label="Быстрая фраза для теста" onchange="onVikaTestPhrasePresetChanged(this.value)">
+                                    <option value="">💬 Быстрая фраза (опц.) ▾</option>
+                                    <option value="Подъём, Саня! Сделай 8 глотков воды и запускай утро.">☀️ Утро и вода</option>
+                                    <option value="Пора рвать тренировку и беречь плечи, доложи статус!">💪 Тренировка</option>
+                                    <option value="Блэкаут близко — проверь заряд и воду!">⚡ Блэкаут-контроль</option>
+                                    <option value="Вечерний отбой скоро, пора тормозить ЦНС.">🌙 Вечер / сон</option>
+                                </select>
                                 <input type="text" id="vikaTestPhraseInput" placeholder="Текст для теста TTS (опц.)">
                             </div>
                             <div class="grid-3 gap-1">
@@ -1897,68 +1940,69 @@
                             </div>
                         </div>
 
-                        <div class="card bg-dark flex-col gap-2" style="padding:8px;">
-                            <div class="text-xs font-bold text-warning">🎵 Банк оффлайн-аудио Вики (.ogg / mp3 / wav):</div>
-                            <div class="flex gap-2">
-                                <select id="vikaImportCategorySelect" style="flex:1;">
-                                    <option value="auto" selected>✨ Авто по имени (Vika_Golos)</option>
-                                    <option value="general">📲 Общие / Любые</option>
-                                    <option value="morning">☀️ Утро / Пробуждение</option>
-                                    <option value="workout">💪 Тренировка / Пинок</option>
-                                    <option value="freq">🎧 Частоты PhaseEngine</option>
-                                    <option value="tease">😈 Игривые / Подкол</option>
-                                    <option value="care">❤️ Забота / Вода / Сон</option>
-                                </select>
-                                <button type="button" class="btn btn-primary btn-sm" style="width:auto;" onclick="importVikaClipsUI()">🎵 .ogg</button>
-                                <button type="button" class="btn btn-outline btn-sm" style="width:auto;" onclick="importVikaFolderClipsUI()">📁 Папка</button>
-                            </div>
-                            <div id="vikaClipsListBox" class="flex-col gap-1 mt-1"></div>
-                        </div>
-
-                        <div class="card bg-dark flex-col gap-2" style="padding:8px;">
-                            <div class="text-xs font-bold text-info">🎬 Видео-звонок Вики (2 слота + real-time липсинк):</div>
-                            <div class="text-xs text-muted" style="line-height:1.35;">Слот 1 играет 1 раз при ответе (1–60с), затем сразу освобождает память и переходит в Слот 2 (луп ожидания / разговора).</div>
-
-                            <div class="flex-col gap-1" style="padding-top:4px; border-top:1px solid rgba(255,255,255,0.08);">
-                                <div class="text-xs font-bold text-primary">1️⃣ Приветствие (1 раз при ответе):</div>
-                                <div id="vikaGreetingVideoStatusBox" class="text-xs text-muted">👋 Слот приветствия пуст (сразу пойдёт Слот 2 или 2.5D-аватар)</div>
+                        <details id="vikaAudioBankDetails" class="card bg-dark" style="padding:8px;">
+                            <summary class="text-xs font-bold text-warning" style="cursor:pointer; min-height:48px; display:flex; align-items:center;">🎵 Банк оффлайн-аудио (.ogg / mp3 / wav) ▾</summary>
+                            <div class="flex-col gap-2 mt-2">
                                 <div class="flex gap-2">
-                                    <button type="button" id="btnImportVikaGreetingVideo" class="btn btn-outline btn-sm" style="flex:1;" onclick="importVikaGreetingVideoUI()">👋 Выбрать приветствие</button>
-                                    <button type="button" id="btnClearVikaGreetingVideo" class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" onclick="clearVikaGreetingVideoUI()">🗑 Сброс</button>
-                                </div>
-                            </div>
-
-                            <div class="flex-col gap-1" style="padding-top:6px; border-top:1px solid rgba(255,255,255,0.08);">
-                                <div class="text-xs font-bold text-info">2️⃣ Ожидание / разговор (4–60с луп MP4 / WebP):</div>
-                                <div id="vikaVideoLoopStatusBox" class="text-xs text-muted">🌀 Используется живой 2.5D-аватар Вики с real-time липсинком</div>
-                                <div class="flex gap-2">
-                                    <button type="button" id="btnImportVikaVideoLoop" class="btn btn-outline btn-sm" style="flex:1;" onclick="importVikaVideoLoopUI()">🎬 Выбрать видео-луп</button>
-                                    <button type="button" id="btnClearVikaVideoLoop" class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" onclick="clearVikaVideoLoopUI()">🗑 Сброс</button>
-                                </div>
-                            </div>
-
-                            <div class="flex-col gap-1" style="padding-top:6px; border-top:1px solid rgba(255,255,255,0.08);">
-                                <div class="input-group" style="margin-bottom:4px;">
-                                    <label for="vikaAfterGreetingModeSelect">После видео-приветствия (Слот 1):</label>
-                                    <select id="vikaAfterGreetingModeSelect" onchange="saveVikaCallConfigUI()">
-                                        <option value="auto" selected>Слот 2 (видео-луп), иначе фото в полный рост</option>
-                                        <option value="photo">Сразу фото Вики в полный рост (с липсинком)</option>
+                                    <select id="vikaImportCategorySelect" style="flex:1;">
+                                        <option value="auto" selected>✨ Авто по имени (Vika_Golos)</option>
+                                        <option value="general">📲 Общие / Любые</option>
+                                        <option value="morning">☀️ Утро / Пробуждение</option>
+                                        <option value="workout">💪 Тренировка / Пинок</option>
+                                        <option value="freq">🎧 Частоты PhaseEngine</option>
+                                        <option value="tease">😈 Игривые / Подкол</option>
+                                        <option value="care">❤️ Забота / Вода / Сон</option>
                                     </select>
+                                    <button type="button" class="btn btn-primary btn-sm" style="width:auto;" onclick="importVikaClipsUI()">🎵 .ogg</button>
+                                    <button type="button" class="btn btn-outline btn-sm" style="width:auto;" onclick="importVikaFolderClipsUI()">📁 Папка</button>
                                 </div>
-                                <div class="flex justify-between align-center gap-2">
-                                    <span class="text-xs font-bold text-primary">🎯 Точка рта на фото (полный рост):</span>
-                                    <span id="vikaMouthCoordsLabel" class="text-xs text-info">X 50% · Y 24%</span>
+                                <div id="vikaClipsListBox" class="flex-col gap-1 mt-1"></div>
+                            </div>
+                        </details>
+
+                        <details id="vikaVideoCallDetails" class="card bg-dark" style="padding:8px;" ontoggle="if(this.open && window.updateVikaMouthPreviewMarkerUI)setTimeout(window.updateVikaMouthPreviewMarkerUI,40)">
+                            <summary class="text-xs font-bold text-info" style="cursor:pointer; min-height:48px; display:flex; align-items:center;">🎬 Видео-звонок и точка рта (2 слота) ▾</summary>
+                            <div class="flex-col gap-2 mt-2">
+                                <div class="flex-col gap-1" style="padding-top:4px; border-top:1px solid rgba(255,255,255,0.08);">
+                                    <div class="text-xs font-bold text-primary">1️⃣ Приветствие (1 раз при ответе):</div>
+                                    <div id="vikaGreetingVideoStatusBox" class="text-xs text-muted">👋 Слот приветствия пуст (сразу пойдёт Слот 2 или 2.5D-аватар)</div>
+                                    <div class="flex gap-2">
+                                        <button type="button" id="btnImportVikaGreetingVideo" class="btn btn-outline btn-sm" style="flex:1;" onclick="importVikaGreetingVideoUI()">👋 Выбрать приветствие</button>
+                                        <button type="button" id="btnClearVikaGreetingVideo" class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" onclick="clearVikaGreetingVideoUI()">🗑 Сброс</button>
+                                    </div>
                                 </div>
-                                <div class="text-xs text-muted" style="line-height:1.3;">Тапни прямо по губам Вики на превью ниже — липсинк встанет точно на лицо, без обрезки головы и позы.</div>
-                                <div id="vikaMouthPreviewWrap" onclick="onVikaMouthPreviewTap(event)" style="position:relative; width:100%; height:186px; border-radius:12px; background:radial-gradient(circle at center, #142033 0%, #060911 100%); border:1px solid rgba(0,229,255,0.38); overflow:hidden; cursor:crosshair; touch-action:manipulation;">
-                                    <img id="vikaMouthPreviewImg" src="avatars/avatar_trainer.jpg" alt="Превью Вики для калибровки точки рта" onload="updateVikaMouthPreviewMarkerUI()" style="width:100%; height:100%; object-fit:contain; display:block; pointer-events:none;">
-                                    <div id="vikaMouthDotMarker" style="position:absolute; left:50%; top:24%; width:20px; height:20px; margin-left:-10px; margin-top:-10px; border-radius:50%; border:2px solid #00f0ff; background:rgba(255,42,133,0.42); box-shadow:0 0 12px rgba(0,240,255,0.9); pointer-events:none; display:flex; align-items:center; justify-content:center;"><span style="width:4px; height:4px; border-radius:50%; background:#ffffff;"></span></div>
+
+                                <div class="flex-col gap-1" style="padding-top:6px; border-top:1px solid rgba(255,255,255,0.08);">
+                                    <div class="text-xs font-bold text-info">2️⃣ Ожидание / разговор (4–60с луп MP4 / WebP):</div>
+                                    <div id="vikaVideoLoopStatusBox" class="text-xs text-muted">🌀 Используется живой 2.5D-аватар Вики с real-time липсинком</div>
+                                    <div class="flex gap-2">
+                                        <button type="button" id="btnImportVikaVideoLoop" class="btn btn-outline btn-sm" style="flex:1;" onclick="importVikaVideoLoopUI()">🎬 Выбрать видео-луп</button>
+                                        <button type="button" id="btnClearVikaVideoLoop" class="btn btn-outline btn-sm" style="width:auto; color:var(--danger);" onclick="clearVikaVideoLoopUI()">🗑 Сброс</button>
+                                    </div>
                                 </div>
-                                <div class="flex justify-end mt-1">
-                                    <button type="button" id="btnResetVikaMouthPos" class="btn btn-outline btn-sm" style="width:auto; min-height:48px;" onclick="resetVikaMouthPosUI()">↺ Сброс (верх)</button>
+
+                                <div class="flex-col gap-1" style="padding-top:6px; border-top:1px solid rgba(255,255,255,0.08);">
+                                    <div class="input-group" style="margin-bottom:4px;">
+                                        <label for="vikaAfterGreetingModeSelect">После видео-приветствия (Слот 1):</label>
+                                        <select id="vikaAfterGreetingModeSelect" onchange="saveVikaCallConfigUI()">
+                                            <option value="auto" selected>Слот 2 (видео-луп), иначе фото в полный рост</option>
+                                            <option value="photo">Сразу фото Вики в полный рост (с липсинком)</option>
+                                        </select>
+                                    </div>
+                                    <div class="flex justify-between align-center gap-2">
+                                        <span class="text-xs font-bold text-primary">🎯 Тапни по губам на фото:</span>
+                                        <span id="vikaMouthCoordsLabel" class="text-xs text-info">X 50% · Y 24%</span>
+                                    </div>
+                                    <div id="vikaMouthPreviewWrap" onclick="onVikaMouthPreviewTap(event)" style="position:relative; width:100%; height:186px; border-radius:12px; background:radial-gradient(circle at center, #142033 0%, #060911 100%); border:1px solid rgba(0,229,255,0.38); overflow:hidden; cursor:crosshair; touch-action:manipulation;">
+                                        <img id="vikaMouthPreviewImg" src="avatars/avatar_trainer.jpg" alt="Превью Вики для калибровки точки рта" onload="updateVikaMouthPreviewMarkerUI()" style="width:100%; height:100%; object-fit:contain; display:block; pointer-events:none;">
+                                        <div id="vikaMouthDotMarker" style="position:absolute; left:50%; top:24%; width:20px; height:20px; margin-left:-10px; margin-top:-10px; border-radius:50%; border:2px solid #00f0ff; background:rgba(255,42,133,0.42); box-shadow:0 0 12px rgba(0,240,255,0.9); pointer-events:none; display:flex; align-items:center; justify-content:center;"><span style="width:4px; height:4px; border-radius:50%; background:#ffffff;"></span></div>
+                                    </div>
+                                    <div class="flex justify-end mt-1">
+                                        <button type="button" id="btnResetVikaMouthPos" class="btn btn-outline btn-sm" style="width:auto; min-height:48px;" onclick="resetVikaMouthPosUI()">↺ Сброс (верх)</button>
+                                    </div>
                                 </div>
                             </div>
-                        </div>
+                        </details>
                     </div>
 
                     <div class="card flex-col gap-2 mb-2">
@@ -2040,6 +2084,13 @@
 
                             <div class="card bg-dark flex-col gap-2" style="padding:8px;">
                                 <div class="text-xs font-bold text-primary">📟 Быстрый запуск скрипта Termux:</div>
+                                <select id="termuxScriptPresetSelect" class="cascade-select" aria-label="Выбрать шаблон скрипта Termux" onchange="onTermuxScriptPresetChanged(this.value)">
+                                    <option value="">📜 Выбрать скрипт Termux ▾</option>
+                                    <option value="/data/data/com.termux/files/home/tank_sync.sh|">tank_sync.sh (синхронизация)</option>
+                                    <option value="/data/data/com.termux/files/home/fon.sh|проверка">fon.sh проверка</option>
+                                    <option value="/data/data/com.termux/files/home/blackout_watch.sh|">blackout_watch.sh (свет)</option>
+                                    <option value="/data/data/com.termux/files/home/audio_freak.sh|">audio_freak.sh (звук)</option>
+                                </select>
                                 <input type="text" id="termuxScriptPathInput" placeholder="/data/data/com.termux/files/home/tank_sync.sh">
                                 <input type="text" id="termuxScriptArgsInput" placeholder="Аргументы (опц., через пробел)">
                                 <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer;">

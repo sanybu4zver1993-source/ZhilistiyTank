@@ -39,9 +39,21 @@ object WaterSyncBus {
     const val WATER_CHANNEL_ID = "tank_water_sip"
     const val WATER_NOTIF_ID = 102
     const val ACTION_WATER_SIP_LOG = "com.example.action.WATER_SIP_LOG"
+    const val ACTION_WATER_SNOOZE = "com.example.action.WATER_SNOOZE"
     const val EXTRA_SIP_DELTA_ML = "sip_delta_ml"
     const val EXTRA_IS_WATER_SIP_ALARM = "is_water_sip_alarm"
     const val DEFAULT_SIP_ML = 25
+
+    fun sipWordRu(count: Int): String {
+        val mod100 = kotlin.math.abs(count) % 100
+        val mod10 = kotlin.math.abs(count) % 10
+        return when {
+            mod100 in 11..14 -> "глотков"
+            mod10 == 1 -> "глоток"
+            mod10 in 2..4 -> "глотка"
+            else -> "глотков"
+        }
+    }
 
     private const val MAX_QUEUE_EVENTS = 100
 
@@ -168,11 +180,13 @@ object WaterSyncBus {
         }
 
         if (remaining == 0) {
+            val recSips = 2
+            val recMl = recSips * sipMl
             return WaterSipPrompt(
                 title = "💧 Норма воды закрыта ($pct%)",
-                body = "Выпито $safeToday / $safeNorm мл! Дальше без перелива — только 1–2 глотка, если сухо во рту.",
-                recommendedSips = 2,
-                recommendedMl = 2 * sipMl,
+                body = "Выпито $safeToday / $safeNorm мл! Без перелива — только $recSips ${sipWordRu(recSips)} (~$recMl мл), если сухо во рту.",
+                recommendedSips = recSips,
+                recommendedMl = recMl,
                 nextDelaySec = baseDelaySec
             )
         }
@@ -182,8 +196,8 @@ object WaterSyncBus {
                 val recSips = 8
                 val recMl = recSips * sipMl
                 WaterSipPrompt(
-                    title = "💧 Утренний запуск · $recSips–10 глотков",
-                    body = "После сна всасывание пиковое: сделай $recSips–10 спокойных глотков (~$recMl мл), без весов. Осталось ~$sipsLeft глотков до цели ($pct%).",
+                    title = "💧 Утренний запуск · $recSips ${sipWordRu(recSips)}",
+                    body = "После сна всасывание пиковое: выпей $recSips ${sipWordRu(recSips)} (~$recMl мл), без весов. Осталось ~$sipsLeft ${sipWordRu(sipsLeft)} ($pct%).",
                     recommendedSips = recSips,
                     recommendedMl = recMl,
                     nextDelaySec = baseDelaySec
@@ -193,8 +207,8 @@ object WaterSyncBus {
                 val recSips = 3
                 val recMl = recSips * sipMl
                 WaterSipPrompt(
-                    title = "💧 Вечерний микро-глоток · 2–$recSips глотка",
-                    body = "За 1–2 ч до сна — лишь 2–$recSips глотка (~$recMl мл), чтобы не будить мочевой ночью. Сегодня уже $pct% ($safeToday/$safeNorm мл).",
+                    title = "💧 Вечерний глоток · $recSips ${sipWordRu(recSips)}",
+                    body = "За 1–2 ч до сна — лишь $recSips ${sipWordRu(recSips)} (~$recMl мл), чтобы не будить мочевой ночью. Сегодня уже $pct% ($safeToday/$safeNorm мл).",
                     recommendedSips = recSips,
                     recommendedMl = recMl,
                     nextDelaySec = baseDelaySec
@@ -204,19 +218,19 @@ object WaterSyncBus {
                 val recSips = if (remaining < 150) mlToSips(remaining, sipMl).coerceIn(2, 5) else 6
                 val recMl = recSips * sipMl
                 WaterSipPrompt(
-                    title = "💧 Режим сушки · $recSips глотков",
-                    body = "По науке (малыми порциями 少量多次): выпей 5–$recSips глотков (~$recMl мл) — ровный липолиз и ноль отёка. Прогресс: $pct%, до нормы ~$sipsLeft глотков.",
+                    title = "💧 Режим сушки · $recSips ${sipWordRu(recSips)}",
+                    body = "Малыми порциями по науке: выпей $recSips ${sipWordRu(recSips)} (~$recMl мл) — ровный липолиз и ноль отёка. Прогресс: $pct%, до нормы ~$sipsLeft ${sipWordRu(sipsLeft)}.",
                     recommendedSips = recSips,
                     recommendedMl = recMl,
                     nextDelaySec = baseDelaySec
                 )
             }
             else -> {
-                val recSips = 6
+                val recSips = if (remaining < 150) mlToSips(remaining, sipMl).coerceIn(2, 5) else 6
                 val recMl = recSips * sipMl
                 WaterSipPrompt(
-                    title = "💧 Пора промочить горло · 5–$recSips глотков",
-                    body = "Сделай 5–$recSips обычных глотков (~$recMl мл) — это идеально усваивается без тяжести. Выпито $pct% ($safeToday/$safeNorm мл).",
+                    title = "💧 Пора сделать $recSips ${sipWordRu(recSips)}",
+                    body = "Выпей $recSips обычных ${sipWordRu(recSips)} (~$recMl мл) — идеально усваивается без тяжести. Выпито $pct% ($safeToday/$safeNorm мл).",
                     recommendedSips = recSips,
                     recommendedMl = recMl,
                     nextDelaySec = baseDelaySec
@@ -461,26 +475,45 @@ object WaterSyncBus {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val log3Pi = PendingIntent.getBroadcast(
+        val primaryPi = PendingIntent.getBroadcast(
             ctx,
             1021,
             Intent(ctx, TankAlarmReceiver::class.java).apply {
                 action = ACTION_WATER_SIP_LOG
-                putExtra(EXTRA_SIP_DELTA_ML, 3 * prof.sipMl)
+                putExtra(EXTRA_SIP_DELTA_ML, prompt.recommendedMl)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val log6Pi = PendingIntent.getBroadcast(
-            ctx,
-            1022,
-            Intent(ctx, TankAlarmReceiver::class.java).apply {
-                action = ACTION_WATER_SIP_LOG
-                putExtra(EXTRA_SIP_DELTA_ML, 6 * prof.sipMl)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val useHalfSecondary = prompt.recommendedSips >= 6
+        val halfSips = (prompt.recommendedSips / 2).coerceAtLeast(1)
+        val halfMl = halfSips * prof.sipMl
+        val secondaryLabel: String
+        val secondaryPi: PendingIntent
+        if (useHalfSecondary) {
+            secondaryLabel = "💧 Половина ($halfSips ${sipWordRu(halfSips)})"
+            secondaryPi = PendingIntent.getBroadcast(
+                ctx,
+                1022,
+                Intent(ctx, TankAlarmReceiver::class.java).apply {
+                    action = ACTION_WATER_SIP_LOG
+                    putExtra(EXTRA_SIP_DELTA_ML, halfMl)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        } else {
+            secondaryLabel = "⏰ Позже (30 мин)"
+            secondaryPi = PendingIntent.getBroadcast(
+                ctx,
+                1023,
+                Intent(ctx, TankAlarmReceiver::class.java).apply {
+                    action = ACTION_WATER_SNOOZE
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
 
         val soundUri = getWaterDropSoundUri(ctx)
+        val primaryLabel = "✅ Выпил ${prompt.recommendedSips} ${sipWordRu(prompt.recommendedSips)} (~${prompt.recommendedMl} мл)"
         val notification = NotificationCompat.Builder(ctx, WATER_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(if (isTest) "${prompt.title} (тест)" else prompt.title)
@@ -489,8 +522,8 @@ object WaterSyncBus {
             .setSound(soundUri)
             .setVibrate(longArrayOf(0L, 45L, 70L, 45L))
             .setContentIntent(contentPi)
-            .addAction(0, "💧 +3 глотка (~${3 * prof.sipMl} мл)", log3Pi)
-            .addAction(0, "🥤 +6 глотков (~${6 * prof.sipMl} мл)", log6Pi)
+            .addAction(0, primaryLabel, primaryPi)
+            .addAction(0, secondaryLabel, secondaryPi)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
@@ -596,7 +629,7 @@ object WaterSyncBus {
             )
             computeQuietHoursAwareTriggerMillis(prompt.nextDelaySec)
         }
-        dispatchAlarmAt(ctx, WATER_NOTIF_ID, triggerAt, "💧 Гидратация по глоткам", "Пора сделать 5–6 глотков воды.")
+        dispatchAlarmAt(ctx, WATER_NOTIF_ID, triggerAt, "💧 Гидратация по глоткам", "Пора сделать 6 глотков воды (~150 мл).")
     }
 
     fun dispatchAlarmAt(ctx: Context, alarmId: Int, triggerAt: Long, title: String, body: String): Boolean {
