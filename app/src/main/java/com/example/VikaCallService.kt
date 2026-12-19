@@ -94,7 +94,8 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         val redialNoticeMin: Int = 5,
         val startedAtMs: Long = 0L,
         val elapsedSec: Int = 0,
-        val playbackMode: String = "IDLE" // CLIP, GEMINI_TTS, TTS, IDLE
+        val playbackMode: String = "IDLE", // CLIP, GEMINI_TTS, TTS, IDLE
+        val micFgsBlockedTextFallback: Boolean = false
     )
 
     companion object {
@@ -1292,6 +1293,22 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 } else {
                     am.clearCommunicationDevice()
                 }
+            } else {
+                val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                val hasBtSco = outputs.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+                val hasWiredOrUsb = outputs.any {
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                        it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                        it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+                }
+                @Suppress("DEPRECATION")
+                if (!speakerOn && hasBtSco && !hasWiredOrUsb) {
+                    am.startBluetoothSco()
+                    am.isBluetoothScoOn = true
+                } else {
+                    am.isBluetoothScoOn = false
+                    am.stopBluetoothSco()
+                }
             }
             @Suppress("DEPRECATION")
             am.isSpeakerphoneOn = speakerOn
@@ -1351,9 +1368,13 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 isThinking = false,
                 micLevel = 0f,
                 partialTranscript = "",
-                voiceStatusHint = "🚫 ОС запретила микрофон в фоне — используй быстрые ответы ниже или нажми 🎙️ на экране"
+                micFgsBlockedTextFallback = true,
+                voiceStatusHint = "🚫 ОС запретила микрофон в фоне — включён текстовый ввод ниже"
             )
             return
+        }
+        if (_uiState.value.micFgsBlockedTextFallback) {
+            _uiState.value = _uiState.value.copy(micFgsBlockedTextFallback = false)
         }
 
         mainHandler.removeCallbacks(autoListenRunnable)
@@ -2012,7 +2033,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             voicePlayer == null &&
             hasRecordAudioPermission()
         ) {
-            val adaptiveTailMs = if (cur.isSpeakerOn) 820L else 480L
+            val adaptiveTailMs = if (cur.isSpeakerOn) 900L else 500L
             mainHandler.removeCallbacks(autoListenRunnable)
             mainHandler.postDelayed(autoListenRunnable, adaptiveTailMs)
         }
@@ -2353,7 +2374,14 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 am.clearCommunicationDevice()
+            } else {
+                @Suppress("DEPRECATION")
+                am.isBluetoothScoOn = false
+                @Suppress("DEPRECATION")
+                am.stopBluetoothSco()
             }
+            @Suppress("DEPRECATION")
+            am.isSpeakerphoneOn = false
             am.mode = AudioManager.MODE_NORMAL
         }
     }

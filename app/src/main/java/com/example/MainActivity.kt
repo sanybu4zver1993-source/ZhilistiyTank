@@ -1608,6 +1608,7 @@ class WebAppInterface(
 
     @Volatile
     private var previewPlayer: android.media.MediaPlayer? = null
+    private val previewPlayerGen = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile
     private var previewTts: android.speech.tts.TextToSpeech? = null
     @Volatile
@@ -1624,6 +1625,7 @@ class WebAppInterface(
         activity.clearPendingVikaAudioState()
         activity.clearPendingPvtState()
         aqEndpointCache.clear()
+        previewPlayerGen.incrementAndGet()
         runCatching { previewPlayer?.stop() }
         runCatching { previewPlayer?.release() }
         previewPlayer = null
@@ -1650,6 +1652,7 @@ class WebAppInterface(
         cancelPendingUnlock()
         mainHandler.removeCallbacksAndMessages(null)
         aqEndpointCache.clear()
+        previewPlayerGen.incrementAndGet()
         runCatching { previewPlayer?.stop() }
         runCatching { previewPlayer?.release() }
         previewPlayer = null
@@ -2698,17 +2701,19 @@ class WebAppInterface(
                             l == "gemini-3.5-flash-lite" -> 7
                             l == "gemini-3.1-flash-lite-preview" || l == "gemini-3.1-flash-lite" -> 8
                             l == "gemini-flash-lite-latest" -> 9
-                            l == "gemini-2.5-flash-lite" -> 10
-                            l == "gemma-4-26b-a4b-it" -> 11
-                            l.contains("hydrogen") || l.contains("gemini-4") -> 12
-                            l.contains("gemini-3.8") || l.contains("gemini-3.7") -> 13
-                            l.contains("gemini-3.6") -> 14
-                            l.contains("gemini-3.5") -> 15
-                            l.contains("gemini-3") -> 16
-                            l.contains("gemini-2.5") -> 17
-                            l.contains("gemma-4") -> 18
-                            l.contains("flash") -> 19
-                            l.contains("pro") -> 20
+                            l == "gemini-4-helium" || l == "gemini-helium" -> 10
+                            l == "gemini-2.5-flash-lite" -> 11
+                            l == "gemma-4-26b-a4b-it" -> 12
+                            l.contains("hydrogen") || l.contains("gemini-4") -> 13
+                            l.contains("helium") -> 14
+                            l.contains("gemini-3.8") || l.contains("gemini-3.7") -> 15
+                            l.contains("gemini-3.6") -> 16
+                            l.contains("gemini-3.5") -> 17
+                            l.contains("gemini-3") -> 18
+                            l.contains("gemini-2.5") -> 19
+                            l.contains("gemma-4") -> 20
+                            l.contains("flash") -> 21
+                            l.contains("pro") -> 22
                             else -> 25
                         }
                     }
@@ -3303,7 +3308,8 @@ class WebAppInterface(
             val lower = modelId.lowercase()
             when {
                 lower.contains("gemini-3") || lower.contains("gemini-4") ||
-                    lower.contains("hydrogen") || lower.contains("carbon") || lower.contains("argon") -> {
+                    lower.contains("hydrogen") || lower.contains("helium") ||
+                    lower.contains("carbon") || lower.contains("argon") -> {
                     genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MEDIUM"))
                 }
                 lower.contains("gemini-2.5-pro") -> {
@@ -4086,12 +4092,26 @@ class WebAppInterface(
     fun previewVikaVoiceClip(clipId: String): Boolean {
         if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
         val file = VikaCallManager.resolveClipFile(context, clipId) ?: return false
+        val myGen = previewPlayerGen.incrementAndGet()
+        var createdPlayer: android.media.MediaPlayer? = null
         return try {
             runCatching { previewPlayer?.stop() }
             runCatching { previewPlayer?.release() }
             previewPlayer = null
             val mp = android.media.MediaPlayer()
+            createdPlayer = mp
             mp.setDataSource(file.absolutePath)
+            mp.setOnPreparedListener { player ->
+                if (previewPlayerGen.get() == myGen && previewPlayer === player) {
+                    runCatching { player.start() }.onFailure {
+                        runCatching { player.release() }
+                        if (previewPlayer === player) previewPlayer = null
+                    }
+                } else {
+                    runCatching { player.release() }
+                    if (previewPlayer === player) previewPlayer = null
+                }
+            }
             mp.setOnCompletionListener { player ->
                 runCatching { player.release() }
                 if (previewPlayer === player) previewPlayer = null
@@ -4101,11 +4121,12 @@ class WebAppInterface(
                 if (previewPlayer === player) previewPlayer = null
                 true
             }
-            mp.prepare()
-            mp.start()
             previewPlayer = mp
+            mp.prepareAsync()
             true
         } catch (_: Throwable) {
+            runCatching { createdPlayer?.release() }
+            if (previewPlayer === createdPlayer) previewPlayer = null
             false
         }
     }

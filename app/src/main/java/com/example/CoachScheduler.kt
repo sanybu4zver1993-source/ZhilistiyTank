@@ -2465,7 +2465,8 @@ object CoachScheduler {
                 .put("maxOutputTokens", 1400)
             if (!isGemma && !isLatest) {
                 when {
-                    lower.contains("gemini-3") || lower.contains("gemini-4") || lower.contains("hydrogen") -> {
+                    lower.contains("gemini-3") || lower.contains("gemini-4") ||
+                        lower.contains("hydrogen") || lower.contains("helium") -> {
                         genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MEDIUM"))
                     }
                     lower.contains("gemini-2.5") -> {

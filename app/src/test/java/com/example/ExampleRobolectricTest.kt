@@ -5070,4 +5070,141 @@ class ExampleRobolectricTest {
       ResilientNetwork.clearDnsCache()
     }
   }
+
+  @Test
+  fun `part3_callFgsAsyncAudioEcho_25dMatrixAndHeliumFilter`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    // 1. 2.5D perspective mouth projection matches graphicsLayer transform matrix
+    val identity = IncomingCallActivity.project25DMouthPoint(
+      localX = 180f,
+      localY = 96f,
+      boxWidth = 360f,
+      boxHeight = 480f,
+      rotXDeg = 0f,
+      rotYDeg = 0f,
+      scaleX = 1f,
+      scaleY = 1f,
+      cameraDistancePx = 16f * 2.5f
+    )
+    assertEquals(180f, identity.x, 0.001f)
+    assertEquals(96f, identity.y, 0.001f)
+    assertEquals(1f, identity.perspectiveScale, 0.001f)
+
+    // Center pivot stays invariant under rotation and scale
+    val centerRot = IncomingCallActivity.project25DMouthPoint(
+      localX = 180f,
+      localY = 240f,
+      boxWidth = 360f,
+      boxHeight = 480f,
+      rotXDeg = 3.2f,
+      rotYDeg = -4.2f,
+      scaleX = 1.02f,
+      scaleY = 1.03f,
+      cameraDistancePx = 48f
+    )
+    assertEquals(180f, centerRot.x, 0.001f)
+    assertEquals(240f, centerRot.y, 0.001f)
+
+    // Upper-face mouth point shifts smoothly with breathing scale & 2.5D rotation (no drift/NaN)
+    val tilted = IncomingCallActivity.project25DMouthPoint(
+      localX = 180f,
+      localY = 100f,
+      boxWidth = 360f,
+      boxHeight = 480f,
+      rotXDeg = 3.5f,
+      rotYDeg = 4.2f,
+      scaleX = 1.015f,
+      scaleY = 1.023f,
+      cameraDistancePx = 16f * 2.75f
+    )
+    org.junit.Assert.assertTrue(tilted.x.isFinite() && tilted.y.isFinite())
+    org.junit.Assert.assertTrue(tilted.perspectiveScale > 0.5f && tilted.perspectiveScale < 2.0f)
+    org.junit.Assert.assertTrue(kotlin.math.abs(tilted.y - 100f) > 0.5f)
+    org.junit.Assert.assertTrue(kotlin.math.abs(tilted.x - 180f) > 0.2f)
+
+    // 2. Anti-echo filter blocks Vika's own TTS tail but keeps distinct user speech
+    org.junit.Assert.assertTrue(
+      VikaCallService.isEchoOfLastSpokenText(
+        transcript = "пей воду три глотка прямо сейчас",
+        lastSpoken = "Саня, пей воду три глотка прямо сейчас и дыши ровно",
+        elapsedSinceEndMs = 1500L
+      )
+    )
+    org.junit.Assert.assertFalse(
+      VikaCallService.isEchoOfLastSpokenText(
+        transcript = "Да выпил уже пять глотков спасибо",
+        lastSpoken = "Саня, вставай и сделай зарядку Микулина",
+        elapsedSinceEndMs = 1500L
+      )
+    )
+
+    // 3. Google /models filter allows gemini-helium & gemini-4-helium while keeping stable defaults
+    org.junit.Assert.assertFalse(
+      AiModelPolicy.isBlacklistedModelForRole("gemini-helium", AiModelPolicy.ROLE_CHAT, "google")
+    )
+    org.junit.Assert.assertFalse(
+      AiModelPolicy.isBlacklistedModelForRole("gemini-4-helium", AiModelPolicy.ROLE_CHAT, "google")
+    )
+    org.junit.Assert.assertFalse(
+      AiModelPolicy.isBlacklistedModelForRole("gemini-helium", AiModelPolicy.ROLE_CALL, "google")
+    )
+    val googleCallCascade = AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL)
+    assertEquals("gemini-3.5-flash", googleCallCascade.first())
+    org.junit.Assert.assertTrue(googleCallCascade.contains("gemini-3-flash-preview"))
+
+    // 4. Fail-closed MICROPHONE FGS denial sets micFgsBlockedTextFallback = true without starting STT
+    val prevForcedFail = VikaCallService.testForceMicForegroundFail
+    val svcCtrl = org.robolectric.Robolectric.buildService(VikaCallService::class.java)
+    try {
+      val svc = svcCtrl.create().get()
+      val stateField = VikaCallService::class.java.getDeclaredField("_uiState")
+      stateField.isAccessible = true
+      @Suppress("UNCHECKED_CAST")
+      val flow = stateField.get(svc) as kotlinx.coroutines.flow.MutableStateFlow<VikaCallService.CallUiState>
+      flow.value = VikaCallService.CallUiState(
+        phase = VikaCallService.CallPhase.ACTIVE,
+        callerName = "Вика",
+        isListening = false,
+        isThinking = false
+      )
+      org.robolectric.Shadows.shadowOf(context as android.app.Application)
+        .grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+      VikaCallService.testForceMicForegroundFail = true
+      svc.startListeningFlow()
+      org.junit.Assert.assertFalse(VikaCallService.uiState.value.isListening)
+      org.junit.Assert.assertTrue(VikaCallService.uiState.value.micFgsBlockedTextFallback)
+      org.junit.Assert.assertTrue(VikaCallService.uiState.value.voiceStatusHint.contains("текстов", ignoreCase = true))
+    } finally {
+      VikaCallService.testForceMicForegroundFail = prevForcedFail
+      svcCtrl.destroy()
+    }
+
+    // 5. Verify no blocking MediaPlayer.prepare() in production Kotlin sources & clean CameraX/Briefing/Call guards
+    val srcDir = java.io.File("src/main/java/com/example").takeIf { it.exists() }
+      ?: java.io.File("app/src/main/java/com/example")
+    listOf("MainActivity.kt", "VikaCallService.kt", "VikaBriefingManager.kt", "IncomingCallActivity.kt").forEach { name ->
+      val text = java.io.File(srcDir, name).readText()
+      org.junit.Assert.assertFalse("Unexpected blocking .prepare() in $name", Regex("""\.\s*prepare\s*\(\s*\)""").containsMatchIn(text))
+    }
+    val mainText = java.io.File(srcDir, "MainActivity.kt").readText()
+    org.junit.Assert.assertTrue(mainText.contains("previewPlayerGen"))
+    org.junit.Assert.assertTrue(mainText.contains("""l == "gemini-4-helium" || l == "gemini-helium""""))
+
+    val briefText = java.io.File(srcDir, "VikaBriefingManager.kt").readText()
+    org.junit.Assert.assertTrue(briefText.contains("requestBriefingAudioFocus"))
+    org.junit.Assert.assertTrue(briefText.contains("abandonBriefingAudioFocus"))
+    org.junit.Assert.assertTrue(briefText.contains("synchronized(stateLock)"))
+
+    val callText = java.io.File(srcDir, "VikaCallService.kt").readText()
+    org.junit.Assert.assertTrue(callText.contains("startBluetoothSco"))
+    org.junit.Assert.assertTrue(callText.contains("stopBluetoothSco"))
+    org.junit.Assert.assertTrue(callText.contains("setCommunicationDevice"))
+
+    val incText = java.io.File(srcDir, "IncomingCallActivity.kt").readText()
+    org.junit.Assert.assertTrue(incText.contains("call_text_fallback_input"))
+    org.junit.Assert.assertTrue(incText.contains("vika_mouth_canvas"))
+    org.junit.Assert.assertTrue(incText.contains("boundPreview?.setSurfaceProvider(null)"))
+    org.junit.Assert.assertTrue(incText.contains("playerGen.incrementAndGet()"))
+  }
 }

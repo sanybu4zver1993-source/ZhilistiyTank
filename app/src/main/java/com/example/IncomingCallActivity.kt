@@ -76,6 +76,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -117,7 +119,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.delay
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
 
 class IncomingCallActivity : ComponentActivity() {
@@ -127,6 +131,12 @@ class IncomingCallActivity : ComponentActivity() {
         val cy: Float,
         val width: Float,
         val height: Float
+    )
+
+    internal data class ProjectedMouthPoint(
+        val x: Float,
+        val y: Float,
+        val perspectiveScale: Float
     )
 
     companion object {
@@ -159,6 +169,49 @@ class IncomingCallActivity : ComponentActivity() {
             val mouthW = (drawW * 0.145f).coerceIn(16f * density, 46f * density) * (0.90f + clampedEnergy * 0.24f)
             val mouthH = (3.6f + clampedEnergy * 10.5f) * density
             return MouthOvalGeometry(cx = cx, cy = cy, width = mouthW, height = mouthH)
+        }
+
+        /**
+         * Projects a point inside the avatar box through the exact same 2.5D transform matrix
+         * used by Compose graphicsLayer (center pivot, scaleX/Y, rotationX/Y, cameraDistance).
+         */
+        internal fun project25DMouthPoint(
+            localX: Float,
+            localY: Float,
+            boxWidth: Float,
+            boxHeight: Float,
+            rotXDeg: Float,
+            rotYDeg: Float,
+            scaleX: Float,
+            scaleY: Float,
+            cameraDistancePx: Float
+        ): ProjectedMouthPoint {
+            val pivotX = boxWidth / 2f
+            val pivotY = boxHeight / 2f
+            val dx = (localX - pivotX) * scaleX
+            val dy = (localY - pivotY) * scaleY
+
+            val rx = rotXDeg * (PI.toFloat() / 180f)
+            val ry = rotYDeg * (PI.toFloat() / 180f)
+            val cosX = cos(rx)
+            val sinX = sin(rx)
+            val cosY = cos(ry)
+            val sinY = sin(ry)
+
+            // Match Compose GraphicsLayer order: rotate around X then Y around center pivot
+            val y1 = dy * cosX
+            val z1 = dy * sinX
+            val x2 = dx * cosY + z1 * sinY
+            val z2 = -dx * sinY + z1 * cosY
+
+            val cam = cameraDistancePx.coerceAtLeast(1f)
+            val w = (1f - z2 / cam).coerceAtLeast(0.1f)
+            val invW = 1f / w
+            return ProjectedMouthPoint(
+                x = pivotX + x2 * invW,
+                y = pivotY + y1 * invW,
+                perspectiveScale = invW
+            )
         }
     }
 
@@ -783,10 +836,55 @@ private fun IncomingCallScreen(
                 }
 
                 VikaCallService.CallPhase.ACTIVE -> {
+                    var fallbackDraft by remember { mutableStateOf("") }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (state.micFgsBlockedTextFallback) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = fallbackDraft,
+                                    onValueChange = { fallbackDraft = it },
+                                    singleLine = true,
+                                    placeholder = { Text("Напиши Вике...", fontSize = 12.sp, color = Color(0xFF94A3B8)) },
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedTextColor = Color.White,
+                                        unfocusedTextColor = Color.White,
+                                        focusedBorderColor = neonCyan,
+                                        unfocusedBorderColor = Color(0xFF334155),
+                                        focusedContainerColor = Color(0xFF0B1220),
+                                        unfocusedContainerColor = Color(0xFF0B1220)
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("call_text_fallback_input")
+                                )
+                                Button(
+                                    onClick = {
+                                        val msg = fallbackDraft.trim()
+                                        if (msg.isNotEmpty()) {
+                                            onQuickReply(msg)
+                                            fallbackDraft = ""
+                                        }
+                                    },
+                                    enabled = fallbackDraft.isNotBlank() && !state.isThinking,
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("call_text_fallback_send")
+                                ) {
+                                    Text("Отпр.", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+
                         // Quick silent replies
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1218,7 +1316,7 @@ private fun Vika25DVideoStage(
 
             // Holographic reactive lip-aperture anchored inside the same transformed 2.5D coordinate space
             if (activeEntry == null && (isSpeaking || isListening)) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
+                Canvas(modifier = Modifier.fillMaxSize().testTag("vika_mouth_canvas")) {
                     val imgW = avatarBmp?.width?.toFloat()?.coerceAtLeast(1f) ?: size.width
                     val imgH = avatarBmp?.height?.toFloat()?.coerceAtLeast(1f) ?: size.height
                     val geom = IncomingCallActivity.computeFittedMouthOvalGeometry(
@@ -1449,6 +1547,7 @@ private fun VikaVideoSlotPlayer(
     modifier: Modifier = Modifier
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
+    val playerGen = remember(file.absolutePath, isLooping) { AtomicInteger(0) }
     var mediaPlayerRef by remember(file.absolutePath, isLooping) { mutableStateOf<MediaPlayer?>(null) }
     var surfaceRef by remember(file.absolutePath, isLooping) { mutableStateOf<Surface?>(null) }
 
@@ -1463,6 +1562,7 @@ private fun VikaVideoSlotPlayer(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            playerGen.incrementAndGet()
             lifecycleOwner.lifecycle.removeObserver(observer)
             runCatching { mediaPlayerRef?.stop() }
             runCatching { mediaPlayerRef?.release() }
@@ -1499,6 +1599,7 @@ private fun VikaVideoSlotPlayer(
                     }
 
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                        val myGen = playerGen.incrementAndGet()
                         val s = Surface(st)
                         surfaceRef = s
                         var localPlayer: MediaPlayer? = null
@@ -1510,19 +1611,33 @@ private fun VikaVideoSlotPlayer(
                                 this.isLooping = isLooping
                                 setVolume(0f, 0f)
                                 setOnVideoSizeChangedListener { _, vw, vh ->
+                                    if (playerGen.get() != myGen) return@setOnVideoSizeChangedListener
                                     videoW = vw
                                     videoH = vh
                                     post { applyCenterCrop(width, height) }
                                 }
                                 setOnPreparedListener { player ->
+                                    if (playerGen.get() != myGen || mediaPlayerRef !== player) {
+                                        runCatching { player.release() }
+                                        if (mediaPlayerRef === player) mediaPlayerRef = null
+                                        return@setOnPreparedListener
+                                    }
                                     videoW = player.videoWidth
                                     videoH = player.videoHeight
                                     player.isLooping = isLooping
                                     player.setVolume(0f, 0f)
                                     post { applyCenterCrop(width, height) }
-                                    player.start()
+                                    runCatching { player.start() }.onFailure {
+                                        runCatching { player.release() }
+                                        if (mediaPlayerRef === player) mediaPlayerRef = null
+                                        post { onPlaybackError() }
+                                    }
                                 }
                                 setOnCompletionListener { player ->
+                                    if (playerGen.get() != myGen) {
+                                        runCatching { player.release() }
+                                        return@setOnCompletionListener
+                                    }
                                     if (!isLooping) {
                                         runCatching { player.stop() }
                                         runCatching { player.release() }
@@ -1535,9 +1650,11 @@ private fun VikaVideoSlotPlayer(
                                 setOnErrorListener { player, _, _ ->
                                     runCatching { player.release() }
                                     if (mediaPlayerRef === player) mediaPlayerRef = null
-                                    runCatching { surfaceRef?.release() }
-                                    surfaceRef = null
-                                    post { onPlaybackError() }
+                                    if (playerGen.get() == myGen) {
+                                        runCatching { surfaceRef?.release() }
+                                        surfaceRef = null
+                                        post { onPlaybackError() }
+                                    }
                                     true
                                 }
                                 mediaPlayerRef = this
@@ -1549,7 +1666,7 @@ private fun VikaVideoSlotPlayer(
                             if (mediaPlayerRef === localPlayer) mediaPlayerRef = null
                             runCatching { surfaceRef?.release() }
                             surfaceRef = null
-                            onPlaybackError()
+                            if (playerGen.get() == myGen) onPlaybackError()
                         }
                     }
 
@@ -1558,6 +1675,7 @@ private fun VikaVideoSlotPlayer(
                     }
 
                     override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                        playerGen.incrementAndGet()
                         runCatching { mediaPlayerRef?.stop() }
                         runCatching { mediaPlayerRef?.release() }
                         mediaPlayerRef = null
@@ -1636,6 +1754,7 @@ private fun CameraXSelfPipPreview(modifier: Modifier = Modifier) {
     DisposableEffect(lifecycleOwner, previewView) {
         var disposed = false
         var boundProvider: ProcessCameraProvider? = null
+        var boundPreview: Preview? = null
         val future = ProcessCameraProvider.getInstance(ctx)
         future.addListener({
             runCatching {
@@ -1648,6 +1767,7 @@ private fun CameraXSelfPipPreview(modifier: Modifier = Modifier) {
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
+                boundPreview = preview
                 val selector = if (provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) {
                     CameraSelector.DEFAULT_FRONT_CAMERA
                 } else {
@@ -1664,7 +1784,10 @@ private fun CameraXSelfPipPreview(modifier: Modifier = Modifier) {
 
         onDispose {
             disposed = true
+            runCatching { boundPreview?.setSurfaceProvider(null) }
+            boundPreview = null
             runCatching { boundProvider?.unbindAll() }
+            boundProvider = null
         }
     }
 

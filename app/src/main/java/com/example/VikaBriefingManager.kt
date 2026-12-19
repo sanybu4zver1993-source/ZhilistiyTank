@@ -2,7 +2,10 @@ package com.example
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -38,6 +41,7 @@ object VikaBriefingManager {
     var activeLabel: String = "Готов"
         private set
 
+    private val stateLock = Any()
     private var player: MediaPlayer? = null
     private var currentWavFile: File? = null
     private var tts: TextToSpeech? = null
@@ -49,6 +53,55 @@ object VikaBriefingManager {
     private var pendingCallback: ((JSONObject) -> Unit)? = null
     private var stateBroadcastHook: ((JSONObject) -> Unit)? = null
     private var prepareTimeoutRunnable: Runnable? = null
+    private var focusAppContext: Context? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            mainHandler.post { stopSpeech() }
+        }
+    }
+
+    private fun requestBriefingAudioFocus(ctx: Context): Boolean {
+        val appCtx = ctx.applicationContext
+        focusAppContext = appCtx
+        return runCatching {
+            val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(false)
+                    .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
+                    .build()
+                    .also { audioFocusRequest = it }
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    audioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+            res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }.getOrDefault(false)
+    }
+
+    private fun abandonBriefingAudioFocus() {
+        val appCtx = focusAppContext ?: return
+        runCatching {
+            val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(audioFocusListener)
+            }
+        }
+    }
 
     internal fun extractUtteranceSeq(utteranceId: String?): Int? {
         if (utteranceId.isNullOrBlank()) return null
@@ -145,16 +198,27 @@ object VikaBriefingManager {
         error: String? = null,
         fallbackCb: ((JSONObject) -> Unit)? = null
     ) {
-        if (seqGen.get() != expectedSeq) return
-        cancelPrepareWatchdog()
-        pendingTtsText = null
-        pendingTtsCfg = null
-        isSpeaking = false
-        activeEngine = "IDLE"
-        activeLabel = label
+        val cb: ((JSONObject) -> Unit)?
+        synchronized(stateLock) {
+            if (seqGen.get() != expectedSeq) return
+            cancelPrepareWatchdog()
+            pendingTtsText = null
+            pendingTtsCfg = null
+            if (!ok) {
+                runCatching { player?.release() }
+                player = null
+                runCatching { currentWavFile?.delete() }
+                currentWavFile = null
+                runCatching { tts?.stop() }
+            }
+            abandonBriefingAudioFocus()
+            isSpeaking = false
+            activeEngine = "IDLE"
+            activeLabel = label
+            cb = pendingCallback ?: fallbackCb
+            pendingCallback = null
+        }
         emitState()
-        val cb = pendingCallback ?: fallbackCb
-        pendingCallback = null
         val payload = JSONObject().put("ok", ok)
         if (ok) {
             payload.put("engine", engine)
@@ -180,12 +244,16 @@ object VikaBriefingManager {
             return
         }
 
-        val mySeq = seqGen.incrementAndGet()
-        cancelPrepareWatchdog()
-        stopMediaOnly(deleteFile = true)
-        pendingTtsText = null
-        pendingTtsCfg = null
-        pendingCallback = onComplete
+        val mySeq = synchronized(stateLock) {
+            val next = seqGen.incrementAndGet()
+            cancelPrepareWatchdog()
+            stopMediaOnly(deleteFile = true)
+            pendingTtsText = null
+            pendingTtsCfg = null
+            pendingCallback = onComplete
+            focusAppContext = appCtx
+            next
+        }
 
         val cfg = VikaCallManager.loadConfig(appCtx)
         val tryGeminiFirst = !preferLocalOnly &&
@@ -250,6 +318,7 @@ object VikaBriefingManager {
     ) {
         var localMp: MediaPlayer? = null
         try {
+            requestBriefingAudioFocus(ctx)
             currentWavFile = wavFile
             isSpeaking = true
             activeEngine = "PREPARING"
@@ -289,27 +358,33 @@ object VikaBriefingManager {
                     }
                 }
                 setOnCompletionListener { p ->
-                    cancelPrepareWatchdog()
                     runCatching { p.release() }
-                    if (player === p) player = null
-                    runCatching { wavFile.delete() }
-                    if (currentWavFile === wavFile) currentWavFile = null
-                    finishBriefing(
-                        expectedSeq = mySeq,
-                        ok = true,
-                        engine = "GEMINI_TTS",
-                        fallbackCb = onComplete
-                    )
+                    if (seqGen.get() == mySeq) {
+                        cancelPrepareWatchdog()
+                        if (player === p) player = null
+                        runCatching { wavFile.delete() }
+                        if (currentWavFile === wavFile) currentWavFile = null
+                        finishBriefing(
+                            expectedSeq = mySeq,
+                            ok = true,
+                            engine = "GEMINI_TTS",
+                            fallbackCb = onComplete
+                        )
+                    } else {
+                        runCatching { wavFile.delete() }
+                    }
                 }
                 setOnErrorListener { p, _, _ ->
-                    cancelPrepareWatchdog()
                     runCatching { p.release() }
-                    if (player === p) player = null
-                    runCatching { wavFile.delete() }
-                    if (currentWavFile === wavFile) currentWavFile = null
                     if (seqGen.get() == mySeq) {
+                        cancelPrepareWatchdog()
+                        if (player === p) player = null
+                        runCatching { wavFile.delete() }
+                        if (currentWavFile === wavFile) currentWavFile = null
                         val cfg = VikaCallManager.loadConfig(ctx)
                         speakViaAndroidTts(ctx, fallbackText, "🗣️ Android TTS", mySeq, cfg, onComplete)
+                    } else {
+                        runCatching { wavFile.delete() }
                     }
                     true
                 }
@@ -365,6 +440,7 @@ object VikaBriefingManager {
             )
             return
         }
+        requestBriefingAudioFocus(ctx)
         isSpeaking = true
         activeEngine = "ANDROID_TTS"
         activeLabel = label
@@ -508,15 +584,19 @@ object VikaBriefingManager {
     }
 
     fun stopSpeech(): Boolean {
-        val wasSpeaking = isSpeaking
-        seqGen.incrementAndGet()
-        pendingTtsText = null
-        pendingTtsCfg = null
-        pendingCallback = null
-        stopMediaOnly(deleteFile = true)
-        isSpeaking = false
-        activeEngine = "IDLE"
-        activeLabel = "Готов"
+        val wasSpeaking: Boolean
+        synchronized(stateLock) {
+            wasSpeaking = isSpeaking
+            seqGen.incrementAndGet()
+            pendingTtsText = null
+            pendingTtsCfg = null
+            pendingCallback = null
+            stopMediaOnly(deleteFile = true)
+            abandonBriefingAudioFocus()
+            isSpeaking = false
+            activeEngine = "IDLE"
+            activeLabel = "Готов"
+        }
         emitState()
         return wasSpeaking
     }
