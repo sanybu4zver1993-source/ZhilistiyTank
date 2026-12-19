@@ -910,12 +910,25 @@ window.TankI18n = (() => {
         return `\nЯЗЫК ОТВЕТА (КРИТИЧНО): Отвечай пользователю строго на языке/диалекте **${meta.aiName}** (${meta.code}). Сохраняй JSON-ключи строго на английском, а текстовые значения (reply, comment, description, title, body) пиши на **${meta.aiName}**.`;
     }
 
+    function resetToNeutral() {
+        activeLang = "ru";
+        try {
+            localStorage.setItem(STORAGE_KEY, "ru");
+            localStorage.removeItem(OVERRIDE_KEY);
+        } catch (_) {}
+        document.documentElement.lang = "ru";
+        document.documentElement.dir = "ltr";
+        document.body.dir = "ltr";
+        applyToDom("ru");
+    }
+
     return {
         LANGUAGES,
         getMeta,
         getLanguage,
         getSpeechLocale,
         setLanguage,
+        resetToNeutral,
         t,
         applyToDom,
         populateSelectOptions,

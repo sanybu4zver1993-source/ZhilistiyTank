@@ -195,7 +195,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 description = "Пробуждение экрана блокировки при входящем звонке"
                 setSound(null, null)
                 enableVibration(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             }
             nm.createNotificationChannel(ch)
 
@@ -213,7 +213,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 if (ringUri != null) setSound(ringUri, alertAttrs)
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0L, 450L, 650L, 450L)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             }
             nm.createNotificationChannel(alertCh)
 
@@ -226,7 +226,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 setSound(null, null)
                 enableVibration(false)
                 setShowBadge(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             }
             nm.createNotificationChannel(quietCh)
         }
@@ -901,13 +901,22 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         )
         val callerPerson = Person.Builder().setName(callerName).setImportant(true).build()
 
+        val lsPublic = CoachScheduler.loadConfig(this).lockscreenVisible
+        val publicOngoing = NotificationCompat.Builder(this, CHANNEL_CALL_ID)
+            .setSmallIcon(android.R.drawable.sym_call_outgoing)
+            .setContentTitle("Голосовая линия")
+            .setContentText("Разблокируйте экран")
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .build()
+
         return NotificationCompat.Builder(this, CHANNEL_CALL_ID)
             .setSmallIcon(android.R.drawable.sym_call_outgoing)
             .setContentTitle(callerName)
             .setContentText("Живой разговор · нажми чтобы открыть")
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(if (lsPublic) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicOngoing)
             .setOngoing(true)
             .setContentIntent(openPi)
             .setStyle(NotificationCompat.CallStyle.forOngoingCall(callerPerson, hangupPi))
@@ -937,13 +946,21 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             this, NOTIF_ID + 5, openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val lsPublic = CoachScheduler.loadConfig(this).lockscreenVisible
+        val publicQuiet = NotificationCompat.Builder(this, CHANNEL_CALL_QUIET_ID)
+            .setSmallIcon(if (isRinging) android.R.drawable.sym_call_incoming else android.R.drawable.sym_call_outgoing)
+            .setContentTitle("Вызов")
+            .setContentText("Активный экран")
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .build()
         return NotificationCompat.Builder(this, CHANNEL_CALL_QUIET_ID)
             .setSmallIcon(if (isRinging) android.R.drawable.sym_call_incoming else android.R.drawable.sym_call_outgoing)
             .setContentTitle(callerName)
             .setContentText(if (isRinging) "Входящий вызов открыт" else "Голосовая линия активна")
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(if (lsPublic) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicQuiet)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setOngoing(true)
@@ -1063,7 +1080,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 notifId = MISSED_NOTIF_ID,
                 title = "📞 Перезвон через ${currentConfig.redialOnDeclineMinutes} мин",
                 body = "Я не отстану, пока не закроешь шаг! Повторный звонок уже заряжен на таймер.",
-                lockscreenVisible = true,
+                lockscreenVisible = CoachScheduler.loadConfig(this).lockscreenVisible,
                 inboxSender = "Вика · Звонок",
                 inboxBadge = "🔁 Перезвон через ${currentConfig.redialOnDeclineMinutes}м"
             )
@@ -1085,7 +1102,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 notifId = MISSED_NOTIF_ID,
                 title = CoachScheduler.compactNotificationTitle("📞 Пропущенный: ${st.callerName}", 30),
                 body = "Не дождалась ответа — перезвоню через ${currentConfig.redialOnDeclineMinutes} минут!",
-                lockscreenVisible = true,
+                lockscreenVisible = CoachScheduler.loadConfig(this).lockscreenVisible,
                 inboxSender = "Вика · Звонок",
                 inboxBadge = "📵 Пропущенный -> перезвон ${currentConfig.redialOnDeclineMinutes}м"
             )

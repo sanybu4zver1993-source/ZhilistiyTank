@@ -1815,6 +1815,99 @@ window.openPastePresetModalUI = () => {
     `);
 };
 
+// --- Unified Streaming Monolith Backup (.tankmon, Slot 0 Native SAF, zero KeyStore lock) ---
+function setMonolithStatus(html) {
+    const box = document.getElementById("monolithStatusBox");
+    if (box) box.innerHTML = html;
+}
+
+window.exportMonolithBackupUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (VaultSession.slot !== 0) {
+        return showToast("🔒 Монолит-бэкап доступен только в основном контуре (Слот 0)");
+    }
+    const pass = (document.getElementById("monolithPassInput")?.value || "").trim();
+    if (pass.length < 8) {
+        return showToast("⚠️ Задай сильный пароль минимум 8 символов (в архиве все API-ключи!)");
+    }
+    if (!window.AndroidBridge || !window.AndroidBridge.exportMonolithBackupAsync) {
+        return showToast("Доступно в Android APK");
+    }
+    if (window.flushVaultNow) window.flushVaultNow(true);
+    setMonolithStatus("<span class='text-primary'>⏳ Выбери место для сохранения .tankmon (потоковый AES-256-GCM)...</span>");
+    window.AndroidBridge.exportMonolithBackupAsync(pass, "onMonolithExportResult");
+};
+
+window.onMonolithExportResult = (resStr) => {
+    const passEl = document.getElementById("monolithPassInput");
+    if (passEl) passEl.value = "";
+    try {
+        const res = JSON.parse(resStr || "{}");
+        if (res.locked) return window.lockToStealth();
+        if (res.cancelled) {
+            setMonolithStatus("<span class='text-muted'>Экспорт монолита отменён</span>");
+            return;
+        }
+        if (!res.ok) {
+            setMonolithStatus(`<span class='text-danger'>❌ ${escapeHtml(res.error || "Ошибка экспорта .tankmon")}</span>`);
+            return showToast("❌ " + (res.error || "Ошибка экспорта .tankmon"));
+        }
+        const info = `✅ Монолит сохранён: фото ${res.photoCount || 0}, видео ${res.videoCount || 0}, клипы ${res.clipCount || 0} (${res.totalKb || 0} КБ)`;
+        setMonolithStatus(`<span class='text-success'>${escapeHtml(info)}</span>`);
+        showToast(info);
+    } catch (_) {
+        setMonolithStatus("<span class='text-danger'>❌ Ошибка ответа SAF</span>");
+    }
+};
+
+window.importMonolithBackupUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (VaultSession.slot !== 0) {
+        return showToast("🔒 Импорт монолита доступен только в основном контуре (Слот 0)");
+    }
+    const pass = (document.getElementById("monolithPassInput")?.value || "").trim();
+    if (pass.length < 8) {
+        return showToast("Сначала введи пароль от архива .tankmon (мин. 8 символов)");
+    }
+    if (!window.AndroidBridge || !window.AndroidBridge.importMonolithBackupAsync) {
+        return showToast("Доступно в Android APK");
+    }
+    setMonolithStatus("<span class='text-primary'>⏳ Выбери файл .tankmon для потоковой проверки и восстановления...</span>");
+    window.AndroidBridge.importMonolithBackupAsync(pass, "onMonolithImportResult");
+};
+
+window.onMonolithImportResult = (resStr) => {
+    const passEl = document.getElementById("monolithPassInput");
+    if (passEl) passEl.value = "";
+    if (!VaultSession.unlocked || VaultSession.slot !== 0) return;
+    try {
+        const res = JSON.parse(resStr || "{}");
+        if (res.locked) return window.lockToStealth();
+        if (res.cancelled) {
+            setMonolithStatus("<span class='text-muted'>Импорт монолита отменён</span>");
+            return;
+        }
+        if (!res.ok) {
+            setMonolithStatus(`<span class='text-danger'>❌ ${escapeHtml(res.error || "Ошибка расшифровки .tankmon")}</span>`);
+            return showToast("❌ " + (res.error || "Ошибка импорта .tankmon"));
+        }
+        if (Number.isFinite(Number(res.sessionGen)) && Number(res.sessionGen) > 0) {
+            VaultSession.gen = Number(res.sessionGen);
+        }
+        if (res.stateJson) {
+            const parsed = JSON.parse(res.stateJson);
+            window.AppState = window.mergeVaultWithDefaults ? window.mergeVaultWithDefaults(parsed) : parsed;
+            if (window.markVaultSynced) window.markVaultSynced(null);
+            if (window.hydrateAllUI) window.hydrateAllUI();
+        }
+        const info = `✅ Монолит восстановлен: фото ${res.restoredPhotos || 0}, видео ${res.restoredVideos || 0}, клипы ${res.restoredClips || 0}`;
+        setMonolithStatus(`<span class='text-success'>${escapeHtml(info)}</span>`);
+        showToast(info);
+    } catch (e) {
+        setMonolithStatus(`<span class='text-danger'>❌ ${escapeHtml(e.message || "Ошибка импорта .tankmon")}</span>`);
+    }
+};
+
 // --- Portable Encrypted Gallery Archive (.tankgal, Slot 0 Native SAF) ---
 function setTankgalStatus(html) {
     const box = document.getElementById("tankgalStatusBox");

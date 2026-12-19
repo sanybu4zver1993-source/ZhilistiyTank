@@ -5302,4 +5302,219 @@ class ExampleRobolectricTest {
       BlackoutManager.clearSchedule(context)
     }
   }
+
+  @Test
+  fun `part5_monolithBackup_twoDevices_streaming_stealthAndUi`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val vault = VaultManager(context)
+    vault.executeCryptoShredding()
+    VaultGalleryManager.wipeAll(context)
+    val prevIter = MonolithBackupManager.testKdfIterationsOverride
+    MonolithBackupManager.testKdfIterationsOverride = 12_000
+
+    val loopDir = VikaCallManager.videoLoopDir(context)
+    val clipsDir = java.io.File(context.noBackupFilesDir, VikaCallManager.CLIPS_DIR_NAME).apply { mkdirs() }
+    val testVideoFile = java.io.File(loopDir, "vika_loop_test.mp4")
+    val testClipFile = java.io.File(clipsDir, "vika_clip_test.ogg")
+    val vikaPrefs = context.getSharedPreferences(VikaCallManager.PREFS, Context.MODE_PRIVATE)
+    val prevVikaMeta = vikaPrefs.getString(VikaCallManager.KEY_VIDEO_LOOP_META_JSON, null)
+
+    try {
+      // 1. Seed Device A: Vault with 17 API keys, Dossier, photo caption, models, reasoning flags
+      val poolArr = org.json.JSONArray()
+      for (i in 1..13) {
+        poolArr.put(
+          org.json.JSONObject()
+            .put("id", "pool_key_$i")
+            .put("label", "Key $i")
+            .put("provider", if (i % 2 == 0) "nvidia" else "cloudflare")
+            .put("endpointUrl", "https://example.invalid/v1/chat/completions")
+            .put("apiKey", "sk-test-deviceA-key-$i-secret")
+            .put("modelId", if (i == 1) "nvidia/nemotron-3.5-lightning-30b-a3b" else "@cf/meta/llama-3.3-70b-instruct-fp8-fast")
+            .put("thinkingLevel", "MEDIUM")
+            .put("enabled", true)
+            .put("priority", i * 10)
+        )
+      }
+      val seedVaultObj = org.json.JSONObject()
+        .put("water", 1800)
+        .put("i18nLang", "uk")
+        .put("dossier", org.json.JSONObject()
+          .put("region", "Чернигов")
+          .put("fullText", "Полное досье Сани: тест восстановления")
+          .put("weight", "78"))
+        .put("dossierGallery", org.json.JSONArray().put(
+          org.json.JSONObject()
+            .put("id", "gp_mono_1")
+            .put("kind", "physique")
+            .put("note", "Подпись к фото формы 2026")
+        ))
+        .put("apiKeys", org.json.JSONObject()
+          .put("trainerKey", "AIzaTrainerKeyA01")
+          .put("trainerBackupKey", "AIzaTrainerBackupA02")
+          .put("trainerCustomKey", "gsk_customA03")
+          .put("visionKey", "AIzaVisionKeyA04")
+          .put("trainerModel", "gemini-3.5-flash")
+          .put("thinkingLevel", "LOW")
+          .put("aiPool", poolArr))
+
+      org.junit.Assert.assertTrue(vault.setupVaultSinglePin("4815", seedVaultObj.toString()))
+      // Capture Device A gallery key so we prove Device B really uses a different key
+      val keyPrefs = context.getSharedPreferences("TankGalleryTestKeyPrefs", Context.MODE_PRIVATE)
+      val deviceAGalleryKey = keyPrefs.getString("robolectric_aes_key", null)
+      val bmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+      bmp.eraseColor(android.graphics.Color.MAGENTA)
+      val jpgOut = java.io.ByteArrayOutputStream()
+      bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, jpgOut)
+      bmp.recycle()
+      org.junit.Assert.assertTrue(
+        VaultGalleryManager.saveEncryptedPhotoFromRawBytes(context, "gp_mono_1", jpgOut.toByteArray(), 256).getBoolean("ok")
+      )
+
+      // Multi-chunk simulated video (> 2.5 * 64 KB) + voice clip
+      val videoPayload = ByteArray(170_000) { idx -> ((idx * 31 + 7) and 0xFF).toByte() }
+      val clipPayload = "fake-ogg-voice-clip-payload".toByteArray(Charsets.UTF_8)
+      testVideoFile.writeBytes(videoPayload)
+      testClipFile.writeBytes(clipPayload)
+      vikaPrefs.edit().putString(
+        VikaCallManager.KEY_VIDEO_LOOP_META_JSON,
+        """{"fileName":"vika_loop_test.mp4","displayName":"loop","isVideo":true}"""
+      ).commit()
+
+      // Short passphrase rejected
+      val rawExportBytes = vault.exportActiveSlotRawJsonWithKeyRing()!!
+      val shortOut = java.io.ByteArrayOutputStream()
+      org.junit.Assert.assertFalse(
+        MonolithBackupManager.exportMonolithArchive(context, "short7", rawExportBytes, shortOut).getBoolean("ok")
+      )
+
+      // Real streaming export on Device A
+      val archiveOut = java.io.ByteArrayOutputStream()
+      val expRes = MonolithBackupManager.exportMonolithArchive(context, "StrongPass_2026!", rawExportBytes, archiveOut)
+      org.junit.Assert.assertTrue("Export failed: $expRes", expRes.getBoolean("ok"))
+      assertEquals("vtmon-1", expRes.getString("format"))
+      assertEquals(1, expRes.getInt("photoCount"))
+      org.junit.Assert.assertTrue(expRes.getInt("videoCount") >= 1)
+      org.junit.Assert.assertTrue(expRes.getInt("clipCount") >= 1)
+      val archiveBytes = archiveOut.toByteArray()
+      assertEquals("VTMON1", String(archiveBytes, 0, 6, Charsets.US_ASCII))
+      rawExportBytes.fill(0)
+
+      // 2. Tamper checks: wrong password, flipped header archiveId byte, truncated, trailing byte, ZIP-slip
+      org.junit.Assert.assertFalse(
+        MonolithBackupManager.importMonolithArchive(context, "WrongPass_9999!", java.io.ByteArrayInputStream(archiveBytes)) {
+          org.json.JSONObject().put("ok", true)
+        }.getBoolean("ok")
+      )
+      val flippedHeader = archiveBytes.copyOf()
+      flippedHeader[30] = (flippedHeader[30].toInt() xor 0xFF).toByte()
+      org.junit.Assert.assertFalse(
+        MonolithBackupManager.importMonolithArchive(context, "StrongPass_2026!", java.io.ByteArrayInputStream(flippedHeader)) {
+          org.json.JSONObject().put("ok", true)
+        }.getBoolean("ok")
+      )
+      val truncated = archiveBytes.copyOf(archiveBytes.size - 10)
+      org.junit.Assert.assertFalse(
+        MonolithBackupManager.importMonolithArchive(context, "StrongPass_2026!", java.io.ByteArrayInputStream(truncated)) {
+          org.json.JSONObject().put("ok", true)
+        }.getBoolean("ok")
+      )
+      val trailing = archiveBytes + byteArrayOf(0x42)
+      org.junit.Assert.assertFalse(
+        MonolithBackupManager.importMonolithArchive(context, "StrongPass_2026!", java.io.ByteArrayInputStream(trailing)) {
+          org.json.JSONObject().put("ok", true)
+        }.getBoolean("ok")
+      )
+      listOf("../evil.sh", "/etc/passwd", "gallery\\..\\bad.jpg", ".hidden/x").forEach { bad ->
+        val threw = runCatching { MonolithBackupManager.validateSafeEntryName(bad) }.isFailure
+        org.junit.Assert.assertTrue("ZIP-slip entry must fail: $bad", threw)
+      }
+
+      // 3. Simulate completely new Device B (wipe Vault + gallery + media + rotate gallery AES key!)
+      VaultManager.clearSessionInRam()
+      vault.executeCryptoShredding()
+      VaultGalleryManager.wipeAll(context)
+      testVideoFile.delete()
+      testClipFile.delete()
+      vikaPrefs.edit().remove(VikaCallManager.KEY_VIDEO_LOOP_META_JSON).commit()
+      org.junit.Assert.assertTrue(vault.setupVaultSinglePin("9999", """{"water":0}"""))
+      // Force brand-new Device B gallery key distinct from Device A
+      val newDeviceBKey = ByteArray(32) { (it * 13 + 91).toByte() }
+      keyPrefs.edit().putString("robolectric_aes_key", android.util.Base64.encodeToString(newDeviceBKey, android.util.Base64.NO_WRAP)).commit()
+      org.junit.Assert.assertNotEquals(deviceAGalleryKey, keyPrefs.getString("robolectric_aes_key", null))
+
+      // Restore monolith archive on Device B!
+      val impRes = MonolithBackupManager.importMonolithArchive(
+        context, "StrongPass_2026!", java.io.ByteArrayInputStream(archiveBytes)
+      ) { restoredRawBytes ->
+        vault.importActiveSlotFromMonolith(restoredRawBytes)
+      }
+      org.junit.Assert.assertTrue("Device B restore failed: $impRes", impRes.getBoolean("ok"))
+      assertEquals(1, impRes.getInt("restoredPhotos"))
+      org.junit.Assert.assertTrue(impRes.getInt("restoredVideos") >= 1)
+      org.junit.Assert.assertTrue(impRes.getInt("restoredClips") >= 1)
+
+      // Verify ALL 17 API keys, Dossier, photo caption, models, reasoning flags, photo, video & clip survived!
+      assertEquals("AIzaTrainerKeyA01", VaultManager.getNativeSecret("trainerKey"))
+      assertEquals("AIzaTrainerBackupA02", VaultManager.getNativeSecret("trainerBackupKey"))
+      assertEquals("gsk_customA03", VaultManager.getNativeSecret("trainerCustomKey"))
+      assertEquals("AIzaVisionKeyA04", VaultManager.getNativeSecret("visionKey"))
+      val restoredRawCheck = org.json.JSONObject(String(vault.exportActiveSlotRawJsonWithKeyRing()!!, Charsets.UTF_8))
+      assertEquals("uk", restoredRawCheck.getString("i18nLang"))
+      assertEquals("Полное досье Сани: тест восстановления", restoredRawCheck.getJSONObject("dossier").getString("fullText"))
+      assertEquals("Подпись к фото формы 2026", restoredRawCheck.getJSONArray("dossierGallery").getJSONObject(0).getString("note"))
+      assertEquals(13, restoredRawCheck.getJSONObject("apiKeys").getJSONArray("aiPool").length())
+      assertEquals("LOW", restoredRawCheck.getJSONObject("apiKeys").getString("thinkingLevel"))
+      assertEquals("gemini-3.5-flash", restoredRawCheck.getJSONObject("apiKeys").getString("trainerModel"))
+      org.junit.Assert.assertTrue(VaultGalleryManager.loadDecryptedPhotoBase64(context, "gp_mono_1", false).getBoolean("ok"))
+      org.junit.Assert.assertTrue(testVideoFile.readBytes().contentEquals(videoPayload))
+      org.junit.Assert.assertTrue(testClipFile.readBytes().contentEquals(clipPayload))
+      assertEquals(true, vikaPrefs.getString(VikaCallManager.KEY_VIDEO_LOOP_META_JSON, "")!!.contains("vika_loop_test.mp4"))
+
+      // Staging directory MUST be empty/cleaned after import
+      val stagingRoot = java.io.File(context.noBackupFilesDir, "monolith_backup_staging")
+      org.junit.Assert.assertTrue(!stagingRoot.exists() || (stagingRoot.listFiles()?.isEmpty() == true))
+
+      // 4. Stealth lockscreen privacy defaults
+      assertEquals(false, CoachScheduler.PushConfig().lockscreenVisible)
+      assertEquals(false, CoachScheduler.PushConfig.fromJson(org.json.JSONObject()).lockscreenVisible)
+
+      // 5. WebView RAM / touch-target / stealth vt_lang / XSS contracts
+      val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(html.contains("viewport-fit=cover"))
+      listOf("monolithPassInput", "btnExportMonolith", "btnImportMonolith", "monolithStatusBox").forEach { id ->
+        org.junit.Assert.assertTrue("Missing Part 5 DOM id: $id", html.contains("id=\"$id\""))
+      }
+      val css = context.assets.open("style.css").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(css.contains("#loginOverlay.stealth-clean-facade .stealth-lang-bar"))
+      org.junit.Assert.assertTrue(css.contains(".btn-sm { min-height: 48px;"))
+      org.junit.Assert.assertTrue(css.contains(".chart-tab-btn"))
+      org.junit.Assert.assertTrue(css.contains(".supp-stepper-btn"))
+      org.junit.Assert.assertTrue(css.contains(".help-dot-btn"))
+
+      val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(appJs.contains("clearInterval(alertPollInterval)"))
+      org.junit.Assert.assertTrue(appJs.contains("__dirtyVaultSections"))
+      org.junit.Assert.assertTrue(appJs.contains("resetToNeutral"))
+      org.junit.Assert.assertTrue(appJs.contains("lockscreenVisible: false"))
+      org.junit.Assert.assertTrue(appJs.contains("monolithPassInput"))
+
+      val i18nJs = context.assets.open("i18n.js").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(i18nJs.contains("function resetToNeutral()"))
+
+      val secJs = context.assets.open("security_stego.js").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(secJs.contains("exportMonolithBackupUI"))
+      org.junit.Assert.assertTrue(secJs.contains("importMonolithBackupUI"))
+      org.junit.Assert.assertTrue(secJs.contains("escapeHtml(res.error"))
+    } finally {
+      MonolithBackupManager.testKdfIterationsOverride = prevIter
+      testVideoFile.delete()
+      testClipFile.delete()
+      if (prevVikaMeta != null) vikaPrefs.edit().putString(VikaCallManager.KEY_VIDEO_LOOP_META_JSON, prevVikaMeta).commit()
+      else vikaPrefs.edit().remove(VikaCallManager.KEY_VIDEO_LOOP_META_JSON).commit()
+      VaultManager.clearSessionInRam()
+      vault.executeCryptoShredding()
+      VaultGalleryManager.wipeAll(context)
+    }
+  }
 }

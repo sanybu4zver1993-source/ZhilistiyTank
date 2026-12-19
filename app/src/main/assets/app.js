@@ -313,7 +313,7 @@ function createDefaultState() {
         coachPush: {
             enabled: false,
             aiEnabled: true,
-            lockscreenVisible: true,
+            lockscreenVisible: false,
             scheduleMode: "full_day",
             rewardDelaySec: 150
         },
@@ -507,7 +507,7 @@ window.mergeStateWithDefaults = (rawObj) => {
         } catch (_) {}
         const candidateLang = pendingOverride && window.TankI18n.LANGUAGES.some(l => l.code === pendingOverride)
             ? pendingOverride
-            : String(safeRaw.i18nLang || localStorage.getItem("vt_lang") || "ru").trim();
+            : String(safeRaw.i18nLang || "ru").trim();
         merged.i18nLang = window.TankI18n.LANGUAGES.some(l => l.code === candidateLang) ? candidateLang : "ru";
     } else {
         merged.i18nLang = String(safeRaw.i18nLang || "ru").trim() || "ru";
@@ -667,7 +667,7 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.coachPush = safePlainAssign(Object.assign({}, def.coachPush), merged.coachPush);
     merged.coachPush.enabled = Boolean(merged.coachPush.enabled);
     merged.coachPush.aiEnabled = merged.coachPush.aiEnabled !== false;
-    merged.coachPush.lockscreenVisible = merged.coachPush.lockscreenVisible !== false;
+    merged.coachPush.lockscreenVisible = Boolean(merged.coachPush.lockscreenVisible);
     merged.coachPush.scheduleMode = merged.coachPush.scheduleMode === "sparse_3h" ? "sparse_3h" : "full_day";
     merged.coachPush.rewardDelaySec = Math.max(15, Math.min(3600, Math.round(finiteOr(merged.coachPush.rewardDelaySec, 150))));
 
@@ -1004,26 +1004,37 @@ window.compactAppState = () => {
         });
     } catch (_) {}
 
-    // Scrub oversized inline data:image base64 blobs from regular AppState containers (media belongs in PhotoVaultManager)
+    // Scrub ALL inline base64 / data:image blobs from regular AppState containers (media belongs strictly in VaultGalleryManager by ID)
     try {
-        const isBigDataUrl = (val) => typeof val === "string" && val.startsWith("data:image/") && val.length > 98304;
+        const isInlineImage = (val) => typeof val === "string" && (val.startsWith("data:image/") || val.length > 2048);
         if (AppState.avatars && typeof AppState.avatars === "object") {
             ["trainerCustom", "visionCustom", "userCustom"].forEach(k => {
-                if (isBigDataUrl(AppState.avatars[k])) AppState.avatars[k] = "";
-            });
-        }
-        if (Array.isArray(AppState.photoMealsLog)) {
-            AppState.photoMealsLog.forEach(item => {
-                if (item && typeof item === "object") {
-                    if (isBigDataUrl(item.dataUrl)) delete item.dataUrl;
-                    if (isBigDataUrl(item.base64)) delete item.base64;
+                if (typeof AppState.avatars[k] === "string" && AppState.avatars[k].startsWith("data:image/") && AppState.avatars[k].length > 98304) {
+                    AppState.avatars[k] = "";
                 }
             });
         }
+        ["photoMealsLog", "dossierGallery", "coachRewardGallery"].forEach(arrKey => {
+            if (Array.isArray(AppState[arrKey])) {
+                AppState[arrKey].forEach(item => {
+                    if (item && typeof item === "object") {
+                        if (isInlineImage(item.dataUrl)) delete item.dataUrl;
+                        if (isInlineImage(item.base64)) delete item.base64;
+                        if (isInlineImage(item.thumbDataUrl)) delete item.thumbDataUrl;
+                        if (isInlineImage(item.previewBase64)) delete item.previewBase64;
+                    }
+                });
+            }
+        });
     } catch (_) {}
 
     __lastCompactionAtMs = Date.now();
     __compactionDirty = false;
+};
+
+window.__dirtyVaultSections = new Set();
+window.markVaultDirty = (section = "general") => {
+    window.__dirtyVaultSections.add(String(section || "general"));
 };
 
 window.flushVaultNow = (force = false) => {
@@ -1037,8 +1048,12 @@ window.flushVaultNow = (force = false) => {
     if (force || eventsLen > 4500 || (__compactionDirty && dueByAge)) {
         window.compactAppState();
     }
-    const payload = JSON.stringify(AppState);
     const hasWaterAckBatch = queuedNativeWaterAckIds.length > 0;
+    if (!force && !hasWaterAckBatch && lastSyncedVaultJson !== null && window.__dirtyVaultSections.size === 0) {
+        return;
+    }
+    const payload = JSON.stringify(AppState);
+    window.__dirtyVaultSections.clear();
     const inFlightSame = pendingVaultSaves.length > 0 && pendingVaultSaves[pendingVaultSaves.length - 1]?.payload === payload;
     if (!force && !hasWaterAckBatch && ((lastSyncedVaultJson !== null && payload === lastSyncedVaultJson) || inFlightSame)) {
         return;
@@ -1190,8 +1205,9 @@ window.onVaultSaveAck = (resStr) => {
     }
 };
 
-window.saveUIState = () => {
+window.saveUIState = (section = "ui") => {
     if (!VaultSession.unlocked) return;
+    if (window.markVaultDirty) window.markVaultDirty(section);
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
         window.flushVaultNow();
@@ -1283,7 +1299,9 @@ window.hydrateAllUI = () => {
     if (window.syncWaterFromNative) window.syncWaterFromNative();
 
     if (window.TankI18n) {
-        const chosenLang = AppState.i18nLang || window.TankI18n.getLanguage();
+        const chosenLang = (AppState.i18nLang && window.TankI18n.LANGUAGES.some(l => l.code === AppState.i18nLang))
+            ? AppState.i18nLang
+            : "ru";
         let hadPendingOverride = false;
         try {
             hadPendingOverride = Boolean(localStorage.getItem("vt_lang_pending_override"));
@@ -1565,6 +1583,15 @@ window.wipeRuntimeSensitiveDom = () => {
     queuedNativeWaterAckIds = [];
     if (window.wipeGalleryRamCache) window.wipeGalleryRamCache();
     if (window.clearTransientPhotoPayload) window.clearTransientPhotoPayload();
+    if (window.__dirtyVaultSections) window.__dirtyVaultSections.clear();
+    if (window.TankI18n && window.TankI18n.resetToNeutral) {
+        window.TankI18n.resetToNeutral();
+    } else {
+        try {
+            localStorage.setItem("vt_lang", "ru");
+            localStorage.removeItem("vt_lang_pending_override");
+        } catch (_) {}
+    }
     try {
         sessionStorage.removeItem("vt_fallback_slot_0");
         sessionStorage.removeItem("vt_fallback_slot_1");
@@ -1589,7 +1616,7 @@ window.wipeRuntimeSensitiveDom = () => {
         "customTimerName", "customTimerWorkSec", "customTimerRestSec", "customTimerRounds",
         "qrInputText", "squatPlanTextarea", "weeklyWorkoutTextarea",
         "blackoutInputText", "termuxScriptPathInput", "termuxScriptArgsInput", "macroTitleInput", "macroPayloadInput",
-        "citySearchInput", "wizCitySearchInput", "wizHeightInput", "wizWeightInput", "wizWaterNormInput", "tankgalPassInput",
+        "citySearchInput", "wizCitySearchInput", "wizHeightInput", "wizWeightInput", "wizWaterNormInput", "tankgalPassInput", "monolithPassInput",
         "rewardPhotoNoteInput", "dailyUserCommentInput",
         "aiPoolEditId", "aiPoolLabelInput", "aiPoolUrlInput", "aiPoolKeyInput", "aiPoolModelInput", "aiPoolPriorityInput",
         "vikaCallerLabelInput", "vikaTestPhraseInput",
@@ -1622,7 +1649,7 @@ window.wipeRuntimeSensitiveDom = () => {
         "cnsChartStatsLine", "vaultStorageText", "coachPushStatusText", "chatPhotoAttachBar",
         "suppsDailySummaryBar", "dossierGalleryGrid", "galleryIntegrityStatus", "rewardGalleryGrid", "dailyDoneChips",
         "blackoutDetailBox", "blackoutAiWindowHint", "automationCapabilitiesBox", "automationTokenDisplay", "macrosListContainer",
-        "citySearchResults", "wizCitySearchResults", "activeCityTimezoneHint", "wizActiveCityBadge", "tankgalStatusBox",
+        "citySearchResults", "wizCitySearchResults", "activeCityTimezoneHint", "wizActiveCityBadge", "tankgalStatusBox", "monolithStatusBox",
         "aiPoolListBox", "vikaClipsListBox", "vikaRedialBanner", "galleryPostureResultBox", "gallerySelectSummary",
         "photoSessionLogBox", "workoutOverloadHintBox", "apkIntegrityStatusBox", "keyRingRamBadge", "secCodeTestResultBox"
     ];
@@ -4206,7 +4233,8 @@ window.verifyDomContract = () => {
         "phaseEngineCard", "phaseEngineNowBox", "phaseEnginePassportList", "vikaSlotsCountBadge",
         "aiPoolProviderSelect", "aiPoolRolePresetSelect", "aiPoolModelSelect", "aiPoolThinkingSelect",
         "trainerReserveProviderSelect", "trainerReserveModelSelect",
-        "visionReserveProviderSelect", "visionReserveModelSelect"
+        "visionReserveProviderSelect", "visionReserveModelSelect",
+        "monolithPassInput", "btnExportMonolith", "btnImportMonolith", "monolithStatusBox"
     ];
     const missing = requiredIds.filter(id => !document.getElementById(id));
     if (missing.length > 0) {
@@ -4218,6 +4246,7 @@ window.verifyDomContract = () => {
         "updateSecurityPrivacySettings", "refreshEnvironmentTelemetry", "saveWorkoutPlan",
         "updateCoachPushSettingsUI", "refreshBlackoutUI", "ingestBlackoutTextUI", "refreshAutomationStatusUI",
         "searchCitiesUI", "openOnboardingWizard", "exportKeylessPresetUI", "exportGalleryTankgalUI",
+        "exportMonolithBackupUI", "importMonolithBackupUI", "markVaultDirty",
         "saveAiPoolProfileUI", "loadVikaCallUI", "runPhotoCheckLiteUI", "analyzePhotoPoseOfflineUI",
         "recalcSleepHoursFromTimes", "addBeverageCaffeineUI", "openSavedWeeklyDigestsModalUI", "askPhotographerFollowUpUI",
         "toggleActivePotConstructorUI", "onAiPoolCloudflareAccountChanged",

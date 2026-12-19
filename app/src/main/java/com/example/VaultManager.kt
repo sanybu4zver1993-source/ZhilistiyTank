@@ -1125,6 +1125,7 @@ class VaultManager(private val context: Context) {
             sessionUsedBytes = usedBytes
             sessionCapacityBytes = maxBytes
             VaultKeyRing.clearAll()
+            VaultKeyRing.loadFromDecryptedSlotJsonAndSanitize(initialRealJson)
             sessionGeneration += 1L
         }
         saveSlot0SecurityMeta(hasDecoy = false, decoyLen = 0, hasPanic = false, panicLen = 0, hasSos = false, sosLen = 0)
@@ -1571,6 +1572,79 @@ class VaultManager(private val context: Context) {
         } finally {
             fullPayload?.fill(0)
             ringSnapshot.wipe()
+            keyCopy.fill(0)
+            saltCopy.fill(0)
+        }
+    }
+
+    /**
+     * Reads the full decrypted JSON of active Slot 0 merged with the live in-memory VaultKeyRing
+     * (all API keys, models, reasoning flags, dossier, logs, photo captions) for passphrase-encrypted
+     * monolith backup export. Returns null when locked or outside Slot 0.
+     */
+    @Synchronized
+    fun exportActiveSlotRawJsonWithKeyRing(): ByteArray? {
+        val snapshot = synchronized(sessionLock) {
+            val k = sessionKeyBytes ?: return null
+            if (activeSlot != 0) return null
+            k.copyOf() to VaultKeyRing.snapshotForStorage()
+        }
+        val (keyCopy, ringSnapshot) = snapshot
+        return try {
+            val decrypted = readAndDecryptSlotWithKey(0, keyCopy) ?: return null
+            val rawBytes = decrypted.jsonStr.toByteArray(Charsets.UTF_8)
+            try {
+                VaultKeyRing.injectSnapshotForStorage(rawBytes, ringSnapshot)
+            } finally {
+                rawBytes.fill(0)
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            ringSnapshot.wipe()
+            keyCopy.fill(0)
+        }
+    }
+
+    /**
+     * Atomically replaces active Slot 0 contents from a verified monolith backup JSON payload,
+     * refreshes VaultKeyRing with all restored API keys, and returns sanitized JSON for WebView hydration.
+     */
+    @Synchronized
+    fun importActiveSlotFromMonolith(rawJsonBytes: ByteArray): JSONObject {
+        val out = JSONObject()
+        val creds = synchronized(sessionLock) {
+            val k = sessionKeyBytes ?: return out.put("ok", false).put("status", "LOCKED")
+            val s = sessionSalt ?: return out.put("ok", false).put("status", "LOCKED")
+            if (activeSlot != 0) return out.put("ok", false).put("status", "LOCKED")
+            k.copyOf() to s.copyOf()
+        }
+        val (keyCopy, saltCopy) = creds
+        return try {
+            val rawStr = String(rawJsonBytes, Charsets.UTF_8)
+            // Validate JSON structure before overwriting live slot
+            JSONObject(rawStr)
+            val (usedBytes, maxBytes) = writeFullFixedSlot(0, saltCopy, keyCopy, rawJsonBytes)
+            val (newGen, sanitizedForJs) = synchronized(sessionLock) {
+                sessionUsedBytes = usedBytes
+                sessionCapacityBytes = maxBytes
+                val sanitized = VaultKeyRing.loadFromDecryptedSlotJsonAndSanitize(rawStr)
+                sessionGeneration += 1L
+                sessionGeneration to sanitized
+            }
+            val usagePct = ((usedBytes * 100L) / maxOf(1, maxBytes)).toInt().coerceIn(0, 100)
+            out.put("ok", true)
+                .put("status", "OK")
+                .put("sessionGen", newGen)
+                .put("usedBytes", usedBytes)
+                .put("capacityBytes", maxBytes)
+                .put("usagePct", usagePct)
+                .put("stateJson", sanitizedForJs)
+        } catch (e: Exception) {
+            out.put("ok", false)
+                .put("status", "ERROR")
+                .put("error", e.message ?: "Ошибка записи сейфа из монолит-бэкапа")
+        } finally {
             keyCopy.fill(0)
             saltCopy.fill(0)
         }

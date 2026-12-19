@@ -6203,7 +6203,7 @@ function buildCoachPushPayload() {
         aiEnabled: cp.aiEnabled !== false,
         style: getEffectiveStyle("trainer"),
         scheduleMode: cp.scheduleMode === "sparse_3h" ? "sparse_3h" : "full_day",
-        lockscreenVisible: cp.lockscreenVisible !== false,
+        lockscreenVisible: Boolean(cp.lockscreenVisible),
         nextDnsHost: AppState.apiKeys?.nextDnsHost || "",
         trainerCustomUrl: AppState.apiKeys?.trainerCustomUrl || "",
         trainerCustomModel: AppState.apiKeys?.trainerCustomModel || "",
@@ -6430,7 +6430,7 @@ window.loadCoachPushSettingsUI = () => {
     const scheduleMode = cp.scheduleMode === "sparse_3h" ? "sparse_3h" : "full_day";
     if (enCb) enCb.checked = Boolean(cp.enabled);
     if (aiCb) aiCb.checked = cp.aiEnabled !== false;
-    if (lsCb) lsCb.checked = cp.lockscreenVisible !== false;
+    if (lsCb) lsCb.checked = Boolean(cp.lockscreenVisible);
     if (modeSel) modeSel.value = scheduleMode;
     window.updateCoachPushStatusText(Boolean(cp.enabled), cp.aiEnabled !== false, null, scheduleMode);
 };
@@ -6497,7 +6497,7 @@ window.updateCoachPushSettingsUI = () => {
     AppState.coachPush = {
         enabled: Boolean(enCb?.checked),
         aiEnabled: aiCb ? Boolean(aiCb.checked) : true,
-        lockscreenVisible: lsCb ? Boolean(lsCb.checked) : true,
+        lockscreenVisible: lsCb ? Boolean(lsCb.checked) : false,
         scheduleMode: (modeSel && modeSel.value === "sparse_3h") ? "sparse_3h" : "full_day"
     };
     lastCoachPushSyncHash = "";

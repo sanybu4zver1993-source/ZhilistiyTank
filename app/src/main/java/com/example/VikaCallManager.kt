@@ -24,9 +24,9 @@ import kotlin.math.abs
 
 object VikaCallManager {
     private const val TAG = "VeinyTankVikaCall"
-    private const val PREFS = "TankVikaCallPrefs"
-    private const val KEY_CONFIG_JSON = "vika_call_config_json"
-    private const val KEY_CLIPS_INDEX_JSON = "vika_voice_clips_index_json"
+    internal const val PREFS = "TankVikaCallPrefs"
+    internal const val KEY_CONFIG_JSON = "vika_call_config_json"
+    internal const val KEY_CLIPS_INDEX_JSON = "vika_voice_clips_index_json"
     private const val KEY_LAST_CLIP_ID = "last_played_clip_id"
     private const val KEY_LAST_PHRASE_IDX = "last_phrase_idx"
     private const val KEY_REDIAL_AT_MS = "redial_scheduled_at_ms"
@@ -37,8 +37,8 @@ object VikaCallManager {
     private const val KEY_GEMINI_TTS_COUNT = "gemini_tts_count"
     private const val KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS = "gemini_tts_cooldown_until_ms"
     private const val KEY_GEMINI_TTS_LAST_REASON = "gemini_tts_last_reason"
-    private const val KEY_VIDEO_LOOP_META_JSON = "vika_video_loop_meta_json"
-    private const val KEY_VIDEO_GREETING_META_JSON = "vika_video_greeting_meta_json"
+    internal const val KEY_VIDEO_LOOP_META_JSON = "vika_video_loop_meta_json"
+    internal const val KEY_VIDEO_GREETING_META_JSON = "vika_video_greeting_meta_json"
     internal const val KEY_CALL_CONFIG_MIGRATION_V2 = "call_cfg_migrated_v2"
 
     const val CALL_SLOT_BASE_ID = 2501
@@ -2260,14 +2260,22 @@ object VikaCallManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val lsPublic = CoachScheduler.loadConfig(ctx).lockscreenVisible
         if (quietForVisibleScreen) {
+            val publicQuiet = androidx.core.app.NotificationCompat.Builder(ctx, VikaCallService.CHANNEL_CALL_QUIET_ID)
+                .setSmallIcon(android.R.drawable.sym_call_incoming)
+                .setContentTitle("Вызов")
+                .setContentText("Активный экран")
+                .setCategory(androidx.core.app.NotificationCompat.CATEGORY_SERVICE)
+                .build()
             return androidx.core.app.NotificationCompat.Builder(ctx, VikaCallService.CHANNEL_CALL_QUIET_ID)
                 .setSmallIcon(android.R.drawable.sym_call_incoming)
                 .setContentTitle(callerName)
                 .setContentText("Входящий вызов открыт")
                 .setPriority(androidx.core.app.NotificationCompat.PRIORITY_LOW)
                 .setCategory(androidx.core.app.NotificationCompat.CATEGORY_SERVICE)
-                .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PUBLIC)
+                .setVisibility(if (lsPublic) androidx.core.app.NotificationCompat.VISIBILITY_PUBLIC else androidx.core.app.NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicQuiet)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
                 .setOngoing(true)
@@ -2303,13 +2311,21 @@ object VikaCallManager {
         val subtitle = if (isRedial) "Повторный вызов · ${scenarioLabelRu(scenario)}" else "Входящий вызов · ${scenarioLabelRu(scenario)}"
         val channelId = if (useAlertSoundChannel) VikaCallService.CHANNEL_CALL_ALERT_ID else VikaCallService.CHANNEL_CALL_ID
 
+        val publicVersion = androidx.core.app.NotificationCompat.Builder(ctx, channelId)
+            .setSmallIcon(android.R.drawable.sym_call_incoming)
+            .setContentTitle("Входящий вызов")
+            .setContentText("Разблокируйте экран")
+            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_CALL)
+            .build()
+
         val builder = androidx.core.app.NotificationCompat.Builder(ctx, channelId)
             .setSmallIcon(android.R.drawable.sym_call_incoming)
             .setContentTitle(safeCaller)
             .setContentText(subtitle)
             .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
             .setCategory(androidx.core.app.NotificationCompat.CATEGORY_CALL)
-            .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(if (lsPublic) androidx.core.app.NotificationCompat.VISIBILITY_PUBLIC else androidx.core.app.NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
             .setOngoing(true)
             .setAutoCancel(false)
             .setFullScreenIntent(fullScreenPi, true)
@@ -2397,7 +2413,7 @@ object VikaCallManager {
                 notifId = VikaCallService.MISSED_NOTIF_ID,
                 title = "📞 Перезвон через ${cfg.redialOnDeclineMinutes} мин",
                 body = "Я не отстану, пока не закроешь шаг! Повторный звонок уже заряжен на таймер.",
-                lockscreenVisible = true,
+                lockscreenVisible = CoachScheduler.loadConfig(ctx).lockscreenVisible,
                 inboxSender = "Вика · Звонок",
                 inboxBadge = "🔁 Перезвон через ${cfg.redialOnDeclineMinutes}м"
             )

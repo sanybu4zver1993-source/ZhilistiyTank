@@ -145,7 +145,7 @@ object CoachScheduler {
         val aiEnabled: Boolean = true,
         val style: String = "cheeky_wife",
         val scheduleMode: String = "full_day",
-        val lockscreenVisible: Boolean = true,
+        val lockscreenVisible: Boolean = false,
         val langCode: String = "ru",
         val trainerKey: String = "",
         val trainerBackupKey: String = "",
@@ -203,7 +203,7 @@ object CoachScheduler {
                     aiEnabled = obj.optBoolean("aiEnabled", true),
                     style = obj.optString("style", "cheeky_wife").ifBlank { "cheeky_wife" },
                     scheduleMode = if (rawMode == "sparse_3h") "sparse_3h" else "full_day",
-                    lockscreenVisible = obj.optBoolean("lockscreenVisible", true),
+                    lockscreenVisible = obj.optBoolean("lockscreenVisible", false),
                     langCode = obj.optString("langCode", "ru").ifBlank { "ru" }.take(16),
                     trainerKey = obj.optString("trainerKey", "").trim(),
                     trainerBackupKey = obj.optString("trainerBackupKey", "").trim(),
@@ -695,7 +695,7 @@ object CoachScheduler {
             enableLights(true)
             lightColor = Color.parseColor("#03DAC6")
             setSound(soundUri, audioAttrs)
-            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
         }
         nm.createNotificationChannel(ch)
 

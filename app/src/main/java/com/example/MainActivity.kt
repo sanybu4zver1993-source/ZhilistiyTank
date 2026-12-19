@@ -100,6 +100,9 @@ class MainActivity : ComponentActivity() {
     private var pendingTankgalSessionGen: Long = -1L
     private var pendingTankgalPass: String? = null
     private var pendingTankgalMetaJson: String? = null
+    private var pendingMonolithCallbackName: String? = null
+    private var pendingMonolithSessionGen: Long = -1L
+    private var pendingMonolithPass: String? = null
     private var pendingVikaAudioCallbackName: String? = null
     private var pendingVikaAudioCategory: String = "general"
     private var pendingVikaAudioSessionGen: Long = -1L
@@ -132,6 +135,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var voiceFoodLauncher: ActivityResultLauncher<Intent>
     private lateinit var tankgalExportLauncher: ActivityResultLauncher<String>
     private lateinit var tankgalImportLauncher: ActivityResultLauncher<Array<String>>
+    private lateinit var monolithExportLauncher: ActivityResultLauncher<String>
+    private lateinit var monolithImportLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var vikaAudioImportLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var vikaFolderImportLauncher: ActivityResultLauncher<Uri?>
     private lateinit var vikaVideoLoopPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>
@@ -437,6 +442,83 @@ class MainActivity : ComponentActivity() {
                     }
                 } catch (t: Throwable) {
                     JSONObject().put("ok", false).put("error", t.message ?: "Ошибка импорта .tankgal").toString()
+                }
+                invokeJsCallback(cbName, res)
+            }
+        }
+
+        monolithExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            clearExternalFlowGrace()
+            val cbName = pendingMonolithCallbackName
+            val capturedGen = pendingMonolithSessionGen
+            val pass = pendingMonolithPass ?: ""
+            clearPendingMonolithState()
+            if (cbName == null) return@registerForActivityResult
+
+            if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@registerForActivityResult
+            }
+            if (uri == null) {
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("cancelled", true).toString())
+                return@registerForActivityResult
+            }
+
+            imageExecutor.execute {
+                var rawVaultBytes: ByteArray? = null
+                val res = try {
+                    if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                        JSONObject().put("ok", false).put("locked", true).toString()
+                    } else {
+                        rawVaultBytes = vaultManager.exportActiveSlotRawJsonWithKeyRing()
+                        val payloadBytes = rawVaultBytes
+                        if (payloadBytes == null) {
+                            JSONObject().put("ok", false).put("error", "Не удалось прочитать зашифрованный сейф для монолит-бэкапа").toString()
+                        } else {
+                            contentResolver.openOutputStream(uri, "w")?.use { outStream ->
+                                MonolithBackupManager.exportMonolithArchive(applicationContext, pass, payloadBytes, outStream).toString()
+                            } ?: JSONObject().put("ok", false).put("error", "Не удалось открыть файл .tankmon для записи").toString()
+                        }
+                    }
+                } catch (t: Throwable) {
+                    JSONObject().put("ok", false).put("error", t.message ?: "Ошибка экспорта .tankmon").toString()
+                } finally {
+                    rawVaultBytes?.fill(0)
+                }
+                invokeJsCallback(cbName, res)
+            }
+        }
+
+        monolithImportLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            clearExternalFlowGrace()
+            val cbName = pendingMonolithCallbackName
+            val capturedGen = pendingMonolithSessionGen
+            val pass = pendingMonolithPass ?: ""
+            clearPendingMonolithState()
+            if (cbName == null) return@registerForActivityResult
+
+            if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@registerForActivityResult
+            }
+            if (uri == null) {
+                invokeJsCallback(cbName, JSONObject().put("ok", false).put("cancelled", true).toString())
+                return@registerForActivityResult
+            }
+
+            imageExecutor.execute {
+                val res = try {
+                    if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                        JSONObject().put("ok", false).put("locked", true).toString()
+                    } else {
+                        contentResolver.openInputStream(uri)?.use { inStream ->
+                            MonolithBackupManager.importMonolithArchive(applicationContext, pass, inStream) { rawVaultBytes ->
+                                vaultManager.importActiveSlotFromMonolith(rawVaultBytes)
+                            }.toString()
+                        } ?: JSONObject().put("ok", false).put("error", "Не удалось открыть файл .tankmon").toString()
+                    }
+                } catch (t: Throwable) {
+                    JSONObject().put("ok", false).put("error", t.message ?: "Ошибка импорта .tankmon").toString()
                 }
                 invokeJsCallback(cbName, res)
             }
@@ -995,6 +1077,12 @@ class MainActivity : ComponentActivity() {
         pendingTankgalMetaJson = null
     }
 
+    fun clearPendingMonolithState() {
+        pendingMonolithCallbackName = null
+        pendingMonolithSessionGen = -1L
+        pendingMonolithPass = null
+    }
+
     fun clearPendingVikaAudioState() {
         pendingVikaAudioCallbackName = null
         pendingVikaAudioCategory = "general"
@@ -1176,6 +1264,49 @@ class MainActivity : ComponentActivity() {
                 }
             } catch (e: Exception) {
                 clearPendingTankgalState()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", e.message ?: "SAF недоступен").toString())
+            }
+        }
+    }
+
+    fun launchMonolithExportPicker(password: String, callbackName: String) {
+        mainHandler.post {
+            if (!VaultManager.hasActiveSession() || VaultManager.getActiveSlot() != 0) {
+                clearPendingMonolithState()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@post
+            }
+            pendingMonolithCallbackName = callbackName
+            pendingMonolithSessionGen = VaultManager.getSessionGeneration()
+            pendingMonolithPass = password
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+            try {
+                launchExternalSystemFlow(ttlMs = 180_000L) {
+                    monolithExportLauncher.launch("veiny_tank_monolith_$stamp.tankmon")
+                }
+            } catch (e: Exception) {
+                clearPendingMonolithState()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", e.message ?: "SAF недоступен").toString())
+            }
+        }
+    }
+
+    fun launchMonolithImportPicker(password: String, callbackName: String) {
+        mainHandler.post {
+            if (!VaultManager.hasActiveSession() || VaultManager.getActiveSlot() != 0) {
+                clearPendingMonolithState()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@post
+            }
+            pendingMonolithCallbackName = callbackName
+            pendingMonolithSessionGen = VaultManager.getSessionGeneration()
+            pendingMonolithPass = password
+            try {
+                launchExternalSystemFlow(ttlMs = 180_000L) {
+                    monolithImportLauncher.launch(arrayOf("*/*"))
+                }
+            } catch (e: Exception) {
+                clearPendingMonolithState()
                 invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", e.message ?: "SAF недоступен").toString())
             }
         }
@@ -2076,7 +2207,7 @@ class WebAppInterface(
                 aiEnabled = req.optBoolean("aiEnabled", true),
                 style = req.optString("style", "cheeky_wife").ifBlank { "cheeky_wife" },
                 scheduleMode = mode,
-                lockscreenVisible = req.optBoolean("lockscreenVisible", true),
+                lockscreenVisible = req.optBoolean("lockscreenVisible", false),
                 trainerKey = VaultManager.getNativeSecret("trainerKey"),
                 trainerBackupKey = VaultManager.getNativeSecret("trainerBackupKey"),
                 trainerCustomUrl = req.optString("trainerCustomUrl", "").trim().take(320),
@@ -3693,6 +3824,44 @@ class WebAppInterface(
             return
         }
         activity.launchTankgalImportPicker(cleanPass, callbackName)
+    }
+
+    @JavascriptInterface
+    fun exportMonolithBackupAsync(password: String, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val cleanPass = password.trim()
+        if (cleanPass.length < MonolithBackupManager.MIN_PASSPHRASE_LENGTH) {
+            invokeJsCallback(
+                callbackName,
+                JSONObject().put("ok", false)
+                    .put("error", "Пароль .tankmon минимум ${MonolithBackupManager.MIN_PASSPHRASE_LENGTH} символов (внутри все API-ключи!)")
+                    .toString()
+            )
+            return
+        }
+        activity.launchMonolithExportPicker(cleanPass, callbackName)
+    }
+
+    @JavascriptInterface
+    fun importMonolithBackupAsync(password: String, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val cleanPass = password.trim()
+        if (cleanPass.length < MonolithBackupManager.MIN_PASSPHRASE_LENGTH) {
+            invokeJsCallback(
+                callbackName,
+                JSONObject().put("ok", false)
+                    .put("error", "Введи пароль .tankmon (мин. ${MonolithBackupManager.MIN_PASSPHRASE_LENGTH} символов)")
+                    .toString()
+            )
+            return
+        }
+        activity.launchMonolithImportPicker(cleanPass, callbackName)
     }
 
     @JavascriptInterface

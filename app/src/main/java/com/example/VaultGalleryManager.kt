@@ -978,6 +978,47 @@ object VaultGalleryManager {
         return removed
     }
 
+    internal fun listEncryptedFullPhotoIds(ctx: Context): List<String> {
+        val dir = galleryDir(ctx)
+        return dir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".full.enc") }
+            ?.mapNotNull { runCatching { validateId(it.name.removeSuffix(".full.enc")) }.getOrNull() }
+            ?.sorted()
+            ?: emptyList()
+    }
+
+    internal fun readVerifiedPlainPhoto(ctx: Context, photoId: String): Pair<ByteArray, String>? {
+        val safeId = runCatching { validateId(photoId) }.getOrNull() ?: return null
+        val fullFile = File(galleryDir(ctx), "$safeId.full.enc")
+        if (!fullFile.exists()) return null
+        return runCatching { readAndVerifyEncryptedRecord(ctx, fullFile, "$safeId|full") }.getOrNull()
+    }
+
+    internal fun importPlainPhotoFile(ctx: Context, photoId: String, plainJpegFile: File): JSONObject {
+        val safeId = runCatching { validateId(photoId) }.getOrNull()
+            ?: return JSONObject().put("ok", false).put("error", "Invalid photo id")
+        if (!plainJpegFile.isFile || plainJpegFile.length() <= 0L) {
+            return JSONObject().put("ok", false).put("error", "Empty photo file")
+        }
+        val raw = plainJpegFile.readBytes()
+        return try {
+            val cleanFull = stripExifAndEncodeJpeg(raw, maxSide = 1600, quality = 85)
+            val cleanThumb = stripExifAndEncodeJpeg(raw, maxSide = 320, quality = 74)
+            val fullBytes = cleanFull?.first ?: raw
+            val thumbBytes = cleanThumb?.first ?: fullBytes
+            val dir = galleryDir(ctx)
+            val fullSha = writeEncryptedRecord(ctx, File(dir, "$safeId.full.enc"), "$safeId|full", fullBytes)
+            writeEncryptedRecord(ctx, File(dir, "$safeId.thumb.enc"), "$safeId|thumb", thumbBytes)
+            if (cleanFull != null && fullBytes !== raw) fullBytes.fill(0)
+            if (cleanThumb != null && thumbBytes !== raw && thumbBytes !== fullBytes) thumbBytes.fill(0)
+            JSONObject().put("ok", true).put("id", safeId).put("sha256", fullSha)
+        } catch (t: Throwable) {
+            JSONObject().put("ok", false).put("error", t.message ?: "Photo re-encrypt error")
+        } finally {
+            raw.fill(0)
+        }
+    }
+
     @Synchronized
     fun wipeAll(ctx: Context) {
         val dir = File(ctx.noBackupFilesDir, DIR_NAME)
