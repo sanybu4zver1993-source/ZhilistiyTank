@@ -287,11 +287,15 @@ object AirAlertHelper {
             ) {
                 try {
                     val diskObj = JSONObject(cacheFile.readText(Charsets.UTF_8))
-                    if (diskObj.length() > 0) {
+                    val validStructure = diskObj.length() > 0 && diskObj.keys().asSequence().all { key ->
+                        diskObj.optJSONObject(key) != null
+                    }
+                    if (validStructure) {
                         cachedRegionsIndex = diskObj
                         cachedRegionsAtMs = cacheFile.lastModified()
                         return diskObj
                     }
+                    runCatching { cacheFile.delete() }
                 } catch (_: Exception) {
                     runCatching { cacheFile.delete() }
                 }
@@ -303,12 +307,17 @@ object AirAlertHelper {
                     cachedRegionsIndex = parsed
                     cachedRegionsAtMs = System.currentTimeMillis()
                     if (cacheFile != null) {
-                        runCatching {
-                            val tmpFile = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
+                        val tmpFile = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
+                        try {
                             tmpFile.writeText(parsed.toString(), Charsets.UTF_8)
                             if (!tmpFile.renameTo(cacheFile)) {
                                 cacheFile.writeText(parsed.toString(), Charsets.UTF_8)
-                                tmpFile.delete()
+                            }
+                        } catch (_: Throwable) {
+                            runCatching { tmpFile.delete() }
+                        } finally {
+                            if (tmpFile.exists()) {
+                                runCatching { tmpFile.delete() }
                             }
                         }
                     }

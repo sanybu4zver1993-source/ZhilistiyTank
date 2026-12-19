@@ -3200,6 +3200,7 @@ class ExampleRobolectricTest {
         action = VikaCallService.ACTION_BROADCAST_DECLINE
       }
       TankAlarmReceiver().onReceive(context, declineIntent)
+      org.junit.Assert.assertTrue(TankAlarmReceiver.awaitAsyncTasksForTest())
       assertEquals(VikaCallService.CallPhase.ENDED, VikaCallService.uiState.value.phase)
 
       // 2. BlackoutManager strips "Оберіть пункт меню" stubs & protects existing schedule
@@ -5206,5 +5207,99 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(incText.contains("vika_mouth_canvas"))
     org.junit.Assert.assertTrue(incText.contains("boundPreview?.setSurfaceProvider(null)"))
     org.junit.Assert.assertTrue(incText.contains("playerGen.incrementAndGet()"))
+  }
+
+  @Test
+  fun `part4_waterTx_nagramX_receivers_blackoutAndAirAlert`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    WaterSyncBus.clearAll(context)
+    BlackoutManager.clearSchedule(context)
+
+    try {
+      // 1. Water queue slot isolation + Vault-first ACK
+      val decoyAdded = WaterSyncBus.enqueueFromSource(context, 250, "qs_tile", slot = 1)
+      assertEquals(0, decoyAdded)
+      assertEquals("[]", WaterSyncBus.peekPendingJson(context, slot = 0))
+
+      val primaryAdded = WaterSyncBus.enqueueFromSource(context, 150, "qs_tile", slot = 0)
+      org.junit.Assert.assertTrue(primaryAdded >= 150)
+      val pendingPrimary = org.json.JSONArray(WaterSyncBus.peekPendingJson(context, slot = 0))
+      assertEquals(1, pendingPrimary.length())
+      assertEquals(0, pendingPrimary.getJSONObject(0).getInt("slot"))
+      assertEquals("[]", WaterSyncBus.peekPendingJson(context, slot = 1))
+
+      val evtId = pendingPrimary.getJSONObject(0).getString("id")
+      // Decoy slot ACK must NOT erase primary queue
+      WaterSyncBus.ackEventsAndSyncDisplay(context, """["$evtId"]""", 0, slot = 1)
+      assertEquals(1, org.json.JSONArray(WaterSyncBus.peekPendingJson(context, slot = 0)).length())
+      // Primary ACK clears it cleanly
+      WaterSyncBus.ackEventsAndSyncDisplay(context, """["$evtId"]""", primaryAdded, slot = 0)
+      assertEquals(0, org.json.JSONArray(WaterSyncBus.peekPendingJson(context, slot = 0)).length())
+
+      // 2. TankNotificationListener MUST allow Nagram X (nu.gpu.nagram) + official Telegram
+      org.junit.Assert.assertTrue(TankNotificationListener.isTrustedSourcePackage("nu.gpu.nagram", context.packageName))
+      org.junit.Assert.assertTrue(TankNotificationListener.isTrustedSourcePackage("nu.gpu.nagram.beta", context.packageName))
+      org.junit.Assert.assertTrue(TankNotificationListener.isTrustedSourcePackage("org.telegram.messenger", context.packageName))
+      org.junit.Assert.assertFalse(TankNotificationListener.isTrustedSourcePackage("com.random.ads.app", context.packageName))
+
+      // 3. Unique blackout notification IDs (2320..2519, never collide with VikaCallService 2550..2552)
+      val baseMs = java.time.ZonedDateTime.of(2026, 12, 19, 8, 0, 0, 0, java.time.ZoneId.systemDefault())
+        .toInstant().toEpochMilli()
+      val idA = CoachScheduler.computeBlackoutNotificationId(baseMs, 60)
+      val idB = CoachScheduler.computeBlackoutNotificationId(baseMs, 30)
+      val idC = CoachScheduler.computeBlackoutNotificationId(baseMs + 40L * 60_000L, 60)
+      val idD = CoachScheduler.computeBlackoutNotificationId(baseMs + 240L * 60_000L, 60)
+      assertEquals(4, setOf(idA, idB, idC, idD).size)
+      listOf(idA, idB, idC, idD).forEach { id ->
+        org.junit.Assert.assertTrue("ID $id should stay in 2320..2519", id in 2320..2519)
+      }
+
+      // 4. Receivers use goAsync() + WakeLock across Vika call, decline, and boot restore
+      val srcDir = java.io.File("src/main/java/com/example").takeIf { it.exists() }
+        ?: java.io.File("app/src/main/java/com/example")
+      val alarmSrc = java.io.File(srcDir, "TankAlarmReceiver.kt").readText()
+      org.junit.Assert.assertTrue(alarmSrc.contains(""""vikaDecline""""))
+      org.junit.Assert.assertTrue(alarmSrc.contains(""""vikaCall""""))
+      org.junit.Assert.assertTrue(alarmSrc.contains("receiver.goAsync()"))
+      val bootSrc = java.io.File(srcDir, "TankBootReceiver.kt").readText()
+      org.junit.Assert.assertTrue(bootSrc.contains("runBroadcastTaskAsync"))
+      org.junit.Assert.assertTrue(bootSrc.contains("VikaCallManager.rescheduleOnBoot"))
+
+      // 5. BlackoutManager Path C keywords, tomorrow via java.time, strict date (no Feb 31), and STALE status
+      org.junit.Assert.assertTrue(
+        BlackoutManager.parseScheduleIntervals("Автобус ходит 09:00-13:00 каждый день", baseMs).isEmpty()
+      )
+      org.junit.Assert.assertTrue(
+        BlackoutManager.parseScheduleIntervals("Початок: 31.02.2026 09:00\nЗакінчення: 31.02.2026 12:00", baseMs).isEmpty()
+      )
+      val tomorrowParsed = BlackoutManager.parseScheduleIntervals(
+        "Графік відключень світла на завтра: 10:00-13:00",
+        baseMs
+      )
+      assertEquals(1, tomorrowParsed.size)
+      val tomorrowZdt = java.time.Instant.ofEpochMilli(tomorrowParsed[0].startMs)
+        .atZone(java.time.ZoneId.systemDefault())
+      assertEquals(20, tomorrowZdt.dayOfMonth)
+      assertEquals(10, tomorrowZdt.hour)
+
+      // Fresh schedule with no upcoming intervals -> CLEAR; >36h old -> STALE
+      BlackoutManager.ingestRawText(context, "Графік відключень світла: на сьогодні відключень немає", "manual", nowMs = baseMs)
+      assertEquals("CLEAR", BlackoutManager.getStatusJson(context, nowMs = baseMs + 3_600_000L).getString("status"))
+      assertEquals("STALE", BlackoutManager.getStatusJson(context, nowMs = baseMs + 40L * 3_600_000L).getString("status"))
+      assertEquals("STALE", BlackoutManager.getStatusJson(context, nowMs = baseMs - 3_600_000L).getString("status"))
+
+      // 6. AirAlertHelper validates siren.pp.ua payload structure & atomic cache cleanup
+      org.junit.Assert.assertFalse(AirAlertHelper.isValidSirenAlertsPayload("""{"error":"bad gateway"}"""))
+      org.junit.Assert.assertFalse(AirAlertHelper.isValidSirenAlertsPayload("""[123, 456]"""))
+      org.junit.Assert.assertTrue(
+        AirAlertHelper.isValidSirenAlertsPayload("""[{"regionId":"25","regionName":"Чернігівська область","activeAlerts":[]}]""")
+      )
+      val airSrc = java.io.File(srcDir, "AirAlertHelper.kt").readText()
+      org.junit.Assert.assertTrue(airSrc.contains("tmpFile.exists()"))
+      org.junit.Assert.assertTrue(airSrc.contains("validStructure"))
+    } finally {
+      WaterSyncBus.clearAll(context)
+      BlackoutManager.clearSchedule(context)
+    }
   }
 }

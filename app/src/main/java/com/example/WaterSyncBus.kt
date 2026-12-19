@@ -280,7 +280,8 @@ object WaterSyncBus {
 
     fun enqueueFromTile(ctx: Context, deltaMl: Int): Int = enqueueFromSource(ctx, deltaMl, "qs_tile")
 
-    fun enqueueFromSource(ctx: Context, deltaMl: Int, source: String = "qs_tile"): Int {
+    fun enqueueFromSource(ctx: Context, deltaMl: Int, source: String = "qs_tile", slot: Int = 0): Int {
+        if (slot != 0) return 0
         val updatedTotal: Int
         val listenerSnapshot: (() -> Unit)?
         synchronized(this) {
@@ -300,7 +301,7 @@ object WaterSyncBus {
                 put("day", today)
                 put("deltaMl", deltaMl)
                 put("source", source)
-                put("slot", 0)
+                put("slot", slot)
             }
             arr.put(evt)
 

@@ -538,9 +538,9 @@ object CoachScheduler {
     }
 
     fun computeBlackoutNotificationId(startMs: Long, offsetMinutes: Int): Int {
-        val minuteBucket = abs(startMs / 60_000L)
+        val quarterHourBucket = abs(startMs / 900_000L)
         val offsetBucket = if (offsetMinutes <= 35) 1L else 0L
-        return BLACKOUT_NOTIF_BASE_ID + (((minuteBucket * 2L + offsetBucket) % 80L).toInt())
+        return BLACKOUT_NOTIF_BASE_ID + (((quarterHourBucket * 2L + offsetBucket) % 200L).toInt())
     }
 
     fun scheduleBlackoutWarningsDetailed(ctx: Context, nowMillis: Long = System.currentTimeMillis()): BlackoutScheduleStatus {

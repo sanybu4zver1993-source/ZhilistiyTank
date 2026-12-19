@@ -22,6 +22,7 @@ class TankNotificationListener : NotificationListenerService() {
             "tw.nekomimi.nekogram",
             "nekox.messenger",
             "xyz.nextalone.nagram",
+            "nu.gpu.nagram",
             "com.xta.nagram",
             "com.radolyn.ayugram",
             "ua.itaysonlab.messenger",
@@ -39,6 +40,7 @@ class TankNotificationListener : NotificationListenerService() {
         private val TRUSTED_PACKAGE_PREFIXES = listOf(
             "org.telegram.",
             "xyz.nextalone.nagram",
+            "nu.gpu.nagram",
             "tw.nekomimi.nekogram",
             "ua.energy.",
             "com.chernigivoblenergo.",

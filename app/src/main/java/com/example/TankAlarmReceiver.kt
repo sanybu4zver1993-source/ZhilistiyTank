@@ -103,7 +103,9 @@ class TankAlarmReceiver : BroadcastReceiver() {
                 val scenario = intent.getStringExtra(VikaCallService.EXTRA_SCENARIO) ?: "general"
                 val phrase = intent.getStringExtra(VikaCallService.EXTRA_PHRASE) ?: ""
                 val clipId = intent.getStringExtra(VikaCallService.EXTRA_CLIP_ID) ?: ""
-                VikaCallManager.handleBroadcastDeclineFallback(appCtx, scenario, phrase, clipId)
+                runBroadcastTaskAsync(this, appCtx, PRIO_VIKA_CALL, "vikaDecline") {
+                    VikaCallManager.handleBroadcastDeclineFallback(appCtx, scenario, phrase, clipId)
+                }
                 return
             }
 

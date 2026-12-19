@@ -551,21 +551,21 @@ object BlackoutManager {
         val activeNow = intervals.firstOrNull { nowMs in it.startMs until it.endMs }
         val nextUp = intervals.firstOrNull { it.startMs > nowMs }
 
+        val zone = ZoneId.systemDefault()
+        val nowZdt = Instant.ofEpochMilli(nowMs).atZone(zone)
         val fmtTime = { ms: Long ->
-            val c = Calendar.getInstance().apply { timeInMillis = ms }
-            String.format("%02d:%02d", c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))
+            val zdt = Instant.ofEpochMilli(ms).atZone(zone)
+            String.format(Locale.US, "%02d:%02d", zdt.hour, zdt.minute)
         }
         val fmtDayTime = { ms: Long ->
-            val c = Calendar.getInstance().apply { timeInMillis = ms }
-            val nowC = Calendar.getInstance().apply { timeInMillis = nowMs }
-            val sameDay = c.get(Calendar.YEAR) == nowC.get(Calendar.YEAR) &&
-                c.get(Calendar.DAY_OF_YEAR) == nowC.get(Calendar.DAY_OF_YEAR)
+            val zdt = Instant.ofEpochMilli(ms).atZone(zone)
+            val sameDay = zdt.toLocalDate() == nowZdt.toLocalDate()
             if (sameDay) fmtTime(ms)
-            else String.format("%02d.%02d %02d:%02d", c.get(Calendar.DAY_OF_MONTH), c.get(Calendar.MONTH) + 1, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))
+            else String.format(Locale.US, "%02d.%02d %02d:%02d", zdt.dayOfMonth, zdt.monthValue, zdt.hour, zdt.minute)
         }
 
         val freshnessRefMs = maxOf(updatedAtMs, rawSavedAtMs)
-        val isFreshSchedule = freshnessRefMs > 0L && (nowMs - freshnessRefMs) <= SCHEDULE_STALE_TTL_MS
+        val isFreshSchedule = freshnessRefMs > 0L && (nowMs - freshnessRefMs) in 0L..SCHEDULE_STALE_TTL_MS
 
         val statusCode: String
         val badgeText: String
