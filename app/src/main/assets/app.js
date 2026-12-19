@@ -1059,7 +1059,25 @@ window.flushVaultNow = (force = false) => {
                 queuedNativeWaterAckIds = Array.from(merged);
             }
         }
-        window.AndroidBridge.saveVaultStateAsync(payload, "onVaultSaveAck");
+        try {
+            try {
+            window.AndroidBridge.saveVaultStateAsync(payload, "onVaultSaveAck");
+        } catch (_) {
+            const failed = pendingVaultSaves.pop();
+            if (failed && Array.isArray(failed.waterAckIds) && failed.waterAckIds.length > 0) {
+                const merged = new Set([...failed.waterAckIds, ...queuedNativeWaterAckIds]);
+                queuedNativeWaterAckIds = Array.from(merged);
+            }
+            lastSyncedVaultJson = null;
+        }
+        } catch (_) {
+            const failed = pendingVaultSaves.pop();
+            if (failed && Array.isArray(failed.waterAckIds) && failed.waterAckIds.length > 0) {
+                const merged = new Set([...failed.waterAckIds, ...queuedNativeWaterAckIds]);
+                queuedNativeWaterAckIds = Array.from(merged);
+            }
+            lastSyncedVaultJson = null;
+        }
     } else {
         try {
             const safePayload = window.stripApiSecretsForBrowserFallback(AppState);

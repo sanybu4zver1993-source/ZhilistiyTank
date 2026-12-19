@@ -113,8 +113,27 @@ object ResilientNetwork {
         }.getOrDefault(false)
     }
 
+    @Volatile
+    internal var testSystemDnsOrVpnOverride: Boolean? = null
+
+    private fun isSystemPrivateDnsOrVpnActive(): Boolean {
+        testSystemDnsOrVpnOverride?.let { return it }
+        val ctx = appContext ?: return false
+        return runCatching {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return@runCatching false
+            val net = cm.activeNetwork ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(net)
+            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) return@runCatching true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val links = cm.getLinkProperties(net)
+                if (links?.isPrivateDnsActive == true) return@runCatching true
+            }
+            false
+        }.getOrDefault(false)
+    }
+
     const val DEFAULT_MAX_RESPONSE_BYTES = 4L * 1024L * 1024L
-    const val MAX_TTS_RESPONSE_BYTES = 16L * 1024L * 1024L
+    const val MAX_TTS_RESPONSE_BYTES = 15L * 1024L * 1024L
     private const val MAX_DOH_RESPONSE_BYTES = 512L * 1024L
     private const val NET_PREFS = "TankNetPrefs"
     private const val KEY_ORBOT_SOCKS_ENABLED = "orbot_socks_enabled"
@@ -989,8 +1008,36 @@ object ResilientNetwork {
                 return listOf(parsed)
             }
 
-            // On Kyivstar/cellular without VPN or when personal NextDNS profile is set,
-            // prefer encrypted DoH FIRST so plain UDP DNS never reveals AI hostnames to the cell tower.
+            // Respect OS-level Private DNS (e.g. NextDNS 8a5865.dns.nextdns.io) and active VPN/ShizuWall:
+            // NEVER bypass active system Private DNS or VPN with third-party 1.1.1.1 / 8.8.8.8 DoH.
+            if (isSystemPrivateDnsOrVpnActive()) {
+                try {
+                    val sysAddrs = resolveSystemDnsOnly(cleanHost).filterNot { isPrivateOrRestrictedAddress(it) }
+                    if (sysAddrs.isNotEmpty()) {
+                        dnsCache[cleanHost] = CachedDnsEntry(sysAddrs, "system-private-dns-or-vpn", now + DOH_CACHE_TTL_MS)
+                        lastResolutionSource[cleanHost] = "system-private-dns-or-vpn"
+                        return sysAddrs
+                    }
+                } catch (sysErr: UnknownHostException) {
+                    if (configuredNextDnsProfileId.isNotEmpty()) {
+                        runCatching {
+                            val (ndAddrs, ndSource) = resolveViaNextDnsOnly(cleanHost)
+                            val safeNd = ndAddrs.filterNot { isPrivateOrRestrictedAddress(it) }
+                            if (safeNd.isNotEmpty() && safeNd.size == ndAddrs.size) {
+                                dnsCache[cleanHost] = CachedDnsEntry(safeNd, ndSource, now + DOH_CACHE_TTL_MS)
+                                lastResolutionSource[cleanHost] = ndSource
+                                return safeNd
+                            }
+                        }
+                    }
+                    lastResolutionSource[cleanHost] = "system-private-dns-failed"
+                    throw sysErr
+                }
+                throw UnknownHostException("Системный Private DNS/VPN не вернул адрес ($cleanHost)")
+            }
+
+            // When no OS Private DNS / VPN is active, prefer encrypted DoH on Kyivstar/cellular
+            // or when a personal NextDNS profile ID is configured in the app.
             val preferEncryptedDnsFirst = configuredNextDnsProfileId.isNotEmpty() || isCellularWithoutVpn()
             if (preferEncryptedDnsFirst) {
                 runCatching {
@@ -1561,10 +1608,21 @@ object ResilientNetwork {
 
         if (isLocalTermuxLoopback) {
             val started = SystemClock.elapsedRealtime()
+            if (!isLoopbackEndpointReachable(cleanUrl, 250)) {
+                lastResolutionSource["127.0.0.1"] = "loopback-preflight-failed"
+                return HttpResponse(
+                    ok = false,
+                    status = 0,
+                    body = "",
+                    error = "Локальный сервер 127.0.0.1 не отвечает (быстрый TCP-preflight)",
+                    resolvedVia = "loopback-preflight-failed",
+                    elapsedMs = SystemClock.elapsedRealtime() - started
+                )
+            }
             val localClient = OkHttpClient.Builder()
                 .followRedirects(false)
                 .followSslRedirects(false)
-                .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .connectTimeout(minOf(connectTimeoutMs, 2_500).toLong(), TimeUnit.MILLISECONDS)
                 .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)
                 .apply {
@@ -1671,6 +1729,24 @@ object ResilientNetwork {
 
         if (!isLocalLoop) {
             resolveAndVerifyPublicHostBeforeRequest(host)?.let { blocked -> return blocked }
+        } else if (!isLoopbackEndpointReachable(cleanUrl, 250)) {
+            return HttpResponse(
+                ok = false,
+                status = 0,
+                body = "",
+                error = "Локальный сервер 127.0.0.1 не отвечает (быстрый TCP-preflight)",
+                resolvedVia = "loopback-preflight-failed",
+                elapsedMs = SystemClock.elapsedRealtime() - started
+            )
+        } else if (!isLoopbackEndpointReachable(cleanUrl, 250)) {
+            return HttpResponse(
+                ok = false,
+                status = 0,
+                body = "",
+                error = "Локальный сервер 127.0.0.1 не отвечает (быстрый TCP-preflight)",
+                resolvedVia = "loopback-preflight-failed",
+                elapsedMs = SystemClock.elapsedRealtime() - started
+            )
         }
 
         val multipart = MultipartBody.Builder()

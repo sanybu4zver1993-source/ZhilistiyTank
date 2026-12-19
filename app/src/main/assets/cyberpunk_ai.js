@@ -143,8 +143,8 @@ const PROVIDER_ROLE_CASCADES = {
     },
     cloudflare: {
         trainer_chat: ["@cf/openai/gpt-oss-120b", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/qwen/qwen3.8-27b", "@cf/mistralai/mistral-small-3.1-24b-instruct", "@cf/google/gemma-4-26b-a4b-it", "@cf/zai-org/glm-4.7-flash", "@cf/qwen/qwen2.5-coder-32b-instruct", "@cf/openai/gpt-oss-20b"],
-        auto_push: ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/google/gemma-4-26b-a4b-it", "@cf/qwen/qwen3.8-27b", "@cf/openai/gpt-oss-20b"],
-        voice_call: ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/google/gemma-4-26b-a4b-it", "@cf/qwen/qwen3.8-27b", "@cf/openai/gpt-oss-20b"],
+        auto_push: ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/openai/gpt-oss-20b", "@cf/meta/llama-3.2-3b-instruct", "@cf/google/gemma-4-26b-a4b-it"],
+        voice_call: ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/openai/gpt-oss-20b", "@cf/meta/llama-3.2-3b-instruct", "@cf/google/gemma-4-26b-a4b-it"],
         vision: ["@cf/meta/llama-3.2-11b-vision-instruct", "@cf/google/gemma-4-26b-a4b-it"]
     },
     zai: {
@@ -2677,6 +2677,11 @@ window.attachPhotoForChatUI = () => {
         return;
     }
     if (lastPhotoPayload && lastPhotoPayload.base64) {
+        const lastKind = String(lastPhotoPayload.sourceKind || "meal").toLowerCase();
+        const blockBodyPhoto = Boolean(AppState.galleryAiPolicy?.neverSendToCloudAi) && (lastKind === "physique" || lastKind === "personal");
+        if (blockBodyPhoto) {
+            return showToast("🔒 Фото тела не прикреплено (включена изоляция фото тела)");
+        }
         pendingChatPhoto = {
             base64: lastPhotoPayload.base64,
             mimeType: lastPhotoPayload.mimeType || "image/jpeg",
@@ -2698,11 +2703,18 @@ window.discussLastPhotoWithTrainer = () => {
     const u = Math.round(Number(document.getElementById("photoFoodU")?.value || lastPhotoAnalysisMeta?.u || 0));
 
     if (lastPhotoPayload && lastPhotoPayload.base64) {
-        pendingChatPhoto = {
-            base64: lastPhotoPayload.base64,
-            mimeType: lastPhotoPayload.mimeType || "image/jpeg",
-            label: dishName
-        };
+        const lastKind = String(lastPhotoPayload.sourceKind || "meal").toLowerCase();
+        const blockBodyPhoto = Boolean(AppState.galleryAiPolicy?.neverSendToCloudAi) && (lastKind === "physique" || lastKind === "personal");
+        if (blockBodyPhoto) {
+            pendingChatPhoto = null;
+            showToast("🔒 Фото тела не отправлено в облачный чат");
+        } else {
+            pendingChatPhoto = {
+                base64: lastPhotoPayload.base64,
+                mimeType: lastPhotoPayload.mimeType || "image/jpeg",
+                label: dishName
+            };
+        }
     } else {
         pendingChatPhoto = null;
     }

@@ -3897,9 +3897,9 @@ class ExampleRobolectricTest {
       assertEquals(
         listOf(
           "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-          "@cf/google/gemma-4-26b-a4b-it",
-          "@cf/qwen/qwen3.8-27b",
-          "@cf/openai/gpt-oss-20b"
+          "@cf/openai/gpt-oss-20b",
+          "@cf/meta/llama-3.2-3b-instruct",
+          "@cf/google/gemma-4-26b-a4b-it"
         ),
         AiModelPolicy.getCascadeForProvider("cloudflare", AiModelPolicy.ROLE_CALL)
       )
@@ -4950,6 +4950,124 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertFalse(html.contains("id=\"vikaPreferClipsToggle\" class=\"checkbox\" style=\"width:18px;height:18px;flex-shrink:0;\" checked"))
     } finally {
       VikaCallManager.clearAll(context)
+    }
+  }
+
+  @Test
+  fun `part2_networkDnsOomPreflight_neverCloudAndVaultAck`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    ResilientNetwork.init(context)
+    val prevNextDns = ResilientNetwork.getNextDnsHost()
+    val prevOrbot = ResilientNetwork.isOrbotSocksEnabled()
+
+    try {
+      // 1. Cloudflare ROLE_CALL & ROLE_PUSH Neurons-saving cascade matches in Kotlin and JS
+      val expectedCf = listOf(
+        "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        "@cf/openai/gpt-oss-20b",
+        "@cf/meta/llama-3.2-3b-instruct",
+        "@cf/google/gemma-4-26b-a4b-it"
+      )
+      assertEquals(expectedCf, AiModelPolicy.getCascadeForProvider("cloudflare", AiModelPolicy.ROLE_CALL))
+      assertEquals(expectedCf, AiModelPolicy.getCascadeForProvider("cloudflare", AiModelPolicy.ROLE_PUSH))
+      val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+      val expectedCfJs = """["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/openai/gpt-oss-20b", "@cf/meta/llama-3.2-3b-instruct", "@cf/google/gemma-4-26b-a4b-it"]"""
+      org.junit.Assert.assertTrue(aiJs.contains("auto_push: $expectedCfJs"))
+      org.junit.Assert.assertTrue(aiJs.contains("voice_call: $expectedCfJs"))
+
+      // 2. OOM response body caps: 4 MB JSON, 15 MB Gemini TTS audio
+      assertEquals(4L * 1024L * 1024L, ResilientNetwork.DEFAULT_MAX_RESPONSE_BYTES)
+      assertEquals(15L * 1024L * 1024L, ResilientNetwork.MAX_TTS_RESPONSE_BYTES)
+
+      // 3. Fast 250ms TCP preflight on closed 127.0.0.1 loopback port for JSON and multipart audio
+      val closedPort = java.net.ServerSocket(0).use { it.localPort }
+      val t0 = System.nanoTime()
+      val jsonResp = ResilientNetwork.postOpenAiCompatJson(
+        endpointUrl = "http://127.0.0.1:$closedPort/v1/chat/completions",
+        bearerKey = "",
+        jsonBody = """{"model":"local","messages":[]}""",
+        allowLoopback = true
+      )
+      val jsonElapsedMs = (System.nanoTime() - t0) / 1_000_000L
+      org.junit.Assert.assertFalse(jsonResp.ok)
+      assertEquals("loopback-preflight-failed", jsonResp.resolvedVia)
+      org.junit.Assert.assertTrue("Expected fast JSON preflight (<2000ms), got ${jsonElapsedMs}ms", jsonElapsedMs < 2000L)
+
+      val tmpWav = java.io.File.createTempFile("part2_preflight_", ".wav", context.cacheDir)
+      try {
+        tmpWav.writeBytes(ByteArray(128) { 1 })
+        val t1 = System.nanoTime()
+        val audioResp = ResilientNetwork.postMultipartAudio(
+          endpointUrl = "http://127.0.0.1:$closedPort/v1/audio/transcriptions",
+          bearerKey = "",
+          audioFile = tmpWav,
+          allowLoopback = true
+        )
+        val audioElapsedMs = (System.nanoTime() - t1) / 1_000_000L
+        org.junit.Assert.assertFalse(audioResp.ok)
+        assertEquals("loopback-preflight-failed", audioResp.resolvedVia)
+        org.junit.Assert.assertTrue("Expected fast audio preflight (<2000ms), got ${audioElapsedMs}ms", audioElapsedMs < 2000L)
+      } finally {
+        tmpWav.delete()
+      }
+
+      // 4. System Private DNS / VPN priority: never bypass to third-party DoH when system DNS fails
+      ResilientNetwork.setOrbotSocksEnabled(context, false)
+      ResilientNetwork.setNextDnsProfile("")
+      ResilientNetwork.clearDnsCache()
+      val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+      val shadowCm = org.robolectric.Shadows.shadowOf(cm)
+      val activeNet = cm.activeNetwork
+      if (activeNet != null) {
+        val caps = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance()
+        org.robolectric.Shadows.shadowOf(caps).addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        shadowCm.setNetworkCapabilities(activeNet, caps)
+      }
+      ResilientNetwork.testSystemDnsOrVpnOverride = true
+      val failedHost = "nonexistent-part2-dns-check.invalid"
+      var caughtUnknownHost = false
+      try {
+        ResilientNetwork.resilientDns.lookup(failedHost)
+      } catch (_: java.net.UnknownHostException) {
+        caughtUnknownHost = true
+      }
+      org.junit.Assert.assertTrue(caughtUnknownHost)
+      val sourceField = ResilientNetwork::class.java.getDeclaredField("lastResolutionSource")
+      sourceField.isAccessible = true
+      @Suppress("UNCHECKED_CAST")
+      val sourceMap = sourceField.get(ResilientNetwork) as java.util.concurrent.ConcurrentHashMap<String, String>
+      assertEquals("system-private-dns-failed", sourceMap[failedHost])
+
+      // 5. neverSendToCloudAi blocks physique/personal while keeping meal plates allowed
+      org.junit.Assert.assertTrue(aiJs.contains("isPhysiqueOrPersonalPhoto"))
+      val attachIdx = aiJs.indexOf("window.attachPhotoForChatUI")
+      val discussIdx = aiJs.indexOf("window.discussLastPhotoWithTrainer")
+      org.junit.Assert.assertTrue(attachIdx >= 0 && discussIdx > attachIdx)
+      val attachSnippet = aiJs.substring(attachIdx, discussIdx)
+      org.junit.Assert.assertTrue(attachSnippet.contains("neverSendToCloudAi"))
+      org.junit.Assert.assertTrue(attachSnippet.contains("""lastKind === "physique" || lastKind === "personal""""))
+      val discussSnippet = aiJs.substring(discussIdx, (discussIdx + 1200).coerceAtMost(aiJs.length))
+      org.junit.Assert.assertTrue(discussSnippet.contains("neverSendToCloudAi"))
+      org.junit.Assert.assertTrue(discussSnippet.contains("""lastKind === "physique" || lastKind === "personal""""))
+
+      // 6. app.js wraps saveVaultStateAsync in try/catch and updates lastSyncedVaultJson only on OK ACK
+      val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+      val saveCallIdx = appJs.indexOf("""window.AndroidBridge.saveVaultStateAsync(payload, "onVaultSaveAck")""")
+      org.junit.Assert.assertTrue(saveCallIdx > 0)
+      val flushSnippet = appJs.substring((saveCallIdx - 80).coerceAtLeast(0), (saveCallIdx + 520).coerceAtMost(appJs.length))
+      org.junit.Assert.assertTrue(flushSnippet.contains("try {"))
+      org.junit.Assert.assertTrue(flushSnippet.contains("pendingVaultSaves.pop()"))
+      org.junit.Assert.assertTrue(flushSnippet.contains("lastSyncedVaultJson = null"))
+      val ackIdx = appJs.indexOf("window.onVaultSaveAck = (resStr) =>")
+      org.junit.Assert.assertTrue(ackIdx > 0)
+      val ackSnippet = appJs.substring(ackIdx, (ackIdx + 1800).coerceAtMost(appJs.length))
+      org.junit.Assert.assertTrue(ackSnippet.contains("""res.status === "OK""""))
+      org.junit.Assert.assertTrue(ackSnippet.contains("lastSyncedVaultJson = ackEntry.payload"))
+    } finally {
+      ResilientNetwork.testSystemDnsOrVpnOverride = null
+      ResilientNetwork.setOrbotSocksEnabled(context, prevOrbot)
+      ResilientNetwork.setNextDnsProfile(prevNextDns)
+      ResilientNetwork.clearDnsCache()
     }
   }
 }

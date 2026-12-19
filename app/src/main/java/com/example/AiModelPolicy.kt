@@ -218,9 +218,9 @@ object AiModelPolicy {
             "cloudflare" -> when (normRole) {
                 ROLE_CALL, ROLE_PUSH -> listOf(
                     "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-                    "@cf/google/gemma-4-26b-a4b-it",
-                    "@cf/qwen/qwen3.8-27b",
-                    "@cf/openai/gpt-oss-20b"
+                    "@cf/openai/gpt-oss-20b",
+                    "@cf/meta/llama-3.2-3b-instruct",
+                    "@cf/google/gemma-4-26b-a4b-it"
                 )
                 ROLE_VISION -> listOf(
                     "@cf/meta/llama-3.2-11b-vision-instruct",
