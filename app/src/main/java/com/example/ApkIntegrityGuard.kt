@@ -27,7 +27,8 @@ import javax.crypto.Mac
  */
 object ApkIntegrityGuard {
 
-    private const val PREFS = "TankApkIntegrityPrefs"
+    private const val PREFS = "pkg_check_state"
+    private const val LEGACY_PREFS = "TankApkIntegrityPrefs"
     private const val KEY_PINNED_CERT_SHA256 = "pinned_cert_sha256"
     private const val KEY_PINNED_HMAC_HEX = "pinned_hmac_hex"
     private const val KEY_PINNED_AT_MS = "pinned_at_ms"
@@ -142,7 +143,7 @@ object ApkIntegrityGuard {
             return getIntegrityReportJson(ctx).put("pinUpdated", false).put("error", "no_signing_cert")
         }
         val hmac = computeKeystoreHmac(buildPinPayload(certSha, ctx.packageName)) ?: ""
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .putString(KEY_PINNED_CERT_SHA256, certSha)
             .putString(KEY_PINNED_HMAC_HEX, hmac)
             .putLong(KEY_PINNED_AT_MS, nowMs)
@@ -152,7 +153,7 @@ object ApkIntegrityGuard {
 
     @Synchronized
     fun getIntegrityReportJson(ctx: Context): JSONObject {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val currentSha = getCurrentSigningCertSha256(ctx)
         var pinnedSha = sp.getString(KEY_PINNED_CERT_SHA256, "")?.trim()?.lowercase(Locale.US).orEmpty()
         var pinnedHmac = sp.getString(KEY_PINNED_HMAC_HEX, "")?.trim()?.lowercase(Locale.US).orEmpty()
@@ -304,6 +305,6 @@ object ApkIntegrityGuard {
 
     @Synchronized
     fun clearForTest(ctx: Context) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        SystemPrefsMigrator.clearWithLegacy(ctx, PREFS, LEGACY_PREFS)
     }
 }

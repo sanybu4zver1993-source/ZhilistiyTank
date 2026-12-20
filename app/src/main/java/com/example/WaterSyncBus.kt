@@ -24,7 +24,8 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 object WaterSyncBus {
-    private const val PREFS = "TankWaterLedger"
+    private const val PREFS = "daily_counter_state"
+    private const val LEGACY_PREFS = "TankWaterLedger"
     private const val KEY_QUEUE = "pending_events_json"
     private const val KEY_CACHE_DAY = "cache_day"
     private const val KEY_CACHE_ML = "cache_ml"
@@ -36,7 +37,7 @@ object WaterSyncBus {
     private const val KEY_INTERVAL_MIN = "water_interval_min"
     private const val KEY_SIP_ML = "water_sip_ml"
 
-    const val WATER_CHANNEL_ID = "tank_water_sip"
+    const val WATER_CHANNEL_ID = "daily_counter_alert"
     const val WATER_NOTIF_ID = 102
     const val ACTION_WATER_SIP_LOG = "com.example.action.WATER_SIP_LOG"
     const val ACTION_WATER_SNOOZE = "com.example.action.WATER_SNOOZE"
@@ -100,7 +101,7 @@ object WaterSyncBus {
     }
 
     fun loadProfile(ctx: Context): HydrationProfile {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val goal = sp.getString(KEY_HYDRATION_GOAL, "cut") ?: "cut"
         val weightKg = sp.getFloat(KEY_BODY_WEIGHT_KG, 0f).toDouble()
         val savedNorm = sp.getInt(KEY_NORM_ML, 0)
@@ -129,7 +130,7 @@ object WaterSyncBus {
         }
         val effectiveNorm = if (normMl >= 1000) normMl.coerceIn(1000, 6000) else calcScientificNormMl(weightKg, cleanGoal)
         val cleanInterval = intervalMin.coerceIn(0, 240)
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .putString(KEY_HYDRATION_GOAL, cleanGoal)
             .putFloat(KEY_BODY_WEIGHT_KG, if (weightKg.isFinite() && weightKg > 0) weightKg.toFloat() else 0f)
             .putInt(KEY_NORM_ML, effectiveNorm)
@@ -260,7 +261,7 @@ object WaterSyncBus {
     fun getHydrationStatusJson(ctx: Context): String {
         val prof = loadProfile(ctx)
         val todayMl = getDisplayTotalMl(ctx)
-        val nextTs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_NEXT_WATER_ALARM_TS, 0L)
+        val nextTs = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).getLong(KEY_NEXT_WATER_ALARM_TS, 0L)
         val cal = Calendar.getInstance()
         val prompt = buildSipReminderCopy(
             todayMl = todayMl,
@@ -292,7 +293,7 @@ object WaterSyncBus {
     @Synchronized
     fun clearAll(ctx: Context) {
         cancelWaterAlarm(ctx)
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit().clear().commit()
         try {
             TileService.requestListeningState(ctx, ComponentName(ctx, WaterTileService::class.java))
         } catch (_: Exception) {
@@ -301,7 +302,7 @@ object WaterSyncBus {
 
     @Synchronized
     fun getDisplayTotalMl(ctx: Context): Int {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val today = todayKey()
         return if (sp.getString(KEY_CACHE_DAY, "") == today) {
             sp.getInt(KEY_CACHE_ML, 0)
@@ -318,7 +319,7 @@ object WaterSyncBus {
         val updatedTotal: Int
         val listenerSnapshot: (() -> Unit)?
         synchronized(this) {
-            val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
             val today = todayKey()
             val base = getDisplayTotalMl(ctx)
             updatedTotal = (base + deltaMl).coerceAtLeast(0)
@@ -383,7 +384,7 @@ object WaterSyncBus {
     fun peekPendingJson(ctx: Context, slot: Int = 0): String {
         if (slot != 0) return "[]"
         val arr = try {
-            JSONArray(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_QUEUE, "[]") ?: "[]")
+            JSONArray(SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).getString(KEY_QUEUE, "[]") ?: "[]")
         } catch (_: Exception) {
             JSONArray()
         }
@@ -400,7 +401,7 @@ object WaterSyncBus {
     @Synchronized
     fun ackEventsAndSyncDisplay(ctx: Context, ackIdsJson: String, authoritativeTodayMl: Int, slot: Int = 0) {
         if (slot != 0) return
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val ackSet = mutableSetOf<String>()
         val ackArr = try { JSONArray(ackIdsJson) } catch (_: Exception) { JSONArray() }
         for (i in 0 until ackArr.length()) {
@@ -436,16 +437,17 @@ object WaterSyncBus {
     fun ensureWaterChannel(ctx: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        runCatching { nm.deleteNotificationChannel("tank_water_sip") }
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_NOTIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
         val ch = NotificationChannel(
             WATER_CHANNEL_ID,
-            "Гидратация (капля воды)",
+            "Счётчик воды",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Оффлайн-напоминания по глоткам воды со звуком капли"
+            description = "Оффлайн-напоминания по счётчику воды"
             setSound(getWaterDropSoundUri(ctx), audioAttrs)
             enableVibration(true)
             vibrationPattern = longArrayOf(0L, 45L, 70L, 45L)
@@ -472,7 +474,7 @@ object WaterSyncBus {
             if (!prof.enabled) return false
             if (todayMl >= prof.normMl) {
                 val tomorrowMorning = computeTomorrowMorningMillis()
-                ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
                     .putLong(KEY_NEXT_WATER_ALARM_TS, tomorrowMorning)
                     .apply()
                 dispatchAlarmAt(ctx, WATER_NOTIF_ID, tomorrowMorning, prompt.title, prompt.body)
@@ -589,7 +591,7 @@ object WaterSyncBus {
     }
 
     fun scheduleWaterReminderWithQuietHours(ctx: Context, delaySeconds: Long): Boolean {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val enabled = sp.getBoolean(KEY_WATER_REMINDER_ENABLED, true)
         val triggerAt = computeQuietHoursAwareTriggerMillis(delaySeconds)
         sp.edit()
@@ -633,7 +635,7 @@ object WaterSyncBus {
     }
 
     fun rescheduleOnBoot(ctx: Context) {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         if (!sp.getBoolean(KEY_WATER_REMINDER_ENABLED, true)) return
         val savedTs = sp.getLong(KEY_NEXT_WATER_ALARM_TS, 0L)
         val now = System.currentTimeMillis()

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://appassets.androidplatform.net; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https://appassets.androidplatform.net data:; connect-src 'self' https://generativelanguage.googleapis.com https://aiplatform.googleapis.com https://api.alerts.in.ua https://siren.pp.ua https://ubilling.net.ua https://api.open-meteo.com https://geocoding-api.open-meteo.com https://services.swpc.noaa.gov; object-src 'none'; base-uri 'self'; form-action 'none';">
-    <title>Жилистый Танк</title>
+    <title>Расчёт</title>
     <link rel="stylesheet" href="style.css">
     <script>
         if (location.hostname === 'appassets.androidplatform.net' || location.protocol === 'file:') {
@@ -249,7 +249,7 @@
     <div id="appContainer" class="app-container" style="display:none;">
         <header>
             <div class="header-top">
-                <h1 data-i18n="app_title">Жилистый Танк v4.2 🦾</h1>
+                <h1 data-i18n="app_title">Расчёт v4.2</h1>
                 <button class="btn btn-outline btn-sm" style="width:auto;" onclick="lockToStealth()" data-i18n="lock_hide_btn" data-i18n-title="lock_hide_btn" title="Скрыть">🔒 Скрыть</button>
             </div>
             <div class="status-bar" id="statusBar">
@@ -2067,7 +2067,7 @@
                             </div>
 
                             <div class="card bg-dark flex-col gap-2" style="padding:8px;">
-                                <div class="text-xs font-bold text-success">⚙️ Быстрые макросы Танка:</div>
+                                <div class="text-xs font-bold text-success">⚙️ Быстрые сценарии:</div>
                                 <input type="text" id="macroTitleInput" placeholder="Название кнопки (напр: +250мл / Утренний скрипт)">
                                 <select id="macroActionSelect">
                                     <option value="water">💧 Добавить воду (мл)</option>
@@ -2143,7 +2143,7 @@
                             </div>
                         </div>
                         <div class="input-group">
-                            <label>Секретный SOS-код (оффлайн-протокол без открытия сейфа)</label>
+                            <label>Быстрый код (офлайн-режим без открытия)</label>
                             <div class="flex gap-1">
                                 <input type="text" id="secCodesSosInput" style="flex:1;" placeholder="Новый SOS-код (пусто = не менять)" autocomplete="off">
                                 <button type="button" class="btn btn-outline btn-sm" style="width:auto;" onclick="clearSingleSecurityCodeUI('sos')" title="Отключить SOS">✕</button>
@@ -2168,7 +2168,7 @@
                     </div>
 
                     <p id="appVersionBadge" class="text-center text-xs text-muted mt-2" style="cursor:pointer; padding:6px;" onclick="handleVersionTap()">
-                        VeinyTank v4.2
+                        Расчёт v4.2
                     </p>
                 </div>
 

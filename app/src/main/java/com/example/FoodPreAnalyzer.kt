@@ -24,7 +24,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 object FoodPreAnalyzer {
-    private const val TAG = "VeinyTankML"
+    private const val TAG = "MediaIndexHelper"
 
     private val imageLabeler by lazy {
         ImageLabeling.getClient(

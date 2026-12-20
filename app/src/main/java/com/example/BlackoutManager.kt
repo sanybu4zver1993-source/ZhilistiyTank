@@ -24,7 +24,8 @@ import java.util.Calendar
 import java.util.Locale
 
 object BlackoutManager {
-    private const val PREFS = "TankBlackoutPrefs"
+    private const val PREFS = "schedule_sync_state"
+    private const val LEGACY_PREFS = "TankBlackoutPrefs"
     private const val KEY_INTERVALS_JSON = "intervals_json"
     private const val KEY_UPDATED_AT_MS = "updated_at_ms"
     private const val KEY_SOURCE = "last_source"
@@ -69,7 +70,7 @@ object BlackoutManager {
 
     @Synchronized
     fun getOrCreateAutomationToken(ctx: Context): String {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val existing = sp.getString(KEY_AUTOMATION_TOKEN, null)
         if (!existing.isNullOrBlank() && existing.length >= 16) return existing
         val bytes = ByteArray(18).also { SecureRandom().nextBytes(it) }
@@ -82,7 +83,7 @@ object BlackoutManager {
     fun rotateAutomationToken(ctx: Context): String {
         val bytes = ByteArray(18).also { SecureRandom().nextBytes(it) }
         val fresh = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .putString(KEY_AUTOMATION_TOKEN, fresh)
             .commit()
         return fresh
@@ -96,10 +97,10 @@ object BlackoutManager {
     }
 
     fun isAutoNotifCatchEnabled(ctx: Context): Boolean =
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_AUTO_NOTIF_CATCH, false)
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).getBoolean(KEY_AUTO_NOTIF_CATCH, false)
 
     fun setAutoNotifCatchEnabled(ctx: Context, enabled: Boolean) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .putBoolean(KEY_AUTO_NOTIF_CATCH, enabled)
             .commit()
     }
@@ -353,7 +354,7 @@ object BlackoutManager {
     }
 
     fun hasSavedSchedule(ctx: Context): Boolean {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val raw = sanitizeOutageRawText(sp.getString(KEY_RAW_TEXT, null) ?: sp.getString(KEY_RAW_PREVIEW, null))
         return raw.isNotBlank() || sp.getLong(KEY_UPDATED_AT_MS, 0L) > 0L
     }
@@ -367,7 +368,7 @@ object BlackoutManager {
         preserveExistingOnEmpty: Boolean = false
     ): JSONObject {
         val trimmed = sanitizeOutageRawText(rawText)
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         if (trimmed.isEmpty()) {
             return getStatusJson(ctx, nowMs)
                 .put("parsedCount", 0)
@@ -430,7 +431,7 @@ object BlackoutManager {
 
     @Synchronized
     fun clearSchedule(ctx: Context) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .remove(KEY_INTERVALS_JSON)
             .remove(KEY_UPDATED_AT_MS)
             .remove(KEY_SOURCE)
@@ -445,7 +446,7 @@ object BlackoutManager {
 
     @Synchronized
     fun markPowerRestoredEarly(ctx: Context, nowMs: Long = System.currentTimeMillis()): JSONObject {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val rawArr = runCatching { JSONArray(sp.getString(KEY_INTERVALS_JSON, "[]") ?: "[]") }.getOrDefault(JSONArray())
         val keptArr = JSONArray()
         val keptLabels = mutableListOf<String>()
@@ -495,7 +496,7 @@ object BlackoutManager {
 
     @Synchronized
     fun recordMacroTrigger(ctx: Context, label: String, nowMs: Long = System.currentTimeMillis()) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .putString(KEY_LAST_MACRO_NOTE, label.take(120))
             .putLong(KEY_LAST_MACRO_AT, nowMs)
             .commit()
@@ -531,7 +532,7 @@ object BlackoutManager {
     }
 
     fun getStatusJson(ctx: Context, nowMs: Long = System.currentTimeMillis()): JSONObject {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val rawArr = runCatching { JSONArray(sp.getString(KEY_INTERVALS_JSON, "[]") ?: "[]") }.getOrDefault(JSONArray())
         val updatedAtMs = sp.getLong(KEY_UPDATED_AT_MS, 0L)
         val rawSavedAtMs = sp.getLong(KEY_RAW_SAVED_AT_MS, updatedAtMs)
@@ -643,7 +644,7 @@ object BlackoutManager {
             val l = arr.optJSONObject(i)?.optString("label", "") ?: ""
             if (l.isNotEmpty()) labels.add(l)
         }
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .putString(KEY_AI_WINDOW_LAST_KEY, windowKey)
             .putString(KEY_AI_WINDOW_LAST_HASH, labels.joinToString("|"))
             .commit()

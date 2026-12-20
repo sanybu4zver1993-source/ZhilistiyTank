@@ -41,7 +41,7 @@ window.TankI18n = (() => {
 
     const STRINGS = {
         ru: {
-            app_title: "Жилистый Танк v4.2 🦾",
+            app_title: "Расчёт v4.2",
             lock_hide_btn: "🔒 Скрыть",
             vault_setup_title: "🔐 Создание Крипто-Сейфа",
             vault_setup_desc: "AES-256-GCM + TrustZone TEE. Задай PIN или формулу для калькулятора (от 4 символов, например: 4815 или 35+17).",
@@ -119,7 +119,7 @@ window.TankI18n = (() => {
             water_reminder_toggle: "🔔 Оффлайн-пиналка по глоткам (звук капли воды)"
         },
         uk: {
-            app_title: "Жилистий Танк v4.2 🦾",
+            app_title: "Розрахунок v4.2",
             lock_hide_btn: "🔒 Сховати",
             vault_setup_title: "🔐 Створення Крипто-Сейфа",
             vault_setup_desc: "AES-256-GCM + TrustZone TEE. Задай PIN або формулу для калькулятора (від 4 символів, напр.: 4815 або 35+17).",
@@ -211,7 +211,7 @@ window.TankI18n = (() => {
             wiz_finish: "✅ Погнали!"
         },
         be: {
-            app_title: "Жылісты Танк v4.2 🦾",
+            app_title: "Разлік v4.2",
             lock_hide_btn: "🔒 Схаваць",
             vault_setup_title: "🔐 Стварэнне Крыпта-Сейфа",
             vault_setup_desc: "AES-256-GCM + TrustZone TEE. Задай PIN або формулу для калькулятара (ад 4 сімвалаў, напр.: 4815 або 35+17).",

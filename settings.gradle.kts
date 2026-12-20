@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "VeinyTank"
+rootProject.name = "Raschet"
 
 include(":app")

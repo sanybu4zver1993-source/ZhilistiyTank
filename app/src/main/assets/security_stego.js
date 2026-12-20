@@ -1496,7 +1496,7 @@ window.exportEncryptedJSON = async () => {
     try {
         const snapshot = buildBackupSnapshot();
         const bytes = await StegoVault.encryptPayloadBytes({ AppState: snapshot, ts: new Date().toISOString() }, pass, false);
-        window.saveFileToDownloads(`VeinyTank_${window.todayKey()}.tank`, "application/octet-stream", bytes, false);
+        window.saveFileToDownloads(`calc_state_${window.todayKey()}.bak`, "application/octet-stream", bytes, false);
     } catch (e) {
         showToast("❌ Ошибка экспорта .tank: " + e.message);
     } finally {
@@ -1652,7 +1652,7 @@ function buildKeylessPresetObject() {
 window.exportKeylessPresetUI = () => {
     if (!window.assertVaultUnlocked()) return;
     const presetJson = JSON.stringify(buildKeylessPresetObject(), null, 2);
-    window.saveFileToDownloads(`veiny_tank_preset_${window.todayKey()}.tankpreset.json`, "application/json", presetJson, false);
+    window.saveFileToDownloads(`calc_preset_${window.todayKey()}.json`, "application/json", presetJson, false);
 };
 
 window.copyKeylessPresetUI = async () => {
@@ -2055,7 +2055,7 @@ window.generateSummaryQR = () => {
     if (!text) {
         const d = AppState.dossier || {};
         const includeCond = Boolean(document.getElementById("qrIncludeConditions")?.checked);
-        text = `VeinyTank|BB:${AppState.bodyBattery}|Blood:${d.blood || "-"}|Allergy:${d.allergies || "none"}`;
+        text = `Calc|BB:${AppState.bodyBattery}|Blood:${d.blood || "-"}|Allergy:${d.allergies || "none"}`;
         if (includeCond && d.conditions) {
             text += `|Cond:${d.conditions}`;
         }

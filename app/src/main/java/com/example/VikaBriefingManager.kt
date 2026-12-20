@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * 3) Graceful text/chime fallback if TTS engine is unavailable.
  */
 object VikaBriefingManager {
-    private const val TAG = "VeinyTankBriefing"
+    private const val TAG = "DailySummarySvc"
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val synthExecutor = Executors.newSingleThreadExecutor()

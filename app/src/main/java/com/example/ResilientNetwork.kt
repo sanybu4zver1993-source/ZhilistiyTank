@@ -47,7 +47,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
 object ResilientNetwork {
-    private const val TAG = "VeinyTankNet"
+    private const val TAG = "NetClient"
     private val zaiSemaphore = Semaphore(1, true)
     private val secureRng = SecureRandom()
 
@@ -135,7 +135,8 @@ object ResilientNetwork {
     const val DEFAULT_MAX_RESPONSE_BYTES = 4L * 1024L * 1024L
     const val MAX_TTS_RESPONSE_BYTES = 15L * 1024L * 1024L
     private const val MAX_DOH_RESPONSE_BYTES = 512L * 1024L
-    private const val NET_PREFS = "TankNetPrefs"
+    private const val NET_PREFS = "net_route_state"
+    private const val LEGACY_NET_PREFS = "TankNetPrefs"
     private const val KEY_ORBOT_SOCKS_ENABLED = "orbot_socks_enabled"
 
     @Volatile
@@ -152,7 +153,7 @@ object ResilientNetwork {
         orbotSocksEnabled = enabled
         context?.applicationContext?.let { ctx ->
             runCatching {
-                ctx.getSharedPreferences(NET_PREFS, Context.MODE_PRIVATE)
+                SystemPrefsMigrator.prefs(ctx, NET_PREFS, LEGACY_NET_PREFS)
                     .edit()
                     .putBoolean(KEY_ORBOT_SOCKS_ENABLED, enabled)
                     .apply()
@@ -168,8 +169,7 @@ object ResilientNetwork {
     fun isOrbotSocksEnabled(context: Context? = appContext): Boolean {
         if (context != null) {
             runCatching {
-                val saved = context.applicationContext
-                    .getSharedPreferences(NET_PREFS, Context.MODE_PRIVATE)
+                val saved = SystemPrefsMigrator.prefs(context.applicationContext, NET_PREFS, LEGACY_NET_PREFS)
                     .getBoolean(KEY_ORBOT_SOCKS_ENABLED, orbotSocksEnabled)
                 orbotSocksEnabled = saved
             }

@@ -376,7 +376,7 @@ object MonolithBackupManager {
     }
 
     private fun collectVikaMediaMetaJson(ctx: Context): ByteArray {
-        val sp = ctx.getSharedPreferences(VikaCallManager.PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, VikaCallManager.PREFS, VikaCallManager.LEGACY_PREFS)
         val obj = JSONObject()
         listOf(
             VikaCallManager.KEY_CONFIG_JSON,
@@ -393,7 +393,7 @@ object MonolithBackupManager {
     private fun applyVikaMediaMetaJson(ctx: Context, file: File) {
         if (!file.isFile || file.length() > 1_048_576L) return
         val obj = runCatching { JSONObject(file.readText(Charsets.UTF_8)) }.getOrNull() ?: return
-        val editor = ctx.getSharedPreferences(VikaCallManager.PREFS, Context.MODE_PRIVATE).edit()
+        val editor = SystemPrefsMigrator.prefs(ctx, VikaCallManager.PREFS, VikaCallManager.LEGACY_PREFS).edit()
         listOf(
             VikaCallManager.KEY_CONFIG_JSON,
             VikaCallManager.KEY_VIDEO_LOOP_META_JSON,

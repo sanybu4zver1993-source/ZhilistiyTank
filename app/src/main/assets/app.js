@@ -1497,7 +1497,7 @@ window.getDynamicBuildVersionTag = () => {
 window.updateAppVersionBadgeUI = () => {
     const el = document.getElementById("appVersionBadge");
     if (!el) return;
-    el.innerText = `VeinyTank ${window.getDynamicBuildVersionTag()}`;
+    el.innerText = `Расчёт ${window.getDynamicBuildVersionTag()}`;
 };
 
 window.refreshApkIntegrityUI = () => {
@@ -3837,7 +3837,7 @@ window.saveFileToDownloads = (filename, mimeType, bytesOrBase64, isAlreadyBase64
     if (window.AndroidBridge && window.AndroidBridge.saveExportFileBase64) {
         const ok = window.AndroidBridge.saveExportFileBase64(filename, mimeType, b64);
         if (ok) {
-            showToast(`✅ Сохранено в Download/VeinyTank/${filename}`);
+            showToast(`✅ Сохранено в Download/Raschet/${filename}`);
             return true;
         }
     }
@@ -4035,7 +4035,7 @@ window.SHIZUKU_UID2000_CMDS = [
 window.HELP_TOPICS = {
     blackout: {
         title: "⚡ График света (ЧОЕ / ДТЭК)",
-        body: "Вставь текст от @ChernigivOEbot или Облэнерго (или отправь в «Жилистый Танк» через «Поделиться» в Telegram).\n\n• Разбор 100% оффлайн (0 AI-токенов), мусорные строки меню убираются автоматически.\n• Исходный текст хранится в сейфе в свёрнутом блоке до кнопки «Очистить», даже когда интервалы уже прошли.\n• Напоминания об отключении ставятся автоматически за 60 мин и оффлайн за 30 мин.\n• В 12:00 дня окно синхронизируется с ИИ для экономии токенов."
+        body: "Вставь текст от @ChernigivOEbot или Облэнерго (или отправь в «Расчёт» через «Поделиться» в Telegram).\n\n• Разбор 100% оффлайн (0 AI-токенов), мусорные строки меню убираются автоматически.\n• Исходный текст хранится в сейфе в свёрнутом блоке до кнопки «Очистить», даже когда интервалы уже прошли.\n• Напоминания об отключении ставятся автоматически за 60 мин и оффлайн за 30 мин.\n• В 12:00 дня окно синхронизируется с ИИ для экономии токенов."
     },
     daily_comment: {
         title: "📝 Мой коммент и этапы дня",
@@ -4127,7 +4127,7 @@ window.HELP_TOPICS = {
         body: "Входящий полноэкранный вызов поверх блокировки с живым двусторонним голосовым диалогом и автосохранением стенограммы в чат Тренера.\n\n• В каждом слоте расписания можно задать свой режим: ⚡ Авто, 🧠 ИИ (NVIDIA/Cloudflare) или 🎵 Оффлайн.\n• Голосовой каскад TTS: Gemini TTS → мгновенный откат на Android TTS при 429 → .ogg / оффлайн-фразы.\n• Видео (2 слота): Слот 1 играет 1 раз при ответе (1–60с), затем освобождает память и переходит в Слот 2 (луп или фото в полный рост). Точка рта задаётся тапом по превью."
     },
     privacy_lock: {
-        title: "🛡 Приватность, Стелс и Целостность",
+        title: "🛡 Приватность и целостность",
         body: "• Запрет скриншотов (FLAG_SECURE): скриншоты, запись экрана и превью в списке недавних блокируются ТОЛЬКО пока открыт сейф. На калькуляторе экран всегда открыт — без подозрительного чёрного прямоугольника.\n• Чистый стелс-фасад скрывает подсказку SOS и переключатель языка на экране калькулятора.\n• Контроль целостности APK проверяет подпись SHA-256 и режим сборки (Debug/Release)."
     },
     pro_privacy: {

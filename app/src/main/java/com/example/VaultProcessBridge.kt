@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
  * (e.g., stripped test runners).
  */
 object VaultProcessBridge {
-    private const val TAG = "VeinyTankVaultIPC"
+    private const val TAG = "LocalStoreIPC"
 
     @Volatile
     private var remoteBinder: IBinder? = null

@@ -16,7 +16,8 @@ import java.util.Locale
  */
 object TankCrashLogger {
 
-    private const val PREFS = "TankCrashPrefs"
+    private const val PREFS = "diag_event_state"
+    private const val LEGACY_PREFS = "TankCrashPrefs"
     private const val KEY_COUNT = "crash_count"
     private const val LOG_FILE_NAME = "tank_crash_log.json"
     private const val MAX_ENTRIES = 10
@@ -150,7 +151,7 @@ object TankCrashLogger {
 
                 f.parentFile?.mkdirs()
                 f.writeText(arr.toString(), Charsets.UTF_8)
-                safeCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                SystemPrefsMigrator.prefs(safeCtx, PREFS, LEGACY_PREFS).edit()
                     .putInt(KEY_COUNT, list.size)
                     .commit()
             }
@@ -193,7 +194,7 @@ object TankCrashLogger {
         synchronized(lock) {
             val safeCtx = ctx.applicationContext ?: ctx
             runCatching { logFile(safeCtx).delete() }
-            safeCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            SystemPrefsMigrator.prefs(safeCtx, PREFS, LEGACY_PREFS).edit()
                 .putInt(KEY_COUNT, 0)
                 .commit()
             return JSONObject().put("ok", true).put("count", 0)

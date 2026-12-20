@@ -18,7 +18,7 @@ class ExampleRobolectricTest {
   fun `read string from context`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
-    assertEquals("Жилистый Танк", appName)
+    assertEquals("Расчёт", appName)
   }
 
   @Test
@@ -1061,8 +1061,8 @@ class ExampleRobolectricTest {
     CoachScheduler.clearAll(context)
     BlackoutManager.clearSchedule(context)
 
-    assertEquals("tank_coach_v3", CoachScheduler.CHANNEL_ID)
-    assertEquals("tank_blackout_v3", CoachScheduler.CHANNEL_BLACKOUT_ID)
+    assertEquals("daily_sync_v4", CoachScheduler.CHANNEL_ID)
+    assertEquals("power_schedule_v4", CoachScheduler.CHANNEL_BLACKOUT_ID)
 
     val calToday = java.util.Calendar.getInstance()
     val todayIso = String.format(
@@ -4877,6 +4877,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     try {
       // 1. One-time CallConfig migration flips legacy clips-first -> AI-first while preserving custom fields
+      context.getSharedPreferences(VikaCallManager.PREFS, Context.MODE_PRIVATE).edit().clear().commit()
       val sp = context.getSharedPreferences("TankVikaCallPrefs", Context.MODE_PRIVATE)
       sp.edit().clear().commit()
       val legacyCfgJson = org.json.JSONObject()
@@ -4893,7 +4894,8 @@ class ExampleRobolectricTest {
       assertEquals(true, migrated.enabled)
       assertEquals("Моя Вика", migrated.callerLabel)
       assertEquals("Aoede", migrated.geminiTtsVoice)
-      assertEquals(true, sp.getBoolean(VikaCallManager.KEY_CALL_CONFIG_MIGRATION_V2, false))
+      val newSp = context.getSharedPreferences(VikaCallManager.PREFS, Context.MODE_PRIVATE)
+      assertEquals(true, newSp.getBoolean(VikaCallManager.KEY_CALL_CONFIG_MIGRATION_V2, false))
 
       // Subsequent manual toggle back to clips MUST be respected (migration runs strictly once)
       VikaCallManager.saveConfig(context, migrated.copy(preferVoiceClips = true, ttsOnlineAiEnabled = false))

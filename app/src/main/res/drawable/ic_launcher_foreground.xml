@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/veiny_tank_icon_1794721394278"
+        android:drawable="@drawable/calc_utility_icon_1797778472212"
         android:gravity="center" />
 </layer-list>

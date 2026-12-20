@@ -99,10 +99,10 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     )
 
     companion object {
-        private const val TAG = "VeinyTankCallSvc"
-        const val CHANNEL_CALL_ID = "vika_incoming_call_v2"
-        const val CHANNEL_CALL_ALERT_ID = "vika_incoming_call_alert_v1"
-        const val CHANNEL_CALL_QUIET_ID = "vika_call_quiet_v1"
+        private const val TAG = "AudioAlertSvc"
+        const val CHANNEL_CALL_ID = "audio_alert_screen_v1"
+        const val CHANNEL_CALL_ALERT_ID = "audio_alert_ring_v1"
+        const val CHANNEL_CALL_QUIET_ID = "audio_alert_quiet_v1"
         const val NOTIF_ID = 2550
         const val MISSED_NOTIF_ID = 2551
         const val QUIET_NOTIF_ID = 2552
@@ -188,12 +188,15 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         fun ensureCallChannels(ctx: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            listOf("vika_incoming_call_v2", "vika_incoming_call_alert_v1", "vika_call_quiet_v1").forEach { oldId ->
+                runCatching { nm.deleteNotificationChannel(oldId) }
+            }
             val ch = NotificationChannel(
                 CHANNEL_CALL_ID,
-                "Голосовые вызовы (экран блокировки)",
+                "Аудио-напоминание (экран блокировки)",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Пробуждение экрана блокировки при входящем звонке"
+                description = "Пробуждение экрана блокировки при срабатывании таймера"
                 setSound(null, null)
                 enableVibration(false)
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE
@@ -207,10 +210,10 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 .build()
             val alertCh = NotificationChannel(
                 CHANNEL_CALL_ALERT_ID,
-                "Фоновые входящие вызовы (сигнал)",
+                "Фоновое аудио-напоминание (сигнал)",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Входящий звонок тренера со звуком при фоновом срабатывании будильника"
+                description = "Звуковой сигнал при фоновом срабатывании таймера"
                 if (ringUri != null) setSound(ringUri, alertAttrs)
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0L, 450L, 650L, 450L)
@@ -220,10 +223,10 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
 
             val quietCh = NotificationChannel(
                 CHANNEL_CALL_QUIET_ID,
-                "Активный вызов (тихий режим)",
+                "Активное напоминание (тихий режим)",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Фоновый статус без всплывающего баннера поверх окна звонка"
+                description = "Фоновый статус без всплывающего баннера"
                 setSound(null, null)
                 enableVibration(false)
                 setShowBadge(false)
@@ -1656,7 +1659,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
 
-                val savedLoc = getSharedPreferences("TankUiLocale", Context.MODE_PRIVATE)
+                val savedLoc = SystemPrefsMigrator.prefs(this, "ui_locale_state", "TankUiLocale")
                     .getString("speech_locale", "ru-RU")?.takeIf { it.isNotBlank() } ?: "ru-RU"
                 val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)

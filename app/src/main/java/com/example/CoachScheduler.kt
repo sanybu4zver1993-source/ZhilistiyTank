@@ -41,17 +41,18 @@ import javax.crypto.spec.GCMParameterSpec
 import kotlin.math.abs
 
 object CoachScheduler {
-    private const val TAG = "VeinyTankCoachPush"
-    private const val PREFS = "TankCoachPushPrefs"
+    private const val TAG = "ReminderScheduler"
+    private const val PREFS = "reminder_sync_state"
+    private const val LEGACY_PREFS = "TankCoachPushPrefs"
     private const val KEY_BLOB_B64 = "enc_config_blob"
     private const val KEY_IV_B64 = "enc_config_iv"
     private const val KEY_PLAIN_TEST_ONLY = "robolectric_fallback_config"
     private const val KEYSTORE_ALIAS = "VeinyTankCoachPushKeyV1"
     private const val GCM_AAD = "VeinyTankCoachConfigV1"
 
-    const val CHANNEL_ID = "tank_coach_v3"
-    const val CHANNEL_BLACKOUT_ID = "tank_blackout_v3"
-    private val LEGACY_CHANNEL_IDS = listOf("tank_coach_v2", "tank_blackout_v2")
+    const val CHANNEL_ID = "daily_sync_v4"
+    const val CHANNEL_BLACKOUT_ID = "power_schedule_v4"
+    private val LEGACY_CHANNEL_IDS = listOf("tank_coach_v2", "tank_blackout_v2", "tank_coach_v3", "tank_blackout_v3")
     const val ACTION_COACH_PUSH_POSTED = "com.veinytank.app.ACTION_COACH_PUSH_POSTED"
     const val BASE_ALARM_ID = 2101
     const val CUSTOM_ALARM_BASE_ID = 2131
@@ -254,7 +255,7 @@ object CoachScheduler {
 
     @Synchronized
     fun saveConfig(ctx: Context, cfg: PushConfig) {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val rawBytes = cfg.toJson().toString().toByteArray(Charsets.UTF_8)
         try {
             val key = getOrCreateKeystoreSecretKey()
@@ -280,7 +281,7 @@ object CoachScheduler {
 
     @Synchronized
     fun loadConfig(ctx: Context): PushConfig {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val blobB64 = sp.getString(KEY_BLOB_B64, null)
         val ivB64 = sp.getString(KEY_IV_B64, null)
         if (!blobB64.isNullOrBlank() && !ivB64.isNullOrBlank()) {
@@ -315,7 +316,7 @@ object CoachScheduler {
         cancelAllAlarms(ctx)
         cancelBlackoutWarnings(ctx)
         cancelRewardPhotoAlarm(ctx)
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        SystemPrefsMigrator.clearWithLegacy(ctx, PREFS, LEGACY_PREFS)
         runCatching {
             val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             if (ks.containsAlias(KEYSTORE_ALIAS)) {
@@ -516,7 +517,7 @@ object CoachScheduler {
     }
 
     private fun hasWarnedBlackoutKey(ctx: Context, key: String): Boolean {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val arr = runCatching { JSONArray(sp.getString(PREF_WARNED_BLACKOUT_KEYS, "[]") ?: "[]") }.getOrDefault(JSONArray())
         for (i in 0 until arr.length()) {
             if (arr.optString(i) == key) return true
@@ -526,7 +527,7 @@ object CoachScheduler {
 
     @Synchronized
     private fun markWarnedBlackoutKey(ctx: Context, key: String) {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val arr = runCatching { JSONArray(sp.getString(PREF_WARNED_BLACKOUT_KEYS, "[]") ?: "[]") }.getOrDefault(JSONArray())
         val keep = mutableListOf<String>()
         for (i in 0 until arr.length()) {
@@ -761,7 +762,7 @@ object CoachScheduler {
         nowMillis: Long = System.currentTimeMillis(),
         photoId: String = ""
     ) {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val arr = runCatching { JSONArray(sp.getString(PREF_PENDING_CHAT_MSGS, "[]") ?: "[]") }.getOrDefault(JSONArray())
         val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
         val dayStr = String.format(
@@ -799,7 +800,7 @@ object CoachScheduler {
 
     @Synchronized
     fun popPendingChatMessages(ctx: Context): JSONArray {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val arr = runCatching { JSONArray(sp.getString(PREF_PENDING_CHAT_MSGS, "[]") ?: "[]") }.getOrDefault(JSONArray())
         if (arr.length() > 0) {
             sp.edit().remove(PREF_PENDING_CHAT_MSGS).commit()
@@ -1034,7 +1035,7 @@ object CoachScheduler {
 
     @Synchronized
     fun saveRewardCatalog(ctx: Context, arr: JSONArray?) {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         if (arr == null) {
             sp.edit().remove(PREF_REWARD_CATALOG).commit()
             return
@@ -1068,7 +1069,7 @@ object CoachScheduler {
 
     @Synchronized
     fun loadRewardCatalog(ctx: Context): List<RewardPhotoMeta> {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val raw = sp.getString(PREF_REWARD_CATALOG, "[]") ?: "[]"
         val arr = runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
         val out = mutableListOf<RewardPhotoMeta>()
@@ -1155,7 +1156,7 @@ object CoachScheduler {
 
     @Synchronized
     internal fun loadShownRewardIds(ctx: Context): MutableList<String> {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val raw = sp.getString(PREF_SHOWN_REWARD_IDS, "[]") ?: "[]"
         val arr = runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
         val out = mutableListOf<String>()
@@ -1186,7 +1187,7 @@ object CoachScheduler {
         }
         val arr = JSONArray()
         trimmed.forEach { arr.put(it) }
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .putString(PREF_LAST_REWARD_ID, photoId)
             .putLong(PREF_LAST_REWARD_MS, nowMillis)
             .putString(PREF_SHOWN_REWARD_IDS, arr.toString())
@@ -1195,7 +1196,7 @@ object CoachScheduler {
 
     @Synchronized
     fun resetRewardCycle(ctx: Context) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .remove(PREF_SHOWN_REWARD_IDS)
             .remove(PREF_LAST_REWARD_ID)
             .commit()
@@ -1216,7 +1217,7 @@ object CoachScheduler {
                 return chosen
             }
         }
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val lastId = sp.getString(PREF_LAST_REWARD_ID, "") ?: ""
         val shownIds = loadShownRewardIds(ctx).toSet()
 
@@ -1636,11 +1637,11 @@ object CoachScheduler {
                 "Суббота мобильности: «кошка-собака» на коврике + добей сухожилия эспандером и гироболом! 😈🔥",
                 "Вылезай на коврик: разминай спину («кошка-собака») и раскручивай гиробол/эспандер на кисти! ⚠️",
                 "Позвоночник ждёт разминки без хруста, а кисти — работы с эспандером и гироболом! 🔥",
-                "Суббота без лени: коврик, спина «кошка-собака», эспандер + гиробол — отметь в Танке, получишь бонус 💋🍑"
+                "Суббота без лени: коврик, спина «кошка-собака», эспандер + гиробол — отметь в приложении, получишь бонус 💋🍑"
             )
             else -> listOf(
                 "Замеряем талию лентой, отдыхаем и держим режим — без пережора! 😈📏",
-                "Воскресный чек-ин: замер талии, цифры в Танк и чистый ребут ЦНС! 🔥",
+                "Воскресный чек-ин: замер талии, цифры в журнал и чистый ребут ЦНС! 🔥",
                 "Воскресенье: лента на талию, глянь воду и дай нервной системе качественный отдых! 💋"
             )
         }
@@ -1657,7 +1658,7 @@ object CoachScheduler {
                 "09:20 — блок с Джефом, Саня! 5–10 мин суглобы поправлять + 10 мин против сколиоза, потом 10 мин перерыв и добиваем 10 мин пресс! 🔥😈",
                 "Хрустишь? Погнали по схеме с Джефом: суглобы (5–10м) + сколиоз -> 10 мин перерыв -> 10 мин качаем пресс! Я потом проверю 😈🔥",
                 "Запускаем Джефа: 5–10м суставы + сколиоз -> 10м пауза -> 10м пресс! За полный зачёт кину бонусную фотку 😈💦",
-                "Спина сама себя не выровняет: Джефф на суглобы (5–10м) и против сколиоза -> 10м перерыв -> 10м пресс! Давай, мой Танк 💋🔥"
+                "Спина сама себя не выровняет: Джефф на суглобы (5–10м) и против сколиоза -> 10м перерыв -> 10м пресс! Давай, мой тигр 💋🔥"
             ),
             2 to listOf(
                 "09:50 — 20 мин перерыв после пресса, потом дыхание и медитация (Мориарти), дальше коллаген + Вит C натощак и душ на 20 мин! 😈💦",
@@ -1957,7 +1958,7 @@ object CoachScheduler {
         val parts = mutableListOf<String>()
         if (limitHit) {
             val reasonPrefix = if (reasonNote.isNotBlank()) " (${reasonNote.take(80)})" else ""
-            parts.add("⚡ Лимит ИИ на основном и запасных ключах$reasonPrefix — включён локальный автопилот Танка ($nowHhMm).")
+            parts.add("⚡ Лимит ИИ на основном и запасных ключах$reasonPrefix — включён локальный автопилот ($nowHhMm).")
         }
         if (cfg.dailyCommentDay == todayIso && (cfg.dailyCommentText.isNotBlank() || cfg.dailyCommentTags.isNotBlank())) {
             val doneSummary = listOf(cfg.dailyCommentTags.takeIf { it.isNotBlank() }, cfg.dailyCommentText.take(220).takeIf { it.isNotBlank() })
@@ -2105,7 +2106,7 @@ object CoachScheduler {
             .filter { it.isNotEmpty() }
             .distinct()
         val nowMillis = cal.timeInMillis
-        val rewardSp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val rewardSp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val lastRewardMs = rewardSp.getLong(PREF_LAST_REWARD_MS, 0L)
         val hasTodayProgress = (cfg.dailyCommentDay == todayIso &&
             (cfg.dailyCommentText.isNotBlank() || cfg.dailyCommentTags.isNotBlank())) ||
@@ -2327,7 +2328,7 @@ object CoachScheduler {
         force: Boolean = false,
         nowMillis: Long = System.currentTimeMillis()
     ): JSONObject {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val lastAt = sp.getLong(PREF_LAST_LIMIT_ALERT_MS, 0L)
         if (!force && lastAt > 0L && (nowMillis - lastAt) in 0 until LIMIT_ALERT_COOLDOWN_MS) {
             return JSONObject()
@@ -2520,7 +2521,7 @@ object CoachScheduler {
         } else ""
 
         return """
-            Сгенерируй ОДНО уникальное, живое, нешаблонное push-уведомление для пользователя приложения «Жилистый Танк».
+            Сгенерируй ОДНО уникальное, живое, нешаблонное push-уведомление для пользователя приложения «Расчёт».
             Стиль: $toneDesc. Приём подачи на этот раз: ${anglePool[angleIdx]} — НИКОГДА не повторяй одинаковые фразы!
             Текущее время и дата: $nowHhMm ($todayIso, ${dayAbbrev(dow)}).
             Контрольная точка: ${cp.focusPrompt}.

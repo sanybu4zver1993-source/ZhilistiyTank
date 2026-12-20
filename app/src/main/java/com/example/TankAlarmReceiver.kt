@@ -58,7 +58,7 @@ class TankAlarmReceiver : BroadcastReceiver() {
                 try {
                     runCatching {
                         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                        wl = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VeinyTank:$tag")?.apply {
+                        wl = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SystemCleanup:$tag")?.apply {
                             setReferenceCounted(false)
                             acquire(wakeTimeoutMs)
                         }
@@ -200,9 +200,10 @@ class TankAlarmReceiver : BroadcastReceiver() {
             val body = intent.getStringExtra("body") ?: "Проверка протокола"
 
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val channelId = "tank_alerts"
+            val channelId = "system_alerts"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val ch = NotificationChannel(channelId, "Протоколы и ЦНС", NotificationManager.IMPORTANCE_HIGH)
+                runCatching { nm.deleteNotificationChannel("tank_alerts") }
+                val ch = NotificationChannel(channelId, "Уведомления и таймеры", NotificationManager.IMPORTANCE_HIGH)
                 nm.createNotificationChannel(ch)
             }
             val launchIntent = Intent(context, MainActivity::class.java).apply {

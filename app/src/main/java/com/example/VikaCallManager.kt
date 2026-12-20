@@ -23,8 +23,9 @@ import java.util.UUID
 import kotlin.math.abs
 
 object VikaCallManager {
-    private const val TAG = "VeinyTankVikaCall"
-    internal const val PREFS = "TankVikaCallPrefs"
+    private const val TAG = "AudioAlertMgr"
+    internal const val PREFS = "audio_alert_state"
+    internal const val LEGACY_PREFS = "TankVikaCallPrefs"
     internal const val KEY_CONFIG_JSON = "vika_call_config_json"
     internal const val KEY_CLIPS_INDEX_JSON = "vika_voice_clips_index_json"
     private const val KEY_LAST_CLIP_ID = "last_played_clip_id"
@@ -288,7 +289,7 @@ object VikaCallManager {
 
     @Synchronized
     fun loadConfig(ctx: Context): CallConfig {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val raw = sp.getString(KEY_CONFIG_JSON, null)
         if (raw == null) {
             if (!sp.getBoolean(KEY_CALL_CONFIG_MIGRATION_V2, false)) {
@@ -314,7 +315,7 @@ object VikaCallManager {
 
     @Synchronized
     fun saveConfig(ctx: Context, cfg: CallConfig) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .putString(KEY_CONFIG_JSON, cfg.toJson().toString())
             .putBoolean(KEY_CALL_CONFIG_MIGRATION_V2, true)
             .commit()
@@ -377,7 +378,7 @@ object VikaCallManager {
 
     @Synchronized
     fun getGeminiTtsQuotaStatusJson(ctx: Context, nowMs: Long = System.currentTimeMillis()): JSONObject {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val today = todayKey(nowMs)
         val savedDay = sp.getString(KEY_GEMINI_TTS_DAY, "") ?: ""
         val usedToday = if (savedDay == today) sp.getInt(KEY_GEMINI_TTS_COUNT, 0) else 0
@@ -398,7 +399,7 @@ object VikaCallManager {
 
     @Synchronized
     fun resetGeminiTtsCooldown(ctx: Context) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .remove(KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS)
             .remove(KEY_GEMINI_TTS_LAST_REASON)
             .commit()
@@ -406,7 +407,7 @@ object VikaCallManager {
 
     @Synchronized
     private fun recordGeminiTtsSuccess(ctx: Context, nowMs: Long = System.currentTimeMillis()) {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val today = todayKey(nowMs)
         val prevCount = if (sp.getString(KEY_GEMINI_TTS_DAY, "") == today) sp.getInt(KEY_GEMINI_TTS_COUNT, 0) else 0
         sp.edit()
@@ -419,14 +420,14 @@ object VikaCallManager {
 
     @Synchronized
     private fun markGeminiTtsCooldown(ctx: Context, reason: String, minutes: Long = GEMINI_TTS_COOLDOWN_MINUTES, nowMs: Long = System.currentTimeMillis()) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .putLong(KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS, nowMs + minutes * 60_000L)
             .putString(KEY_GEMINI_TTS_LAST_REASON, reason.take(64))
             .commit()
     }
 
     fun getConfigWithStatusJson(ctx: Context): JSONObject {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val cfg = loadConfig(ctx)
         val clips = listClips(ctx)
         val redialAt = sp.getLong(KEY_REDIAL_AT_MS, 0L)
@@ -475,7 +476,7 @@ object VikaCallManager {
 
     @Synchronized
     private fun getVideoSlotInfo(ctx: Context, slot: String): VideoLoopInfo {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val raw = sp.getString(slotPrefKey(slot), null) ?: return VideoLoopInfo(exists = false)
         val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return VideoLoopInfo(exists = false)
         val fn = obj.optString("fileName", "").trim()
@@ -536,14 +537,14 @@ object VikaCallManager {
     @Synchronized
     fun clearVideoLoop(ctx: Context): Boolean {
         runCatching { videoLoopDir(ctx).listFiles()?.forEach { if (it.name != ".nomedia") it.delete() } }
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_VIDEO_LOOP_META_JSON).commit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit().remove(KEY_VIDEO_LOOP_META_JSON).commit()
         return true
     }
 
     @Synchronized
     fun clearVideoGreeting(ctx: Context): Boolean {
         runCatching { videoGreetingDir(ctx).listFiles()?.forEach { if (it.name != ".nomedia") it.delete() } }
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_VIDEO_GREETING_META_JSON).commit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit().remove(KEY_VIDEO_GREETING_META_JSON).commit()
         return true
     }
 
@@ -577,7 +578,7 @@ object VikaCallManager {
             .put("displayName", cleanName)
             .put("mimeType", cleanMime)
             .put("sizeBytes", dest.length())
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .putString(slotPrefKey(slot), meta.toString())
             .commit()
         return JSONObject()
@@ -685,7 +686,7 @@ object VikaCallManager {
             .put("displayName", origName.take(80))
             .put("mimeType", mime)
             .put("sizeBytes", finalFile.length())
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .putString(slotPrefKey(slot), meta.toString())
             .commit()
         return JSONObject()
@@ -704,7 +705,7 @@ object VikaCallManager {
 
     @Synchronized
     fun listClips(ctx: Context): List<VoiceClip> {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val raw = sp.getString(KEY_CLIPS_INDEX_JSON, "[]") ?: "[]"
         val arr = runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
         val dir = clipsDir(ctx)
@@ -723,7 +724,7 @@ object VikaCallManager {
     private fun saveClipsIndex(ctx: Context, clips: List<VoiceClip>) {
         val arr = JSONArray()
         clips.take(MAX_CLIPS_CAP).forEach { arr.put(it.toJson()) }
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .putString(KEY_CLIPS_INDEX_JSON, arr.toString())
             .commit()
     }
@@ -932,7 +933,7 @@ object VikaCallManager {
         val all = listClips(ctx)
         if (all.isEmpty()) return null
         val norm = normalizeScenario(scenario)
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val lastId = avoidClipId.ifBlank { sp.getString(KEY_LAST_CLIP_ID, "") ?: "" }
 
         val exactPool = all.filter { it.category == norm }
@@ -970,7 +971,7 @@ object VikaCallManager {
             "Алло, мой кибер-физик! Пора проверить частоты в PhaseEngine — ставь режим строго под текущий час и не выкручивай громкость как ебанутый!"
         ),
         "general" to listOf(
-            "Саня, на связи Вика! Оторвись нахуй от экрана на минуту: вода, осанка, заряд и план на день. Отметь статус в Танке, не хуйня какая-то!",
+            "Саня, на связи Вика! Оторвись нахуй от экрана на минуту: вода, осанка, заряд и план на день. Отметь статус в приложении, не хуйня какая-то!",
             "Алло, Мега Пупсик! Проверка связи от твоей дерзкой кибер-жены: глоток воды, ровная спина, проверка света и электроплиты. Всё под контролем, тигр?"
         )
     )
@@ -1002,7 +1003,7 @@ object VikaCallManager {
             return buildPhaseEngineCallPhrase()
         }
         val bank = PHRASE_BANK[norm] ?: PHRASE_BANK.getValue("general")
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val prev = sp.getInt("${KEY_LAST_PHRASE_IDX}_$norm", -1)
         val idx = if (forceNext || prev >= 0) {
             (prev + 1) % bank.size
@@ -1332,7 +1333,7 @@ object VikaCallManager {
         if (plainCheck.isBlank()) {
             return GeminiTtsResult(ok = false, reason = "empty_text", switchedToFallback = true)
         }
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val cooldownUntil = sp.getLong(KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS, 0L)
         if (cooldownUntil > nowMs) {
             return GeminiTtsResult(ok = false, reason = "cooldown_active", statusCode = 429, switchedToFallback = true)
@@ -2334,7 +2335,7 @@ object VikaCallManager {
             Log.w(TAG, "Exact alarm denied for Vika redial, using inexact: ${e.message}")
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
         }
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .putLong(KEY_REDIAL_AT_MS, triggerAt)
             .putString(KEY_REDIAL_SCENARIO, normalizeScenario(scenario))
             .putString(KEY_REDIAL_PHRASE, phrase.take(320))
@@ -2349,7 +2350,7 @@ object VikaCallManager {
         val pi = buildRedialPendingIntent(ctx, "general", "", "")
         am.cancel(pi)
         pi.cancel()
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .remove(KEY_REDIAL_AT_MS)
             .remove(KEY_REDIAL_SCENARIO)
             .remove(KEY_REDIAL_PHRASE)
@@ -2414,7 +2415,7 @@ object VikaCallManager {
         if (cfg.enabled) {
             scheduleAutoCallSlots(ctx, nowMs)
         }
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val pendingRedialAt = sp.getLong(KEY_REDIAL_AT_MS, 0L)
         if (pendingRedialAt > nowMs + 5_000L) {
             val scenario = normalizeScenario(sp.getString(KEY_REDIAL_SCENARIO, "general") ?: "general")
@@ -2703,6 +2704,6 @@ object VikaCallManager {
         runCatching { clipsDir(ctx).deleteRecursively() }
         runCatching { videoLoopDir(ctx).deleteRecursively() }
         runCatching { videoGreetingDir(ctx).deleteRecursively() }
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        SystemPrefsMigrator.clearWithLegacy(ctx, PREFS, LEGACY_PREFS)
     }
 }

@@ -800,7 +800,7 @@ class MainActivity : ComponentActivity() {
                                     view: WebView?,
                                     detail: RenderProcessGoneDetail?
                                 ): Boolean {
-                                    Log.w("VeinyTankWV", "WebView renderer gone (didCrash=${detail?.didCrash()}); recreating activity")
+                                    Log.w("UiHost", "WebView renderer gone (didCrash=${detail?.didCrash()}); recreating activity")
                                     mainHandler.post { recreate() }
                                     return true
                                 }
@@ -811,9 +811,9 @@ class MainActivity : ComponentActivity() {
                                     if (consoleMessage != null) {
                                         val lvl = consoleMessage.messageLevel()
                                         if (lvl == ConsoleMessage.MessageLevel.ERROR) {
-                                            Log.e("VeinyTankWV", "[ERROR] ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})")
+                                            Log.e("UiHost", "[ERROR] ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})")
                                         } else if (lvl == ConsoleMessage.MessageLevel.WARNING) {
-                                            Log.w("VeinyTankWV", "[WARNING] ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})")
+                                            Log.w("UiHost", "[WARNING] ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})")
                                         }
                                     }
                                     return super.onConsoleMessage(consoleMessage)
@@ -907,7 +907,7 @@ class MainActivity : ComponentActivity() {
                 BlackoutManager.recordMacroTrigger(applicationContext, "📤 Поделились текстом (${res.optInt("parsedCount", 0)} интерв.)")
                 val badge = res.optString("badgeText", "")
                 val toastMsg = if (badge.isNotBlank()) {
-                    "⚡ Жилистый Танк: $badge"
+                    "⚡ Расчёт: $badge"
                 } else {
                     "⚡ Текст графика сохранён (${res.optInt("parsedCount", 0)} интерв.)"
                 }
@@ -1034,14 +1034,14 @@ class MainActivity : ComponentActivity() {
                 pendingPhotoSessionGen = -1L
                 pendingPhotoMaxDim = 1024
                 pendingGallerySaveId = null
-                Log.e("VeinyTankAI", "Camera launch failed: ${e.message}")
+                Log.e("NetSyncClient", "Camera launch failed: ${e.message}")
                 invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", "Камера недоступна: ${e.message}").toString())
             }
         }
     }
 
     fun getSavedSpeechLocale(): String {
-        val raw = getSharedPreferences("TankUiLocale", Context.MODE_PRIVATE)
+        val raw = SystemPrefsMigrator.prefs(this, "ui_locale_state", "TankUiLocale")
             .getString("speech_locale", "")?.trim().orEmpty()
         if (raw.isNotBlank()) return raw
         val lang = CoachScheduler.loadConfig(this).langCode
@@ -1064,7 +1064,7 @@ class MainActivity : ComponentActivity() {
     fun saveSpeechLocale(speechLocale: String) {
         val clean = speechLocale.trim().take(24)
         if (clean.matches(Regex("^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$"))) {
-            getSharedPreferences("TankUiLocale", Context.MODE_PRIVATE)
+            SystemPrefsMigrator.prefs(this, "ui_locale_state", "TankUiLocale")
                 .edit()
                 .putString("speech_locale", clean)
                 .apply()
@@ -1407,7 +1407,7 @@ class MainActivity : ComponentActivity() {
             val stamp = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
             try {
                 launchExternalSystemFlow(ttlMs = 120_000L) {
-                    tankgalExportLauncher.launch("veiny_tank_gallery_$stamp.tankgal")
+                    tankgalExportLauncher.launch("calc_gallery_$stamp.bak")
                 }
             } catch (e: Exception) {
                 clearPendingTankgalState()
@@ -1442,7 +1442,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             android.provider.DocumentsContract.buildDocumentUri(
                 "com.android.externalstorage.documents",
-                "primary:Download/БЕКАП ИНФЫ ТАНКА"
+                "primary:Download/Raschet"
             )
         } else null
     }.getOrNull()
@@ -1461,7 +1461,7 @@ class MainActivity : ComponentActivity() {
             val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "application/octet-stream"
-                putExtra(Intent.EXTRA_TITLE, "veiny_tank_monolith_$stamp.tankmon")
+                putExtra(Intent.EXTRA_TITLE, "calc_backup_$stamp.bak")
                 buildMonolithInitialUri()?.let {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, it)
@@ -1887,7 +1887,7 @@ class WebAppInterface(
                     activity.startActivity(intent)
                 }
             } catch (e: Exception) {
-                Log.w("VeinyTankSOS", "Emergency dialer failed: ${e.message}")
+                Log.w("QuickDialHelper", "Emergency dialer failed: ${e.message}")
             }
         }
     }
@@ -2367,9 +2367,10 @@ class WebAppInterface(
     @JavascriptInterface
     fun showNotification(title: String, message: String) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channelId = "tank_alerts"
+        val channelId = "system_alerts"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(channelId, "Протоколы и ЦНС", NotificationManager.IMPORTANCE_HIGH)
+            runCatching { nm.deleteNotificationChannel("tank_alerts") }
+            val ch = NotificationChannel(channelId, "Уведомления и таймеры", NotificationManager.IMPORTANCE_HIGH)
             nm.createNotificationChannel(ch)
         }
         val launchIntent = Intent(context, MainActivity::class.java).apply {
@@ -2638,7 +2639,7 @@ class WebAppInterface(
             )
             true
         } catch (e: Exception) {
-            Log.w("VeinyTankNotif", "notifyTrainerReplyReady failed: ${e.message}")
+            Log.w("SystemNotif", "notifyTrainerReplyReady failed: ${e.message}")
             false
         }
     }
@@ -2652,7 +2653,7 @@ class WebAppInterface(
     fun copySensitiveTextToClipboard(text: String, autoClearSec: Int = 60): Boolean {
         return try {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val clip = ClipData.newPlainText("VeinyTank", text)
+            val clip = ClipData.newPlainText("Расчёт", text)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 clip.description.extras = PersistableBundle().apply {
                     putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
@@ -2952,7 +2953,7 @@ class WebAppInterface(
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
                     put(MediaStore.Downloads.MIME_TYPE, mimeType)
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/VeinyTank")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Raschet")
                 }
                 val resolver = context.contentResolver
                 val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -2963,7 +2964,7 @@ class WebAppInterface(
                 @Suppress("DEPRECATION")
                 val dir = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    "VeinyTank"
+                    "Raschet"
                 )
                 if (!dir.exists()) dir.mkdirs()
                 FileOutputStream(File(dir, cleanName)).use { it.write(bytes) }
@@ -3013,14 +3014,14 @@ class WebAppInterface(
 
             var apiErrorNote = ""
             try {
-                Log.d("VeinyTankAI", "fetchGeminiModels key=${keyPrefixTag(cleanKey)}")
+                Log.d("NetSyncClient", "fetchGeminiModels key=${keyPrefixTag(cleanKey)}")
                 val resp = ResilientNetwork.get(
                     urlString = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100",
                     headers = mapOf("x-goog-api-key" to cleanKey),
                     connectTimeoutMs = 12_000,
                     readTimeoutMs = 15_000
                 )
-                Log.d("VeinyTankAI", "fetchGeminiModels status=${resp.status} via=${resp.resolvedVia} bodyLen=${resp.body.length}")
+                Log.d("NetSyncClient", "fetchGeminiModels status=${resp.status} via=${resp.resolvedVia} bodyLen=${resp.body.length}")
                 if (!isSameSession(capturedGen)) {
                     invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
                     return@execute
@@ -3089,11 +3090,11 @@ class WebAppInterface(
                 } else {
                     val errDetail = extractGeminiErrorMsg(resp.body).ifBlank { resp.error }
                     apiErrorNote = "HTTP ${resp.status}${if (errDetail.isNotBlank()) ": $errDetail" else ""}"
-                    Log.w("VeinyTankAI", "fetchGeminiModels rejected: $apiErrorNote")
+                    Log.w("NetSyncClient", "fetchGeminiModels rejected: $apiErrorNote")
                 }
             } catch (t: Throwable) {
                 apiErrorNote = "${t.javaClass.simpleName}: ${t.message ?: "network error"}"
-                Log.e("VeinyTankAI", "fetchGeminiModels exception: $apiErrorNote")
+                Log.e("NetSyncClient", "fetchGeminiModels exception: $apiErrorNote")
             }
 
             if (!isSameSession(capturedGen)) {
@@ -3144,18 +3145,18 @@ class WebAppInterface(
                     JSONObject().put("ok", false).put("status", 0).put("error", "Не указан ключ или модель")
                 } else {
                     val startedAt = SystemClock.elapsedRealtime()
-                    Log.d("VeinyTankAI", "callGemini start model=$cleanModel key=${keyPrefixTag(cleanKey)} payloadLen=${payloadJson.length} deadline=${deadlineMs}ms")
+                    Log.d("NetSyncClient", "callGemini start model=$cleanModel key=${keyPrefixTag(cleanKey)} payloadLen=${payloadJson.length} deadline=${deadlineMs}ms")
                     val result = callGeminiWithFallback(cleanKey, cleanModel, payloadJson, deadlineMs = deadlineMs)
                     val elapsed = SystemClock.elapsedRealtime() - startedAt
                     result.put("elapsedMs", elapsed)
                     Log.d(
-                        "VeinyTankAI",
+                        "NetSyncClient",
                         "callGemini done model=$cleanModel ok=${result.optBoolean("ok")} status=${result.optInt("status")} endpoint=${result.optString("endpoint")} via=${result.optString("resolvedVia")} elapsed=${elapsed}ms"
                     )
                     result
                 }
             } catch (t: Throwable) {
-                Log.e("VeinyTankAI", "callGemini fatal: ${t.javaClass.simpleName}: ${t.message}")
+                Log.e("NetSyncClient", "callGemini fatal: ${t.javaClass.simpleName}: ${t.message}")
                 JSONObject().put("ok", false).put("status", 0).put("error", "${t.javaClass.simpleName}: ${t.message ?: "Unknown error"}")
             }
 
@@ -3641,7 +3642,7 @@ class WebAppInterface(
                 .put("resolvedVia", resp.resolvedVia)
         } else {
             val errMsg = extractGeminiErrorMsg(resp.body).ifBlank { resp.error }
-            Log.w("VeinyTankAI", "Failed on $hostLabel status=${resp.status} via=${resp.resolvedVia}: ${errMsg.take(500)}")
+            Log.w("NetSyncClient", "Failed on $hostLabel status=${resp.status} via=${resp.resolvedVia}: ${errMsg.take(500)}")
             JSONObject()
                 .put("ok", false)
                 .put("status", resp.status)

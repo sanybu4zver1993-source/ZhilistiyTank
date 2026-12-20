@@ -15,7 +15,7 @@ class TankAutomationReceiver : BroadcastReceiver() {
         val appCtx = context.applicationContext
         val token = intent.getStringExtra("token")
         if (!BlackoutManager.verifyAutomationToken(appCtx, token)) {
-            Log.w("VeinyTankAuto", "Rejected automation broadcast: invalid token")
+            Log.w("SystemBridgeReceiver", "Rejected automation broadcast: invalid token")
             return
         }
 
