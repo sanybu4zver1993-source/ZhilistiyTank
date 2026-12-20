@@ -750,6 +750,7 @@ class MainActivity : ComponentActivity() {
                                 allowFileAccessFromFileURLs = false
                                 @Suppress("DEPRECATION")
                                 allowUniversalAccessFromFileURLs = false
+                                @Suppress("DEPRECATION")
                                 saveFormData = false
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                     safeBrowsingEnabled = false
@@ -1733,6 +1734,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     override fun onLowMemory() {
         super.onLowMemory()
         RamAuditManager.handleSystemTrimLevel(applicationContext, ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
@@ -4540,7 +4542,7 @@ class WebAppInterface(
                 val e = engine ?: return@TextToSpeech
                 if (status == android.speech.tts.TextToSpeech.SUCCESS) {
                     previewTtsReady = true
-                    runCatching { e.language = java.util.Locale("ru", "RU") }
+                    runCatching { e.language = java.util.Locale.forLanguageTag("ru-RU") }
                     e.setSpeechRate(cfg.ttsRate)
                     e.setPitch(cfg.ttsPitch)
                     e.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "vt_tts_preview")

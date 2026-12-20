@@ -1118,6 +1118,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
 
         val answerGen = voiceMediaGen
         val clipFile = if (st.clipId.isNotEmpty()) VikaCallManager.resolveClipFile(this, st.clipId) else null
+        val preWavToPlay = if (usePreloadedWav) preWav else null
         val launchGreetingAudio: () -> Unit = {
             if (voiceMediaGen == answerGen && _uiState.value.phase == CallPhase.ACTIVE) {
                 when {
@@ -1130,10 +1131,10 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                             autoListenAfter = currentConfig.autoListenAfterReply
                         )
                     }
-                    usePreloadedWav && preWav != null -> {
+                    preWavToPlay != null -> {
                         greetingDeliveredInCall = true
                         playAudioFile(
-                            preWav,
+                            preWavToPlay,
                             label = preEngine.ifBlank { "🧠 Gemini TTS (${currentConfig.geminiTtsVoice})" },
                             deleteWhenDone = true,
                             autoListenAfter = currentConfig.autoListenAfterReply
@@ -1157,8 +1158,8 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                         )
                     }
                 }
-            } else if (usePreloadedWav && preWav != null) {
-                runCatching { preWav.delete() }
+            } else if (preWavToPlay != null) {
+                runCatching { preWavToPlay.delete() }
             }
         }
         // Brief settle delay lets HyperOS/MTK finish routing ringtone -> MODE_IN_COMMUNICATION without clipping first syllable.
@@ -2394,7 +2395,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         if (status == TextToSpeech.SUCCESS) {
             val engine = tts ?: return
             ttsFailed = false
-            val ruRes = engine.setLanguage(Locale("ru", "RU"))
+            val ruRes = engine.setLanguage(Locale.forLanguageTag("ru-RU"))
             if (ruRes == TextToSpeech.LANG_MISSING_DATA || ruRes == TextToSpeech.LANG_NOT_SUPPORTED) {
                 engine.setLanguage(Locale.getDefault())
             }
