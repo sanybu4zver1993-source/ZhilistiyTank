@@ -3882,7 +3882,7 @@ class WebAppInterface(
                 )
 
                 val weatherResp = ResilientNetwork.get(
-                    "https://api.open-meteo.com/v1/forecast?latitude=51.4982&longitude=31.2893&current=temperature_2m,pressure_msl,wind_speed_10m",
+                    "https://api.open-meteo.com/v1/forecast?latitude=51.5190&longitude=31.3195&current=temperature_2m,pressure_msl,wind_speed_10m,uv_index",
                     connectTimeoutMs = 8_000,
                     readTimeoutMs = 10_000
                 )
@@ -4133,8 +4133,10 @@ class WebAppInterface(
         val cleanTz = timezone.trim().take(64).ifBlank { "auto" }
         val encTz = URLEncoder.encode(cleanTz, "UTF-8")
         val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-            "&current=temperature_2m,relative_humidity_2m,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code" +
-            "&hourly=pressure_msl&forecast_days=1&wind_speed_unit=ms&timezone=$encTz"
+            "&current=temperature_2m,relative_humidity_2m,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,cloud_cover,uv_index,is_day" +
+            "&hourly=pressure_msl,uv_index,shortwave_radiation,direct_radiation,cloud_cover" +
+            "&daily=uv_index_max,shortwave_radiation_sum" +
+            "&forecast_days=1&wind_speed_unit=ms&timezone=$encTz"
         fetchHttpGetAsync(url, null, callbackName)
     }
 

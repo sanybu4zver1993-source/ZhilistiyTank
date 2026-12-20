@@ -874,6 +874,37 @@ textarea {
     font-weight: 800;
 }
 
+/* Solar Activity / WHO UV Index (mirrors pressure white=normal, yellow/orange/red=risk) */
+.uv-night {
+    color: #9aa5b1;
+    font-weight: 600;
+}
+
+.uv-low {
+    color: #e6edf3;
+    font-weight: 600;
+}
+
+.uv-mod {
+    color: #facc15;
+    font-weight: 700;
+}
+
+.uv-high {
+    color: #ff7b5c;
+    font-weight: 700;
+}
+
+.uv-vhigh {
+    color: #ff2e4c;
+    font-weight: 800;
+}
+
+.uv-extreme {
+    color: #ff1f8f;
+    font-weight: 800;
+}
+
 /* Compact Square Copy Button under Chat Bubbles & Photographer Verdict */
 .chat-msg-footer {
     display: flex;

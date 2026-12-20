@@ -6133,4 +6133,41 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertTrue(manifest.contains("Дневник: Фоновый сервис"))
     }
   }
+
+  @Test
+  fun dnevnikSolarUv_openMeteo_spfAdvice_and_chernihivCoords() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    val indexHtml = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(indexHtml.contains("id=\"uvStatusBadge\""))
+    org.junit.Assert.assertTrue(indexHtml.contains("id=\"solarDetailBox\""))
+    org.junit.Assert.assertTrue(indexHtml.contains("Погода, солнце и бури"))
+
+    val styleCss = context.assets.open("style.css").bufferedReader().use { it.readText() }
+    listOf(".uv-night", ".uv-low", ".uv-mod", ".uv-high", ".uv-vhigh", ".uv-extreme").forEach { cls ->
+      org.junit.Assert.assertTrue("Missing UV color class $cls in style.css", styleCss.contains(cls))
+    }
+
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("51.5190, 31.3195"))
+    org.junit.Assert.assertTrue(appJs.contains("WEATHER_CACHE_TTL_MS = 60 * 60 * 1000"))
+    org.junit.Assert.assertTrue(appJs.contains("classifyUvIndex"))
+    org.junit.Assert.assertTrue(appJs.contains("buildSpfAdvice"))
+    org.junit.Assert.assertTrue(appJs.contains("shortwave_radiation,direct_radiation,cloud_cover"))
+    org.junit.Assert.assertTrue(appJs.contains("uv_index_max,shortwave_radiation_sum"))
+    org.junit.Assert.assertTrue(appJs.contains("window.refreshWeather(false);"))
+
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(aiJs.contains("w.uvIndex"))
+    org.junit.Assert.assertTrue(aiJs.contains("w.shortwaveWm2"))
+
+    val mainKt = java.io.File("src/main/java/com/example/MainActivity.kt")
+    if (mainKt.exists()) {
+      val src = mainKt.readText()
+      org.junit.Assert.assertTrue(src.contains("51.5190&longitude=31.3195"))
+      org.junit.Assert.assertTrue(src.contains("uv_index,is_day"))
+      org.junit.Assert.assertTrue(src.contains("shortwave_radiation,direct_radiation,cloud_cover"))
+      org.junit.Assert.assertTrue(src.contains("uv_index_max,shortwave_radiation_sum"))
+    }
+  }
 }

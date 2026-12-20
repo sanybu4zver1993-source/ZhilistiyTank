@@ -6259,7 +6259,10 @@ function buildCoachPushPayload() {
     const env = window.getEnvironmentSnapshot ? window.getEnvironmentSnapshot() : {};
     const kpStr = env?.geomagnetic ? `Kp ${env.geomagnetic.currentKp} (${env.geomagnetic.currentLevel})` : "";
     const w = env?.weather;
-    const weatherStr = w ? `${w.tempC}°C ${w.condition || ""}, ветер ${w.windMs}м/с, давл.${w.pressureMmHg}мм (${w.pressureLabel || ""}, норма 748–765)` : "";
+    const uvPart = (w && Number.isFinite(Number(w.uvIndex)))
+        ? `, УФ ${w.uvIndex} (${w.uvLevel || ""}${Number.isFinite(Number(w.uvMaxToday)) ? `, макс ${w.uvMaxToday}` : ""}${Number.isFinite(Number(w.shortwaveWm2)) ? `, рад. ${w.shortwaveWm2} Вт/м²` : ""})`
+        : "";
+    const weatherStr = w ? `${w.tempC}°C ${w.condition || ""}, ветер ${w.windMs}м/с, давл.${w.pressureMmHg}мм (${w.pressureLabel || ""}, норма 748–765)${uvPart}` : "";
 
     const liveParts = [
         `Домашний контур (учитывай микроклимат внутри vs улицу)`,

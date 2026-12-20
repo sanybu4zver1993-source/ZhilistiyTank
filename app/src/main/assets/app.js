@@ -1434,6 +1434,7 @@ window.hydrateAllUI = () => {
                     window.__lastEconomyPollMs = nowTs;
                 }
                 window.refreshAirAlerts(false);
+                window.refreshWeather(false);
                 window.refreshGeomagnetic(false);
             }
         }, 45000);
@@ -1622,6 +1623,9 @@ window.wipeRuntimeSensitiveDom = () => {
     lastWeatherSummaryHtml = "";
     lastWeatherDetailHtml = "";
     lastWeatherSnapshot = null;
+    lastUvBadgeText = "";
+    lastUvBadgeClass = "";
+    lastSolarDetailHtml = "";
     lastGeomagFetchMs = 0;
     lastGeomagBadgeText = "";
     lastGeomagBadgeClass = "";
@@ -2790,7 +2794,7 @@ window.updateFoodUI = () => {
 // --- Chernihiv Air Raid Alerts & Weather ---
 const CITY_MAP = {
     "Чернигов": {
-        coords: [51.4982, 31.2893],
+        coords: [51.5190, 31.3195],
         oblast: "Чернігівська область",
         raionUid: "140",
         matchKw: "черніг",
@@ -3389,7 +3393,10 @@ let lastWeatherCity = "";
 let lastWeatherSummary = "";
 let lastWeatherDetailHtml = "";
 let lastWeatherSnapshot = null;
-const WEATHER_CACHE_TTL_MS = 30 * 60 * 1000;
+let lastUvBadgeText = "";
+let lastUvBadgeClass = "";
+let lastSolarDetailHtml = "";
+const WEATHER_CACHE_TTL_MS = 60 * 60 * 1000;
 
 let lastGeomagFetchMs = 0;
 let lastGeomagBadgeText = "";
@@ -3444,6 +3451,61 @@ function classifyPressureMm(pressureMm) {
     return { status: "very_high", label: "высокое!", cls: "press-very-high" };
 }
 
+function classifyUvIndex(uvVal, isDay = 1) {
+    if (uvVal === null || uvVal === undefined || !Number.isFinite(Number(uvVal))) {
+        return { status: "unknown", label: "нет данных", cls: "text-muted", shortTag: "—", spfShort: "—" };
+    }
+    const uv = Math.max(0, Math.round(Number(uvVal) * 10) / 10);
+    if (uv < 0.1 || isDay === 0) {
+        return { status: "night", label: "ночь / нет солнца", cls: "uv-night", shortTag: "ночь", spfShort: "не нужен" };
+    }
+    if (uv < 3.0) {
+        return { status: "low", label: "низкое (норма)", cls: "uv-low", shortTag: "низк.", spfShort: "опц. 15–30" };
+    }
+    if (uv < 6.0) {
+        return { status: "moderate", label: "умеренное", cls: "uv-mod", shortTag: "умер.", spfShort: "SPF 30+" };
+    }
+    if (uv < 8.0) {
+        return { status: "high", label: "высокое", cls: "uv-high", shortTag: "высок.", spfShort: "SPF 30–50" };
+    }
+    if (uv < 11.0) {
+        return { status: "very_high", label: "очень высокое!", cls: "uv-vhigh", shortTag: "оч.выс.", spfShort: "SPF 50+" };
+    }
+    return { status: "extreme", label: "экстремальное!", cls: "uv-extreme", shortTag: "экстр.", spfShort: "SPF 50+!" };
+}
+
+function buildSpfAdvice(uvNow, uvMaxToday, directWm2, cloudPct, tempC, isDay, monthIdx) {
+    const isWinterMonth = monthIdx === 11 || monthIdx === 0 || monthIdx === 1;
+    const isSnowRisk = Number.isFinite(Number(tempC)) && Number(tempC) <= 0;
+    const brightDirect = Number.isFinite(Number(directWm2)) && Number(directWm2) >= 250;
+    const uv = Number.isFinite(Number(uvNow)) ? Number(uvNow) : 0;
+    const uvMax = Number.isFinite(Number(uvMaxToday)) ? Number(uvMaxToday) : uv;
+    const clouds = Number.isFinite(Number(cloudPct)) ? Number(cloudPct) : null;
+
+    if (isDay === 0 || uv < 0.1) {
+        if (uvMax >= 3.0) {
+            return `Сейчас темно (SPF не нужен). Днём пик УФ до ${uvMax.toFixed(1)} — планируй SPF 30+.`;
+        }
+        return "Сейчас темно, SPF не нужен. Обычное стекло днём режет UVB, но пропускает большую часть UVA.";
+    }
+    if (uv >= 8.0) {
+        return "SPF 50+ обязательно (улица и у солнечного окна), очки и минимум прямых лучей.";
+    }
+    if (uv >= 6.0) {
+        return "SPF 30–50 (если уже есть 50 — мажь смело). На улице и у окна лучше беречь лицо.";
+    }
+    if (uv >= 3.0) {
+        return `SPF 30+ на улицу и при прямом солнце у окна${isSnowRisk ? " (при снеге отражение усиливает дозу)" : ""}.`;
+    }
+    if (brightDirect || (isSnowRisk && (clouds === null || clouds < 60))) {
+        return `УФ низкий, но солнце яркое/снег отражает: при долгом сидении у солнечного окна или прогулке — SPF 15–30 (или SPF 50, если он уже есть).`;
+    }
+    if (isWinterMonth) {
+        return "Зима, УФ низкий: если балкон/окна не на юг и нет прямого солнца — SPF 15–30 хватит (SPF 50 можно спокойно домазывать ради привычки и защиты от UVA через стекло).";
+    }
+    return "УФ низкий: для короткого выхода SPF обычно не нужен, при долгой работе у окна — лёгкий SPF 15–30 от UVA.";
+}
+
 function windDegToCompass(deg) {
     const d = Number(deg);
     if (!Number.isFinite(d)) return "";
@@ -3476,6 +3538,10 @@ window.refreshWeather = (manual = false) => {
         if (el) el.innerText = "🌤 Выбери город";
         const det = document.getElementById("meteoDetailBox");
         if (det) det.innerHTML = `<span class="text-muted">Укажи город в <b>🗃 Досье</b> для прогноза погоды, ветра и давления.</span>`;
+        const uvBadge = document.getElementById("uvStatusBadge");
+        if (uvBadge) { uvBadge.innerText = "☀️ УФ: —"; uvBadge.className = "text-muted"; }
+        const sol = document.getElementById("solarDetailBox");
+        if (sol) sol.innerHTML = `<span class="text-muted">Укажи город в <b>🗃 Досье</b> для УФ-индекса и солнца.</span>`;
         return;
     }
     const now = Date.now();
@@ -3487,6 +3553,13 @@ window.refreshWeather = (manual = false) => {
         }
         const det = document.getElementById("meteoDetailBox");
         if (det && lastWeatherDetailHtml) det.innerHTML = lastWeatherDetailHtml;
+        const uvBadge = document.getElementById("uvStatusBadge");
+        if (uvBadge && lastUvBadgeText) {
+            uvBadge.innerText = lastUvBadgeText;
+            uvBadge.className = lastUvBadgeClass;
+        }
+        const sol = document.getElementById("solarDetailBox");
+        if (sol && lastSolarDetailHtml) sol.innerHTML = lastSolarDetailHtml;
         return;
     }
     if (manual) {
@@ -3494,6 +3567,8 @@ window.refreshWeather = (manual = false) => {
         if (el) el.innerText = `🌤 ${city.cityName}...`;
         const det = document.getElementById("meteoDetailBox");
         if (det) det.innerHTML = `<span class="text-muted">⏳ Обновление погоды, ветра и давления (${escapeHtml(city.cityName)})...</span>`;
+        const sol = document.getElementById("solarDetailBox");
+        if (sol) sol.innerHTML = `<span class="text-muted">⏳ Обновление УФ-индекса и солнечной радиации...</span>`;
     }
     if (window.AndroidBridge && window.AndroidBridge.fetchWeatherAsyncWithTz) {
         window.AndroidBridge.fetchWeatherAsyncWithTz(city.coords[0], city.coords[1], city.timezone || "auto", "onWeatherLoaded");
@@ -3501,7 +3576,7 @@ window.refreshWeather = (manual = false) => {
         window.AndroidBridge.fetchWeatherAsync(city.coords[0], city.coords[1], "onWeatherLoaded");
     } else {
         const tzParam = encodeURIComponent(city.timezone || "auto");
-        fetch(`https://api.open-meteo.com/v1/forecast?latitude=${city.coords[0]}&longitude=${city.coords[1]}&current=temperature_2m,relative_humidity_2m,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code&hourly=pressure_msl&forecast_days=1&wind_speed_unit=ms&timezone=${tzParam}`)
+        fetch(`https://api.open-meteo.com/v1/forecast?latitude=${city.coords[0]}&longitude=${city.coords[1]}&current=temperature_2m,relative_humidity_2m,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,cloud_cover,uv_index,is_day&hourly=pressure_msl,uv_index,shortwave_radiation,direct_radiation,cloud_cover&daily=uv_index_max,shortwave_radiation_sum&forecast_days=1&wind_speed_unit=ms&timezone=${tzParam}`)
             .then(r => r.text())
             .then(body => window.onWeatherLoaded(JSON.stringify({ ok: true, body })))
             .catch(() => window.onWeatherLoaded(JSON.stringify({ ok: false, error: "Сетевой сбой" })));
@@ -3513,6 +3588,8 @@ window.onWeatherLoaded = (wrapperStr) => {
     const renderWeatherOffline = (reasonText) => {
         const det = document.getElementById("meteoDetailBox");
         const ws = document.getElementById("weatherStatus");
+        const uvBadge = document.getElementById("uvStatusBadge");
+        const sol = document.getElementById("solarDetailBox");
         const errEsc = escapeHtml(reasonText || "оффлайн");
         if (lastWeatherDetailHtml && lastWeatherFetchMs > 0) {
             const ageMin = Math.max(1, Math.round((Date.now() - lastWeatherFetchMs) / 60000));
@@ -3522,9 +3599,18 @@ window.onWeatherLoaded = (wrapperStr) => {
             if (det) {
                 det.innerHTML = `<div class="text-xs text-warning mb-1">⚠️ Оффлайн (${errEsc} · данные ${ageMin} мин назад):</div>${lastWeatherDetailHtml}`;
             }
+            if (uvBadge && lastUvBadgeText) {
+                uvBadge.innerText = `${lastUvBadgeText} · оффлайн`;
+                uvBadge.className = "text-warning";
+            }
+            if (sol && lastSolarDetailHtml) {
+                sol.innerHTML = `<div class="text-xs text-warning mb-1">⚠️ УФ из кэша (${ageMin} мин назад):</div>${lastSolarDetailHtml}`;
+            }
         } else {
             if (ws) ws.innerText = "🌤 Оффлайн";
             if (det) det.innerHTML = `<span class="text-danger">Погода недоступна (${errEsc}).</span>`;
+            if (uvBadge) { uvBadge.innerText = "☀️ УФ: оффлайн"; uvBadge.className = "text-warning"; }
+            if (sol) sol.innerHTML = `<span class="text-danger">УФ и солнце недоступны (${errEsc}).</span>`;
         }
     };
     try {
@@ -3554,17 +3640,63 @@ window.onWeatherLoaded = (wrapperStr) => {
             const pressInfo = classifyPressureMm(pressureMm);
 
             let trendMm3h = null;
-            if (data.hourly && Array.isArray(data.hourly.time) && Array.isArray(data.hourly.pressure_msl) && cur.time) {
+            let hourIdx = -1;
+            if (data.hourly && Array.isArray(data.hourly.time) && cur.time) {
                 const targetPrefix = String(cur.time).slice(0, 13);
-                let idx = data.hourly.time.findIndex(t => String(t).startsWith(targetPrefix));
-                if (idx >= 3) {
-                    const pNow = Number(data.hourly.pressure_msl[idx]);
-                    const pPrev = Number(data.hourly.pressure_msl[idx - 3]);
-                    if (Number.isFinite(pNow) && Number.isFinite(pPrev)) {
-                        trendMm3h = Math.round((pNow - pPrev) * 0.750062);
-                    }
+                hourIdx = data.hourly.time.findIndex(t => String(t).startsWith(targetPrefix));
+            }
+            if (hourIdx >= 3 && data.hourly && Array.isArray(data.hourly.pressure_msl)) {
+                const pNow = Number(data.hourly.pressure_msl[hourIdx]);
+                const pPrev = Number(data.hourly.pressure_msl[hourIdx - 3]);
+                if (Number.isFinite(pNow) && Number.isFinite(pPrev)) {
+                    trendMm3h = Math.round((pNow - pPrev) * 0.750062);
                 }
             }
+
+            // Solar / UV Index & Radiation (Open-Meteo current + hourly + daily)
+            const isDay = cur.is_day !== undefined && cur.is_day !== null ? Number(cur.is_day) : 1;
+            const rawUvCur = Number.isFinite(Number(cur.uv_index))
+                ? Number(cur.uv_index)
+                : (hourIdx >= 0 && Array.isArray(data.hourly?.uv_index) && Number.isFinite(Number(data.hourly.uv_index[hourIdx]))
+                    ? Number(data.hourly.uv_index[hourIdx])
+                    : NaN);
+            const uvNow = Number.isFinite(rawUvCur) ? Math.max(0, Math.round(rawUvCur * 10) / 10) : null;
+            const cloudPct = Number.isFinite(Number(cur.cloud_cover))
+                ? Math.round(Number(cur.cloud_cover))
+                : (hourIdx >= 0 && Array.isArray(data.hourly?.cloud_cover) && Number.isFinite(Number(data.hourly.cloud_cover[hourIdx]))
+                    ? Math.round(Number(data.hourly.cloud_cover[hourIdx]))
+                    : null);
+            const shortwaveWm2 = (hourIdx >= 0 && Array.isArray(data.hourly?.shortwave_radiation) && Number.isFinite(Number(data.hourly.shortwave_radiation[hourIdx])))
+                ? Math.round(Number(data.hourly.shortwave_radiation[hourIdx]))
+                : null;
+            const directWm2 = (hourIdx >= 0 && Array.isArray(data.hourly?.direct_radiation) && Number.isFinite(Number(data.hourly.direct_radiation[hourIdx])))
+                ? Math.round(Number(data.hourly.direct_radiation[hourIdx]))
+                : null;
+            const rawUvMax = Array.isArray(data.daily?.uv_index_max) ? Number(data.daily.uv_index_max[0]) : NaN;
+            let uvMaxToday = Number.isFinite(rawUvMax) ? Math.max(0, Math.round(rawUvMax * 10) / 10) : null;
+            let uvPeakHour = "";
+            if (Array.isArray(data.hourly?.uv_index) && Array.isArray(data.hourly?.time)) {
+                let bestUv = -1;
+                let bestTime = "";
+                for (let i = 0; i < data.hourly.uv_index.length; i++) {
+                    const v = Number(data.hourly.uv_index[i]);
+                    if (Number.isFinite(v) && v > bestUv) {
+                        bestUv = v;
+                        bestTime = String(data.hourly.time[i] || "");
+                    }
+                }
+                if (bestUv >= 0) {
+                    if (uvMaxToday === null) uvMaxToday = Math.round(bestUv * 10) / 10;
+                    if (bestUv >= 0.1 && bestTime.length >= 16) uvPeakHour = bestTime.slice(11, 16);
+                }
+            }
+            const rawSolarSum = Array.isArray(data.daily?.shortwave_radiation_sum) ? Number(data.daily.shortwave_radiation_sum[0]) : NaN;
+            const solarSumMj = Number.isFinite(rawSolarSum) ? Math.round(rawSolarSum * 10) / 10 : null;
+
+            const uvInfo = classifyUvIndex(uvNow, isDay);
+            const uvMaxInfo = classifyUvIndex(uvMaxToday, 1);
+            const monthIdx = new Date().getMonth();
+            const spfAdvice = buildSpfAdvice(uvNow, uvMaxToday, directWm2, cloudPct, temp, isDay, monthIdx);
 
             const wmo = wmoWeatherInfo(cur.weather_code, temp);
             const city = getCityInfo();
@@ -3593,10 +3725,34 @@ window.onWeatherLoaded = (wrapperStr) => {
                 ? `🌡 Давление: <span class="${pressInfo.cls}">${pressureMm} мм рт. ст. (${escapeHtml(pressInfo.label)})</span> <span class="text-xs text-muted">(норма 748–765 · ${pressureHpa} гПа)</span> · ${trendHtml}`
                 : `🌡 Давление: <span class="text-muted">нет данных</span>`;
 
+            const updatedHm = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
             const detailHtml = `
                 <div>${wmo.icon} <b>${escapeHtml(city.cityName)}: ${escapeHtml(tempStr)}°C</b> <span class="text-muted">(${escapeHtml(wmo.text)}${humNote})</span></div>
                 <div>💨 Ветер: <b>${escapeHtml(windStr)} м/с${dirNote}</b>${gustNote}</div>
                 <div>${pressLine}</div>
+            `;
+
+            const uvBadgeText = uvNow !== null
+                ? `☀️ УФ ${uvNow.toFixed(1)} (${uvInfo.shortTag})`
+                : "☀️ УФ: —";
+            const uvBadgeClass = uvNow !== null ? uvInfo.cls : "text-muted";
+
+            const uvNowStr = uvNow !== null
+                ? `<span class="${uvInfo.cls}">${uvNow.toFixed(1)} (${escapeHtml(uvInfo.label)})</span>`
+                : `<span class="text-muted">нет данных</span>`;
+            const uvMaxPart = uvMaxToday !== null
+                ? ` · пик дня: <span class="${uvMaxInfo.cls}">${uvMaxToday.toFixed(1)}</span>${uvPeakHour ? ` (${escapeHtml(uvPeakHour)})` : ""}`
+                : "";
+            const radParts = [];
+            if (shortwaveWm2 !== null) radParts.push(`общ. <b>${shortwaveWm2} Вт/м²</b>`);
+            if (directWm2 !== null) radParts.push(`прям. <b>${directWm2} Вт/м²</b>`);
+            if (cloudPct !== null) radParts.push(`облачн. <b>${cloudPct}%</b>`);
+            if (solarSumMj !== null) radParts.push(`за день <b>${solarSumMj} МДж/м²</b>`);
+            const radLine = radParts.length ? radParts.join(" · ") : "нет данных по радиации";
+            const solarHtml = `
+                <div>☀️ Солнце / УФ: ${uvNowStr}${uvMaxPart}</div>
+                <div class="text-xs text-muted mt-1">🔆 Радиация: ${radLine}</div>
+                <div class="text-xs mt-1" style="line-height:1.35;">🧴 <b>SPF:</b> ${escapeHtml(spfAdvice)} <span class="text-muted">(обновл. ${escapeHtml(updatedHm)} · авто 1ч)</span></div>
             `;
 
             lastWeatherFetchMs = Date.now();
@@ -3604,6 +3760,9 @@ window.onWeatherLoaded = (wrapperStr) => {
             lastWeatherSummary = text;
             lastWeatherSummaryHtml = headerHtml;
             lastWeatherDetailHtml = detailHtml;
+            lastUvBadgeText = uvBadgeText;
+            lastUvBadgeClass = uvBadgeClass;
+            lastSolarDetailHtml = solarHtml;
             lastWeatherSnapshot = {
                 city: city.cityName,
                 tempC: temp,
@@ -3618,13 +3777,30 @@ window.onWeatherLoaded = (wrapperStr) => {
                 pressureNormRange: "748-765 мм рт. ст.",
                 pressureHpa: pressureHpa,
                 pressureDelta3hMm: trendMm3h,
-                updatedAt: new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })
+                uvIndex: uvNow,
+                uvLevel: uvInfo.label,
+                uvStatus: uvInfo.status,
+                uvMaxToday: uvMaxToday,
+                uvPeakHour: uvPeakHour,
+                shortwaveWm2: shortwaveWm2,
+                directWm2: directWm2,
+                cloudCoverPct: cloudPct,
+                solarSumMj: solarSumMj,
+                spfAdvice: spfAdvice,
+                updatedAt: updatedHm
             };
 
             const wsEl = document.getElementById("weatherStatus");
             if (wsEl) wsEl.innerHTML = headerHtml;
             const detEl = document.getElementById("meteoDetailBox");
             if (detEl) detEl.innerHTML = detailHtml;
+            const uvEl = document.getElementById("uvStatusBadge");
+            if (uvEl) {
+                uvEl.innerText = uvBadgeText;
+                uvEl.className = uvBadgeClass;
+            }
+            const solEl = document.getElementById("solarDetailBox");
+            if (solEl) solEl.innerHTML = solarHtml;
         } else {
             renderWeatherOffline("неверный ответ");
         }
@@ -4092,8 +4268,8 @@ window.HELP_TOPICS = {
         body: "Быстрая сводка под выбранный сценарий дня:\n• «Озвучить (0 ток.)» — собирает данные локально (сон, свет, ЦНС, план дня) и сразу читает вслух без траты лимитов.\n• «Умный брифинг» — живой разбор из выбранного провайдера.\n• «В звонок» — открывает экран входящего вызова от Вики с этим текстом."
     },
     meteo: {
-        title: "🌦 Погода и Магнитные бури",
-        body: "Локальная сводка погоды (Open-Meteo) и магнитных бурь (NOAA SWPC).\n\nНормы атмосферного давления (мм рт. ст.):\n• < 740 — очень низкое\n• 740–747 — пониженное\n• 748–765 — норма\n• 766–774 — повышенное\n• ≥ 775 — очень высокое"
+        title: "🌦 Погода, солнце и бури",
+        body: "Сводка погоды, солнечной активности (Open-Meteo, автообновление раз в час) и магнитных бурь (NOAA SWPC).\n\nНормы давления (мм рт. ст.):\n• < 740 — очень низкое\n• 740–747 — пониженное\n• 748–765 — норма (белый)\n• 766–774 — повышенное\n• ≥ 775 — очень высокое\n\nШкала УФ-индекса ВОЗ (и SPF):\n• 0 — ночь (SPF не нужен)\n• 0.1–2.9 — низкое (белый): зима/пасмурно; на улице коротко не нужен, у окна или со снегом — SPF 15–30\n• 3.0–5.9 — умеренное (жёлтый): SPF 30+\n• 6.0–7.9 — высокое (оранжевый): SPF 30–50\n• 8.0–10.9 — очень высокое (красный): SPF 50+\n• ≥ 11.0 — экстремальное (малиновый): SPF 50+ и тень\n\nПро окно: обычное стекло режет UVB (ожоги), но пропускает большую часть UVA (старение и пигментация). На северную/северо-западную сторону без прямого солнца зимой доза минимальна."
     },
     cns: {
         title: "🔋 Ресурс ЦНС и Триггеры",
@@ -4272,7 +4448,7 @@ window.verifyDomContract = () => {
         "dashMoodChips", "cnsMoodChips", "hidePrivateDossierFromAi",
         "photoPreviewImg", "photoResultCard", "photoManualNoteInput", "dossierFullText",
         "trainerModelSelect", "visionModelSelect", "appVersionBadge",
-        "settingFlagSecure", "settingStealthFacade", "settingBgAutoLock", "meteoDetailBox", "geomagDetailBox", "kpStatusBadge",
+        "settingFlagSecure", "settingStealthFacade", "settingBgAutoLock", "meteoDetailBox", "solarDetailBox", "uvStatusBadge", "geomagDetailBox", "kpStatusBadge",
         "calcExprSub", "keyRingRamBadge",
         "visionStyleSelect", "trainerStyleSelect", "settingsAiStyleSelect", "settingsLangSelect",
         "squatPlanTextarea", "weeklyWorkoutTextarea", "coachPushEnabledToggle",

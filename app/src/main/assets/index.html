@@ -256,6 +256,7 @@
                 <span id="batteryStatus">🔋 ЦНС: --</span>
                 <button id="airAlertStatus" class="alert-pill" onclick="refreshAirAlerts(true)">📡 Радар тревог...</button>
                 <span id="weatherStatus" onclick="refreshEnvironmentTelemetry(true)" style="cursor:pointer;">🌤 Город...</span>
+                <span id="uvStatusBadge" onclick="refreshEnvironmentTelemetry(true)" style="cursor:pointer;" title="Солнечная активность (УФ-индекс · Open-Meteo)">☀️ УФ: —</span>
                 <span id="kpStatusBadge" onclick="refreshEnvironmentTelemetry(true)" style="cursor:pointer;" title="Магнитные бури (NOAA SWPC)">🧲 Бури: —</span>
                 <span id="blackoutStatusBadge" onclick="showModule('dashboard')" style="cursor:pointer;" title="График отключений света">⚡ Свет: —</span>
             </div>
@@ -367,13 +368,15 @@
 
                     <div id="meteoSpaceCard" class="card mb-2">
                         <div class="card-head">
-                            <h3 data-i18n="meteo_title">🌦 Погода и Магнитные бури</h3>
+                            <h3 data-i18n="meteo_title">🌦 Погода, солнце и бури</h3>
                             <div class="card-head-actions">
-                                <button type="button" class="help-dot-btn" onclick="openHelpTopic('meteo')" aria-label="Справка по погоде и давлению">?</button>
+                                <button type="button" class="help-dot-btn" onclick="openHelpTopic('meteo')" aria-label="Справка по погоде, солнцу и давлению">?</button>
                                 <button class="btn btn-outline btn-sm" style="width:auto;" data-i18n="btn_refresh" onclick="refreshEnvironmentTelemetry(true)">🔄</button>
                             </div>
                         </div>
                         <div id="meteoDetailBox" class="text-sm text-muted">Загрузка ветра и давления (Open-Meteo)...</div>
+                        <hr class="border-gray" style="margin:8px 0;">
+                        <div id="solarDetailBox" class="text-sm text-muted">Загрузка УФ-индекса и солнца (Open-Meteo)...</div>
                         <hr class="border-gray" style="margin:8px 0;">
                         <div id="geomagDetailBox" class="text-sm text-muted">Загрузка магнитных бурь (NOAA SWPC)...</div>
                     </div>
