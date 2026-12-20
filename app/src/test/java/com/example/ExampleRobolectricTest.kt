@@ -5970,4 +5970,120 @@ class ExampleRobolectricTest {
       VaultGalleryManager.wipeAll(context)
     }
   }
+
+  @Test
+  fun systemPrefsMigrator_migratesAllTypes_deletesLegacy_andIsIdempotent() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val legacyName = "TankLegacyMigratorTest"
+    val newName = "migrator_neutral_state_test"
+    try {
+      SystemPrefsMigrator.clearWithLegacy(context, newName, legacyName)
+
+      val legacySp = context.getSharedPreferences(legacyName, Context.MODE_PRIVATE)
+      val written = legacySp.edit()
+        .putString("k_str", "hello_raschet")
+        .putInt("k_int", 42)
+        .putLong("k_long", 123456789012L)
+        .putFloat("k_float", 3.5f)
+        .putBoolean("k_bool", true)
+        .putStringSet("k_set", setOf("alpha", "beta"))
+        .commit()
+      org.junit.Assert.assertTrue(written)
+
+      val migrated = SystemPrefsMigrator.prefs(context, newName, legacyName)
+      assertEquals("hello_raschet", migrated.getString("k_str", null))
+      assertEquals(42, migrated.getInt("k_int", -1))
+      assertEquals(123456789012L, migrated.getLong("k_long", -1L))
+      assertEquals(3.5f, migrated.getFloat("k_float", 0f), 0.001f)
+      assertEquals(true, migrated.getBoolean("k_bool", false))
+      assertEquals(setOf("alpha", "beta"), migrated.getStringSet("k_set", emptySet()))
+
+      // Legacy prefs must be empty and XML file removed from shared_prefs/
+      org.junit.Assert.assertTrue(
+        context.getSharedPreferences(legacyName, Context.MODE_PRIVATE).all.isEmpty()
+      )
+      val legacyXml = java.io.File(context.applicationInfo.dataDir, "shared_prefs/$legacyName.xml")
+      org.junit.Assert.assertFalse("Legacy Tank* XML must be deleted after commit()", legacyXml.exists())
+
+      // Re-running migration must be idempotent and preserve values
+      val second = SystemPrefsMigrator.prefs(context, newName, legacyName)
+      assertEquals("hello_raschet", second.getString("k_str", null))
+      assertEquals(42, second.getInt("k_int", -1))
+
+      // clearWithLegacy leaves both empty
+      SystemPrefsMigrator.clearWithLegacy(context, newName, legacyName)
+      org.junit.Assert.assertTrue(
+        context.getSharedPreferences(newName, Context.MODE_PRIVATE).all.isEmpty()
+      )
+    } finally {
+      SystemPrefsMigrator.clearWithLegacy(context, newName, legacyName)
+    }
+  }
+
+  @Test
+  fun notificationChannels_newNeutralIdsHaveExpectedImportanceSoundAndDeleteLegacy() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+
+    // Seed old channel IDs to verify deletion on upgrade
+    listOf(
+      "tank_coach_v3", "tank_blackout_v3", "tank_water_sip", "tank_alerts",
+      "vika_incoming_call_v2", "vika_incoming_call_alert_v1", "vika_call_quiet_v1"
+    ).forEach { oldId ->
+      nm.createNotificationChannel(
+        android.app.NotificationChannel(oldId, "old", android.app.NotificationManager.IMPORTANCE_DEFAULT)
+      )
+    }
+
+    CoachScheduler.ensureCoachChannel(context)
+    WaterSyncBus.ensureWaterChannel(context)
+    VikaCallService.ensureCallChannels(context)
+    val activity = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).get()
+    val bridge = WebAppInterface(
+      activity,
+      android.webkit.WebView(context),
+      VaultManager(context)
+    )
+    bridge.showNotification("Расчёт", "Тест канала")
+
+    val daily = nm.getNotificationChannel("daily_sync_v4")
+    val blackout = nm.getNotificationChannel("power_schedule_v4")
+    val water = nm.getNotificationChannel("daily_counter_alert")
+    val sys = nm.getNotificationChannel("system_alerts")
+    val screen = nm.getNotificationChannel("audio_alert_screen_v1")
+    val ring = nm.getNotificationChannel("audio_alert_ring_v1")
+    val quiet = nm.getNotificationChannel("audio_alert_quiet_v1")
+
+    org.junit.Assert.assertNotNull(daily)
+    org.junit.Assert.assertNotNull(blackout)
+    org.junit.Assert.assertNotNull(water)
+    org.junit.Assert.assertNotNull(sys)
+    org.junit.Assert.assertNotNull(screen)
+    org.junit.Assert.assertNotNull(ring)
+    org.junit.Assert.assertNotNull(quiet)
+
+    assertEquals(android.app.NotificationManager.IMPORTANCE_HIGH, daily.importance)
+    assertEquals(android.app.NotificationManager.IMPORTANCE_HIGH, blackout.importance)
+    assertEquals(android.app.NotificationManager.IMPORTANCE_HIGH, water.importance)
+    assertEquals(android.app.NotificationManager.IMPORTANCE_HIGH, sys.importance)
+    assertEquals(android.app.NotificationManager.IMPORTANCE_HIGH, screen.importance)
+    assertEquals(android.app.NotificationManager.IMPORTANCE_HIGH, ring.importance)
+    assertEquals(android.app.NotificationManager.IMPORTANCE_LOW, quiet.importance)
+
+    org.junit.Assert.assertNotNull(daily.sound)
+    org.junit.Assert.assertNotNull(blackout.sound)
+    org.junit.Assert.assertNotNull(water.sound)
+    org.junit.Assert.assertTrue(daily.shouldVibrate())
+    org.junit.Assert.assertTrue(blackout.shouldVibrate())
+    org.junit.Assert.assertTrue(water.shouldVibrate())
+    org.junit.Assert.assertTrue(sys.shouldVibrate())
+    org.junit.Assert.assertTrue(ring.shouldVibrate())
+
+    listOf(
+      "tank_coach_v3", "tank_blackout_v3", "tank_water_sip", "tank_alerts",
+      "vika_incoming_call_v2", "vika_incoming_call_alert_v1", "vika_call_quiet_v1"
+    ).forEach { oldId ->
+      org.junit.Assert.assertNull("Legacy channel $oldId must be deleted", nm.getNotificationChannel(oldId))
+    }
+  }
 }

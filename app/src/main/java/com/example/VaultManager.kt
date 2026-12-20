@@ -37,7 +37,7 @@ class VaultManager(private val context: Context) {
     private val vaultFile = File(context.noBackupFilesDir, "tank_state.bin")
     private val vaultBakFile = File(context.noBackupFilesDir, "tank_state.bin.bak")
     private val vaultTempFile = File(context.noBackupFilesDir, "tank_state.bin.tmp")
-    private val metaPrefs = context.getSharedPreferences("TankVaultMeta", Context.MODE_PRIVATE)
+    private val metaPrefs = SystemPrefsMigrator.prefs(context, "vault_meta_state", "TankVaultMeta")
 
     // Legacy v1 Keystore aliases (kept only for backward migration & full shred)
     private val legacyKeyAlias = "veiny_tank_hw_pepper_v1"

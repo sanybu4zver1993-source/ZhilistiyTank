@@ -2370,7 +2370,20 @@ class WebAppInterface(
         val channelId = "system_alerts"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching { nm.deleteNotificationChannel("tank_alerts") }
-            val ch = NotificationChannel(channelId, "Уведомления и таймеры", NotificationManager.IMPORTANCE_HIGH)
+            val notifSound = runCatching {
+                android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+            }.getOrNull()
+            val attrs = android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val ch = NotificationChannel(channelId, "Уведомления и таймеры", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Системные уведомления и таймеры"
+                if (notifSound != null) setSound(notifSound, attrs)
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 90L, 70L, 120L)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+            }
             nm.createNotificationChannel(ch)
         }
         val launchIntent = Intent(context, MainActivity::class.java).apply {
