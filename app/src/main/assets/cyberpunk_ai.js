@@ -6240,6 +6240,7 @@ function buildCoachPushPayload() {
         dailyCommentTags: (dc.day === today && Array.isArray(dc.doneTags)) ? dc.doneTags.join(",").slice(0, 250) : "",
         skipCompletedCheckpoints: AppState.dailyComment?.skipCompleted !== false,
         langCode: window.TankI18n ? window.TankI18n.getLanguage() : (AppState.i18nLang || "ru"),
+        rewardSendCaptionToAi: AppState.coachPush?.rewardSendCaptionToAi !== false,
         rewardPhotosMeta: (Array.isArray(AppState.coachRewardGallery) ? AppState.coachRewardGallery : [])
             .filter(r => r && r.id)
             .slice(0, 60)
@@ -6247,7 +6248,9 @@ function buildCoachPushPayload() {
                 id: String(r.id),
                 role: r.role === "vision" ? "vision" : "trainer",
                 tags: Array.isArray(r.tags) ? r.tags.slice(0, 8) : [],
-                note: String(r.note || "").slice(0, 220)
+                note: String(r.note || "").slice(0, 220),
+                mediaType: r.mediaType === "video" ? "video" : "photo",
+                durationMs: Math.max(0, Math.round(Number(r.durationMs) || 0))
             }))
     };
 }
@@ -7347,6 +7350,15 @@ window.onRewardDelayChanged = (val) => {
     showToast(`⏱ Задержка бонус-кадра: ${AppState.coachPush.rewardDelaySec} сек`);
 };
 
+window.onRewardSendCaptionChanged = (checked) => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!AppState.coachPush) AppState.coachPush = {};
+    AppState.coachPush.rewardSendCaptionToAi = Boolean(checked);
+    if (window.flushVaultNow) window.flushVaultNow(); else saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    showToast(checked ? "📝 ИИ видит только название/подпись (0 байт медиа)" : "🔒 Даже подпись скрыта от облачного ИИ");
+};
+
 window.resetRewardCycleUI = () => {
     if (!window.assertVaultUnlocked()) return;
     if (!isMainVaultSlot0()) return showToast("🔒 Доступно только в основном контуре!");
@@ -7365,6 +7377,10 @@ window.renderRewardGalleryUI = () => {
     const delaySel = document.getElementById("rewardDelaySelect");
     if (delaySel) {
         delaySel.value = String(AppState.coachPush?.rewardDelaySec || 150);
+    }
+    const capChk = document.getElementById("rewardSendCaptionToAiToggle");
+    if (capChk) {
+        capChk.checked = AppState.coachPush?.rewardSendCaptionToAi !== false;
     }
     ensureGalleryCacheCurrent();
     const grid = document.getElementById("rewardGalleryGrid");
@@ -7399,7 +7415,7 @@ window.renderRewardGalleryUI = () => {
     }
 
     if (list.length === 0) {
-        grid.innerHTML = `<div class="text-xs text-muted" style="grid-column:1 / -1;padding:10px;text-align:center;background:#0d1117;border:1px dashed var(--border);border-radius:10px;">Пока пусто. Загрузи сюда фотки Вики (лифчик, спорт, домашние, 18+) — всё шифруется локально, без облака и цензуры!</div>`;
+        grid.innerHTML = `<div class="text-xs text-muted" style="grid-column:1 / -1;padding:10px;text-align:center;background:#0d1117;border:1px dashed var(--border);border-radius:10px;">Пока пусто. Загрузи сюда фото или видео Вики — всё шифруется локально (AES-256), без облака и цензуры!</div>`;
         return;
     }
 
@@ -7408,11 +7424,13 @@ window.renderRewardGalleryUI = () => {
         const safeId = escapeHtml(item.id || "");
         const cachedSrc = galleryThumbCache.map[item.id];
         if (!cachedSrc && item.id) toQueue.push(item.id);
-        const roleBadge = item.role === "vision" ? "📸" : "😈";
+        const isVid = item.mediaType === "video";
+        const roleBadge = isVid ? "🎬" : (item.role === "vision" ? "📸" : "😈");
         const isSeen = shownSet.has(item.id);
-        const cycleBadge = `<span class="gallery-seen-badge ${isSeen ? "seen" : ""}">${isSeen ? "✓ был" : "🔥 новый"}</span>`;
+        const durSec = isVid && Number(item.durationMs) > 0 ? ` ${Math.round(Number(item.durationMs) / 1000)}с` : "";
+        const cycleBadge = `<span class="gallery-seen-badge ${isSeen ? "seen" : ""}">${isSeen ? "✓ был" : "🔥 новый"}${durSec}</span>`;
         const tagCount = Array.isArray(item.tags) ? item.tags.length : 0;
-        const cap = item.note ? escapeHtml(item.note) : `${item.role === "vision" ? "Вика · Еда" : "Вика"} · ${tagCount} тег(а)`;
+        const cap = item.note ? escapeHtml(item.note) : `${isVid ? "Видео" : (item.role === "vision" ? "Вика · Еда" : "Вика")} · ${tagCount} тег(а)`;
         return `
             <div class="gallery-card" data-reward-id="${safeId}" onclick="openRewardViewerModal('${safeId}')">
                 <span class="gallery-kind-badge">${roleBadge}</span>
@@ -7472,23 +7490,86 @@ window.captureRewardPhotoUI = async (useCamera = false) => {
     showToast("✅ Бонус-фото зашифровано локально (0 облака, 0 цензуры)!");
 };
 
+window.captureRewardVideoUI = async () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!isMainVaultSlot0()) return showToast("🔒 Доступно только в основном контуре!");
+    if (!window.AndroidBridge?.pickRewardVideoAndStoreAsync) {
+        return showToast("🎬 Загрузка видео доступна в Android APK");
+    }
+
+    const roleSel = document.getElementById("rewardPhotoRoleSelect");
+    const noteEl = document.getElementById("rewardPhotoNoteInput");
+    const role = roleSel?.value === "vision" ? "vision" : "trainer";
+    const note = (noteEl?.value || "").trim().slice(0, 200);
+    const mediaId = `rw_${role}_v_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+
+    showToast("🎬 Выбери видео до 64 МБ...");
+    const res = await callGalleryNativeAsync("pickRewardVideoAndStoreAsync", [mediaId], 120000);
+    if (!res.ok) {
+        if (!res.cancelled && !res.locked) showToast("❌ " + (res.error || "Не удалось сохранить видео"));
+        return;
+    }
+
+    ensureGalleryCacheCurrent();
+    if (res.thumbBase64) {
+        putGalleryThumbCache(mediaId, `data:image/jpeg;base64,${res.thumbBase64}`);
+    }
+
+    if (!Array.isArray(AppState.coachRewardGallery)) AppState.coachRewardGallery = [];
+    AppState.coachRewardGallery.unshift({
+        id: res.id || mediaId,
+        role,
+        mediaType: "video",
+        durationMs: Number(res.durationMs) || 0,
+        tags: selectedRewardUploadTags.slice(0, 8),
+        note,
+        ts: Date.now()
+    });
+    if (noteEl) noteEl.value = "";
+    if (window.flushVaultNow) window.flushVaultNow(); else saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    window.renderRewardGalleryUI();
+    showToast("✅ Видео-награда зашифрована локально (0 облака, 0 цензуры)!");
+};
+
+window.playRewardVideoUI = (mediaId) => {
+    if (!window.assertVaultUnlocked() || !isMainVaultSlot0()) return;
+    const item = (AppState.coachRewardGallery || []).find(it => it && it.id === mediaId);
+    const title = item?.role === "vision" ? "🎬 Видео-бонус · Еда" : "🎬 Видео-бонус от Вики";
+    const caption = item?.note || "";
+    if (window.AndroidBridge?.playRewardVideoNative) {
+        window.AndroidBridge.playRewardVideoNative(mediaId, title, caption);
+    } else {
+        showToast("Воспроизведение видео доступно в Android APK");
+    }
+};
+
 window.openRewardViewerModal = async (photoId) => {
     if (!window.assertVaultUnlocked() || !isMainVaultSlot0()) return;
     const item = (AppState.coachRewardGallery || []).find(it => it && it.id === photoId);
     const safeId = escapeHtml(photoId);
-    const roleTitle = item?.role === "vision" ? "📸 Бонус от Вики (Еда)" : "😈 Бонус от Вики";
+    const isVid = item?.mediaType === "video";
+    const roleTitle = isVid
+        ? (item?.role === "vision" ? "🎬 Видео-бонус (Еда)" : "🎬 Видео-бонус от Вики")
+        : (item?.role === "vision" ? "📸 Бонус от Вики (Еда)" : "😈 Бонус от Вики");
     const tagsStr = Array.isArray(item?.tags) && item.tags.length
         ? item.tags.map(k => REWARD_UPLOAD_TAGS.find(t => t.key === k)?.label || k).join(" · ")
         : "без тегов";
-    const noteHtml = item?.note ? `<div>• <b>Описание:</b> ${escapeHtml(item.note)}</div>` : "";
+    const durStr = isVid && Number(item?.durationMs) > 0 ? `<div>• <b>Длительность:</b> ${Math.round(Number(item.durationMs) / 1000)} сек</div>` : "";
+    const noteHtml = item?.note ? `<div>• <b>Название / подпись:</b> ${escapeHtml(item.note)}</div>` : "";
     const initialSrc = galleryThumbCache.map[photoId] || GALLERY_TRANSPARENT_SVG;
+    const playBtnHtml = isVid
+        ? `<button type="button" id="btnPlayRewardVideo" class="btn btn-primary" onclick="playRewardVideoUI('${safeId}')">▶️ Смотреть видео целиком (со звуком)</button>`
+        : "";
 
     window.openAppModal(roleTitle, `
         <div class="flex-col gap-2">
-            <img id="rewardFullViewerImg" src="${initialSrc}" alt="Бонус-кадр" style="width:100%;max-height:380px;object-fit:contain;border-radius:10px;background:#090d12;border:1px solid var(--border);">
-            <div id="rewardFullStatus" class="text-xs text-primary">⏳ Расшифровываю оригинал из локального контейнера...</div>
+            <img id="rewardFullViewerImg" src="${initialSrc}" alt="Бонус-кадр" style="width:100%;max-height:420px;object-fit:contain;border-radius:10px;background:#090d12;border:1px solid var(--border);">
+            ${playBtnHtml}
+            <div id="rewardFullStatus" class="text-xs text-primary">⏳ Расшифровываю ${isVid ? "обложку" : "оригинал"} из локального контейнера...</div>
             <div class="card bg-dark flex-col gap-1 text-xs" style="padding:8px;">
                 <div>• <b>Теги:</b> ${escapeHtml(tagsStr)}</div>
+                ${durStr}
                 ${noteHtml}
             </div>
             <div class="grid-3 gap-1">
@@ -7541,7 +7622,7 @@ window.triggerRewardNowUI = async (explicitPhotoId = "") => {
     if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     const dc = AppState.dailyComment || {};
     const hint = (dc.text || (Array.isArray(dc.doneTags) ? dc.doneTags.join(", ") : "") || "зачёт дня").slice(0, 140);
-    showToast("🎁 Отправляю уведомление с фоткой...");
+    showToast("🎁 Отправляю уведомление с наградой...");
     const res = await callGalleryNativeAsync("testRewardNotificationNowAsync", [explicitPhotoId || "", hint], 20000);
     if (res.ok) {
         if (res.photoId) {
@@ -7551,7 +7632,7 @@ window.triggerRewardNowUI = async (explicitPhotoId = "") => {
             window.renderRewardGalleryUI();
         }
         if (window.drainNativeCoachMessages) window.drainNativeCoachMessages(true);
-        showToast("✅ Бонус-уведомление с фото отправлено в шторку и в чат!");
+        showToast(res.mediaType === "video" ? "✅ Уведомление с обложкой видео отправлено!" : "✅ Бонус-уведомление с полным фото отправлено!");
     } else if (!res.locked) {
         showToast("❌ " + (res.error || "Не удалось отправить бонус-кадр"));
     }

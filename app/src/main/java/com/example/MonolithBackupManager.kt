@@ -425,6 +425,7 @@ object MonolithBackupManager {
         }
 
         val photoIds = VaultGalleryManager.listEncryptedFullPhotoIds(ctx)
+        val rewardVideoIds = VaultGalleryManager.listEncryptedVideoIds(ctx)
         val galleryDir = File(ctx.noBackupFilesDir, "vault_gallery")
         val loopFiles = listSafeMediaFiles(File(ctx.noBackupFilesDir, VikaCallManager.VIDEO_LOOP_DIR_NAME))
         val greetingFiles = listSafeMediaFiles(File(ctx.noBackupFilesDir, VikaCallManager.VIDEO_GREETING_DIR_NAME))
@@ -433,6 +434,10 @@ object MonolithBackupManager {
         var estimatedSourceBytes = vaultRawJsonUtf8.size.toLong() + 65_536L
         for (id in photoIds) {
             val f = File(galleryDir, "$id.full.enc")
+            if (f.isFile) estimatedSourceBytes += f.length()
+        }
+        for (id in rewardVideoIds) {
+            val f = File(galleryDir, "$id.vid.enc")
             if (f.isFile) estimatedSourceBytes += f.length()
         }
         for (f in loopFiles + greetingFiles + clipFiles) {
@@ -511,6 +516,19 @@ object MonolithBackupManager {
                     }
 
                     // 3. Large videos & voice clips streamed directly in 64 KB chunks
+                    for (vidId in rewardVideoIds) {
+                        val safeId = vidId.trim()
+                        if (!SAFE_ID_REGEX.matches(safeId)) continue
+                        val tmpVid = File.createTempFile("vtmon_rwv_", ".mp4", ctx.cacheDir)
+                        try {
+                            if (VaultGalleryManager.decryptVideoToTempFileForBackup(ctx, safeId, tmpVid)) {
+                                totalWrittenPlain += streamFileIntoZip(tmpVid, "gallery_videos/$safeId.mp4", zos, copyBuf)
+                                exportedVideos++
+                            }
+                        } finally {
+                            if (tmpVid.exists()) runCatching { tmpVid.delete() }
+                        }
+                    }
                     for (f in loopFiles) {
                         totalWrittenPlain += streamFileIntoZip(f, "media/video_loop/${f.name}", zos, copyBuf)
                         exportedVideos++
@@ -732,6 +750,18 @@ object MonolithBackupManager {
             // 3. Stream video/audio files into live noBackupFilesDir
             var restoredVideos = 0
             var restoredClips = 0
+            val rewardVidStage = File(stagingDir, "gallery_videos")
+            if (rewardVidStage.isDirectory) {
+                rewardVidStage.listFiles()?.forEach { f ->
+                    if (f.isFile && f.name.endsWith(".mp4")) {
+                        val vidId = f.name.removeSuffix(".mp4")
+                        if (SAFE_ID_REGEX.matches(vidId)) {
+                            val r = VaultGalleryManager.importPlainVideoFile(ctx, vidId, f, generatePosterIfMissing = false)
+                            if (r.optBoolean("ok", false)) restoredVideos++
+                        }
+                    }
+                }
+            }
             val loopStage = File(stagingDir, "media/video_loop")
             if (loopStage.isDirectory) {
                 val dstDir = VikaCallManager.videoLoopDir(ctx)

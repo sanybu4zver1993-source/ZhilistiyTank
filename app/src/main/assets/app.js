@@ -1374,6 +1374,10 @@ window.hydrateAllUI = () => {
         if (pendingMod && String(pendingMod).trim() && window.showModule) {
             window.showModule(String(pendingMod).trim());
         }
+        const pendingRw = window.AndroidBridge?.consumePendingOpenRewardId?.();
+        if (pendingRw && String(pendingRw).trim() && window.onNativeOpenReward) {
+            setTimeout(() => window.onNativeOpenReward(String(pendingRw).trim()), 180);
+        }
     } catch (_) {}
 
     if (!alertPollInterval) {
@@ -1398,6 +1402,14 @@ window.onNativeDeepLinkModule = (mod) => {
     if (!clean) return;
     if (VaultSession.unlocked && window.showModule) {
         window.showModule(clean);
+    }
+};
+
+window.onNativeOpenReward = (rewardId) => {
+    const clean = String(rewardId || "").trim();
+    if (!clean) return;
+    if (VaultSession.unlocked && VaultSession.slot === 0 && window.openRewardViewerModal) {
+        window.openRewardViewerModal(clean);
     }
 };
 
@@ -4049,7 +4061,7 @@ window.HELP_TOPICS = {
     },
     dossier_rewards: {
         title: "🎭 Мотивация от Вики (18+)",
-        body: "Фотографии, 18+ теги и твои описания шифруются локально в Слот 0 (AES-256-GCM) и НИКОГДА не уходят во внешние облачные ИИ (0 байт в облако, 0 цензуры).\n\nКолода крутится строго без повторов до конца цикла: в чате, после еды и в пушах. При желании цикл можно сбросить кнопкой «Новый цикл»."
+        body: "Фото и видео (до 64 МБ) шифруются локально в Слот 0 (AES-256-GCM) и НИКОГДА не уходят во внешние облачные ИИ (0 байт медиа в облако, 0 цензуры).\n\n• В шторке Android/HyperOS фото и обложка видео теперь вписываются целиком в 16:9 с мягким фоном (без обрезки!). На видео виден значок ▶ ВИДЕО — тап по пушу открывает полный просмотр.\n• Галочка «Передавать ИИ только название/подпись» даёт нейросети только твой текст-подпись (без пикселей/видео), чтобы она могла дерзко его обыграть."
     },
     dossier_gallery: {
         title: "📸 Личная крипто-галерея",

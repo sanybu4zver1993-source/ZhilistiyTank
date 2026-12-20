@@ -574,12 +574,17 @@
                         </div>
                         <div id="rewardUploadTagChips" class="flex flex-wrap gap-1"></div>
                         <div class="input-group">
-                            <label>Описание образа / позы для подписи</label>
-                            <input type="text" id="rewardPhotoNoteInput" maxlength="200" placeholder="Напр: в спортивном топе / в кружевном лифчике и трусиках">
+                            <label>Название / подпись (для ИИ, без отправки самого фото/видео)</label>
+                            <input type="text" id="rewardPhotoNoteInput" maxlength="200" placeholder="Напр: в спортивном топе / жаркое видео в кружевном">
                         </div>
-                        <div class="grid-3 gap-1">
+                        <label class="flex align-center gap-2 text-xs text-main" style="cursor:pointer; min-height:48px;">
+                            <input type="checkbox" id="rewardSendCaptionToAiToggle" class="checkbox" checked onchange="onRewardSendCaptionChanged(this.checked)">
+                            <span>📝 Передавать ИИ только название/подпись (0 байт фото/видео)</span>
+                        </label>
+                        <div class="grid-2 gap-1">
                             <button type="button" id="btnCaptureRewardCamera" class="btn btn-primary btn-sm" onclick="captureRewardPhotoUI(true)">📷 Камера</button>
-                            <button type="button" id="btnPickRewardGallery" class="btn btn-outline btn-sm" onclick="captureRewardPhotoUI(false)">🖼 Из галереи</button>
+                            <button type="button" id="btnPickRewardGallery" class="btn btn-outline btn-sm" onclick="captureRewardPhotoUI(false)">🖼 Фото из галереи</button>
+                            <button type="button" id="btnPickRewardVideo" class="btn btn-outline btn-sm" style="border-color:rgba(244,114,182,0.7); color:#f472b6;" onclick="captureRewardVideoUI()">🎬 Видео-награда</button>
                             <button type="button" id="btnSendRewardNow" class="btn btn-success btn-sm" onclick="triggerRewardNowUI()">🎁 Прислать</button>
                         </div>
                         <div id="rewardGalleryDeckStatus" class="reward-deck-status text-xs text-muted">🔒 Локально AES-256 · 0 байт в облако</div>

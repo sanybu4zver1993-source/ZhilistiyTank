@@ -3,8 +3,13 @@ package com.example
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
 import android.media.ExifInterface
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.StatFs
@@ -20,6 +25,8 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -54,6 +61,8 @@ object VaultGalleryManager {
     private const val TANKGAL_KDF_ITER_V1 = 150_000
     private const val TANKGAL_KDF_ITER_V2 = 600_000
     private const val TANKGAL_CHUNK_BYTES = 65_536
+    const val MAX_REWARD_VIDEO_BYTES = 64L * 1024L * 1024L
+    private const val PLAY_CACHE_DIR_NAME = "reward_play"
 
     private val SAFE_ID_REGEX = Regex("^[a-zA-Z0-9_-]{3,64}$")
 
@@ -343,14 +352,239 @@ object VaultGalleryManager {
         }.getOrNull()
     }
 
+    private fun buildFallbackVideoPosterBytes(): ByteArray {
+        val bmp = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(Color.rgb(13, 17, 23))
+        val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(180, 244, 114, 182)
+            style = Paint.Style.STROKE
+            strokeWidth = 6f
+        }
+        c.drawCircle(320f, 180f, 52f, ring)
+        val tri = Path().apply {
+            moveTo(304f, 152f)
+            lineTo(350f, 180f)
+            lineTo(304f, 208f)
+            close()
+        }
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(230, 244, 114, 182)
+            style = Paint.Style.FILL
+        }
+        c.drawPath(tri, fill)
+        val baos = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+        bmp.recycle()
+        return baos.toByteArray()
+    }
+
+    private fun encryptFileStreamGcm(ctx: Context, plainSrc: File, encDst: File, aadId: String) {
+        val key = getOrCreateKey(ctx)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        cipher.updateAAD("VTGalleryVidV1|$aadId".toByteArray(Charsets.UTF_8))
+        val iv = cipher.iv
+        val tmp = File(encDst.parentFile, encDst.name + ".tmp")
+        val buf = ByteArray(TANKGAL_CHUNK_BYTES)
+        try {
+            FileInputStream(plainSrc).use { fis ->
+                FileOutputStream(tmp).use { fos ->
+                    fos.write(iv)
+                    while (true) {
+                        val n = fis.read(buf)
+                        if (n <= 0) break
+                        val out = cipher.update(buf, 0, n)
+                        if (out != null && out.isNotEmpty()) fos.write(out)
+                    }
+                    val fin = cipher.doFinal()
+                    if (fin != null && fin.isNotEmpty()) fos.write(fin)
+                    fos.fd.sync()
+                }
+            }
+            if (!tmp.renameTo(encDst)) {
+                encDst.delete()
+                tmp.copyTo(encDst, overwrite = true)
+                shredFile(tmp)
+            }
+        } catch (t: Throwable) {
+            if (tmp.exists()) shredFile(tmp)
+            throw t
+        } finally {
+            buf.fill(0)
+        }
+    }
+
+    private fun decryptFileStreamGcm(ctx: Context, encSrc: File, plainDst: File, aadId: String): Boolean {
+        if (!encSrc.isFile || encSrc.length() < 12L + 16L) return false
+        val key = getOrCreateKey(ctx)
+        val buf = ByteArray(TANKGAL_CHUNK_BYTES)
+        try {
+            FileInputStream(encSrc).use { fis ->
+                val iv = ByteArray(12)
+                var ivRead = 0
+                while (ivRead < 12) {
+                    val r = fis.read(iv, ivRead, 12 - ivRead)
+                    if (r <= 0) return false
+                    ivRead += r
+                }
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+                cipher.updateAAD("VTGalleryVidV1|$aadId".toByteArray(Charsets.UTF_8))
+                FileOutputStream(plainDst).use { fos ->
+                    while (true) {
+                        val n = fis.read(buf)
+                        if (n <= 0) break
+                        val out = cipher.update(buf, 0, n)
+                        if (out != null && out.isNotEmpty()) fos.write(out)
+                    }
+                    val fin = cipher.doFinal()
+                    if (fin != null && fin.isNotEmpty()) fos.write(fin)
+                    fos.fd.sync()
+                }
+            }
+            return plainDst.isFile && plainDst.length() > 0L
+        } catch (_: Throwable) {
+            if (plainDst.exists()) shredFile(plainDst)
+            return false
+        } finally {
+            buf.fill(0)
+        }
+    }
+
+    @Synchronized
+    fun saveEncryptedVideoFromUri(ctx: Context, mediaId: String, uri: Uri): JSONObject {
+        val safeId = validateId(mediaId)
+        val staging = createStagingDir(ctx)
+        val tempVid = File(staging, "src.mp4")
+        val buf = ByteArray(TANKGAL_CHUNK_BYTES)
+        return try {
+            var copied = 0L
+            ctx.contentResolver.openInputStream(uri)?.use { ins ->
+                FileOutputStream(tempVid).use { fos ->
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n <= 0) break
+                        copied += n
+                        if (copied > MAX_REWARD_VIDEO_BYTES) {
+                            return JSONObject().put("ok", false).put("error", "Видео больше 64 МБ — выбери ролик покороче для 4 ГБ ОЗУ")
+                        }
+                        fos.write(buf, 0, n)
+                    }
+                    fos.fd.sync()
+                }
+            } ?: return JSONObject().put("ok", false).put("error", "Не удалось открыть видео")
+            if (copied <= 0L) return JSONObject().put("ok", false).put("error", "Пустой видеофайл")
+            if (!hasEnoughFreeSpace(ctx, copied + 4L * 1024L * 1024L)) {
+                return JSONObject().put("ok", false).put("error", "Недостаточно памяти для шифрования видео")
+            }
+            importPlainVideoFile(ctx, safeId, tempVid)
+        } catch (t: Throwable) {
+            JSONObject().put("ok", false).put("error", t.message ?: "Ошибка шифрования видео")
+        } finally {
+            buf.fill(0)
+            if (tempVid.exists()) shredFile(tempVid)
+            staging.deleteRecursively()
+        }
+    }
+
+    @Synchronized
+    internal fun importPlainVideoFile(ctx: Context, mediaId: String, plainVideoFile: File, generatePosterIfMissing: Boolean = true): JSONObject {
+        val safeId = validateId(mediaId)
+        if (!plainVideoFile.isFile || plainVideoFile.length() <= 0L) {
+            return JSONObject().put("ok", false).put("error", "Пустой видеофайл")
+        }
+        val dir = galleryDir(ctx)
+        var durationMs = 0L
+        var posterJpeg: ByteArray? = null
+        if (generatePosterIfMissing || !File(dir, "$safeId.full.enc").exists()) {
+            runCatching {
+                val mmr = MediaMetadataRetriever()
+                try {
+                    mmr.setDataSource(plainVideoFile.absolutePath)
+                    durationMs = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    val frame = mmr.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: mmr.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    if (frame != null) {
+                        val baos = ByteArrayOutputStream()
+                        frame.compress(Bitmap.CompressFormat.JPEG, 86, baos)
+                        frame.recycle()
+                        posterJpeg = baos.toByteArray()
+                    }
+                } finally {
+                    runCatching { mmr.release() }
+                }
+            }
+            val rawPoster = posterJpeg ?: buildFallbackVideoPosterBytes()
+            saveEncryptedPhotoFromRawBytesToDir(ctx, dir, safeId, rawPoster, maxSide = 1024)
+            rawPoster.fill(0)
+        }
+        val vidEnc = File(dir, "$safeId.vid.enc")
+        encryptFileStreamGcm(ctx, plainVideoFile, vidEnc, safeId)
+        val thumbB64 = runCatching {
+            loadDecryptedPhotoBase64(ctx, safeId, true).optString("base64", "")
+        }.getOrDefault("")
+        return JSONObject()
+            .put("ok", true)
+            .put("id", safeId)
+            .put("mediaType", "video")
+            .put("durationMs", durationMs)
+            .put("bytes", vidEnc.length().toLong())
+            .put("thumbBase64", thumbB64)
+    }
+
+    @Synchronized
+    fun hasEncryptedVideo(ctx: Context, mediaId: String): Boolean {
+        val safeId = runCatching { validateId(mediaId) }.getOrNull() ?: return false
+        return File(galleryDir(ctx), "$safeId.vid.enc").isFile
+    }
+
+    @Synchronized
+    fun decryptVideoToTempCacheFile(ctx: Context, mediaId: String): File? {
+        val safeId = runCatching { validateId(mediaId) }.getOrNull() ?: return null
+        val enc = File(galleryDir(ctx), "$safeId.vid.enc")
+        if (!enc.isFile) return null
+        val cacheDir = File(ctx.cacheDir, PLAY_CACHE_DIR_NAME).apply { if (!exists()) mkdirs() }
+        val tmpOut = File(cacheDir, "${UUID.randomUUID()}.mp4")
+        return if (decryptFileStreamGcm(ctx, enc, tmpOut, safeId)) tmpOut else null
+    }
+
+    @Synchronized
+    internal fun listEncryptedVideoIds(ctx: Context): List<String> {
+        val dir = galleryDir(ctx)
+        return dir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".vid.enc") }
+            ?.mapNotNull { runCatching { validateId(it.name.removeSuffix(".vid.enc")) }.getOrNull() }
+            ?.sorted()
+            ?: emptyList()
+    }
+
+    @Synchronized
+    internal fun decryptVideoToTempFileForBackup(ctx: Context, mediaId: String, dstFile: File): Boolean {
+        val safeId = runCatching { validateId(mediaId) }.getOrNull() ?: return false
+        val enc = File(galleryDir(ctx), "$safeId.vid.enc")
+        if (!enc.isFile) return false
+        return decryptFileStreamGcm(ctx, enc, dstFile, safeId)
+    }
+
+    @Synchronized
+    fun wipeRewardPlayCache(ctx: Context) {
+        val cacheDir = File(ctx.cacheDir, PLAY_CACHE_DIR_NAME)
+        if (cacheDir.exists()) {
+            cacheDir.listFiles()?.forEach { shredFile(it) }
+            cacheDir.deleteRecursively()
+        }
+    }
+
     @Synchronized
     fun deletePhoto(ctx: Context, photoId: String): Boolean {
         val safeId = validateId(photoId)
         val dir = galleryDir(ctx)
         val f1 = File(dir, "$safeId.full.enc")
         val f2 = File(dir, "$safeId.thumb.enc")
+        val f3 = File(dir, "$safeId.vid.enc")
         var deletedAny = false
-        listOf(f1, f2).forEach { f ->
+        listOf(f1, f2, f3).forEach { f ->
             if (f.exists()) {
                 shredFile(f)
                 deletedAny = true
@@ -369,6 +603,7 @@ object VaultGalleryManager {
             val baseId = f.name
                 .removeSuffix(".full.enc")
                 .removeSuffix(".thumb.enc")
+                .removeSuffix(".vid.enc")
             if (baseId !in keepIds) {
                 shredFile(f)
                 removed++
@@ -1031,6 +1266,7 @@ object VaultGalleryManager {
             stagingRoot.walkBottomUp().forEach { if (it.isFile) shredFile(it) }
             stagingRoot.deleteRecursively()
         }
+        wipeRewardPlayCache(ctx)
         if (!isRobolectricRuntime()) {
             runCatching {
                 val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

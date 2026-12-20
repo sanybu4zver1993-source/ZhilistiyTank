@@ -165,7 +165,8 @@ object CoachScheduler {
         val dailyCommentText: String = "",
         val dailyCommentTags: String = "",
         val skipCompletedCheckpoints: Boolean = true,
-        val aiPoolJson: String = "[]"
+        val aiPoolJson: String = "[]",
+        val rewardSendCaptionToAi: Boolean = true
     ) {
         fun toJson(): JSONObject = JSONObject()
             .put("enabled", enabled)
@@ -193,6 +194,7 @@ object CoachScheduler {
             .put("dailyCommentTags", dailyCommentTags)
             .put("skipCompletedCheckpoints", skipCompletedCheckpoints)
             .put("aiPoolJson", aiPoolJson)
+            .put("rewardSendCaptionToAi", rewardSendCaptionToAi)
 
         companion object {
             fun fromJson(obj: JSONObject?): PushConfig {
@@ -223,7 +225,8 @@ object CoachScheduler {
                     dailyCommentText = obj.optString("dailyCommentText", "").take(1500),
                     dailyCommentTags = obj.optString("dailyCommentTags", "").take(250),
                     skipCompletedCheckpoints = obj.optBoolean("skipCompletedCheckpoints", true),
-                    aiPoolJson = obj.optString("aiPoolJson", "[]").ifBlank { "[]" }
+                    aiPoolJson = obj.optString("aiPoolJson", "[]").ifBlank { "[]" },
+                    rewardSendCaptionToAi = obj.optBoolean("rewardSendCaptionToAi", true)
                 )
             }
         }
@@ -824,7 +827,9 @@ object CoachScheduler {
         inboxSender: String = "Вика · Пуш",
         inboxBadge: String = "🔔 Уведомление",
         bigPictureBitmap: Bitmap? = null,
+        bigPictureIsVideo: Boolean = false,
         inboxPhotoId: String = "",
+        openRewardId: String = "",
         openModule: String = "chat",
         recordToInbox: Boolean = true
     ): Boolean {
@@ -837,6 +842,9 @@ object CoachScheduler {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 if (openModule.isNotBlank()) {
                     putExtra("open_module", openModule)
+                }
+                if (openRewardId.isNotBlank()) {
+                    putExtra("open_reward_id", openRewardId)
                 }
             }
             val contentPi = PendingIntent.getActivity(
@@ -887,9 +895,10 @@ object CoachScheduler {
             }
             val coachAvatar = loadCircularCoachAvatar(ctx)
             if (bigPictureBitmap != null) {
+                val bannerBmp = buildUncroppedNotificationBanner(bigPictureBitmap, isVideo = bigPictureIsVideo)
                 builder.setStyle(
                     NotificationCompat.BigPictureStyle()
-                        .bigPicture(bigPictureBitmap)
+                        .bigPicture(bannerBmp)
                         .setBigContentTitle(safeTitle)
                         .setSummaryText(body.take(180))
                 )
@@ -920,11 +929,107 @@ object CoachScheduler {
         return postedToOs
     }
 
+    internal fun buildUncroppedNotificationBanner(src: Bitmap, isVideo: Boolean = false): Bitmap {
+        val targetW = 1280
+        val targetH = 720
+        val srcW = src.width.coerceAtLeast(1)
+        val srcH = src.height.coerceAtLeast(1)
+        val out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(out)
+
+        // Softened ambient backdrop derived from the same image so portrait/square shots never get cropped or look harsh
+        val bgCropRatio = targetW.toFloat() / targetH.toFloat()
+        val srcRatio = srcW.toFloat() / srcH.toFloat()
+        val cropRect = if (srcRatio > bgCropRatio) {
+            val cropW = (srcH * bgCropRatio).toInt().coerceIn(1, srcW)
+            val left = (srcW - cropW) / 2
+            android.graphics.Rect(left, 0, left + cropW, srcH)
+        } else {
+            val cropH = (srcW / bgCropRatio).toInt().coerceIn(1, srcH)
+            val top = (srcH - cropH) / 2
+            android.graphics.Rect(0, top, srcW, top + cropH)
+        }
+        val tinyBg = Bitmap.createBitmap(48, 27, Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(tinyBg).drawBitmap(
+            src,
+            cropRect,
+            android.graphics.Rect(0, 0, 48, 27),
+            android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        )
+        canvas.drawBitmap(
+            tinyBg,
+            null,
+            android.graphics.Rect(0, 0, targetW, targetH),
+            android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        )
+        tinyBg.recycle()
+        canvas.drawColor(android.graphics.Color.argb(145, 9, 13, 18))
+
+        // Fit 100% of the source photo/frame cleanly inside 1280x720 with zero cropping
+        val pad = 12f
+        val availW = targetW - pad * 2f
+        val availH = targetH - pad * 2f
+        val scale = minOf(availW / srcW.toFloat(), availH / srcH.toFloat())
+        val drawW = srcW * scale
+        val drawH = srcH * scale
+        val left = (targetW - drawW) / 2f
+        val top = (targetH - drawH) / 2f
+        canvas.drawBitmap(
+            src,
+            null,
+            android.graphics.RectF(left, top, left + drawW, top + drawH),
+            android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+        )
+
+        if (isVideo) {
+            val cx = targetW / 2f
+            val cy = targetH / 2f
+            val badgeBg = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.argb(175, 10, 14, 22)
+                style = android.graphics.Paint.Style.FILL
+            }
+            val badgeRing = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.argb(235, 244, 114, 182)
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = 6f
+            }
+            canvas.drawCircle(cx, cy, 66f, badgeBg)
+            canvas.drawCircle(cx, cy, 66f, badgeRing)
+            val tri = android.graphics.Path().apply {
+                moveTo(cx - 20f, cy - 32f)
+                lineTo(cx + 34f, cy)
+                lineTo(cx - 20f, cy + 32f)
+                close()
+            }
+            val triPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                style = android.graphics.Paint.Style.FILL
+            }
+            canvas.drawPath(tri, triPaint)
+
+            val pillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.argb(215, 15, 20, 30)
+            }
+            val pillRect = android.graphics.RectF(targetW - 196f, targetH - 68f, targetW - 24f, targetH - 22f)
+            canvas.drawRoundRect(pillRect, 22f, 22f, pillPaint)
+            val txtPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.rgb(244, 114, 182)
+                textSize = 26f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                textAlign = android.graphics.Paint.Align.CENTER
+            }
+            canvas.drawText("▶ ВИДЕО", pillRect.centerX(), pillRect.centerY() + 9f, txtPaint)
+        }
+        return out
+    }
+
     data class RewardPhotoMeta(
         val id: String,
         val role: String,
         val tags: List<String>,
-        val note: String
+        val note: String,
+        val mediaType: String = "photo",
+        val durationMs: Long = 0L
     )
 
     @Synchronized
@@ -947,12 +1052,15 @@ object CoachScheduler {
                     if (t.isNotEmpty()) tagsArr.put(t.take(32))
                 }
             }
+            val mType = if (item.optString("mediaType") == "video") "video" else "photo"
             cleaned.put(
                 JSONObject()
                     .put("id", id.take(64))
                     .put("role", if (item.optString("role") == "vision") "vision" else "trainer")
                     .put("tags", tagsArr)
                     .put("note", item.optString("note", "").trim().take(240))
+                    .put("mediaType", mType)
+                    .put("durationMs", item.optLong("durationMs", 0L).coerceAtLeast(0L))
             )
         }
         sp.edit().putString(PREF_REWARD_CATALOG, cleaned.toString()).commit()
@@ -978,7 +1086,9 @@ object CoachScheduler {
                 }
             }
             val note = item.optString("note", "").trim()
-            out.add(RewardPhotoMeta(id, role, tags, note))
+            val mType = if (item.optString("mediaType") == "video") "video" else "photo"
+            val dur = item.optLong("durationMs", 0L).coerceAtLeast(0L)
+            out.add(RewardPhotoMeta(id, role, tags, note, mType, dur))
         }
         return out
     }
@@ -1173,6 +1283,20 @@ object CoachScheduler {
         }
     }
 
+    internal fun buildRewardCaptionForAi(photo: RewardPhotoMeta, sendCaption: Boolean): String {
+        val mediaWord = if (photo.mediaType == "video") "видео" else "фото"
+        if (!sendCaption) return ""
+        val cleanNote = photo.note
+            .replace(Regex("[\\r\\n\\t]+"), " ")
+            .trim()
+            .take(160)
+        return if (cleanNote.isNotEmpty()) {
+            "$mediaWord «$cleanNote»"
+        } else {
+            mediaWord
+        }
+    }
+
     fun buildOfflineRewardMessage(
         photo: RewardPhotoMeta,
         contextHint: String,
@@ -1180,8 +1304,11 @@ object CoachScheduler {
         nowMillis: Long = System.currentTimeMillis()
     ): Pair<String, String> {
         val isPhotog = photo.role == "vision"
+        val isVideo = photo.mediaType == "video"
         val whoName = "Викуля 💋"
         val lookDesc = describeRewardPhotoSafely(photo)
+        val mediaNoun = if (isVideo) "видео" else "фотку"
+        val mediaNounCap = if (isVideo) "Видео-бонус" else "Бонус"
         val ctxChunk = if (contextHint.isNotBlank()) {
             " за твой зачёт (${contextHint.trim().take(80)})"
         } else {
@@ -1191,28 +1318,28 @@ object CoachScheduler {
 
         val titlePool = if (isPhotog) {
             listOf(
-                "📸 Бонус от Вики · Еда",
-                "🔥 Сюрприз за питание!",
-                "💋 Кадр от Викули"
+                "📸 $mediaNounCap · Еда",
+                if (isVideo) "🎬 Видео-сюрприз за еду!" else "🔥 Сюрприз за питание!",
+                "💋 ${if (isVideo) "Ролик" else "Кадр"} от Викули"
             )
         } else {
             listOf(
-                "🍑 Бонус от Вики",
-                "😈 Обещанный кадр, тигр!",
+                if (isVideo) "🎬 Видео-бонус от Вики" else "🍑 Бонус от Вики",
+                if (isVideo) "😈 Обещанное видео, тигр!" else "😈 Обещанный кадр, тигр!",
                 "💋 Награда за режим"
             )
         }
         val bodyPool = if (cfg.style == "calm_med") {
             listOf(
-                "Саня, отличная дисциплина$ctxChunk. Лови обещанный кадр ($lookDesc) — держим темп и бережём ЦНС!",
-                "Отличный результат$ctxChunk. Обещанный бонусный снимок от $whoName: $lookDesc."
+                "Саня, отличная дисциплина$ctxChunk. Лови обещанное $mediaNoun ($lookDesc) — нажми, чтобы открыть целиком!",
+                "Отличный результат$ctxChunk. Обещанная награда от $whoName ($mediaNoun): $lookDesc."
             )
         } else {
             listOf(
-                "Саня, красава$ctxChunk! Держи личную награду — я тут $lookDesc. Закроешь следующий подход — будет ещё горячее 😈🍑💦",
-                "Тигр, вижу, что пашешь$ctxChunk! Вот тебе мотивация прямо в шторку ($lookDesc). Не сбавляй обороты 💋🔥",
-                "Мега Пупсик затащил режим$ctxChunk — заслужил персональный кадр ($lookDesc)! Пей воду и не сливай ужин 😈💦",
-                "Отчёт принят на отлично$ctxChunk! Забирай фотку ($lookDesc) — жду отчёт по следующему блоку 🍑💋"
+                "Саня, красава$ctxChunk! Держи личное $mediaNoun — $lookDesc. Нажми на пуш, чтобы открыть целиком 😈🍑💦",
+                "Тигр, вижу, что пашешь$ctxChunk! Вот тебе $mediaNoun прямо в шторку ($lookDesc). Не сбавляй обороты 💋🔥",
+                "Мега Пупсик затащил режим$ctxChunk — заслужил $mediaNoun ($lookDesc)! Пей воду и не сливай ужин 😈💦",
+                "Отчёт принят на отлично$ctxChunk! Забирай $mediaNoun ($lookDesc) — жду следующий шаг 🍑💋"
             )
         }
         return titlePool[seed % titlePool.size] to bodyPool[seed % bodyPool.size]
@@ -1231,12 +1358,17 @@ object CoachScheduler {
         if (!cfg.aiEnabled || keys.isEmpty()) return null
 
         val whoLabel = if (photo.role == "vision") "Вика (фото-контроль еды и режима)" else "Вика-тренер 🔥"
-        val hasPrivateReward = true
+        val captionHint = buildRewardCaptionForAi(photo, cfg.rewardSendCaptionToAi)
+        val rewardLine = if (captionHint.isNotBlank()) {
+            "Локально на устройстве к уведомлению прикреплён приватный бонус от тебя. Самих пикселей/видео ты НЕ видишь — только название/подпись, которую дал Саня: $captionHint. Обыграй именно это название живо и дерзко, без ханжества!"
+        } else {
+            "Локально на устройстве к этому уведомлению прикрепляется приватный бонус-кадр (содержимое и подпись не передаются в облако). Намекни на персональный закрытый бонус для мотивации!"
+        }
         val langLine = pushLanguageDirective(cfg.langCode)
         val prompt = """
-            Напиши короткое живое push-сообщение с бонус-кадром для Сани (Мега Пупсик) от лица: $whoLabel.
+            Напиши короткое живое push-сообщение с бонусом для Сани (Мега Пупсик) от лица: $whoLabel.
             Стиль: ${cfg.style}. Повод награды: ${contextHint.ifBlank { "отличный зачёт дня" }}.
-            ${if (hasPrivateReward) "Локально на устройстве к этому уведомлению прикрепляется приватный бонус-кадр (содержимое и теги не передаются в облако). Намекни на персональный закрытый бонус для мотивации!" else ""}
+            $rewardLine
             Подчеркни личную похвалу, игривую мотивацию (смайлы 😈💋🍑🔥) и напомни про воду/следующий шаг.$langLine
             Верни ТОЛЬКО JSON: {"title":"до 42 симв","body":"16-36 слов до 240 симв"}
         """.trimIndent()
@@ -1305,6 +1437,7 @@ object CoachScheduler {
             markAsShown = true
         ) ?: return JSONObject().put("ok", false).put("error", "Нет загруженных фото наград")
 
+        val isVideo = chosen.mediaType == "video" || VaultGalleryManager.hasEncryptedVideo(ctx, chosen.id)
         val bmp = VaultGalleryManager.loadDecryptedPhotoBitmap(ctx, chosen.id, thumbOnly = false)
         val (offlineTitle, offlineBody) = buildOfflineRewardMessage(chosen, contextHint, cfg, nowMillis)
         val onlinePair = if (!isRobolectricRuntime()) {
@@ -1312,7 +1445,8 @@ object CoachScheduler {
         } else null
         val (title, body) = onlinePair ?: (offlineTitle to offlineBody)
         val senderName = if (chosen.role == "vision") "Вика · Награда (Еда)" else "Вика · Награда 💋"
-        val badge = if (onlinePair != null) "🎁 Бонус-кадр · Онлайн ИИ" else "🎁 Закрытая коллекция (0 токенов)"
+        val kindTag = if (isVideo) "🎬 Видео-бонус" else "🎁 Бонус-кадр"
+        val badge = if (onlinePair != null) "$kindTag · Онлайн ИИ" else "$kindTag · Закрытая коллекция (0 токенов)"
 
         val osNotifPosted = postCoachNotification(
             ctx = ctx,
@@ -1324,12 +1458,15 @@ object CoachScheduler {
             inboxSender = senderName,
             inboxBadge = badge,
             bigPictureBitmap = bmp,
-            inboxPhotoId = chosen.id
+            bigPictureIsVideo = isVideo,
+            inboxPhotoId = chosen.id,
+            openRewardId = chosen.id
         )
         return JSONObject()
             .put("ok", true)
             .put("osNotifPosted", osNotifPosted)
             .put("photoId", chosen.id)
+            .put("mediaType", if (isVideo) "video" else "photo")
             .put("role", chosen.role)
             .put("sender", senderName)
             .put("title", title)
@@ -1985,7 +2122,10 @@ object CoachScheduler {
                 markAsShown = false
             )
         } else null
-        val rewardLookHint = if (prePickedReward != null) "прикреплённый локально закрытый бонус от Вики (приватные теги/заметка в облако не передаются)" else ""
+        val rewardLookHint = if (prePickedReward != null) {
+            val cap = buildRewardCaptionForAi(prePickedReward, cfg.rewardSendCaptionToAi)
+            if (cap.isNotBlank()) cap else "прикреплённый локально закрытый бонус от Вики (приватные теги/подпись в облако не передаются)"
+        } else ""
 
         var title = cp.defaultTitle
         var body = ""
@@ -2105,6 +2245,7 @@ object CoachScheduler {
             body = "$body\n🕯 Света сейчас нет$endNote (ост. ~${minutesUntilOutage.coerceAtLeast(0L)} мин)."
         }
 
+        val rewardIsVideo = prePickedReward != null && (prePickedReward.mediaType == "video" || VaultGalleryManager.hasEncryptedVideo(ctx, prePickedReward.id))
         val rewardBitmap = prePickedReward?.let {
             VaultGalleryManager.loadDecryptedPhotoBitmap(ctx, it.id, thumbOnly = false)
         }
@@ -2118,9 +2259,9 @@ object CoachScheduler {
             economyMode -> "🪫 Эконом блэкаута (АКБ ${deviceBattery.levelPct}%)"
             urgentOutageSoon -> "⚡ Через ${minutesUntilOutage}м откл. · $usedModel"
             usedModel == "offline_blackout_guard" -> "🕯 Анти-галлюцинация света · Оффлайн"
-            attachedRewardId.isNotBlank() && usedModel == "offline_limit_429" -> "⚡ Лимит ИИ · 🎁 Бонус-кадр"
-            attachedRewardId.isNotBlank() && usedModel == "offline_fallback" -> "📦 Оффлайн · 🎁 Бонус-кадр"
-            attachedRewardId.isNotBlank() -> "🤖 $usedModel · 🎁 Бонус-кадр"
+            attachedRewardId.isNotBlank() && usedModel == "offline_limit_429" -> "⚡ Лимит ИИ · ${if (rewardIsVideo) "🎬 Видео-бонус" else "🎁 Бонус-кадр"}"
+            attachedRewardId.isNotBlank() && usedModel == "offline_fallback" -> "📦 Оффлайн · ${if (rewardIsVideo) "🎬 Видео-бонус" else "🎁 Бонус-кадр"}"
+            attachedRewardId.isNotBlank() -> "🤖 $usedModel · ${if (rewardIsVideo) "🎬 Видео-бонус" else "🎁 Бонус-кадр"}"
             usedModel == "offline_limit_429" -> "⚡ Лимит ИИ · Автопилот"
             usedModel == "offline_fallback" -> "📦 Оффлайн-пуш"
             else -> "🤖 $usedModel"
@@ -2135,7 +2276,9 @@ object CoachScheduler {
             inboxSender = "Вика · Тренер",
             inboxBadge = badgeLabel,
             bigPictureBitmap = rewardBitmap,
-            inboxPhotoId = attachedRewardId
+            bigPictureIsVideo = rewardIsVideo,
+            inboxPhotoId = attachedRewardId,
+            openRewardId = attachedRewardId
         )
         return usedModel
     }
@@ -2396,7 +2539,7 @@ object CoachScheduler {
             ${if (workoutSummarySafe.isNotBlank()) "План тренировок: $workoutSummarySafe" else ""}
             🎧 Текущее окно PhaseEngine: ${buildPhaseEngineHint(cal)}.
             (Паспорт 8 режимов PhaseEngine: 1. Утро GENUS 06-11 15-30м 7-9/15; 2. День Flow 11-16 20-45м 6-8/15; 3. Врата Gateway 16-19 15-25м 4-6/15; 4. Эпифиз Gamma PAC 19-21 15-30м 5-7/15 только учёба; 5. Эфир Plasma 20-22 15-20м 3-5/15; 6. Ночь SWS 22-04 30-60м 3-5/15; 7. Титан Legacy любое время при усталости/боли 20-40м 6-8/15; 8. Титан Athlete сразу после трени 10-20м 5-7/15 — при желании коротко подскажи частоту и громкость/15).
-            ${if (rewardLookHint.isNotBlank()) "БОНУС К ЭТОМУ ПУШУ: локально к этому уведомлению прикрепляется закрытый бонус от тебя (теги и заметки строго приватны). В конце естественно намекни на прикреплённый бонус для мотивации!" else ""}
+            ${if (rewardLookHint.isNotBlank()) "БОНУС К ЭТОМУ ПУШУ: локально к уведомлению прикрепляется закрытый бонус от тебя (сами пиксели/видео в облако не передаются). Ориентир по названию от Сани: $rewardLookHint. В конце естественно и с юмором обыграй этот бонус для мотивации!" else ""}
 
             ТРЕБОВАНИЯ:
             - СНАЧАЛА проверь КОММЕНТАРИЙ САНИ ЗА СЕГОДНЯ: если он встал раньше и описал своими словами, что уже сделал — опирайся на реальное время из текста и скажи через сколько минут следующий шаг.

@@ -5874,4 +5874,98 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(freqPrompt.contains("25–42 слова"))
     org.junit.Assert.assertTrue(freqPrompt.contains("15, 20, 30, 45 или 60 минут"))
   }
+
+  @Test
+  fun audit_rewardVideos_uncroppedBanner_and_captionOnlyAi() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    try {
+      // 1. Uncropped 16:9 banner from portrait source (photo & video poster)
+      val portrait = android.graphics.Bitmap.createBitmap(400, 800, android.graphics.Bitmap.Config.ARGB_8888)
+      val photoBanner = CoachScheduler.buildUncroppedNotificationBanner(portrait, isVideo = false)
+      assertEquals(1280, photoBanner.width)
+      assertEquals(720, photoBanner.height)
+      val videoBanner = CoachScheduler.buildUncroppedNotificationBanner(portrait, isVideo = true)
+      assertEquals(1280, videoBanner.width)
+      assertEquals(720, videoBanner.height)
+      portrait.recycle()
+      photoBanner.recycle()
+      videoBanner.recycle()
+
+      // 2. Caption-only AI hint respects toggle and mediaType (0 bytes of media)
+      val photoMeta = CoachScheduler.RewardPhotoMeta(
+        id = "rw_trainer_1",
+        role = "trainer",
+        tags = listOf("bra", "tease"),
+        note = "Вечернее фото в спортивном топе",
+        mediaType = "photo"
+      )
+      val videoMeta = CoachScheduler.RewardPhotoMeta(
+        id = "rw_trainer_v_1",
+        role = "trainer",
+        tags = listOf("tease"),
+        note = "Бонус-видео с поцелуем",
+        mediaType = "video",
+        durationMs = 12_000L
+      )
+      assertEquals("фото «Вечернее фото в спортивном топе»", CoachScheduler.buildRewardCaptionForAi(photoMeta, true))
+      assertEquals("", CoachScheduler.buildRewardCaptionForAi(photoMeta, false))
+      assertEquals("видео «Бонус-видео с поцелуем»", CoachScheduler.buildRewardCaptionForAi(videoMeta, true))
+      assertEquals("", CoachScheduler.buildRewardCaptionForAi(videoMeta, false))
+
+      val offlineVid = CoachScheduler.buildOfflineRewardMessage(videoMeta, "зачёт", CoachScheduler.PushConfig(style = "cheeky_wife"))
+      org.junit.Assert.assertTrue("Offline video reward should mention видео: ${offlineVid.second}", offlineVid.second.contains("видео"))
+
+      // 3. Catalog persists mediaType & durationMs + PushConfig persists rewardSendCaptionToAi
+      val arr = org.json.JSONArray().put(
+        org.json.JSONObject()
+          .put("id", "rw_trainer_v_1")
+          .put("role", "trainer")
+          .put("mediaType", "video")
+          .put("durationMs", 12_000L)
+          .put("note", "Бонус-видео с поцелуем")
+      )
+      CoachScheduler.saveRewardCatalog(context, arr)
+      val loaded = CoachScheduler.loadRewardCatalog(context)
+      assertEquals(1, loaded.size)
+      assertEquals("video", loaded[0].mediaType)
+      assertEquals(12_000L, loaded[0].durationMs)
+
+      val cfg = CoachScheduler.PushConfig.fromJson(CoachScheduler.PushConfig(rewardSendCaptionToAi = false).toJson())
+      assertEquals(false, cfg.rewardSendCaptionToAi)
+
+      // 4. Encrypted reward video stream round-trip & shred on delete
+      val dummyFile = java.io.File.createTempFile("rw_test_src_", ".mp4", context.cacheDir)
+      val payload = ByteArray(100_000) { i -> (i % 251).toByte() }
+      dummyFile.writeBytes(payload)
+      val saved = VaultGalleryManager.importPlainVideoFile(context, "rw_trainer_v_test1", dummyFile)
+      dummyFile.delete()
+      org.junit.Assert.assertTrue(saved.optBoolean("ok", false))
+      assertEquals("video", saved.optString("mediaType"))
+      org.junit.Assert.assertTrue(VaultGalleryManager.hasEncryptedVideo(context, "rw_trainer_v_test1"))
+      org.junit.Assert.assertTrue(VaultGalleryManager.listEncryptedVideoIds(context).contains("rw_trainer_v_test1"))
+
+      val decTmp = VaultGalleryManager.decryptVideoToTempCacheFile(context, "rw_trainer_v_test1")
+      org.junit.Assert.assertNotNull(decTmp)
+      org.junit.Assert.assertTrue(payload.contentEquals(decTmp!!.readBytes()))
+      VaultGalleryManager.wipeRewardPlayCache(context)
+      org.junit.Assert.assertFalse(decTmp.exists())
+
+      org.junit.Assert.assertTrue(VaultGalleryManager.deletePhoto(context, "rw_trainer_v_test1"))
+      org.junit.Assert.assertFalse(VaultGalleryManager.hasEncryptedVideo(context, "rw_trainer_v_test1"))
+
+      // 5. WebView contract checks
+      val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+      val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+      val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(html.contains("id=\"btnPickRewardVideo\""))
+      org.junit.Assert.assertTrue(html.contains("id=\"rewardSendCaptionToAiToggle\""))
+      org.junit.Assert.assertTrue(aiJs.contains("window.captureRewardVideoUI"))
+      org.junit.Assert.assertTrue(aiJs.contains("window.playRewardVideoUI"))
+      org.junit.Assert.assertTrue(aiJs.contains("window.onRewardSendCaptionChanged"))
+      org.junit.Assert.assertTrue(appJs.contains("window.onNativeOpenReward"))
+    } finally {
+      CoachScheduler.saveRewardCatalog(context, null)
+      VaultGalleryManager.wipeAll(context)
+    }
+  }
 }

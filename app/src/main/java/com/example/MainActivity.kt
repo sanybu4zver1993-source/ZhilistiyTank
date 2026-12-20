@@ -112,6 +112,8 @@ class MainActivity : ComponentActivity() {
     private var pendingVikaVideoCallbackName: String? = null
     private var pendingVikaVideoSlot: String = VikaCallManager.SLOT_VIDEO_LOOP
     private var pendingVikaVideoSessionGen: Long = -1L
+    private var pendingRewardVideoId: String = ""
+    private var activeRewardVideoDialog: android.app.Dialog? = null
     private var pendingMicCallbackName: String? = null
     private var pendingPvtCallbackName: String? = null
     private var pendingPvtSessionGen: Long = -1L
@@ -126,6 +128,8 @@ class MainActivity : ComponentActivity() {
     private var backgroundedAtElapsedMs = 0L
     @Volatile
     private var pendingOpenModule: String = ""
+    @Volatile
+    private var pendingOpenRewardId: String = ""
     @Volatile
     private var lastSensitiveClipHash: String = ""
 
@@ -592,6 +596,7 @@ class MainActivity : ComponentActivity() {
             clearExternalFlowGrace()
             val cbName = pendingVikaVideoCallbackName
             val targetSlot = pendingVikaVideoSlot
+            val targetRewardId = pendingRewardVideoId
             val capturedGen = pendingVikaVideoSessionGen
             clearPendingVikaAudioState()
             if (cbName == null) return@registerForActivityResult
@@ -609,6 +614,8 @@ class MainActivity : ComponentActivity() {
                 val res = try {
                     if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
                         JSONObject().put("ok", false).put("locked", true).toString()
+                    } else if (targetSlot == "reward_video") {
+                        VaultGalleryManager.saveEncryptedVideoFromUri(applicationContext, targetRewardId, uri).toString()
                     } else if (targetSlot == VikaCallManager.SLOT_VIDEO_GREETING) {
                         VikaCallManager.importVideoGreetingFromUri(applicationContext, uri).toString()
                     } else {
@@ -867,6 +874,18 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(incoming: Intent?) {
         if (incoming == null) return
         val deepMod = incoming.getStringExtra("open_module")?.trim().orEmpty()
+        val deepReward = incoming.getStringExtra("open_reward_id")?.trim().orEmpty()
+        if (deepReward.isNotBlank()) {
+            pendingOpenRewardId = deepReward
+            incoming.removeExtra("open_reward_id")
+            val quotedRw = JSONObject.quote(deepReward)
+            mainHandler.post {
+                webViewRef?.evaluateJavascript(
+                    "window.onNativeOpenReward && window.onNativeOpenReward($quotedRw);",
+                    null
+                )
+            }
+        }
         if (deepMod.isNotBlank()) {
             pendingOpenModule = deepMod
             incoming.removeExtra("open_module")
@@ -905,6 +924,12 @@ class MainActivity : ComponentActivity() {
         val mod = pendingOpenModule
         pendingOpenModule = ""
         return mod
+    }
+
+    fun consumePendingOpenRewardIdInternal(): String {
+        val rw = pendingOpenRewardId
+        pendingOpenRewardId = ""
+        return rw
     }
 
     private fun hashClipText(raw: String): String {
@@ -1095,6 +1120,7 @@ class MainActivity : ComponentActivity() {
         pendingVikaVideoCallbackName = null
         pendingVikaVideoSlot = VikaCallManager.SLOT_VIDEO_LOOP
         pendingVikaVideoSessionGen = -1L
+        pendingRewardVideoId = ""
     }
 
     fun clearPendingPvtState() {
@@ -1201,6 +1227,144 @@ class MainActivity : ComponentActivity() {
             } catch (e: Exception) {
                 clearPendingVikaAudioState()
                 invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", e.message ?: "Photo Picker недоступен").toString())
+            }
+        }
+    }
+
+    fun launchRewardVideoPicker(mediaId: String, callbackName: String) {
+        mainHandler.post {
+            if (!VaultManager.hasActiveSession() || VaultManager.getActiveSlot() != 0) {
+                clearPendingVikaAudioState()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@post
+            }
+            pendingVikaVideoCallbackName = callbackName
+            pendingVikaVideoSlot = "reward_video"
+            pendingRewardVideoId = mediaId.trim()
+            pendingVikaVideoSessionGen = VaultManager.getSessionGeneration()
+            try {
+                launchExternalSystemFlow(ttlMs = 120_000L) {
+                    vikaVideoLoopPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                    )
+                }
+            } catch (e: Exception) {
+                clearPendingVikaAudioState()
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", e.message ?: "Выбор видео недоступен").toString())
+            }
+        }
+    }
+
+    fun dismissAndWipeRewardVideoDialog() {
+        mainHandler.post {
+            runCatching { activeRewardVideoDialog?.dismiss() }
+            activeRewardVideoDialog = null
+        }
+        runCatching { VaultGalleryManager.wipeRewardPlayCache(applicationContext) }
+    }
+
+    fun showRewardVideoDialog(mediaId: String, titleText: String, captionText: String) {
+        if (!VaultManager.hasActiveSession() || VaultManager.getActiveSlot() != 0) return
+        val capturedGen = VaultManager.getSessionGeneration()
+        mainHandler.post {
+            android.widget.Toast.makeText(this, "⏳ Расшифровываю видео из Слот 0...", android.widget.Toast.LENGTH_SHORT).show()
+        }
+        imageExecutor.execute {
+            val tmpFile = VaultGalleryManager.decryptVideoToTempCacheFile(applicationContext, mediaId)
+            if (tmpFile == null) {
+                mainHandler.post {
+                    android.widget.Toast.makeText(this, "❌ Не удалось расшифровать видео", android.widget.Toast.LENGTH_LONG).show()
+                }
+                return@execute
+            }
+            if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                runCatching { tmpFile.delete() }
+                return@execute
+            }
+            mainHandler.post {
+                if (isFinishing || isDestroyed) {
+                    runCatching { tmpFile.delete() }
+                    return@post
+                }
+                runCatching { activeRewardVideoDialog?.dismiss() }
+                val dlg = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+                if (flagSecureEnabled) {
+                    dlg.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                val root = android.widget.LinearLayout(this).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    setBackgroundColor(android.graphics.Color.rgb(9, 13, 18))
+                    setPadding(24, 48, 24, 36)
+                }
+                val head = android.widget.TextView(this).apply {
+                    text = titleText.ifBlank { "🎬 Видео-бонус от Вики" }
+                    setTextColor(android.graphics.Color.rgb(244, 114, 182))
+                    textSize = 18f
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                    setPadding(0, 0, 0, 12)
+                }
+                root.addView(head)
+                if (captionText.isNotBlank()) {
+                    val cap = android.widget.TextView(this).apply {
+                        text = captionText
+                        setTextColor(android.graphics.Color.rgb(210, 218, 228))
+                        textSize = 13f
+                        setPadding(0, 0, 0, 16)
+                    }
+                    root.addView(cap)
+                }
+                val frame = android.widget.FrameLayout(this).apply {
+                    layoutParams = android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                        0,
+                        1f
+                    )
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                }
+                val vv = android.widget.VideoView(this).apply {
+                    layoutParams = android.widget.FrameLayout.LayoutParams(
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                        android.view.Gravity.CENTER
+                    )
+                }
+                val mc = android.widget.MediaController(this)
+                mc.setAnchorView(vv)
+                vv.setMediaController(mc)
+                vv.setVideoURI(Uri.fromFile(tmpFile))
+                vv.setOnPreparedListener { mp ->
+                    mp.isLooping = true
+                    vv.start()
+                }
+                vv.setOnErrorListener { _, _, _ ->
+                    android.widget.Toast.makeText(this, "⚠️ Кодек не поддерживается на этом устройстве", android.widget.Toast.LENGTH_LONG).show()
+                    true
+                }
+                frame.addView(vv)
+                root.addView(frame)
+                val closeBtn = android.widget.Button(this).apply {
+                    text = "✕ Закрыть и стереть кэш"
+                    minimumHeight = (48 * resources.displayMetrics.density).toInt()
+                    setOnClickListener { dlg.dismiss() }
+                }
+                root.addView(
+                    closeBtn,
+                    android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = 20 }
+                )
+                dlg.setContentView(root)
+                dlg.setOnDismissListener {
+                    runCatching { vv.stopPlayback() }
+                    runCatching {
+                        if (tmpFile.exists()) tmpFile.delete()
+                        VaultGalleryManager.wipeRewardPlayCache(applicationContext)
+                    }
+                    if (activeRewardVideoDialog === dlg) activeRewardVideoDialog = null
+                }
+                activeRewardVideoDialog = dlg
+                dlg.show()
             }
         }
     }
@@ -1595,6 +1759,9 @@ class MainActivity : ComponentActivity() {
         val clearSessionOnDestroy = !isChangingConfigurations
         if (clearSessionOnDestroy && !isCameraGraceActiveNow()) {
             wipePendingCameraFileOnLock()
+        }
+        if (clearSessionOnDestroy) {
+            dismissAndWipeRewardVideoDialog()
         }
         webViewRef?.apply {
             stopLoading()
@@ -2257,7 +2424,8 @@ class WebAppInterface(
                 dailyCommentText = req.optString("dailyCommentText", "").take(1500),
                 dailyCommentTags = req.optString("dailyCommentTags", "").take(250),
                 skipCompletedCheckpoints = req.optBoolean("skipCompletedCheckpoints", true),
-                aiPoolJson = VaultManager.getRawAiPoolJson()
+                aiPoolJson = VaultManager.getRawAiPoolJson(),
+                rewardSendCaptionToAi = req.optBoolean("rewardSendCaptionToAi", true)
             )
             CoachScheduler.saveConfig(context, cfg)
             if (req.has("rewardPhotosMeta")) {
@@ -2422,6 +2590,25 @@ class WebAppInterface(
 
     @JavascriptInterface
     fun consumePendingOpenModule(): String = activity.consumePendingOpenModuleInternal()
+
+    @JavascriptInterface
+    fun consumePendingOpenRewardId(): String = activity.consumePendingOpenRewardIdInternal()
+
+    @JavascriptInterface
+    fun pickRewardVideoAndStoreAsync(mediaId: String, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        activity.launchRewardVideoPicker(mediaId, callbackName)
+    }
+
+    @JavascriptInterface
+    fun playRewardVideoNative(mediaId: String, title: String, caption: String): Boolean {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
+        activity.showRewardVideoDialog(mediaId, title, caption)
+        return true
+    }
 
     @JavascriptInterface
     fun notifyTrainerReplyReady(title: String, previewText: String, forceWhenForeground: Boolean): Boolean {
