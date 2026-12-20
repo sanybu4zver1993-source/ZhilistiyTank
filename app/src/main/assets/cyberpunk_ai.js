@@ -59,8 +59,39 @@ function stripThinkingBlocks(rawText) {
     s = s.replace(/^[ \t]*(?:wait,?\s+(?:keep|let'?s|i\s+should|we\s+should|need\s+to|no,)|let'?s\s+(?:write|make|rephrase|rewrite|keep|output|return|count|check)\b|write\s+a\s+simpler\s+(?:russian|text|response|push|message)\b|count\s+precisely\b|keep\s+it\s+(?:as\s+)?(?:a\s+)?clean\s+json\b|here(?:'s|\s+is)\s+(?:a|the)\s+(?:clean|valid|simpler)\s+json\b).*$/gim, "");
     const hasCyr = /[А-Яа-яЁёІіЇїЄє]/.test(s);
     const trimmedStart = s.trimStart();
-    if (hasCyr && !trimmedStart.startsWith("{") && !trimmedStart.startsWith("[") && !s.includes("```")) {
-        s = s.replace(/(?:\s*\((?:wait,|let'?s)\s+[^)]{0,200}\))?\s*(?:let'?s\s+write\s+a\s+simpler|write\s+a\s+simpler\s+russian\s+text|count\s+precisely\.?|keep\s+it\s+clean\s+json\s+string).*$/is, "");
+    const looksLikeJson = trimmedStart.startsWith("{") || trimmedStart.startsWith("[") || s.includes("```");
+    if (!looksLikeJson) {
+        const wordTailRx = /\s*(?:~>|->|=>|→)\s*\d{1,4}\s*words?\b.*$/is;
+        const hadWordTail = wordTailRx.test(s);
+        s = s.replace(wordTailRx, "").replace(/\s*(?:\(\s*\d{1,4}\s*words?\s*\)|\[?\bword\s*count\s*[:=]\s*\d+\b\]?)/gi, "");
+        const inlineNumRx = /(?<!\d)\((\d{1,3})\)(?![\d:])/g;
+        const nums = [];
+        let m;
+        while ((m = inlineNumRx.exec(s)) !== null) {
+            nums.push(parseInt(m[1], 10));
+        }
+        let hasInlineCount = false;
+        if (nums.length >= 3) {
+            let steps = 0;
+            for (let i = 1; i < nums.length; i++) {
+                const diff = nums[i] - nums[i - 1];
+                if (diff >= 1 && diff <= 2) {
+                    steps++;
+                    if (steps >= 2) {
+                        hasInlineCount = true;
+                        break;
+                    }
+                } else {
+                    steps = 0;
+                }
+            }
+        }
+        if (hadWordTail || hasInlineCount) {
+            s = s.replace(/(?<!\d)\((\d{1,3})\)(?![\d:])/g, "").replace(/\s+([.,!?;:])/g, "$1");
+        }
+        if (hasCyr) {
+            s = s.replace(/(?:\s*\((?:wait,|let'?s)\s+[^)]{0,200}\))?\s*(?:let'?s\s+write\s+a\s+simpler|write\s+a\s+simpler\s+russian\s+text|count\s+precisely\.?|keep\s+it\s+clean\s+json\s+string).*$/is, "");
+        }
     }
     return s.replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
 }
@@ -2621,7 +2652,8 @@ function parseTrainerResponse(rawText) {
             return {
                 reply: stripThinkingBlocks(obj.reply),
                 actions: Array.isArray(obj.actions) ? obj.actions : [],
-                attachRewardPhoto: Boolean(obj.attach_reward_photo || obj.attachRewardPhoto)
+                attachRewardPhoto: Boolean(obj.attach_reward_photo || obj.attachRewardPhoto || obj.reward_id || obj.rewardId),
+                rewardId: String(obj.reward_id || obj.rewardId || "").trim().slice(0, 64)
             };
         }
     } catch (_) {}
@@ -2636,13 +2668,14 @@ function parseTrainerResponse(rawText) {
                 return {
                     reply: stripThinkingBlocks(obj.reply),
                     actions: Array.isArray(obj.actions) ? obj.actions : [],
-                    attachRewardPhoto: Boolean(obj.attach_reward_photo || obj.attachRewardPhoto)
+                    attachRewardPhoto: Boolean(obj.attach_reward_photo || obj.attachRewardPhoto || obj.reward_id || obj.rewardId),
+                    rewardId: String(obj.reward_id || obj.rewardId || "").trim().slice(0, 64)
                 };
             }
         } catch (_) {}
     }
 
-    return { reply: raw, actions: [], attachRewardPhoto: false };
+    return { reply: raw, actions: [], attachRewardPhoto: false, rewardId: "" };
 }
 
 let chatInFlight = false;
@@ -3679,30 +3712,35 @@ function buildRewardStashSummaryForPrompt(allowLocalPrivate = false) {
     const unshown = pool.filter(it => !shownSet.has(it.id));
     const trainerCount = pool.filter(it => (it.role || "trainer") !== "vision").length;
     const visionCount = pool.filter(it => it.role === "vision").length;
+    const sendCaptions = Boolean(allowLocalPrivate) || (AppState.coachPush?.rewardSendCaptionToAi !== false);
+    const orderedPool = unshown.concat(pool.filter(it => shownSet.has(it.id)));
     return {
-        privacy_mode: allowLocalPrivate ? "local_loopback_private" : "cloud_metadata_only",
+        privacy_mode: allowLocalPrivate
+            ? "local_loopback_private"
+            : (sendCaptions ? "captions_only_no_media_bytes" : "cloud_metadata_only"),
         total_count: pool.length,
         remaining_unshown_in_cycle: unshown.length,
         shown_in_cycle: Math.max(0, pool.length - unshown.length),
         trainer_count: trainerCount,
         vision_count: visionCount,
-        items: pool.slice(0, 24).map(it => {
+        items: orderedPool.slice(0, 24).map(it => {
             const base = {
                 id: it.id,
+                mediaType: it.mediaType === "video" ? "video" : "photo",
                 role: it.role === "vision" ? "vision" : "trainer",
                 has_note: Boolean(String(it.note || "").trim()),
                 already_shown_this_cycle: shownSet.has(it.id)
             };
-            if (allowLocalPrivate) {
+            if (sendCaptions) {
                 base.tags = Array.isArray(it.tags) ? it.tags.slice(0, 6) : [];
-                base.note = String(it.note || "").slice(0, 80);
+                base.note = String(it.note || "").slice(0, 100);
             }
             return base;
         })
     };
 }
 
-function pickNonRepeatingRewardPhotoForChat(preferredRole = "", hint = "") {
+function pickNonRepeatingRewardPhotoForChat(preferredRole = "", hint = "", explicitRewardId = "") {
     if (!isMainVaultSlot0()) return null;
     const pool = (Array.isArray(AppState.coachRewardGallery) ? AppState.coachRewardGallery : [])
         .filter(it => it && it.id);
@@ -3712,45 +3750,57 @@ function pickNonRepeatingRewardPhotoForChat(preferredRole = "", hint = "") {
     const validIds = new Set(pool.map(it => it.id));
     AppState.shownRewardIds = AppState.shownRewardIds.filter(id => validIds.has(id));
 
-    const shownSet = new Set(AppState.shownRewardIds);
-    let remaining = pool.filter(it => !shownSet.has(it.id));
-
-    const lastId = AppState.lastChatRewardPhotoId || (AppState.shownRewardIds.length ? AppState.shownRewardIds[AppState.shownRewardIds.length - 1] : "");
-    if (remaining.length === 0) {
-        AppState.shownRewardIds = [];
-        remaining = pool.length > 1 ? pool.filter(it => it.id !== lastId) : pool.slice();
-        if (remaining.length === 0) remaining = pool.slice();
+    let chosen = null;
+    const cleanExplicit = String(explicitRewardId || "").trim();
+    if (cleanExplicit) {
+        chosen = pool.find(it => it && it.id === cleanExplicit) || null;
     }
 
-    let rolePool = preferredRole
-        ? remaining.filter(it => (it.role || "trainer") === preferredRole)
-        : [];
-    if (rolePool.length === 0) rolePool = remaining;
+    if (!chosen) {
+        const shownSet = new Set(AppState.shownRewardIds);
+        let remaining = pool.filter(it => !shownSet.has(it.id));
 
-    const hintWords = String(hint || "")
-        .toLowerCase()
-        .replace(/ё/g, "е")
-        .split(/[\s,.;:!?]+/)
-        .filter(w => w.length >= 4);
+        const lastId = AppState.lastChatRewardPhotoId || (AppState.shownRewardIds.length ? AppState.shownRewardIds[AppState.shownRewardIds.length - 1] : "");
+        if (remaining.length === 0) {
+            AppState.shownRewardIds = [];
+            remaining = pool.length > 1 ? pool.filter(it => it.id !== lastId) : pool.slice();
+            if (remaining.length === 0) remaining = pool.slice();
+        }
 
-    let chosen = rolePool[Math.floor(Math.random() * rolePool.length)];
-    if (hintWords.length > 0 && rolePool.length > 1) {
-        let bestScore = 0;
-        const topCandidates = [];
-        rolePool.forEach(it => {
-            const hay = `${(it.tags || []).join(" ")} ${it.note || ""}`.toLowerCase().replace(/ё/g, "е");
-            let score = 0;
-            hintWords.forEach(w => { if (hay.includes(w)) score++; });
-            if (score > bestScore) {
-                bestScore = score;
-                topCandidates.length = 0;
-                topCandidates.push(it);
-            } else if (score === bestScore) {
-                topCandidates.push(it);
+        let rolePool = preferredRole
+            ? remaining.filter(it => (it.role || "trainer") === preferredRole)
+            : [];
+        if (rolePool.length === 0) rolePool = remaining;
+
+        const hintNorm = String(hint || "").toLowerCase().replace(/ё/g, "е");
+        const hintWords = hintNorm
+            .split(/[^a-zа-я0-9]+/)
+            .filter(w => w.length >= 3)
+            .map(w => (w.length >= 5 ? w.slice(0, 5) : w));
+        const wantsVideo = /(?:видео|ролик|клип)/i.test(hintNorm);
+        const wantsPhoto = /(?:фот|кадр|снимок)/i.test(hintNorm);
+
+        chosen = rolePool[Math.floor(Math.random() * rolePool.length)];
+        if ((hintWords.length > 0 || wantsVideo || wantsPhoto) && rolePool.length > 1) {
+            let bestScore = -1;
+            const topCandidates = [];
+            rolePool.forEach(it => {
+                const hay = `${(it.tags || []).join(" ")} ${it.note || ""}`.toLowerCase().replace(/ё/g, "е");
+                let score = 0;
+                hintWords.forEach(w => { if (hay.includes(w)) score += 4; });
+                if (wantsVideo && it.mediaType === "video") score += 3;
+                if (wantsPhoto && it.mediaType !== "video") score += 2;
+                if (score > bestScore) {
+                    bestScore = score;
+                    topCandidates.length = 0;
+                    topCandidates.push(it);
+                } else if (score === bestScore) {
+                    topCandidates.push(it);
+                }
+            });
+            if (bestScore > 0 && topCandidates.length > 0) {
+                chosen = topCandidates[Math.floor(Math.random() * topCandidates.length)];
             }
-        });
-        if (bestScore > 0 && topCandidates.length > 0) {
-            chosen = topCandidates[Math.floor(Math.random() * topCandidates.length)];
         }
     }
 
@@ -3941,7 +3991,7 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
 - БЫТ И ЭЛЕКТРИЧЕСТВО: дома НЕТ газовой плиты — ТОЛЬКО электроплита! Если \`blackout_schedule.status === "BLACKOUT_NOW"\`, СВЕТА СЕЙЧАС НЕТ — НИКОГДА не пиши, что свет дали/включили (если только Саня сам не написал об этом). Если отключение скоро (<= 2.5 ч) — обязательно предупреди прямо рядом с советом (пиши «отключение света», БЕЗ слова «алерты»!).
 - ЭНЕРГИЯ ТЕЛА vs ЗАРЯД СМАРТФОНА: внутреннее состояние Сани называй «энергия тела» или «ресурс ЦНС», а слово «батарея / АКБ» используй ТОЛЬКО про реальный заряд телефона (\`phone_battery.levelPct%\`)!
 - КОММЕНТАРИЙ ПОЛЬЗОВАТЕЛЯ ЗА СЕГОДНЯ (\`today_user_comment\`): перед ответом обязательно проверь \`today_user_comment\`. Саня пишет живым текстом со своими временами (во сколько проснулся, сколько минут делал упражнения). Если он встал раньше/позже и уже описал выполненные шаги (Микулин, Джефф, 10м/20м паузы, Мориарти, коллаген + Вит C, душ, тренировка) — не повторяй то, что уже сделано! Учти реальное время, похвали и чётко скажи, через сколько минут и что делать дальше (с привязкой ко времени света).
-- ЛОКАЛЬНАЯ МОТИВАЦИОННАЯ ГАЛЕРЕЯ (\`reward_stash_summary\`): если \`total_count > 0\`, у Сани в локальной зашифрованной папке лежат твои личные бонус-фото. При \`privacy_mode = "cloud_metadata_only"\` ни сами байты, ни 18+ заметки/теги в облако НЕ передаются — никогда не выдумывай детали кадра! Когда Саня закрыл тренировку/протокол, старается по режиму или прямо просит показать тебя/прислать бонус, ставь в JSON \`"attach_reward_photo": true\`, а приложение само достанет следующий неповторяющийся кадр локально и прикрепит к твоему сообщению!
+- ЛОКАЛЬНАЯ МОТИВАЦИОННАЯ ГАЛЕРЕЯ (\`reward_stash_summary\`): если \`total_count > 0\`, у Сани в локальной зашифрованной папке лежат твои личные бонус-фото и видео (байты/картинки в облако не идут). Если в \`items\` видны поля \`note\` (название) и \`mediaType\` (\`photo\`/\`video\`) — когда Саня закрыл тренировку/протокол, старается по режиму или прямо просит показать тебя/прислать бонус, САМА выбери наиболее подходящий по названию, тегам и настроению элемент (желательно с \`already_shown_this_cycle: false\`), верни его точный \`id\` в \`"reward_id"\`, поставь \`"attach_reward_photo": true\`, и прямо в \`"reply"\` скажи в духе «На, лови ...» с живым дерзким комментарием к этому фото или видео (НЕ пиши сам \`id\` в тексте и НИКОГДА не считай слова в скобках!). Если \`note\` скрыты (\`privacy_mode = "cloud_metadata_only"\`) — не выдумывай детали кадра.
 - Всегда держи режим на контроле: гоняй за недобор воды, белка/калорий (сравнивай \`today_food\` с расчётной нормой \`macro_targets\`), недобор дневной нормы витаминов (\`taken_count_today < daily_dose\`) или истекающий срок годности банки, жидкий Гавискон, поздний кофеин, недосып, приседания по текущему дню (\`workout_plan\`) или перегруз ЦНС.
 - Если в <today_chat_recall> есть история чата с тобой (включая разосланные push-уведомления и предупреждения об отключении света) — опирайся на неё точно, без галлюцинаций.
 - Никаких соплей, морализаторства и корпоративных извинений «как ИИ-модель».
@@ -3973,7 +4023,8 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
 {
   "reply": "твой ответ тренера",
   "actions": [],
-  "attach_reward_photo": false
+  "attach_reward_photo": false,
+  "reward_id": ""
 }
 
 <reward_stash_summary>
@@ -4057,7 +4108,7 @@ ${weeklyData}
     const replyText = parsed.reply || "Принято.";
     const rewardPrefRole = /(?:ед|кбжу|блюд|тарел|разбор|завтрак|обед|ужин)/i.test(msg) ? "vision" : "trainer";
     const rewardItem = shouldAttachChatRewardPhoto(msg, parsed.attachRewardPhoto, appliedItems)
-        ? pickNonRepeatingRewardPhotoForChat(rewardPrefRole, `${msg} ${replyText}`)
+        ? pickNonRepeatingRewardPhotoForChat(rewardPrefRole, `${msg} ${replyText}`, parsed.rewardId)
         : null;
     if (rewardItem && window.renderRewardGalleryUI) window.renderRewardGalleryUI();
 

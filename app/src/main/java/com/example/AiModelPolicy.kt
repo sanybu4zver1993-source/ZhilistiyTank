@@ -540,6 +540,9 @@ object AiModelPolicy {
     private val THINK_BLOCK_REGEX = Regex("""(?is)<think>[\s\S]*?</think>""")
     private val UNCLOSED_THINK_REGEX = Regex("""(?is)<think>[\s\S]*$""")
     private val THOUGHT_BRACKET_REGEX = Regex("""(?is)\[THOUGHT\][\s\S]*?\[/THOUGHT\]""")
+    private val INLINE_WORD_NUM_REGEX = Regex("""(?<!\d)\((\d{1,3})\)(?![\d:])""")
+    private val WORD_COUNT_TAIL_REGEX = Regex("""(?is)\s*(?:~>|->|=>|→)\s*\d{1,4}\s*words?\b.*$""")
+    private val WORD_COUNT_NOTE_REGEX = Regex("""(?i)\s*(?:\(\s*\d{1,4}\s*words?\s*\)|\[?\bword\s*count\s*[:=]\s*\d+\b\]?)""")
     private val LEAKED_PAREN_REASONING_REGEX = Regex(
         """(?i)\s*\((?:wait,?\s+keep|let'?s\s+(?:write|keep|make|rephrase|count|check|output|return)|note:\s*keep|remember\s+to\s+keep|keep\s+it\s+(?:clean|valid|short)\s+json)[^)]{0,220}\)"""
     )
@@ -551,12 +554,30 @@ object AiModelPolicy {
     )
     private val CYRILLIC_REGEX = Regex("""[А-Яа-яЁёІіЇїЄє]""")
     private val LEAKED_REASONING_DETECT_REGEX = Regex(
-        """(?i)(?:\bwait,\s*keep\s+it\b|\blet'?s\s+write\s+a\s+simpler\b|\bwrite\s+a\s+simpler\s+russian\b|\bclean\s+json\s+string\b|\bcount\s+precisely\b|\boutput\s+only\s+valid\s+json\b|\bdouble-?check\s+the\s+(?:count|json|characters)\b)"""
+        """(?i)(?:\bwait,\s*keep\s+it\b|\blet'?s\s+write\s+a\s+simpler\b|\bwrite\s+a\s+simpler\s+russian\b|\bclean\s+json\s+string\b|\bcount\s+precisely\b|\boutput\s+only\s+valid\s+json\b|\bdouble-?check\s+the\s+(?:count|json|characters)\b|(?:~>|->|=>|→)\s*\d+\s*words?\b|\(\d+\s*words?\)|\bword\s*count\s*[:=]\s*\d+)"""
     )
+
+    private fun hasInlineWordCounting(text: String): Boolean {
+        val nums = INLINE_WORD_NUM_REGEX.findAll(text)
+            .mapNotNull { it.groupValues[1].toIntOrNull() }
+            .toList()
+        if (nums.size < 3) return false
+        var consecutiveSteps = 0
+        for (i in 1 until nums.size) {
+            val diff = nums[i] - nums[i - 1]
+            if (diff in 1..2) {
+                consecutiveSteps++
+                if (consecutiveSteps >= 2) return true
+            } else {
+                consecutiveSteps = 0
+            }
+        }
+        return false
+    }
 
     /**
      * Strips `<think>...</think>`, `[THOUGHT]...[/THOUGHT]`, and leaked English meta-reasoning prose
-     * cleanly before UI display or JSON/KBJU parsing.
+     * (including inline word-counting markers like `(39) ... (40) ~> 41 words`) cleanly before UI display or parsing.
      */
     fun stripThinkingBlocks(raw: String?): String {
         val input = raw?.trim().orEmpty()
@@ -569,11 +590,21 @@ object AiModelPolicy {
         cleaned = cleaned.replace(Regex("""(?is)</?think>"""), "").trim()
         cleaned = LEAKED_PAREN_REASONING_REGEX.replace(cleaned, "").trim()
         cleaned = LEAKED_REASONING_LINE_REGEX.replace(cleaned, "").trim()
-        // If a leaked English self-correction tail was appended to a Russian answer, drop the tail safely
         val hasCyrillic = CYRILLIC_REGEX.containsMatchIn(cleaned)
         val looksLikeJson = cleaned.trimStart().startsWith("{") || cleaned.trimStart().startsWith("[") || cleaned.contains("```")
-        if (hasCyrillic && !looksLikeJson) {
-            cleaned = LEAKED_REASONING_TAIL_REGEX.replace(cleaned, "").trim()
+        if (!looksLikeJson) {
+            val hadWordCountTail = WORD_COUNT_TAIL_REGEX.containsMatchIn(cleaned)
+            cleaned = WORD_COUNT_TAIL_REGEX.replace(cleaned, "").trim()
+            cleaned = WORD_COUNT_NOTE_REGEX.replace(cleaned, "").trim()
+            if (hadWordCountTail || hasInlineWordCounting(cleaned)) {
+                cleaned = INLINE_WORD_NUM_REGEX.replace(cleaned, "")
+                    .replace(Regex("""\s+([.,!?;:])"""), "$1")
+                    .trim()
+            }
+            // If a leaked English self-correction tail was appended to a Russian answer, drop the tail safely
+            if (hasCyrillic) {
+                cleaned = LEAKED_REASONING_TAIL_REGEX.replace(cleaned, "").trim()
+            }
         }
         return cleaned.replace(Regex("""[ \t]{2,}"""), " ").replace(Regex("""\n{3,}"""), "\n\n").trim()
     }
@@ -581,7 +612,7 @@ object AiModelPolicy {
     fun looksLikeLeakedReasoning(text: String?): Boolean {
         val s = text?.trim().orEmpty()
         if (s.isEmpty()) return false
-        return LEAKED_REASONING_DETECT_REGEX.containsMatchIn(s)
+        return LEAKED_REASONING_DETECT_REGEX.containsMatchIn(s) || hasInlineWordCounting(s)
     }
 
     fun hasCyrillic(text: String?): Boolean = CYRILLIC_REGEX.containsMatchIn(text.orEmpty())

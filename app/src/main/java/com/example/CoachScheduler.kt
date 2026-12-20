@@ -1202,21 +1202,13 @@ object CoachScheduler {
             .commit()
     }
 
-    fun pickRewardPhotoCandidate(
+    internal fun pickRewardCandidatePool(
         ctx: Context,
         contextHint: String = "",
-        explicitPhotoId: String = "",
-        nowMillis: Long = System.currentTimeMillis(),
-        markAsShown: Boolean = false
-    ): RewardPhotoMeta? {
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<RewardPhotoMeta> {
         val catalog = loadRewardCatalog(ctx)
-        if (catalog.isEmpty()) return null
-        if (explicitPhotoId.isNotBlank()) {
-            catalog.firstOrNull { it.id == explicitPhotoId }?.let { chosen ->
-                if (markAsShown) markRewardPhotoShown(ctx, chosen.id, nowMillis)
-                return chosen
-            }
-        }
+        if (catalog.isEmpty()) return emptyList()
         val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val lastId = sp.getString(PREF_LAST_REWARD_ID, "") ?: ""
         val shownIds = loadShownRewardIds(ctx).toSet()
@@ -1225,7 +1217,7 @@ object CoachScheduler {
         val nonRepeat = catalog.filter { it.id !in shownIds && it.id != lastId }
             .ifEmpty { catalog.filter { it.id !in shownIds } }
             .ifEmpty { if (catalog.size > 1) catalog.filter { it.id != lastId } else catalog }
-        val hintLow = contextHint.lowercase()
+        val hintLow = contextHint.lowercase().replace('ё', 'е')
 
         val desiredRole = when {
             hintLow.contains("фотограф") ||
@@ -1243,25 +1235,97 @@ object CoachScheduler {
             nonRepeat.filter { it.role == desiredRole }.ifEmpty { nonRepeat }
         } else nonRepeat
 
-        val scored = rolePool.map { item ->
+        val hintTokens = hintLow.split(Regex("""[^a-zа-я0-9]+"""))
+            .filter { it.length >= 3 }
+            .map { if (it.length >= 5) it.take(5) else it }
+            .distinct()
+        val wantsVideo = hintLow.contains("видео") || hintLow.contains("ролик") || hintLow.contains("клип")
+        val wantsPhoto = hintLow.contains("фот") || hintLow.contains("кадр") || hintLow.contains("снимок")
+
+        return rolePool.map { item ->
             var score = 0
+            val hay = "${item.note} ${item.tags.joinToString(" ")}".lowercase().replace('ё', 'е')
+            for (tok in hintTokens) {
+                if (hay.contains(tok)) score += 4
+            }
+            if (wantsVideo && item.mediaType == "video") score += 3
+            if (wantsPhoto && item.mediaType != "video") score += 2
             if (hintLow.contains("трен") || hintLow.contains("присед") || hintLow.contains("джеф") || hintLow.contains("штан")) {
                 if ("sport" in item.tags || "tease" in item.tags) score += 2
             }
-            if (hintLow.contains("вечер") || hintLow.contains("душ") || hintLow.contains("ноч")) {
+            if (hintLow.contains("вечер") || hintLow.contains("душ") || hintLow.contains("ноч") || hintLow.contains("отбой") || hintLow.contains("сон")) {
                 if ("bra" in item.tags || "panties" in item.tags || "topless" in item.tags) score += 2
             }
             if (item.note.isNotBlank()) score += 1
             score to item
+        }.sortedByDescending { it.first }.map { it.second }
+    }
+
+    fun pickRewardPhotoCandidate(
+        ctx: Context,
+        contextHint: String = "",
+        explicitPhotoId: String = "",
+        nowMillis: Long = System.currentTimeMillis(),
+        markAsShown: Boolean = false
+    ): RewardPhotoMeta? {
+        val catalog = loadRewardCatalog(ctx)
+        if (catalog.isEmpty()) return null
+        if (explicitPhotoId.isNotBlank()) {
+            catalog.firstOrNull { it.id == explicitPhotoId }?.let { chosen ->
+                if (markAsShown) markRewardPhotoShown(ctx, chosen.id, nowMillis)
+                return chosen
+            }
         }
-        val bestScore = scored.maxOf { it.first }
-        val top = scored.filter { it.first == bestScore }.map { it.second }
+        val ordered = pickRewardCandidatePool(ctx, contextHint, nowMillis)
+        if (ordered.isEmpty()) return null
+        val hintLow = contextHint.lowercase().replace('ё', 'е')
+        val hintTokens = hintLow.split(Regex("""[^a-zа-я0-9]+"""))
+            .filter { it.length >= 3 }
+            .map { if (it.length >= 5) it.take(5) else it }
+            .distinct()
+        fun scoreOf(item: RewardPhotoMeta): Int {
+            var s = 0
+            val hay = "${item.note} ${item.tags.joinToString(" ")}".lowercase().replace('ё', 'е')
+            for (tok in hintTokens) {
+                if (hay.contains(tok)) s += 4
+            }
+            if ((hintLow.contains("видео") || hintLow.contains("ролик")) && item.mediaType == "video") s += 3
+            if ((hintLow.contains("фот") || hintLow.contains("кадр")) && item.mediaType != "video") s += 2
+            if (hintLow.contains("трен") || hintLow.contains("присед") || hintLow.contains("джеф") || hintLow.contains("штан")) {
+                if ("sport" in item.tags || "tease" in item.tags) s += 2
+            }
+            if (hintLow.contains("вечер") || hintLow.contains("душ") || hintLow.contains("ноч") || hintLow.contains("отбой") || hintLow.contains("сон")) {
+                if ("bra" in item.tags || "panties" in item.tags || "topless" in item.tags) s += 2
+            }
+            if (item.note.isNotBlank()) s += 1
+            return s
+        }
+        val bestScore = scoreOf(ordered.first())
+        val top = ordered.filter { scoreOf(it) == bestScore }
+        val shownIds = loadShownRewardIds(ctx).toSet()
         val seed = ((nowMillis / 1000L) + top.size * 11L + shownIds.size * 7L).toInt() and 0x7fffffff
         val picked = top[seed % top.size]
         if (markAsShown) {
             markRewardPhotoShown(ctx, picked.id, nowMillis)
         }
         return picked
+    }
+
+    internal fun buildRewardCandidatesForAi(
+        candidates: List<RewardPhotoMeta>,
+        sendCaption: Boolean
+    ): String {
+        if (!sendCaption || candidates.isEmpty()) return ""
+        return candidates.take(14).joinToString("\n") { item ->
+            val mediaWord = if (item.mediaType == "video") "видео" else "фото"
+            val cleanNote = item.note.replace(Regex("[\\r\\n\\t]+"), " ").trim().take(120)
+            val tagsStr = item.tags.take(5).joinToString(", ")
+            buildString {
+                append("""- id="${item.id}" | $mediaWord""")
+                if (cleanNote.isNotEmpty()) append(" | название: «$cleanNote»") else append(" | без названия")
+                if (tagsStr.isNotEmpty()) append(" | теги: $tagsStr")
+            }
+        }
     }
 
     private fun describeRewardPhotoSafely(photo: RewardPhotoMeta): String {
@@ -1325,22 +1389,22 @@ object CoachScheduler {
             )
         } else {
             listOf(
-                if (isVideo) "🎬 Видео-бонус от Вики" else "🍑 Бонус от Вики",
-                if (isVideo) "😈 Обещанное видео, тигр!" else "😈 Обещанный кадр, тигр!",
-                "💋 Награда за режим"
+                if (isVideo) "🎬 Лови видео от Вики" else "🍑 Лови фото от Вики",
+                if (isVideo) "😈 На, лови видео, тигр!" else "😈 На, лови кадр, тигр!",
+                "💋 Бонус за режим"
             )
         }
         val bodyPool = if (cfg.style == "calm_med") {
             listOf(
-                "Саня, отличная дисциплина$ctxChunk. Лови обещанное $mediaNoun ($lookDesc) — нажми, чтобы открыть целиком!",
-                "Отличный результат$ctxChunk. Обещанная награда от $whoName ($mediaNoun): $lookDesc."
+                "Саня, отличная дисциплина$ctxChunk. На, лови обещанное $mediaNoun ($lookDesc) — жми, чтобы открыть целиком!",
+                "Отличный результат$ctxChunk. Персональная награда от $whoName ($mediaNoun): $lookDesc."
             )
         } else {
             listOf(
-                "Саня, красава$ctxChunk! Держи личное $mediaNoun — $lookDesc. Нажми на пуш, чтобы открыть целиком 😈🍑💦",
-                "Тигр, вижу, что пашешь$ctxChunk! Вот тебе $mediaNoun прямо в шторку ($lookDesc). Не сбавляй обороты 💋🔥",
-                "Мега Пупсик затащил режим$ctxChunk — заслужил $mediaNoun ($lookDesc)! Пей воду и не сливай ужин 😈💦",
-                "Отчёт принят на отлично$ctxChunk! Забирай $mediaNoun ($lookDesc) — жду следующий шаг 🍑💋"
+                "На, лови $mediaNoun$ctxChunk — специально выбрала «$lookDesc» 😈🍑 Тапай по пушу, чтобы открыть целиком 💦",
+                "Тигр, за такую пахоту$ctxChunk держи моё $mediaNoun — «$lookDesc»! Нажимай, посмотри поближе 💋🔥",
+                "Мега Пупсик красава$ctxChunk — заслужил! На, лови $mediaNoun: $lookDesc. Пей воду и не сливай режим 😈💦",
+                "Отчёт принят на отлично$ctxChunk! Кидаю тебе $mediaNoun («$lookDesc») — жду следующий подход 🍑💋"
             )
         }
         return titlePool[seed % titlePool.size] to bodyPool[seed % bodyPool.size]
@@ -1361,9 +1425,9 @@ object CoachScheduler {
         val whoLabel = if (photo.role == "vision") "Вика (фото-контроль еды и режима)" else "Вика-тренер 🔥"
         val captionHint = buildRewardCaptionForAi(photo, cfg.rewardSendCaptionToAi)
         val rewardLine = if (captionHint.isNotBlank()) {
-            "Локально на устройстве к уведомлению прикреплён приватный бонус от тебя. Самих пикселей/видео ты НЕ видишь — только название/подпись, которую дал Саня: $captionHint. Обыграй именно это название живо и дерзко, без ханжества!"
+            "Локально на устройстве к уведомлению прикреплён приватный бонус от тебя. Самих пикселей/видео ты НЕ видишь — только название/подпись, которую дал Саня: $captionHint. Начни в духе «На, лови ...» и живо прокомментируй именно это фото или видео по его названию, без ханжества!"
         } else {
-            "Локально на устройстве к этому уведомлению прикрепляется приватный бонус-кадр (содержимое и подпись не передаются в облако). Намекни на персональный закрытый бонус для мотивации!"
+            "Локально на устройстве к этому уведомлению прикрепляется приватный бонус-кадр (содержимое и подпись не передаются в облако). Напиши в духе «На, лови персональный бонус» для мотивации!"
         }
         val langLine = pushLanguageDirective(cfg.langCode)
         val prompt = """
@@ -1371,7 +1435,8 @@ object CoachScheduler {
             Стиль: ${cfg.style}. Повод награды: ${contextHint.ifBlank { "отличный зачёт дня" }}.
             $rewardLine
             Подчеркни личную похвалу, игривую мотивацию (смайлы 😈💋🍑🔥) и напомни про воду/следующий шаг.$langLine
-            Верни ТОЛЬКО JSON: {"title":"до 42 симв","body":"16-36 слов до 240 симв"}
+            СТРОГО: без подсчёта слов, без чисел в скобках вроде (1)/(2) и без служебных заметок.
+            Верни ТОЛЬКО JSON: {"title":"до 42 симв","body":"2–3 коротких живых предложения до 240 симв"}
         """.trimIndent()
 
         val hardDeadline = SystemClock.elapsedRealtime() + 10_000L
@@ -2059,7 +2124,8 @@ object CoachScheduler {
 
     internal data class AiPushAttemptResult(
         val success: Triple<String, String, String>? = null,
-        val sawQuota429: Boolean = false
+        val sawQuota429: Boolean = false,
+        val chosenRewardId: String = ""
     )
 
     fun generateAndDispatchCoachPush(ctx: Context, checkpointIdx: Int, isTestNow: Boolean = false): String {
@@ -2111,18 +2177,26 @@ object CoachScheduler {
         val hasTodayProgress = (cfg.dailyCommentDay == todayIso &&
             (cfg.dailyCommentText.isNotBlank() || cfg.dailyCommentTags.isNotBlank())) ||
             (cfg.liveStateDay == todayIso && cfg.liveStateSummary.contains("Тренировка сегодня: ДА", ignoreCase = true))
-        val canAttachReward = loadRewardCatalog(ctx).isNotEmpty() &&
+        val fullCatalog = loadRewardCatalog(ctx)
+        val canAttachReward = fullCatalog.isNotEmpty() &&
             !urgentOutageSoon &&
             !economyMode &&
             (isTestNow || ((hasTodayProgress || cp.index in setOf(5, 6, 7)) && (nowMillis - lastRewardMs >= 90 * 60_000L)))
+        val rewardContextStr = "${cp.focusPrompt} ${cfg.dailyCommentText} ${cfg.dailyCommentTags}"
+        val rewardCandidatesPool = if (canAttachReward) {
+            pickRewardCandidatePool(ctx, rewardContextStr, nowMillis)
+        } else emptyList()
         val prePickedReward = if (canAttachReward) {
             pickRewardPhotoCandidate(
                 ctx = ctx,
-                contextHint = "${cp.focusPrompt} ${cfg.dailyCommentText} ${cfg.dailyCommentTags}",
+                contextHint = rewardContextStr,
                 nowMillis = nowMillis,
                 markAsShown = false
             )
         } else null
+        val rewardCandidatesHint = if (canAttachReward) {
+            buildRewardCandidatesForAi(rewardCandidatesPool, cfg.rewardSendCaptionToAi)
+        } else ""
         val rewardLookHint = if (prePickedReward != null) {
             val cap = buildRewardCaptionForAi(prePickedReward, cfg.rewardSendCaptionToAi)
             if (cap.isNotBlank()) cap else "прикреплённый локально закрытый бонус от Вики (приватные теги/подпись в облако не передаются)"
@@ -2131,6 +2205,7 @@ object CoachScheduler {
         var title = cp.defaultTitle
         var body = ""
         var usedModel = if (economyMode) "offline_blackout_economy" else "offline_fallback"
+        var chosenRewardIdFromAi = ""
         var saw429 = false
 
         if (cfg.aiEnabled && !economyMode) {
@@ -2143,6 +2218,7 @@ object CoachScheduler {
                     todayTask = todayTask,
                     blackoutSummary = blackoutInfo,
                     rewardLookHint = rewardLookHint,
+                    rewardCandidatesHint = rewardCandidatesHint,
                     blackoutStatus = blackoutStatus,
                     minutesUntilChange = minutesUntilOutage,
                     blackoutEndTime = blackoutEndTime,
@@ -2154,6 +2230,7 @@ object CoachScheduler {
                     title = aiResult.first.ifBlank { cp.defaultTitle }
                     body = aiResult.second
                     usedModel = if (idx == 0) aiResult.third else "${aiResult.third} (reserve-key)"
+                    chosenRewardIdFromAi = attempt.chosenRewardId
                     break
                 }
             }
@@ -2168,6 +2245,7 @@ object CoachScheduler {
                     todayTask = todayTask,
                     blackoutSummary = blackoutInfo,
                     rewardLookHint = rewardLookHint,
+                    rewardCandidatesHint = rewardCandidatesHint,
                     blackoutStatus = blackoutStatus,
                     minutesUntilChange = minutesUntilOutage,
                     blackoutEndTime = blackoutEndTime,
@@ -2179,6 +2257,7 @@ object CoachScheduler {
                     title = customRes.first.ifBlank { cp.defaultTitle }
                     body = customRes.second
                     usedModel = customRes.third
+                    chosenRewardIdFromAi = customAttempt.chosenRewardId
                 }
             }
             if (body.isBlank() && cfg.aiPoolJson.length > 4) {
@@ -2189,6 +2268,7 @@ object CoachScheduler {
                     todayTask = todayTask,
                     blackoutSummary = blackoutInfo,
                     rewardLookHint = rewardLookHint,
+                    rewardCandidatesHint = rewardCandidatesHint,
                     blackoutStatus = blackoutStatus,
                     minutesUntilChange = minutesUntilOutage,
                     blackoutEndTime = blackoutEndTime,
@@ -2200,6 +2280,7 @@ object CoachScheduler {
                     title = poolRes.first.ifBlank { cp.defaultTitle }
                     body = poolRes.second
                     usedModel = poolRes.third
+                    chosenRewardIdFromAi = poolAttempt.chosenRewardId
                 }
             }
             if (body.isNotBlank() && isHallucinatedPowerOnDuringBlackout(body, blackoutStatus)) {
@@ -2207,6 +2288,7 @@ object CoachScheduler {
                 body = ""
                 title = cp.defaultTitle
                 usedModel = "offline_blackout_guard"
+                chosenRewardIdFromAi = ""
             }
             if (usedModel !in setOf("offline_fallback", "offline_blackout_guard", "offline_blackout_economy") && blackoutInfo.isNotBlank()) {
                 BlackoutManager.markAiWindowSynced(ctx)
@@ -2246,14 +2328,22 @@ object CoachScheduler {
             body = "$body\n🕯 Света сейчас нет$endNote (ост. ~${minutesUntilOutage.coerceAtLeast(0L)} мин)."
         }
 
-        val rewardIsVideo = prePickedReward != null && (prePickedReward.mediaType == "video" || VaultGalleryManager.hasEncryptedVideo(ctx, prePickedReward.id))
-        val rewardBitmap = prePickedReward?.let {
+        val finalReward = if (canAttachReward) {
+            fullCatalog.firstOrNull { it.id == chosenRewardIdFromAi } ?: prePickedReward
+        } else null
+        val rewardIsVideo = finalReward != null && (finalReward.mediaType == "video" || VaultGalleryManager.hasEncryptedVideo(ctx, finalReward.id))
+        val rewardBitmap = finalReward?.let {
             VaultGalleryManager.loadDecryptedPhotoBitmap(ctx, it.id, thumbOnly = false)
         }
         val attachedRewardId = if (rewardBitmap != null) {
-            markRewardPhotoShown(ctx, prePickedReward.id, nowMillis)
-            prePickedReward.id
+            markRewardPhotoShown(ctx, finalReward.id, nowMillis)
+            finalReward.id
         } else ""
+        if (finalReward != null && attachedRewardId.isNotBlank() && usedModel.startsWith("offline")) {
+            val mediaNoun = if (rewardIsVideo) "видео" else "фотку"
+            val desc = describeRewardPhotoSafely(finalReward)
+            body = "$body\n😈 На, лови $mediaNoun: $desc"
+        }
 
         val notifId = if (isTestNow) 2199 else (BASE_ALARM_ID + cp.index)
         val badgeLabel = when {
@@ -2460,7 +2550,8 @@ object CoachScheduler {
         minutesUntilChange: Long = -1L,
         blackoutEndTime: String = "",
         deviceBattery: DeviceBatteryState? = null,
-        allowRawPrivate: Boolean = false
+        allowRawPrivate: Boolean = false,
+        rewardCandidatesHint: String = ""
     ): String {
         val cal = Calendar.getInstance()
         val dow = cal.get(Calendar.DAY_OF_WEEK)
@@ -2520,6 +2611,24 @@ object CoachScheduler {
             "Реальный заряд телефона (АКБ): ${deviceBattery.levelPct}%${if (deviceBattery.isCharging) " (на зарядке)" else ""}."
         } else ""
 
+        val rewardSection = when {
+            rewardCandidatesHint.isNotBlank() ->
+                """
+                БОНУС К ЭТОМУ ПУШУ (выбор по названиям, сами пиксели/видео в облако не передаются):
+                Саня ждёт, что ты САМА выберешь подходящий бонус из списка ниже и кинешь ему со своим живым комментарием (например «На, лови ...» и обыграй именно это фото или видео по его названию):
+                $rewardCandidatesHint
+                Верни exact id выбранного элемента в поле "reward_id" (без упоминания самого id в тексте "body"!).
+                """.trimIndent()
+            rewardLookHint.isNotBlank() ->
+                "БОНУС К ЭТОМУ ПУШУ: локально к уведомлению прикрепляется закрытый бонус от тебя (сами пиксели/видео в облако не передаются). Ориентир: $rewardLookHint. В конце в духе «На, лови ...» естественно и с юмором прокомментируй этот бонус!"
+            else -> ""
+        }
+        val jsonSchemaLine = if (rewardCandidatesHint.isNotBlank()) {
+            """{"title":"короткий заголовок с эмодзи до 28 симв","body":"живой конкретный текст до 310 симв","reward_id":"выбранный_id_из_списка"}"""
+        } else {
+            """{"title":"короткий заголовок с эмодзи до 28 симв","body":"живой конкретный текст до 310 симв"}"""
+        }
+
         return """
             Сгенерируй ОДНО уникальное, живое, нешаблонное push-уведомление для пользователя приложения «Дневник».
             Стиль: $toneDesc. Приём подачи на этот раз: ${anglePool[angleIdx]} — НИКОГДА не повторяй одинаковые фразы!
@@ -2540,7 +2649,7 @@ object CoachScheduler {
             ${if (workoutSummarySafe.isNotBlank()) "План тренировок: $workoutSummarySafe" else ""}
             🎧 Текущее окно PhaseEngine: ${buildPhaseEngineHint(cal)}.
             (Паспорт 8 режимов PhaseEngine: 1. Утро GENUS 06-11 15-30м 7-9/15; 2. День Flow 11-16 20-45м 6-8/15; 3. Врата Gateway 16-19 15-25м 4-6/15; 4. Эпифиз Gamma PAC 19-21 15-30м 5-7/15 только учёба; 5. Эфир Plasma 20-22 15-20м 3-5/15; 6. Ночь SWS 22-04 30-60м 3-5/15; 7. Титан Legacy любое время при усталости/боли 20-40м 6-8/15; 8. Титан Athlete сразу после трени 10-20м 5-7/15 — при желании коротко подскажи частоту и громкость/15).
-            ${if (rewardLookHint.isNotBlank()) "БОНУС К ЭТОМУ ПУШУ: локально к уведомлению прикрепляется закрытый бонус от тебя (сами пиксели/видео в облако не передаются). Ориентир по названию от Сани: $rewardLookHint. В конце естественно и с юмором обыграй этот бонус для мотивации!" else ""}
+            $rewardSection
 
             ТРЕБОВАНИЯ:
             - СНАЧАЛА проверь КОММЕНТАРИЙ САНИ ЗА СЕГОДНЯ: если он встал раньше и описал своими словами, что уже сделал — опирайся на реальное время из текста и скажи через сколько минут следующий шаг.
@@ -2548,8 +2657,8 @@ object CoachScheduler {
             - Про электричество пиши простыми словами «отключение света» (НЕ используй слово «алерты»!). Если сейчас статус BLACKOUT_NOW — НИ В КОЕМ СЛУЧАЕ не пиши «свет дали/включили». Если до отключения <= 75 минут (особенно утром!) — напиши прямо рядом с упражнением, во сколько / через сколько минут отключат свет (дома только электроплита).
             - НЕ ПУТАЙ внутреннее состояние тела и заряд смартфона: про ресурс ЦНС/самочувствие пиши СТРОГО «энергия тела» или «ресурс ЦНС», а слово «батарея/АКБ» используй ТОЛЬКО про реальный % заряда телефона!
             - ЖЁСТКИЙ ЗАПРЕТ НА ОБОБЩЕНИЯ: называй ТОЧНО из плана и досье: «120 ударов Микулина», «5–10 мин суглобы с Джефом + сколиоз -> 10 мин перерыв -> 10 мин пресс с Джефом -> 20 мин перерыв -> дыхание и медитация (Мориарти) -> коллаген + Вит C -> душ 20 мин -> через ~30 мин завтрак», «кистевой эспандер и гиробол на сухожилия», «штанга/гантели/приседания 3-3-1-3».
-            - Длина body: 22–46 слов (макс 310 символов), разнообразно и живо.$langLine
-            - Верни ТОЛЬКО валидный JSON: {"title":"короткий заголовок с эмодзи до 28 симв","body":"живой конкретный текст до 310 симв"}
+            - Длина body: 2–4 коротких живых предложения (макс 310 символов), разнообразно и естественно. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО считать слова вслух, ставить цифры в скобках вроде (1)/(39)/(40) или писать англоязычные служебные пометки.$langLine
+            - Верни ТОЛЬКО валидный JSON: $jsonSchemaLine
         """.trimIndent()
     }
 
@@ -2575,7 +2684,8 @@ object CoachScheduler {
         blackoutStatus: String = "",
         minutesUntilChange: Long = -1L,
         blackoutEndTime: String = "",
-        deviceBattery: DeviceBatteryState? = null
+        deviceBattery: DeviceBatteryState? = null,
+        rewardCandidatesHint: String = ""
     ): AiPushAttemptResult {
         val prompt = buildAiPushPrompt(
             cfg = cfg,
@@ -2587,7 +2697,8 @@ object CoachScheduler {
             blackoutStatus = blackoutStatus,
             minutesUntilChange = minutesUntilChange,
             blackoutEndTime = blackoutEndTime,
-            deviceBattery = deviceBattery
+            deviceBattery = deviceBattery,
+            rewardCandidatesHint = rewardCandidatesHint
         )
         val hardDeadline = SystemClock.elapsedRealtime() + 22_000L
         var attempts = 0
@@ -2667,11 +2778,12 @@ object CoachScheduler {
             }
 
             val parsedText = extractGeminiText(resp.body) ?: continue
-            val pair = parsePushTitleBody(parsedText, cp.defaultTitle)
-            if (pair.second.isNotBlank()) {
+            val parsed = parsePushResult(parsedText, cp.defaultTitle)
+            if (parsed.body.isNotBlank()) {
                 return AiPushAttemptResult(
-                    success = Triple(pair.first, pair.second, model),
-                    sawQuota429 = sawQuota429
+                    success = Triple(parsed.title, parsed.body, model),
+                    sawQuota429 = sawQuota429,
+                    chosenRewardId = parsed.rewardId
                 )
             }
         }
@@ -2707,7 +2819,8 @@ object CoachScheduler {
         blackoutStatus: String = "",
         minutesUntilChange: Long = -1L,
         blackoutEndTime: String = "",
-        deviceBattery: DeviceBatteryState? = null
+        deviceBattery: DeviceBatteryState? = null,
+        rewardCandidatesHint: String = ""
     ): AiPushAttemptResult {
         val isLoopback = cfg.trainerCustomUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
             cfg.trainerCustomUrl.startsWith("https://127.0.0.1", ignoreCase = true)
@@ -2726,7 +2839,8 @@ object CoachScheduler {
             minutesUntilChange = minutesUntilChange,
             blackoutEndTime = blackoutEndTime,
             deviceBattery = deviceBattery,
-            allowRawPrivate = isLoopback
+            allowRawPrivate = isLoopback,
+            rewardCandidatesHint = rewardCandidatesHint
         )
         val resolvedProv = AiModelPolicy.resolveProviderFromUrlOrTag(cfg.trainerCustomUrl)
         return executeOpenAiPoolEntryForPush(
@@ -2826,10 +2940,14 @@ object CoachScheduler {
                 continue
             }
             val text = extractOpenAiText(resp.body) ?: continue
-            val pair = parsePushTitleBody(text, fallbackTitle)
-            if (pair.second.isNotBlank()) {
+            val parsed = parsePushResult(text, fallbackTitle)
+            if (parsed.body.isNotBlank()) {
                 val labelOut = if (candModel == modelId.trim()) tagLabel else "$candModel ($prov)"
-                return AiPushAttemptResult(success = Triple(pair.first, pair.second, labelOut), sawQuota429 = sawQuota)
+                return AiPushAttemptResult(
+                    success = Triple(parsed.title, parsed.body, labelOut),
+                    sawQuota429 = sawQuota,
+                    chosenRewardId = parsed.rewardId
+                )
             }
         }
         return AiPushAttemptResult(success = null, sawQuota429 = sawQuota)
@@ -2845,7 +2963,8 @@ object CoachScheduler {
         blackoutStatus: String = "",
         minutesUntilChange: Long = -1L,
         blackoutEndTime: String = "",
-        deviceBattery: DeviceBatteryState? = null
+        deviceBattery: DeviceBatteryState? = null,
+        rewardCandidatesHint: String = ""
     ): AiPushAttemptResult {
         val pool = VaultManager.parseAiPoolJson(cfg.aiPoolJson)
             .filter {
@@ -2866,7 +2985,8 @@ object CoachScheduler {
             minutesUntilChange = minutesUntilChange,
             blackoutEndTime = blackoutEndTime,
             deviceBattery = deviceBattery,
-            allowRawPrivate = false
+            allowRawPrivate = false,
+            rewardCandidatesHint = rewardCandidatesHint
         )
         var localPrompt: String? = null
         val hardDeadline = SystemClock.elapsedRealtime() + 26_000L
@@ -2887,13 +3007,15 @@ object CoachScheduler {
                     blackoutStatus = blackoutStatus,
                     minutesUntilChange = minutesUntilChange,
                     blackoutEndTime = blackoutEndTime,
-                    deviceBattery = deviceBattery
+                    deviceBattery = deviceBattery,
+                    rewardCandidatesHint = rewardCandidatesHint
                 )
                 if (gRes.sawQuota429) sawQuota = true
                 if (gRes.success != null) {
                     return AiPushAttemptResult(
                         success = Triple(gRes.success.first, gRes.success.second, "${gRes.success.third} (${entry.label})"),
-                        sawQuota429 = sawQuota
+                        sawQuota429 = sawQuota,
+                        chosenRewardId = gRes.chosenRewardId
                     )
                 }
                 continue
@@ -2919,7 +3041,8 @@ object CoachScheduler {
                     minutesUntilChange = minutesUntilChange,
                     blackoutEndTime = blackoutEndTime,
                     deviceBattery = deviceBattery,
-                    allowRawPrivate = true
+                    allowRawPrivate = true,
+                    rewardCandidatesHint = rewardCandidatesHint
                 ).also { localPrompt = it }
             } else {
                 cloudPrompt
@@ -2939,7 +3062,11 @@ object CoachScheduler {
             )
             if (oaiRes.sawQuota429) sawQuota = true
             if (oaiRes.success != null) {
-                return AiPushAttemptResult(success = oaiRes.success, sawQuota429 = sawQuota)
+                return AiPushAttemptResult(
+                    success = oaiRes.success,
+                    sawQuota429 = sawQuota,
+                    chosenRewardId = oaiRes.chosenRewardId
+                )
             }
         }
         return AiPushAttemptResult(success = null, sawQuota429 = sawQuota)
@@ -2949,7 +3076,13 @@ object CoachScheduler {
         return AiModelPolicy.extractCleanOpenAiContent(rawBody).ifEmpty { null }
     }
 
-    fun parsePushTitleBody(rawText: String, fallbackTitle: String): Pair<String, String> {
+    internal data class ParsedPushOutput(
+        val title: String,
+        val body: String,
+        val rewardId: String = ""
+    )
+
+    internal fun parsePushResult(rawText: String, fallbackTitle: String): ParsedPushOutput {
         val noThink = AiModelPolicy.stripThinkingBlocks(rawText)
         val clean = noThink.replace("```json", "", ignoreCase = true).replace("```", "").trim()
         fun sanitizeText(s: String, maxLen: Int): String =
@@ -2976,7 +3109,8 @@ object CoachScheduler {
                 val t = compactNotificationTitle(sanitizeText(obj.optString("title", fallbackTitle), 48), 30)
                     .ifBlank { compactNotificationTitle(fallbackTitle, 30) }
                 val b = sanitizeText(obj.optString("body", ""), 340)
-                if (isReadablePushBody(b)) return t to b
+                val rId = obj.optString("reward_id", obj.optString("rewardId", "")).trim().take(64)
+                if (isReadablePushBody(b)) return ParsedPushOutput(t, b, rId)
             }
         } catch (_: Exception) {
         }
@@ -2984,6 +3118,7 @@ object CoachScheduler {
         // Regex recovery when JSON has unescaped quotes inside values, but never emit partial JSON keys/braces
         val titleMatch = Regex(""""title"\s*:\s*"((?:\\.|[^"\\])*)"""").find(clean)
         val bodyMatch = Regex(""""body"\s*:\s*"((?:\\.|[^"\\])*)"""").find(clean)
+        val rewardMatch = Regex(""""reward_?[iI]d"\s*:\s*"((?:\\.|[^"\\])*)"""").find(clean)
         if (bodyMatch != null) {
             val extractedBody = sanitizeText(
                 bodyMatch.groupValues[1].replace("\\\"", "\"").replace("\\n", " "),
@@ -2994,8 +3129,9 @@ object CoachScheduler {
                 ?.let { compactNotificationTitle(sanitizeText(it, 48), 30) }
                 ?.ifBlank { compactNotificationTitle(fallbackTitle, 30) }
                 ?: compactNotificationTitle(fallbackTitle, 30)
+            val extractedReward = rewardMatch?.groupValues?.getOrNull(1)?.trim()?.take(64).orEmpty()
             if (isReadablePushBody(extractedBody)) {
-                return extractedTitle to extractedBody
+                return ParsedPushOutput(extractedTitle, extractedBody, extractedReward)
             }
         }
 
@@ -3003,9 +3139,14 @@ object CoachScheduler {
         if (!clean.contains("{") && !clean.contains("}") && !clean.contains("\"title", ignoreCase = true) && !clean.contains("\"body", ignoreCase = true)) {
             val plain = sanitizeText(clean, 320)
             if (isReadablePushBody(plain)) {
-                return compactNotificationTitle(fallbackTitle, 30) to plain
+                return ParsedPushOutput(compactNotificationTitle(fallbackTitle, 30), plain, "")
             }
         }
-        return compactNotificationTitle(fallbackTitle, 30) to ""
+        return ParsedPushOutput(compactNotificationTitle(fallbackTitle, 30), "", "")
+    }
+
+    fun parsePushTitleBody(rawText: String, fallbackTitle: String): Pair<String, String> {
+        val res = parsePushResult(rawText, fallbackTitle)
+        return res.title to res.body
     }
 }

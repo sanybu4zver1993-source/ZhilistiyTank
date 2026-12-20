@@ -3666,7 +3666,7 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertTrue(cloudVoicePrompt.contains("Встал в 08:10"))
       org.junit.Assert.assertTrue(cloudVoicePrompt.contains("СВЕТА НЕТ"))
       org.junit.Assert.assertTrue(cloudVoicePrompt.contains("PhaseEngine сейчас:"))
-      org.junit.Assert.assertTrue(cloudVoicePrompt.contains("18–32 слова"))
+      org.junit.Assert.assertTrue(cloudVoicePrompt.contains("2–3 живых предложения"))
 
       val localVoicePrompt = VikaCallManager.buildVoiceCallSystemPrompt(
         ctx = context,
@@ -3678,7 +3678,7 @@ class ExampleRobolectricTest {
       )
       org.junit.Assert.assertTrue(localVoicePrompt.contains("секретный адрес дома"))
       org.junit.Assert.assertTrue(localVoicePrompt.contains("личный триггер"))
-      org.junit.Assert.assertTrue(localVoicePrompt.contains("максимум 45 слов"))
+      org.junit.Assert.assertTrue(localVoicePrompt.contains("1–3 огненные разговорные фразы"))
 
       val strictPrompt = VikaCallManager.buildVoiceCallSystemPrompt(
         ctx = context,
@@ -5867,7 +5867,7 @@ class ExampleRobolectricTest {
       allowRawPrivate = false,
       isGreetingLine = true
     )
-    org.junit.Assert.assertTrue(freqPrompt.contains("25–42 слова"))
+    org.junit.Assert.assertTrue(freqPrompt.contains("2–3 коротких разговорных предложения"))
     org.junit.Assert.assertTrue(freqPrompt.contains("15, 20, 30, 45 или 60 минут"))
   }
 
@@ -6177,4 +6177,67 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertTrue(src.contains("uv_index_max,shortwave_radiation_sum"))
     }
   }
+
+  @Test
+  fun reward_wordCountLeakScrubber_and_titleSelection_workCleanly() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    try {
+      CoachScheduler.clearAll(context)
+
+      // 1. Inline word-counting scratchpad leak like "(39) фотобонус! (40) 😈🍑💦 (41) ~> 41 words" is detected and scrubbed
+      val rawCountLeak = "Пора спать (38) лови сочный (39) фотобонус! (40) 😈🍑💦 (41) ~> 41 words. Valid range."
+      org.junit.Assert.assertTrue(AiModelPolicy.looksLikeLeakedReasoning(rawCountLeak))
+      val cleanedLeak = AiModelPolicy.stripThinkingBlocks(rawCountLeak)
+      org.junit.Assert.assertEquals("Пора спать лови сочный фотобонус! 😈🍑💦", cleanedLeak)
+      org.junit.Assert.assertFalse(AiModelPolicy.looksLikeLeakedReasoning(cleanedLeak))
+
+      // Legitimate timestamps like (23:00) must never be stripped
+      val legitTime = CoachScheduler.parsePushResult(
+        """{"title":"🛌 Отбой (23:00)","body":"Отбой в (23:00), пора в кровать. На, лови кадр в красном после душика!","reward_id":"rw_red_1"}""",
+        "Дневник"
+      )
+      assertEquals("🛌 Отбой (23:00)", legitTime.title)
+      org.junit.Assert.assertTrue(legitTime.body.contains("(23:00)"))
+      assertEquals("rw_red_1", legitTime.rewardId)
+
+      // Leaked word count inside JSON body is scrubbed cleanly
+      val jsonWithCountLeak = CoachScheduler.parsePushResult(
+        """{"title":"🛌 Отбой (23:00)","body":"Выключай свет (39) лови сочный (40) фотобонус! (41) ~> 41 words","reward_id":"rw_red_1"}""",
+        "Дневник"
+      )
+      assertEquals("Выключай свет лови сочный фотобонус!", jsonWithCountLeak.body)
+      assertEquals("rw_red_1", jsonWithCountLeak.rewardId)
+
+      // 2. Prompt candidate list includes titles only when sendCaption == true
+      val items = listOf(
+        CoachScheduler.RewardPhotoMeta("rw_1", "trainer", listOf("sport"), "в сером топе со штангой", "photo"),
+        CoachScheduler.RewardPhotoMeta("rw_vid", "trainer", listOf("tease", "bra"), "жаркий танец у зеркала", "video")
+      )
+      val hintShown = CoachScheduler.buildRewardCandidatesForAi(items, true)
+      org.junit.Assert.assertTrue(hintShown.contains("rw_1"))
+      org.junit.Assert.assertTrue(hintShown.contains("в сером топе со штангой"))
+      org.junit.Assert.assertTrue(hintShown.contains("видео"))
+      org.junit.Assert.assertTrue(hintShown.contains("жаркий танец у зеркала"))
+      assertEquals("", CoachScheduler.buildRewardCandidatesForAi(items, false))
+
+      // 3. Offline/title-aware picker prioritizes matching note keywords and video/photo hint
+      val arr = org.json.JSONArray()
+        .put(org.json.JSONObject().put("id", "rw_1").put("role", "trainer").put("tags", org.json.JSONArray().put("sport")).put("note", "в сером топе со штангой").put("mediaType", "photo"))
+        .put(org.json.JSONObject().put("id", "rw_vid").put("role", "trainer").put("tags", org.json.JSONArray().put("bra")).put("note", "жаркий танец у зеркала").put("mediaType", "video"))
+      CoachScheduler.saveRewardCatalog(context, arr)
+      val pickedVideo = CoachScheduler.pickRewardPhotoCandidate(context, "скинь видео про танец", nowMillis = 1_797_000_000_000L)
+      assertEquals("rw_vid", pickedVideo?.id)
+      val pickedSport = CoachScheduler.pickRewardPhotoCandidate(context, "сделал штангу в сером топе", nowMillis = 1_797_000_005_000L)
+      assertEquals("rw_1", pickedSport?.id)
+
+      // 4. cyberpunk_ai.js supports reward_id selection and caption-level sharing
+      val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(aiJs.contains("captions_only_no_media_bytes"))
+      org.junit.Assert.assertTrue(aiJs.contains("reward_id"))
+      org.junit.Assert.assertTrue(aiJs.contains("wordTailRx"))
+    } finally {
+      CoachScheduler.clearAll(context)
+    }
+  }
 }
+
