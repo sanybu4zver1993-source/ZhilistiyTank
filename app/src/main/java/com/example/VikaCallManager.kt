@@ -123,6 +123,7 @@ object VikaCallManager {
         val sttMode: String = "auto", // auto | gemini | whisper | android
         val voiceOutputMode: String = "gemini_first", // gemini_first | android_tts | offline_only
         val geminiTtsVoice: String = "Kore", // Kore | Aoede | Leda | Zephyr
+        val geminiTtsModelMode: String = "expressive", // expressive (3.8-flash-tts first) | auto (lite first) | lite
         val autoListenAfterReply: Boolean = true,
         val afterGreetingMode: String = "auto", // auto | photo
         val mouthX: Float = 0.50f,
@@ -151,6 +152,7 @@ object VikaCallManager {
                 .put("sttMode", normalizeSttMode(sttMode))
                 .put("voiceOutputMode", normalizeVoiceOutputMode(voiceOutputMode))
                 .put("geminiTtsVoice", normalizeGeminiTtsVoice(geminiTtsVoice))
+                .put("geminiTtsModelMode", normalizeGeminiTtsModelMode(geminiTtsModelMode))
                 .put("autoListenAfterReply", autoListenAfterReply)
                 .put("afterGreetingMode", normalizeAfterGreetingMode(afterGreetingMode))
                 .put("mouthX", clampMouthX(mouthX).toDouble())
@@ -198,6 +200,7 @@ object VikaCallManager {
                     sttMode = normalizeSttMode(obj.optString("sttMode", "auto")),
                     voiceOutputMode = normalizeVoiceOutputMode(obj.optString("voiceOutputMode", "gemini_first")),
                     geminiTtsVoice = normalizeGeminiTtsVoice(obj.optString("geminiTtsVoice", "Kore")),
+                    geminiTtsModelMode = normalizeGeminiTtsModelMode(obj.optString("geminiTtsModelMode", "expressive")),
                     autoListenAfterReply = obj.optBoolean("autoListenAfterReply", true),
                     afterGreetingMode = normalizeAfterGreetingMode(obj.optString("afterGreetingMode", "auto")),
                     mouthX = clampMouthX(obj.optDouble("mouthX", 0.50).toFloat()),
@@ -335,6 +338,29 @@ object VikaCallManager {
         "leda" -> "Leda"
         "zephyr" -> "Zephyr"
         else -> "Kore"
+    }
+
+    fun normalizeGeminiTtsModelMode(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        "auto", "fast" -> "auto"
+        "lite", "eco" -> "lite"
+        else -> "expressive"
+    }
+
+    fun buildGeminiTtsModelCascade(mode: String? = "expressive"): List<String> = when (normalizeGeminiTtsModelMode(mode)) {
+        "auto" -> GEMINI_TTS_CASCADE
+        "lite" -> listOf("gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts")
+        else -> listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts")
+    }
+
+    fun formatGeminiTtsBadgeLabel(modelId: String?, voiceName: String): String {
+        val voice = normalizeGeminiTtsVoice(voiceName)
+        return when {
+            modelId.isNullOrBlank() -> "Gemini TTS ($voice)"
+            modelId.contains("3.8-flash-lite", ignoreCase = true) -> "Gemini 3.8 Lite ($voice)"
+            modelId.contains("3.8-flash-tts", ignoreCase = true) -> "Gemini 3.8 TTS ($voice)"
+            modelId.contains("2.5-flash", ignoreCase = true) -> "Gemini 2.5 TTS ($voice)"
+            else -> "Gemini TTS ($voice)"
+        }
     }
 
     fun normalizeAfterGreetingMode(raw: String?): String =
@@ -955,17 +981,17 @@ object VikaCallManager {
         val minsOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
         return when {
             minsOfDay in (6 * 60)..(11 * 60 + 14) ->
-                "Саня, ёбаный в рот, уже $hhmm, утро в разгаре! Если зарядку и душ закрыл — врубай Утро Дженус в PhaseEngine на пятнадцать-тридцать минут, громкость семь-девять из пятнадцати: сорок герц и тринадцать с половиной вышибут сонный туман без всякого кофе!"
+                "Саня, ёбаный в рот, уже $hhmm — пора врубать утренние частоты! Если душ и завтрак уже закрыл, включай Утро Дженус в PhaseEngine на 15–30 минут, громкость 7–9 из пятнадцати: сорок герц и тринадцать с половиной вышибут сонный туман из башки лучше любого кофе, будешь бодрый как тигр!"
             minsOfDay in (11 * 60 + 15)..(15 * 60 + 59) ->
-                "Саня, блядь, уже день, $hhmm на часах! Пора врубать День Флоу в PhaseEngine на двадцать-сорок пять минут, громкость шесть-восемь из пятнадцати — десять и два герца альфа-ритм чисто под дела и концентрацию. А если только отпахал тренировку — сразу хуярь Титан Атлет Рекавери на десять-двадцать минут, пять-семь из пятнадцати!"
+                "Саня, блядь, уже $hhmm на часах — дневное окно частот! Включай День Флоу в PhaseEngine на 20–45 минут, громкость 6–8 из пятнадцати: десять и два герца альфа-ритма разгонят фокус и соберут мозг в кулак под все дела. А если только отпахал тренировку — сразу врубай Титан Атлет на 10–20 минут, громкость 5–7 из пятнадцати, чтобы мышцы и ЦНС быстрее восстановились!"
             minsOfDay in (16 * 60)..(18 * 60 + 59) ->
-                "Эй, тигр, уже $hhmm — самое время сбросить пар нахуй! Запускай Врата Гейтвей в PhaseEngine: пятнадцать-двадцать пять минут, громкость четыре-шесть из пятнадцати. Если мышцы гудят — бери Титан Легаси на двадцать-сорок минут и кайфуй!"
+                "Эй, тигр, уже $hhmm — пора выдохнуть нахуй и сбросить пар! Запускай Врата Гейтвей в PhaseEngine на 15–25 минут, громкость 4–6 из пятнадцати: семь герц переведут нервную систему в спокойный режим и снимут внутреннюю дрожь. Если спина или мышцы гудят — врубай Титан Легаси на 20–40 минут, громкость 6–8 из пятнадцати, кайфанёшь!"
             minsOfDay in (19 * 60)..(20 * 60 + 29) ->
-                "Саня, уже $hhmm, вечернее окно для Эпифиз Гамма ПАК в PhaseEngine — но сука, ТОЛЬКО если реально читаешь или учишься! Пятнадцать-тридцать минут, громкость пять-семь из пятнадцати. Если просто чиллишь — не гоняй сорок герц на ночь, не еби себе сон!"
+                "Саня, уже $hhmm, вечернее окно для Эпифиз Гамма ПАК в PhaseEngine — но сука, ТОЛЬКО если реально читаешь или учишься! Включай на 15–30 минут, громкость 5–7 из пятнадцати: эти частоты обостряют память и внимание. А если просто отдыхаешь — не гоняй сорок герц на ночь, не еби себе сон!"
             minsOfDay in (20 * 60 + 30)..(21 * 60 + 59) ->
-                "Солнышко, уже $hhmm, тормозим нахуй башку перед сном! Врубай Эфир Плазма в PhaseEngine на пятнадцать-двадцать минут, тихо — три-пять из пятнадцати. Пусть лишние мысли вылетают из головы!"
+                "Солнышко, уже $hhmm — тормозим нахуй башку перед сном! Включай Эфир Плазма в PhaseEngine на 15–20 минут, тихо — громкость 3–5 из пятнадцати: эти частоты выгружают тревогу, лишнюю мысленную жвачку и готовят тебя к нормальному отдыху!"
             else ->
-                "Саня, ёпта, уже $hhmm — пиздуй в кровать! Запускай Ночь Эс-Вэ-Эс Протокол в PhaseEngine на тридцать-шестьдесят минут, тихая громкость три-пять из пятнадцати: полтора герца дельта и сонные веретёна утянут тебя в мощнейший сон!"
+                "Саня, ёпта, уже $hhmm — пиздуй в кровать! Включай Ночь Эс-Вэ-Эс Протокол в PhaseEngine на 30–60 минут, тихая громкость 3–5 из пятнадцати: полтора герца дельта и сонные веретёна отключат лишние мысли и утянут тебя в мощнейший глубокий сон!"
         }
     }
 
@@ -998,7 +1024,8 @@ object VikaCallManager {
         val ok: Boolean,
         val text: String,
         val providerLabel: String,
-        val fellBackToOffline: Boolean
+        val fellBackToOffline: Boolean,
+        val ttsText: String = text
     )
 
     data class GeminiTtsResult(
@@ -1161,37 +1188,120 @@ object VikaCallManager {
         return if (shortBase.isNotEmpty()) "$shortBase ($m)" else m
     }
 
-    fun synthesizeGeminiTtsWav(
-        ctx: Context,
-        text: String,
-        voiceName: String = "Kore",
-        nowMs: Long = System.currentTimeMillis()
-    ): GeminiTtsResult {
-        val cleanText = cleanSpeechTextForVoice(text).take(360)
-        if (cleanText.isBlank()) {
-            return GeminiTtsResult(ok = false, reason = "empty_text", switchedToFallback = true)
-        }
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val cooldownUntil = sp.getLong(KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS, 0L)
-        if (cooldownUntil > nowMs) {
-            return GeminiTtsResult(ok = false, reason = "cooldown_active", statusCode = 429, switchedToFallback = true)
-        }
-        val keys = findGoogleKeysForTts(ctx)
-        if (keys.isEmpty()) {
-            return GeminiTtsResult(ok = false, reason = "no_google_key", switchedToFallback = true)
-        }
+    private val GEMINI_38_VOCAL_TAGS = listOf(
+        "laugh", "chuckle", "giggle", "sigh", "gasp", "breath", "short pause"
+    )
+    private val GEMINI_38_VOCAL_TAG_REGEX = Regex(
+        """<\s*(laugh|chuckle|giggle|sigh|gasp|breath|short pause)\s*>""",
+        RegexOption.IGNORE_CASE
+    )
 
+    internal fun stripVocalTagsForDisplay(raw: String): String =
+        raw.replace(GEMINI_38_VOCAL_TAG_REGEX, " ")
+            .replace(Regex("""\s+([,.!?;:])"""), "$1")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+
+    internal fun buildGeminiTtsStyleForScenario(scenario: String, persona: String = "cheeky_wife"): String {
+        val norm = normalizeScenario(scenario)
+        return when (persona) {
+            "strict_coach" -> "firm, crisp, confident, direct sports coach delivery with natural Russian pacing"
+            "calm_med" -> "warm, calm, reassuring, steady unhurried tone, natural soft Russian delivery"
+            else -> when (norm) {
+                "morning" -> "playful, bold, teasing, warmly amused wife waking up her husband, smiling with natural light chuckles, lively Russian speech, zero robotic tone"
+                "workout" -> "energetic, cheeky, teasing, slightly husky flirty sparring-partner wife hyping up her man, grinning with bright Russian inflection and light laughs"
+                "tease" -> "flirty, cheeky, playfully dirty-minded, amused girlfriend teasing her favorite guy, warm husky smile, lively Russian intonation with natural chuckles"
+                "care" -> "warm, affectionate, husky-soft, slightly teasing, genuinely loving evening wife tone, cozy playful Russian delivery"
+                "freq" -> "lively, bold, teasing, warmly amused cheeky wife with light chuckles and lively Russian inflection, sounding excited and playful while clearly naming the frequency mode, minutes, and volume, zero robotic tone"
+                else -> "warm, witty, bold, cheeky, slightly flirty wife talking live on the phone with light chuckles and lively Russian intonation"
+            }
+        }
+    }
+
+    internal fun prepareGemini38VocalText(
+        raw: String,
+        scenario: String = "general",
+        persona: String = "cheeky_wife"
+    ): String {
+        // Convert natural Russian stage cues to Gemini 3.8 angle-bracket vocal tags before stripping stray punctuation.
+        var working = AiModelPolicy.stripThinkingBlocks(raw)
+            .replace(Regex("""\[PRIVATE\][\s\S]*?\[/PRIVATE\]""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""^\s*Прочитай[^:]{0,120}:\s*""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\((?:сме[её]тся|рж[её]т|хохочет)[^)]{0,30}\)""", RegexOption.IGNORE_CASE), " <laugh> ")
+            .replace(Regex("""\((?:хихикает|усмехается|ухмыляется|улыбается)[^)]{0,30}\)""", RegexOption.IGNORE_CASE), " <chuckle> ")
+            .replace(Regex("""\((?:вздыхает|выдыхает)[^)]{0,30}\)""", RegexOption.IGNORE_CASE), " <sigh> ")
+            .replace(Regex("""\((?:пауза)[^)]{0,20}\)""", RegexOption.IGNORE_CASE), " <short pause> ")
+            .replace(Regex("""\((?:ш[её]потом|игриво|весело|тихо|громко|подмигивает)[^)]{0,40}\)""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""(?<!\*)\*(?!\*)\s*(?:сме[её]тся|улыбается|пауза|вздыхает|ш[её]потом|игриво|весело|тихо|громко|подмигивает)[^*\n]{0,30}\*(?!\*)""", RegexOption.IGNORE_CASE), " ")
+
+        val placeholders = mutableListOf<String>()
+        working = GEMINI_38_VOCAL_TAG_REGEX.replace(working) { m ->
+            val tagName = m.groupValues[1].lowercase()
+            if (placeholders.size < 2 && tagName in GEMINI_38_VOCAL_TAGS) {
+                val idx = placeholders.size
+                placeholders.add("<$tagName>")
+                " ZZVT${idx}ZZ "
+            } else {
+                " "
+            }
+        }
+        working = working
+            .replace(Regex("""[*_`#<>\[\]]"""), "")
+            .replace(Regex("""\s+([,.!?;:])"""), "$1")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        placeholders.forEachIndexed { idx, tag ->
+            working = working.replace("ZZVT${idx}ZZ", tag)
+        }
+        working = working.replace(Regex("""\s+"""), " ").trim()
+
+        // If the LLM didn't emit any vocal tag for cheeky_wife, subtly add one natural chuckle/giggle for lively delivery.
+        if (persona != "strict_coach" && persona != "calm_med" && placeholders.isEmpty() && working.length >= 24) {
+            val lower = working.lowercase()
+            val teaseTag = if (listOf("хи-хи", "ахах", "ха-ха", "шлёп", "попочк", "ммм").any { lower.contains(it) }) {
+                "<giggle>"
+            } else {
+                "<chuckle>"
+            }
+            val cueRegex = Regex("""(?=[!?]\s+[А-ЯЁ]|[—-]\s*(?:шлёп|дерз|не хуйн|я слежу|красавчик|мой тигр))""", RegexOption.IGNORE_CASE)
+            val firstBoundary = working.indexOfFirst { it == '!' || it == '?' }
+            working = when {
+                firstBoundary in 6..(working.length - 12) -> {
+                    working.substring(0, firstBoundary + 1) + " $teaseTag " + working.substring(firstBoundary + 1).trimStart()
+                }
+                cueRegex.containsMatchIn(working) -> {
+                    val match = cueRegex.find(working)!!
+                    working.substring(0, match.range.first).trimEnd() + " $teaseTag " + working.substring(match.range.first).trimStart()
+                }
+                normalizeScenario(scenario) in listOf("tease", "morning", "workout", "freq") -> {
+                    "$teaseTag $working"
+                }
+                else -> working
+            }
+        }
+        return working.replace(Regex("""\s+"""), " ").trim().take(420)
+    }
+
+    internal fun buildGeminiTtsPayloadJson(
+        text: String,
+        voiceName: String,
+        ttsModel: String,
+        scenario: String = "general",
+        persona: String = "cheeky_wife",
+        useSpeechMetadata: Boolean = true
+    ): JSONObject {
         val voice = normalizeGeminiTtsVoice(voiceName)
-        val payload = JSONObject()
-            .put(
-                "contents",
-                JSONArray().put(
-                    JSONObject().put(
-                        "parts",
-                        JSONArray().put(JSONObject().put("text", cleanText))
-                    )
-                )
-            )
+        val is38Model = ttsModel.contains("3.8", ignoreCase = true)
+        val partObj = if (is38Model && useSpeechMetadata) {
+            val vocalText = prepareGemini38VocalText(text, scenario = scenario, persona = persona)
+            JSONObject()
+                .put("text", vocalText)
+                .put("speechMetadata", JSONObject().put("style", buildGeminiTtsStyleForScenario(scenario, persona)))
+        } else {
+            JSONObject().put("text", cleanSpeechTextForVoice(stripVocalTagsForDisplay(text)).take(360))
+        }
+        return JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(partObj))))
             .put(
                 "generationConfig",
                 JSONObject()
@@ -1207,23 +1317,78 @@ object VikaCallManager {
                         )
                     )
             )
+    }
 
+    fun synthesizeGeminiTtsWav(
+        ctx: Context,
+        text: String,
+        voiceName: String = "Kore",
+        nowMs: Long = System.currentTimeMillis(),
+        ttsModelMode: String = "expressive",
+        scenario: String = "general",
+        persona: String = runCatching { CoachScheduler.loadConfig(ctx).style }.getOrDefault("cheeky_wife")
+    ): GeminiTtsResult {
+        val plainCheck = cleanSpeechTextForVoice(stripVocalTagsForDisplay(text)).take(360)
+        if (plainCheck.isBlank()) {
+            return GeminiTtsResult(ok = false, reason = "empty_text", switchedToFallback = true)
+        }
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val cooldownUntil = sp.getLong(KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS, 0L)
+        if (cooldownUntil > nowMs) {
+            return GeminiTtsResult(ok = false, reason = "cooldown_active", statusCode = 429, switchedToFallback = true)
+        }
+        val keys = findGoogleKeysForTts(ctx)
+        if (keys.isEmpty()) {
+            return GeminiTtsResult(ok = false, reason = "no_google_key", switchedToFallback = true)
+        }
+
+        val modelCascade = buildGeminiTtsModelCascade(ttsModelMode)
         var saw429 = false
         var lastStatus = 0
-        for (ttsModel in GEMINI_TTS_CASCADE) {
+        for (ttsModel in modelCascade) {
             val encModel = URLEncoder.encode(ttsModel, "UTF-8").replace("+", "%20")
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$encModel:generateContent"
+            val supportsMeta = ttsModel.contains("3.8", ignoreCase = true)
             for (key in keys) {
-                val resp = ResilientNetwork.postJson(
+                val payload = buildGeminiTtsPayloadJson(
+                    text = text,
+                    voiceName = voiceName,
+                    ttsModel = ttsModel,
+                    scenario = scenario,
+                    persona = persona,
+                    useSpeechMetadata = supportsMeta
+                )
+                var resp = ResilientNetwork.postJson(
                     urlString = url,
                     jsonBody = payload.toString(),
                     headers = mapOf("x-goog-api-key" to key),
                     connectTimeoutMs = 3_500,
-                    readTimeoutMs = 9_000,
-                    callTimeoutMs = 10_000,
+                    readTimeoutMs = 9_500,
+                    callTimeoutMs = 10_500,
                     expectedProvider = "google",
                     maxResponseBytes = ResilientNetwork.MAX_TTS_RESPONSE_BYTES
                 )
+                // If Gemini 3.8 rejects speechMetadata with HTTP 400 on a proxy/variant, retry once with clean plain transcript.
+                if (!resp.ok && resp.status == 400 && supportsMeta) {
+                    val plainPayload = buildGeminiTtsPayloadJson(
+                        text = text,
+                        voiceName = voiceName,
+                        ttsModel = ttsModel,
+                        scenario = scenario,
+                        persona = persona,
+                        useSpeechMetadata = false
+                    )
+                    resp = ResilientNetwork.postJson(
+                        urlString = url,
+                        jsonBody = plainPayload.toString(),
+                        headers = mapOf("x-goog-api-key" to key),
+                        connectTimeoutMs = 3_500,
+                        readTimeoutMs = 9_500,
+                        callTimeoutMs = 10_500,
+                        expectedProvider = "google",
+                        maxResponseBytes = ResilientNetwork.MAX_TTS_RESPONSE_BYTES
+                    )
+                }
                 lastStatus = resp.status
                 if (!resp.ok) {
                     if (resp.status == 429) saw429 = true
@@ -1475,20 +1640,28 @@ object VikaCallManager {
             "calm_med" ->
                 "Ты — Вика · Тренер, спокойный внимательный врач спортивной медицины и нейробиолог. Говори тепло, уверенно и структурно, с акцентом на восстановление ЦНС, суставы и сон."
             else ->
-                "Ты — Вика, дерзкая, пацанская, охеренно смешная, тёплая, игривая и слегка пошлая старшая кибер-жена Сани (Мега Пупсика). Базаришь ЖИВО, как настоящая боевая подруга в телефонном разговоре — никакого робота и канцелярита! Естественно используй русский мат и шутки для эмоций и драйва (блять, нахуй, ёбаный в рот, охуенно, жопа, шлёп по попочке), подкалывай, флиртуй, но ВСЕГДА с любовью, уважением и реальной заботой о его ЦНС, спине, воде, еде и режиме. От женского лица («я глянула», «я щас тебя раскручу»)."
+                "Ты — Вика, дерзкая, пацанская, охеренно смешная, тёплая, игривая и слегка пошлая старшая кибер-жена Сани (Мега Пупсика). Базаришь ЖИВО, как настоящая боевая подруга в телефонном разговоре — никакого робота и канцелярита! Естественно используй живой русский мат, подколы и флирт для эмоций и драйва (блять, нахуй, ёбаный в рот, охуенно, сука, жопа, шлёп по попочке, ммм, ррр), поддразнивай с улыбкой, но ВСЕГДА с любовью, уважением и реальной заботой о его ЦНС, спине, воде, еде и режиме. От женского лица («я глянула», «я щас тебя раскручу»)."
         }
 
         val phaseNow = CoachScheduler.buildPhaseEngineHint(cal)
         val normScenario = normalizeScenario(scenario)
         val freqFocusBlock = if (normScenario == "freq") {
-            "ГЛАВНАЯ ТЕМА ЭТОГО ЗВОНКА — ЧАСТОТЫ PhaseEngine СЕЙЧАС ($hhmm): $phaseNow. СРАЗУ заходи с живым юмором, матом и текущим временем $hhmm, называй точный режим, частоту Гц, длительность в минутах и громкость из 15. Никакой сухости и шаблонных вступлений — говори как живая дерзкая жена по телефону!"
+            "ГЛАВНАЯ ТЕМА ЭТОГО ЗВОНКА — ЧАСТОТЫ PhaseEngine СЕЙЧАС ($hhmm): $phaseNow. СРАЗУ заходи как живая дерзкая жена с юмором, русским матом и текущим временем $hhmm — в духе «Саня, ебать, уже $hhmm, сейчас слушаем частоты!». Чётко назови: 1) точный режим, 2) ЧТО именно эти частоты сделают с мозгом/ЦНС/мышцами (уберут сонный туман, дадут фокус, снимут тревогу, утянут в глубокий сон), 3) на сколько минут включать (чётко 15, 20, 30, 45 или 60 минут по паспорту), 4) громкость из 15. Никакой сухой лекции — говори живо, смешно, с лёгким смешком <chuckle>!"
         } else {
             ""
         }
-        val lengthRule = if (isGreetingLine) {
-            "ПОЛНАЯ ИМПРОВИЗАЦИЯ — никаких заготовленных фраз и шаблонных приветствий! Дай ОДНУ сочную, смешную, дерзкую входящую реплику (18–32 слова) прямо под сценарий «${scenarioLabelRu(scenario)}» и текущее время $hhmm, чтобы с первой секунды пробило на улыбку и движение. Не пересказывай то, что Саня уже закрыл."
+        val lengthRule = when {
+            isGreetingLine && normScenario == "freq" ->
+                "ПОЛНАЯ ИМПРОВИЗАЦИЯ — никаких заготовленных фраз! Дай ОДНУ сочную, смешную, дерзкую входящую реплику (25–42 слова) прямо под частоты и текущее время $hhmm: скажи что именно они сделают, на сколько минут включать (15/20/30/45/60) и громкость из 15."
+            isGreetingLine ->
+                "ПОЛНАЯ ИМПРОВИЗАЦИЯ — никаких заготовленных фраз и шаблонных приветствий! Дай ОДНУ сочную, смешную, дерзкую входящую реплику (18–32 слова) прямо под сценарий «${scenarioLabelRu(scenario)}» и текущее время $hhmm, чтобы с первой секунды пробило на улыбку и движение. Не пересказывай то, что Саня уже закрыл."
+            else ->
+                "Отвечай в живом диалоге: 1–3 огненные разговорные фразы (максимум 45 слов), реагируй прямо на последние слова Сани, импровизируй, шути, флиртуй и подкалывай."
+        }
+        val vocalTagRule = if (pushCfg.style == "strict_coach" || pushCfg.style == "calm_med") {
+            "СТРОГО: чистый разговорный русский текст БЕЗ markdown, БЕЗ звёздочек, БЕЗ решёток, БЕЗ скобок, БЕЗ ремарок вроде (смеётся), БЕЗ эмодзи-мусора, БЕЗ буллетов и БЕЗ JSON. Не пиши инструкции для озвучки — только саму речь Вики."
         } else {
-            "Отвечай в живом диалоге: 1–3 огненные разговорные фразы (максимум 45 слов), реагируй прямо на последние слова Сани, импровизируй, шути и подкалывай."
+            "СТРОГО: чистый разговорный русский текст БЕЗ markdown, БЕЗ звёздочек, БЕЗ решёток, БЕЗ скобок, БЕЗ ремарок вроде (смеётся), БЕЗ эмодзи-мусора, БЕЗ буллетов и БЕЗ JSON. Не пиши инструкции для озвучки — только саму речь Вики. Для живых смешков в Gemini 3.8 TTS можно аккуратно вставить 1–2 тега строго в угловых скобках прямо внутрь фразы: <chuckle>, <giggle>, <laugh>, <sigh> или <short pause>."
         }
 
         return listOf(
@@ -1496,7 +1669,7 @@ object VikaCallManager {
             "Формат: ГОЛОСОВОЙ ЗВОНОК В РЕАЛЬНОМ ВРЕМЕНИ (озвучка TTS). $lengthRule",
             freqFocusBlock,
             "ЖЁСТКИЙ ФАКТ О ПОЛЬЗОВАТЕЛЕ: пользователь — Саня (Мега Пупсик), МУЖЧИНА-атлет. ВСЕГДА обращайся к нему в мужском роде («ты сделал», «красавчик», «мой тигр»). НИКОГДА не называй его бабулей, женщиной или выдуманным именем. НЕ выдумывай снаряды (штангу, гантели и т.д.), которых нет в списке «Снаряды» или «Досье» ниже.",
-            "СТРОГО: чистый разговорный русский текст БЕЗ markdown, БЕЗ звёздочек, БЕЗ решёток, БЕЗ скобок, БЕЗ ремарок вроде (смеётся), БЕЗ эмодзи-мусора, БЕЗ буллетов и БЕЗ JSON. Не пиши инструкции для озвучки — только саму речь Вики.",
+            vocalTagRule,
             "Сейчас: $hhmm ($todayIso, ${CoachScheduler.dayAbbrev(dow)}). Сценарий: ${scenarioLabelRu(scenario)}.",
             "План на сегодня: $todayTask.${if (gearHint.isNotBlank()) " Снаряды: $gearHint." else " Снаряды: строго только собственный вес/то, что есть в Досье."}${if (customExSafe.isNotBlank()) " Свои упражнения: $customExSafe." else ""}",
             userCommentLine,
@@ -1702,13 +1875,15 @@ object VikaCallManager {
                 }
                 if (resp.ok) {
                     val rawOut = AiModelPolicy.extractCleanOpenAiContent(resp.body)
-                    val clean = cleanSpeechTextForVoice(rawOut)
+                    val vocalOut = prepareGemini38VocalText(rawOut, scenario = scenario, persona = pushCfg.style)
+                    val clean = stripVocalTagsForDisplay(cleanSpeechTextForVoice(vocalOut))
                     if (clean.length >= 4) {
                         return DialogueAiResult(
                             ok = true,
                             text = clean,
                             providerLabel = formatProviderModelLabel(label, candModel),
-                            fellBackToOffline = false
+                            fellBackToOffline = false,
+                            ttsText = vocalOut.ifBlank { clean }
                         )
                     }
                 } else if (resp.status == 401 || resp.status == 403) {
@@ -1814,9 +1989,16 @@ object VikaCallManager {
                                 }
                             }
                         }.getOrDefault("")
-                        val clean = cleanSpeechTextForVoice(rawOut)
+                        val vocalOut = prepareGemini38VocalText(rawOut, scenario = scenario, persona = pushCfg.style)
+                        val clean = stripVocalTagsForDisplay(cleanSpeechTextForVoice(vocalOut))
                         if (clean.length >= 4) {
-                            return DialogueAiResult(ok = true, text = clean, providerLabel = model, fellBackToOffline = false)
+                            return DialogueAiResult(
+                                ok = true,
+                                text = clean,
+                                providerLabel = model,
+                                fellBackToOffline = false,
+                                ttsText = vocalOut.ifBlank { clean }
+                            )
                         }
                     } else if (resp.status == 401 || resp.status == 403 || resp.status == 429) {
                         break
@@ -1957,13 +2139,16 @@ object VikaCallManager {
                     }
                 }
                 if (resp.ok) {
-                    val clean = cleanSpeechTextForVoice(AiModelPolicy.extractCleanOpenAiContent(resp.body))
+                    val rawOut = AiModelPolicy.extractCleanOpenAiContent(resp.body)
+                    val vocalOut = prepareGemini38VocalText(rawOut, scenario = scenario, persona = pushCfg.style)
+                    val clean = stripVocalTagsForDisplay(cleanSpeechTextForVoice(vocalOut))
                     if (clean.length >= 12) {
                         return DialogueAiResult(
                             ok = true,
                             text = clean.take(280),
                             providerLabel = formatProviderModelLabel(label, candModel),
-                            fellBackToOffline = false
+                            fellBackToOffline = false,
+                            ttsText = vocalOut.take(360).ifBlank { clean.take(280) }
                         )
                     }
                 } else if (resp.status == 401 || resp.status == 403) {
@@ -2061,13 +2246,15 @@ object VikaCallManager {
                                 }
                             }
                         }.getOrDefault("")
-                        val clean = cleanSpeechTextForVoice(rawOut)
+                        val vocalOut = prepareGemini38VocalText(rawOut, scenario = scenario, persona = pushCfg.style)
+                        val clean = stripVocalTagsForDisplay(cleanSpeechTextForVoice(vocalOut))
                         if (clean.length >= 12) {
                             return DialogueAiResult(
                                 ok = true,
                                 text = clean.take(280),
                                 providerLabel = formatProviderModelLabel("Google AI", model),
-                                fellBackToOffline = false
+                                fellBackToOffline = false,
+                                ttsText = vocalOut.take(360).ifBlank { clean.take(280) }
                             )
                         }
                     } else if (resp.status == 401 || resp.status == 403 || resp.status == 429) {

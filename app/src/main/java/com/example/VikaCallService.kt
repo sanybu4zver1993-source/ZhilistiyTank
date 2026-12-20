@@ -853,6 +853,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             waitingForAiGreetingOnActive = false
             val voiceModeSnap = VikaCallManager.normalizeVoiceOutputMode(currentConfig.voiceOutputMode)
             val voiceNameSnap = currentConfig.geminiTtsVoice
+            val ttsModelModeSnap = currentConfig.geminiTtsModelMode
             val scenarioSnap = prepared.scenario
             val fallbackSnap = prepared.phraseText
             val forceAiSnap = slotMode == "ai"
@@ -867,7 +868,8 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 }.getOrElse {
                     VikaCallManager.DialogueAiResult(ok = false, text = fallbackSnap, providerLabel = "Оффлайн", fellBackToOffline = true)
                 }
-                val finalLine = aiRes.text.ifBlank { fallbackSnap }
+                val finalLine = VikaCallManager.stripVocalTagsForDisplay(aiRes.text.ifBlank { fallbackSnap })
+                val finalTtsLine = aiRes.ttsText.ifBlank { finalLine }
                 val llmLabel = aiRes.providerLabel.ifBlank { "Оффлайн" }
                 if (greetGen != preloadedGreetingGen) return@execute
 
@@ -900,7 +902,8 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                             speakViaCascade(
                                 text = finalLine,
                                 allowGeminiTts = currentConfig.voiceOutputMode == "gemini_first",
-                                autoListenAfter = currentConfig.autoListenAfterReply
+                                autoListenAfter = currentConfig.autoListenAfterReply,
+                                ttsTextOverride = finalTtsLine
                             )
                         }
                     }
@@ -913,23 +916,26 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     val ttsRes = runCatching {
                         VikaCallManager.synthesizeGeminiTtsWav(
                             ctx = applicationContext,
-                            text = finalLine,
-                            voiceName = voiceNameSnap
+                            text = finalTtsLine,
+                            voiceName = voiceNameSnap,
+                            ttsModelMode = ttsModelModeSnap,
+                            scenario = scenarioSnap
                         )
                     }.getOrNull()
                     if (ttsRes != null && ttsRes.ok && ttsRes.wavFile != null) {
                         val wavFile = ttsRes.wavFile
+                        val ttsBadge = VikaCallManager.formatGeminiTtsBadgeLabel(ttsRes.reason, voiceNameSnap)
                         mainHandler.post {
                             if (greetGen == preloadedGreetingGen && _uiState.value.phase == CallPhase.RINGING) {
                                 val prev = preloadedGreetingWav
                                 preloadedGreetingWav = wavFile
                                 preloadedGreetingText = finalLine
-                                preloadedGreetingEngine = "🧠 Gemini TTS ($voiceNameSnap) · $llmLabel"
+                                preloadedGreetingEngine = "🧠 $ttsBadge · $llmLabel"
                                 if (prev != null && prev != wavFile) {
                                     runCatching { prev.delete() }
                                 }
                                 _uiState.value = _uiState.value.copy(
-                                    voiceEngineLabel = "🧠 Gemini TTS ($voiceNameSnap)",
+                                    voiceEngineLabel = "🧠 $ttsBadge",
                                     voiceStatusHint = "⚡ Голос готов · $llmLabel"
                                 )
                             } else {
@@ -1971,18 +1977,27 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 speakViaCascade(
                     text = aiRes.text,
                     allowGeminiTts = tryGeminiTts,
-                    autoListenAfter = autoListen
+                    autoListenAfter = autoListen,
+                    ttsTextOverride = aiRes.ttsText
                 )
             }
         }
     }
 
-    private fun speakViaCascade(text: String, allowGeminiTts: Boolean, autoListenAfter: Boolean) {
-        val clean = text.trim().ifBlank { VikaCallManager.buildOfflinePhrase(this, _uiState.value.scenario) }
+    private fun speakViaCascade(
+        text: String,
+        allowGeminiTts: Boolean,
+        autoListenAfter: Boolean,
+        ttsTextOverride: String = text
+    ) {
+        val clean = VikaCallManager.stripVocalTagsForDisplay(text).trim().ifBlank {
+            VikaCallManager.buildOfflinePhrase(this, _uiState.value.scenario)
+        }
+        val vocalPayloadText = ttsTextOverride.trim().ifBlank { clean }
+        val scenarioSnap = _uiState.value.scenario
         stopVoicePlaybackOnly()
         lastVikaSpokenText = clean
         shouldAutoListenAfterSpeech = autoListenAfter
-
         if (_uiState.value.isMuted) {
             _uiState.value = _uiState.value.copy(phraseText = clean, voiceEngineLabel = "🔇 Без звука")
             return
@@ -1994,13 +2009,15 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 phraseText = clean,
                 isSpeakingOrPlaying = true,
                 playbackMode = "GEMINI_TTS",
-                voiceEngineLabel = "🧠 Gemini TTS..."
+                voiceEngineLabel = "🧠 Gemini 3.8 TTS..."
             )
             aiExecutor.execute {
                 val ttsRes = VikaCallManager.synthesizeGeminiTtsWav(
                     ctx = applicationContext,
-                    text = clean,
-                    voiceName = currentConfig.geminiTtsVoice
+                    text = vocalPayloadText,
+                    voiceName = currentConfig.geminiTtsVoice,
+                    ttsModelMode = currentConfig.geminiTtsModelMode,
+                    scenario = scenarioSnap
                 )
                 mainHandler.post {
                     if (voiceMediaGen != synthGen || _uiState.value.phase != CallPhase.ACTIVE) {
@@ -2008,9 +2025,10 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                         return@post
                     }
                     if (ttsRes.ok && ttsRes.wavFile != null) {
+                        val badge = VikaCallManager.formatGeminiTtsBadgeLabel(ttsRes.reason, currentConfig.geminiTtsVoice)
                         playAudioFile(
                             file = ttsRes.wavFile,
-                            label = "🧠 Gemini TTS (${currentConfig.geminiTtsVoice})",
+                            label = "🧠 $badge",
                             deleteWhenDone = true,
                             autoListenAfter = autoListenAfter
                         )

@@ -903,9 +903,9 @@
                         <p id="waterSipsSummary" class="text-xs text-success font-bold">≈ 0 глотков выпито · осталось ~120 глотков</p>
 
                         <div class="grid-3 gap-2">
-                            <button type="button" class="btn btn-outline btn-sm" style="border-color:var(--water); color:var(--water);" onclick="addWater(75)">💧 3 глотка (~75мл)</button>
-                            <button type="button" class="btn btn-outline btn-sm" style="border-color:var(--water); color:var(--water);" onclick="addWater(150)">🥤 6 глотков (~150мл)</button>
-                            <button type="button" class="btn btn-outline btn-sm" style="border-color:var(--water); color:var(--water);" onclick="addWater(250)">🥛 10 глотков (~250мл)</button>
+                            <button type="button" class="btn btn-outline btn-sm" style="border-color:var(--water); color:var(--water);" onclick="addWater(75)">💧 3 глотка</button>
+                            <button type="button" class="btn btn-outline btn-sm" style="border-color:var(--water); color:var(--water);" onclick="addWater(150)">🥤 6 глотков</button>
+                            <button type="button" class="btn btn-outline btn-sm" style="border-color:var(--water); color:var(--water);" onclick="addWater(250)">🥛 10 глотков</button>
                         </div>
 
                         <div class="grid-4 gap-2">
@@ -936,8 +936,8 @@
                                 <button type="button" id="btnTestWaterSipNotif" class="btn btn-outline btn-sm" style="border-color:var(--water); color:var(--water);" onclick="testWaterSipPingUI()">🔊 Тест капли</button>
                             </div>
                             <details class="text-xs text-muted">
-                                <summary style="cursor:pointer; min-height:48px; display:flex; align-items:center;">🔬 Научное обоснование расчёта ▾</summary>
-                                <p id="waterScienceHint" class="text-xs text-muted" style="line-height:1.4; margin-top:4px;">По науке (NASEM + ACSM): на сушке ~34 мл/кг/день, без весов — утром 8 глотков (~200 мл), днём ровно 6 глотков (~150 мл) каждые 50–60 мин, вечером 3 глотка (~75 мл). Кнопка в уведомлении всегда совпадает с заголовком.</p>
+                                <summary style="cursor:pointer; min-height:48px; display:flex; align-items:center;">🔬 Как работают глотки на сушке ▾</summary>
+                                <p id="waterScienceHint" class="text-xs text-muted" style="line-height:1.4; margin-top:4px;">Пиналка просто говорит, сколько глотков выпить прямо сейчас: утром 8, днём на сушке 6 (или 8–10, если сильно отстал), вечером 3, после закрытия нормы 2 по жажде. Точный объём в мл считаешь сам кнопками выше или вводом.</p>
                             </details>
                         </div>
 
@@ -1826,6 +1826,14 @@
                                         <option value="Zephyr">Zephyr (бодрый живой)</option>
                                     </select>
                                 </div>
+                            </div>
+                            <div class="input-group">
+                                <label>Модель голоса (Gemini 3.8 TTS · смешки и интонация)</label>
+                                <select id="vikaGeminiTtsModelSelect" onchange="saveVikaCallConfigUI()">
+                                    <option value="expressive" selected>gemini-3.8-flash-tts (сочные эмоции, смешки, как Викуля TTS)</option>
+                                    <option value="auto">Авто: 3.8 Flash-Lite → 3.8 Flash (быстрее старт)</option>
+                                    <option value="lite">Только 3.8 Flash-Lite (экономнее квоты)</option>
+                                </select>
                             </div>
                             <div class="input-group">
                                 <label>Распознавание речи (STT)</label>

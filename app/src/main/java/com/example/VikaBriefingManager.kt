@@ -268,7 +268,13 @@ object VikaBriefingManager {
             emitState(onStateChanged)
 
             synthExecutor.execute {
-                val ttsRes = VikaCallManager.synthesizeGeminiTtsWav(appCtx, clean, cfg.geminiTtsVoice)
+                val ttsRes = VikaCallManager.synthesizeGeminiTtsWav(
+                    ctx = appCtx,
+                    text = clean,
+                    voiceName = cfg.geminiTtsVoice,
+                    ttsModelMode = cfg.geminiTtsModelMode,
+                    scenario = "general"
+                )
                 if (seqGen.get() != mySeq) {
                     ttsRes.wavFile?.delete()
                     return@execute

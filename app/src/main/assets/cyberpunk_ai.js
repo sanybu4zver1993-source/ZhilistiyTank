@@ -8561,6 +8561,7 @@ window.loadVikaCallUI = () => {
         setC("vikaAutoListenToggle", cfg.autoListenAfterReply !== false);
         setV("vikaVoiceOutputModeSelect", cfg.voiceOutputMode || "gemini_first");
         setV("vikaGeminiVoiceSelect", cfg.geminiTtsVoice || "Kore");
+        setV("vikaGeminiTtsModelSelect", cfg.geminiTtsModelMode || "expressive");
         setV("vikaSttModeSelect", cfg.sttMode || "auto");
         setV("vikaAfterGreetingModeSelect", cfg.afterGreetingMode === "photo" ? "photo" : "auto");
         window.updateVikaMouthPreviewMarkerUI(
@@ -8614,6 +8615,7 @@ window.saveVikaCallConfigUI = (silent = false) => {
         autoListenAfterReply: Boolean(document.getElementById("vikaAutoListenToggle")?.checked),
         voiceOutputMode: String(document.getElementById("vikaVoiceOutputModeSelect")?.value || "gemini_first"),
         geminiTtsVoice: String(document.getElementById("vikaGeminiVoiceSelect")?.value || "Kore"),
+        geminiTtsModelMode: String(document.getElementById("vikaGeminiTtsModelSelect")?.value || "expressive"),
         sttMode: String(document.getElementById("vikaSttModeSelect")?.value || "auto"),
         afterGreetingMode: String(document.getElementById("vikaAfterGreetingModeSelect")?.value || "auto") === "photo" ? "photo" : "auto",
         mouthX: mCoords.x,
@@ -9287,6 +9289,7 @@ window.applyPhaseEngineCallSlotsUI = () => {
             autoListenAfterReply: cfg.autoListenAfterReply !== false,
             voiceOutputMode: cfg.voiceOutputMode || "gemini_first",
             geminiTtsVoice: cfg.geminiTtsVoice || "Kore",
+            geminiTtsModelMode: cfg.geminiTtsModelMode || "expressive",
             sttMode: cfg.sttMode || "auto",
             scheduleSlots: merged
         };

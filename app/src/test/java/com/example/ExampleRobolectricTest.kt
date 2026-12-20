@@ -4791,18 +4791,27 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertTrue(morningPrompt.title.contains("глотк"))
       assertEquals(8, morningPrompt.recommendedSips)
 
-      val dayCutPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 600, normMl = 2650, goal = "cut", hourOfDay = 14)
-      org.junit.Assert.assertTrue(dayCutPrompt.body.contains("глотк"))
-      org.junit.Assert.assertTrue(dayCutPrompt.body.contains("150 мл"))
+      val dayCutPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 1300, normMl = 2650, goal = "cut", hourOfDay = 14)
+      org.junit.Assert.assertTrue(dayCutPrompt.title.contains("Саня, выпей сейчас 6 глотков"))
+      org.junit.Assert.assertFalse("Notification body should not show (~150 мл) clutter", dayCutPrompt.body.contains("150 мл"))
       assertEquals(6, dayCutPrompt.recommendedSips)
+      assertEquals(150, dayCutPrompt.recommendedMl)
       assertEquals(50L * 60L, dayCutPrompt.nextDelaySec)
+
+      val dayCutLagPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 600, normMl = 2650, goal = "cut", hourOfDay = 14)
+      assertEquals(8, dayCutLagPrompt.recommendedSips)
+      assertEquals(50L * 60L, dayCutLagPrompt.nextDelaySec)
+
+      val dayCutHeavyLagPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 400, normMl = 2650, goal = "cut", hourOfDay = 17)
+      assertEquals(10, dayCutHeavyLagPrompt.recommendedSips)
 
       val nightPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 2100, normMl = 2650, goal = "cut", hourOfDay = 21)
       assertEquals(3, nightPrompt.recommendedSips)
       assertEquals(90L * 60L, nightPrompt.nextDelaySec)
 
       val donePrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 2700, normMl = 2650, goal = "cut", hourOfDay = 16)
-      org.junit.Assert.assertTrue(donePrompt.title.contains("закрыта"))
+      org.junit.Assert.assertTrue(donePrompt.body.contains("Норма закрыта"))
+      assertEquals(2, donePrompt.recommendedSips)
       org.junit.Assert.assertTrue(donePrompt.nextDelaySec >= 180L * 60L)
 
       // 4. Configure profile & dispatch offline notification with custom sound channel + 2 sip actions
@@ -5737,5 +5746,110 @@ class ExampleRobolectricTest {
     } finally {
       VaultKeyRing.clearAll()
     }
+  }
+
+  @Test
+  fun `Gemini 3_8 TTS expressive cascade sends speechMetadata style keeps safe vocal tags strips them for display and 2_5 fallback`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    // 1. CallConfig round-trip & default expressive mode (gemini-3.8-flash-tts first)
+    val defaultCfg = VikaCallManager.CallConfig.fromJson(org.json.JSONObject())
+    assertEquals("expressive", defaultCfg.geminiTtsModelMode)
+    assertEquals(
+      listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"),
+      VikaCallManager.buildGeminiTtsModelCascade("expressive")
+    )
+    assertEquals(
+      listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"),
+      VikaCallManager.buildGeminiTtsModelCascade("auto")
+    )
+    assertEquals(
+      listOf("gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"),
+      VikaCallManager.buildGeminiTtsModelCascade("lite")
+    )
+    val liteCfg = VikaCallManager.CallConfig.fromJson(
+      VikaCallManager.CallConfig(geminiTtsModelMode = "lite").toJson()
+    )
+    assertEquals("lite", liteCfg.geminiTtsModelMode)
+    assertEquals("Gemini 3.8 TTS (Kore)", VikaCallManager.formatGeminiTtsBadgeLabel("gemini-3.8-flash-tts", "Kore"))
+    assertEquals("Gemini 3.8 Lite (Aoede)", VikaCallManager.formatGeminiTtsBadgeLabel("gemini-3.8-flash-lite-tts", "Aoede"))
+
+    // 2. Stage-cue conversion, tag whitelist (max 2), XSS/unknown tag stripping, and auto chuckle for cheeky_wife
+    val converted = VikaCallManager.prepareGemini38VocalText(
+      "Ну привет, тигр! (хихикает) Хватит залипать <script>alert(1)</script> (смеётся) пора пахать!",
+      scenario = "tease",
+      persona = "cheeky_wife"
+    )
+    org.junit.Assert.assertTrue("Expected <chuckle> tag in: $converted", converted.contains("<chuckle>"))
+    org.junit.Assert.assertTrue("Expected <laugh> tag in: $converted", converted.contains("<laugh>"))
+    org.junit.Assert.assertFalse("Unsafe <script> tag must be stripped", converted.contains("<script>"))
+    val displayClean = VikaCallManager.stripVocalTagsForDisplay(converted)
+    org.junit.Assert.assertFalse(displayClean.contains("<chuckle>"))
+    org.junit.Assert.assertFalse(displayClean.contains("<laugh>"))
+
+    val autoTagged = VikaCallManager.prepareGemini38VocalText(
+      "Саня, приём! Хватит сидеть, шлёп тебе по попочке!",
+      scenario = "tease",
+      persona = "cheeky_wife"
+    )
+    org.junit.Assert.assertTrue("Expected auto <giggle> or <chuckle> in: $autoTagged", autoTagged.contains("<giggle>") || autoTagged.contains("<chuckle>"))
+
+    // 3. Gemini 3.8 payload includes speechMetadata.style; legacy 2.5 omits speechMetadata and strips vocal tags
+    val payload38 = VikaCallManager.buildGeminiTtsPayloadJson(
+      text = "Привет, красавчик! <chuckle> Шлёп по попочке!",
+      voiceName = "Kore",
+      ttsModel = "gemini-3.8-flash-tts",
+      scenario = "tease",
+      persona = "cheeky_wife",
+      useSpeechMetadata = true
+    )
+    val part38 = payload38.getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0)
+    org.junit.Assert.assertTrue(part38.has("speechMetadata"))
+    org.junit.Assert.assertTrue(part38.getJSONObject("speechMetadata").getString("style").contains("flirty"))
+    org.junit.Assert.assertTrue(part38.getString("text").contains("<chuckle>"))
+
+    val payload25 = VikaCallManager.buildGeminiTtsPayloadJson(
+      text = "Привет, красавчик! <chuckle> Шлёп по попочке!",
+      voiceName = "Kore",
+      ttsModel = "gemini-2.5-flash-preview-tts",
+      scenario = "tease",
+      persona = "cheeky_wife",
+      useSpeechMetadata = false
+    )
+    val part25 = payload25.getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0)
+    org.junit.Assert.assertFalse(part25.has("speechMetadata"))
+    org.junit.Assert.assertFalse(part25.getString("text").contains("<chuckle>"))
+
+    // 4. UI selector contract present in index.html and cyberpunk_ai.js
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(html.contains("id=\"vikaGeminiTtsModelSelect\""))
+    org.junit.Assert.assertTrue(aiJs.contains("vikaGeminiTtsModelSelect"))
+    org.junit.Assert.assertTrue(aiJs.contains("geminiTtsModelMode"))
+
+    // 5. All 6 PhaseEngine windows include live HH:MM, minutes, volume/15, stay tag-free on screen, and get <chuckle> for Gemini 3.8 TTS
+    val hours = listOf(8, 13, 17, 19, 21, 23)
+    hours.forEach { h ->
+      val cal = java.util.Calendar.getInstance().apply {
+        set(java.util.Calendar.HOUR_OF_DAY, h)
+        set(java.util.Calendar.MINUTE, 35)
+      }
+      val freqText = VikaCallManager.buildPhaseEngineCallPhrase(cal.timeInMillis)
+      org.junit.Assert.assertTrue("Missing HH:MM for hour $h: $freqText", freqText.contains(":35"))
+      org.junit.Assert.assertTrue("Missing minutes for hour $h: $freqText", freqText.contains("минут"))
+      org.junit.Assert.assertTrue("Missing volume/15 for hour $h: $freqText", freqText.contains("из пятнадцати"))
+      org.junit.Assert.assertFalse("Display freq text must not leak raw tags: $freqText", freqText.contains("<chuckle>"))
+      val ttsFreq = VikaCallManager.prepareGemini38VocalText(freqText, scenario = "freq", persona = "cheeky_wife")
+      org.junit.Assert.assertTrue("Gemini 3.8 freq payload should include <chuckle>: $ttsFreq", ttsFreq.contains("<chuckle>"))
+    }
+    val freqPrompt = VikaCallManager.buildVoiceCallSystemPrompt(
+      ctx = context,
+      pushCfg = CoachScheduler.PushConfig(style = "cheeky_wife"),
+      scenario = "freq",
+      allowRawPrivate = false,
+      isGreetingLine = true
+    )
+    org.junit.Assert.assertTrue(freqPrompt.contains("25–42 слова"))
+    org.junit.Assert.assertTrue(freqPrompt.contains("15, 20, 30, 45 или 60 минут"))
   }
 }
