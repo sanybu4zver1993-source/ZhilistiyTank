@@ -228,11 +228,11 @@
             <div id="wizStepPane4" class="wiz-step-pane flex-col gap-2" style="display:none;">
                 <div class="font-bold text-primary" data-i18n="wiz_step_4_title">4/4 · Приватность и автономка</div>
                 <p class="text-xs text-muted" style="margin:0;" data-i18n="wiz_step_4_desc">Ключи хранятся только в твоём крипто-сейфе. Настрой фильтры приватности перед стартом.</p>
-                <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:44px;">
+                <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:48px;">
                     <input type="checkbox" id="wizHidePrivateCheck" class="checkbox" style="width:18px;height:18px;flex-shrink:0;">
                     <span>🕵️ Скрывать личные данные досье от ИИ (кровь, аллергии, диагнозы, SOS)</span>
                 </label>
-                <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:44px;">
+                <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:48px;">
                     <input type="checkbox" id="wizCoachPushCheck" class="checkbox" style="width:18px;height:18px;flex-shrink:0;">
                     <span>📣 Включить автономные AI-пуши (09:00 → 23:00)</span>
                 </label>
@@ -323,7 +323,7 @@
                         <div class="input-group mb-1">
                             <textarea id="dailyUserCommentInput" class="daily-comment-tall" rows="5" maxlength="1500" oninput="autoGrowDailyComment(this)" placeholder="Опиши своими словами или надиктуй 🎤: во сколько встал, Микулин, Джефф, Мориарти, самочувствие..."></textarea>
                         </div>
-                        <label class="flex align-center gap-2 text-xs text-muted mb-2" style="cursor:pointer; min-height:38px;">
+                        <label class="flex align-center gap-2 text-xs text-muted mb-2" style="cursor:pointer; min-height:48px;">
                             <input type="checkbox" id="dailySkipDoneToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="toggleDailySkipCompletedUI(this.checked)">
                             <span>⚡ Экономить токены (пропускать отмеченные пуши)</span>
                         </label>
@@ -349,7 +349,7 @@
                                 <option value="blackout">⚡ Режим блэкаут (свет + еда)</option>
                                 <option value="evening">🌙 Вечерний чек (БЖУ + сон)</option>
                             </select>
-                            <label class="flex align-center gap-1 text-xs text-muted" style="cursor:pointer; flex-shrink:0; min-height:40px;">
+                            <label class="flex align-center gap-1 text-xs text-muted" style="cursor:pointer; flex-shrink:0; min-height:48px;">
                                 <input type="checkbox" id="briefingAutoSpeakToggle" class="checkbox" style="width:18px;height:18px;" checked>
                                 <span>🔊 Вслух</span>
                             </label>
@@ -649,7 +649,7 @@
 
                         <div id="gallerySelectionBar" class="card bg-dark flex justify-between align-center gap-2 text-xs" style="display:none; padding:8px; border-color:rgba(0,229,255,0.45);">
                             <span id="gallerySelectSummary" class="text-primary">Выбрано: 0</span>
-                            <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:36px;" onclick="clearGallerySelectionUI()">✖ Сброс</button>
+                            <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:48px;" onclick="clearGallerySelectionUI()">✖ Сброс</button>
                         </div>
 
                         <div id="galleryPostureResultBox" class="card bg-dark text-xs" style="display:none; padding:8px; border-color:rgba(16,185,129,0.45);"></div>
@@ -1037,7 +1037,7 @@
                         <div class="card-head">
                             <h3>📜 Статистика по часам</h3>
                             <div class="card-head-actions">
-                                <select id="statsDaySelect" style="width:auto; min-height:36px; padding:4px 8px; font-size:12px;" onchange="renderDailyStatsLog()"></select>
+                                <select id="statsDaySelect" style="width:auto; min-height:48px; padding:4px 8px; font-size:12px;" onchange="renderDailyStatsLog()"></select>
                                 <button type="button" class="help-dot-btn" onclick="openHelpTopic('sleep_mood')" aria-label="Справка по логам">?</button>
                             </div>
                         </div>
@@ -1746,11 +1746,11 @@
                             </select>
                         </div>
                         <div class="grid-2 gap-2">
-                            <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:44px;">
+                            <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:48px;">
                                 <input type="checkbox" id="coachPushAiToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="updateCoachPushSettingsUI()">
                                 <span>🤖 Генерация через Gemini (Lite/Gemma · MINIMAL · 15с + кэш)</span>
                             </label>
-                            <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:44px;">
+                            <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:48px;">
                                 <input type="checkbox" id="coachPushLockscreenToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="updateCoachPushSettingsUI()">
                                 <span>🔓 Показывать текст на экране блокировки</span>
                             </label>
@@ -2026,7 +2026,7 @@
                                 <button type="button" class="btn btn-outline btn-sm" onclick="openExternalAutomationAppUI('com.arlosoft.macrodroid')">🤖 Открыть MacroDroid</button>
                             </div>
 
-                            <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:44px;">
+                            <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:48px;">
                                 <input type="checkbox" id="autoBlackoutNotifToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" onchange="toggleAutoBlackoutNotifUI(this.checked)">
                                 <span>📡 Авто-перехват пушей про свет (только строки с графиком ГПВ / Початок / Закінчення)</span>
                             </label>

@@ -2641,7 +2641,7 @@ function renderChatPhotoAttachBar() {
     bar.innerHTML = `
         <img src="data:${escapeHtml(pendingChatPhoto.mimeType || "image/jpeg")};base64,${pendingChatPhoto.base64}" alt="Прикреплённое фото" style="width:36px;height:36px;object-fit:cover;border-radius:6px;border:1px solid var(--primary);flex-shrink:0;">
         <span class="text-xs text-primary" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📷 ${label}</span>
-        <button type="button" class="btn btn-outline btn-sm" style="width:auto;min-height:32px;padding:2px 8px;" onclick="clearChatAttachedPhoto()" title="Убрать фото">✖</button>
+        <button type="button" class="btn btn-outline btn-sm" style="width:auto;min-width:48px;min-height:48px;padding:2px 8px;" onclick="clearChatAttachedPhoto()" title="Убрать фото">✖</button>
     `;
 }
 
@@ -4994,10 +4994,10 @@ window.renderAiPoolUI = () => {
                 <div class="flex justify-between align-center gap-2">
                     <div class="text-xs font-bold ${stColor}">#${Number(p.priority) || 10} · ${escapeHtml(p.label || p.provider)} · ${rolesBadges || "💬"}</div>
                     <div class="flex gap-1">
-                        <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:36px;" onclick="testAiPoolProfileUI('${safeId}')">🧪</button>
-                        <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:36px;" onclick="toggleAiPoolProfileUI('${safeId}')">${p.enabled ? "⏸" : "▶"}</button>
-                        <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:36px;" onclick="editAiPoolProfileUI('${safeId}')">✏️</button>
-                        <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:36px; color:var(--danger);" onclick="deleteAiPoolProfileUI('${safeId}')">✖</button>
+                        <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px;" onclick="testAiPoolProfileUI('${safeId}')">🧪</button>
+                        <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px;" onclick="toggleAiPoolProfileUI('${safeId}')">${p.enabled ? "⏸" : "▶"}</button>
+                        <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px;" onclick="editAiPoolProfileUI('${safeId}')">✏️</button>
+                        <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px; color:var(--danger);" onclick="deleteAiPoolProfileUI('${safeId}')">✖</button>
                     </div>
                 </div>
                 <div class="text-xs text-muted">${escapeHtml(p.provider)} · <code>${escapeHtml(p.modelId || "")}</code> · ${keyTxt}${p.thinkingDisabled ? " · no-think" : ""}${p.supportsVision ? " · Vision" : ""}${legacyTag}</div>
@@ -6897,7 +6897,7 @@ window.renderDossierGalleryUI = () => {
         return `
             <div class="gallery-card" style="${cardBorder}" data-photo-id="${safeId}" onclick="openGalleryViewerModal('${safeId}')">
                 <span class="gallery-kind-badge">${badge}</span>
-                <button type="button" class="btn btn-outline btn-sm" style="position:absolute;top:4px;right:4px;z-index:2;width:auto;min-width:34px;min-height:34px;padding:2px 6px;font-size:12px;background:${isSel ? "rgba(0,229,255,0.28)" : "rgba(13,17,23,0.72)"};" onclick="event.stopPropagation(); toggleGallerySelectId('${safeId}')" title="Выбрать для склейки 512px">${isSel ? "☑️" : "⬜"}</button>
+                <button type="button" class="btn btn-outline btn-sm" style="position:absolute;top:4px;right:4px;z-index:2;width:auto;min-width:48px;min-height:48px;padding:0;font-size:14px;display:flex;align-items:center;justify-content:center;background:${isSel ? "rgba(0,229,255,0.28)" : "rgba(13,17,23,0.72)"};" onclick="event.stopPropagation(); toggleGallerySelectId('${safeId}')" title="Выбрать для склейки 512px">${isSel ? "☑️" : "⬜"}</button>
                 <img id="galThumb_${safeId}" class="gallery-thumb" src="${cachedSrc || GALLERY_TRANSPARENT_SVG}" alt="${altTxt}">
                 <div class="gallery-card-meta">
                     <div><b>${escapeHtml(item.weekday || "")}</b> ${escapeHtml((item.dateLabel || "").slice(0, 5))} ${escapeHtml(item.time || "")}${wTag}</div>
@@ -7328,7 +7328,7 @@ window.renderRewardUploadTagsUI = () => {
     box.innerHTML = REWARD_UPLOAD_TAGS.map(t => {
         const active = selectedRewardUploadTags.includes(t.key);
         const cls = active ? "btn btn-primary btn-sm" : "btn btn-outline btn-sm";
-        return `<button type="button" class="${cls}" style="width:auto; min-height:40px; padding:4px 10px; font-size:11px;" onclick="toggleRewardUploadTag('${t.key}')">${active ? "✓ " : ""}${escapeHtml(t.label)}</button>`;
+        return `<button type="button" class="${cls}" style="width:auto; min-height:48px; padding:4px 12px; font-size:11px;" onclick="toggleRewardUploadTag('${t.key}')">${active ? "✓ " : ""}${escapeHtml(t.label)}</button>`;
     }).join("");
 };
 
@@ -8382,8 +8382,8 @@ function renderVikaScheduleSlots(slots) {
         return `
             <div class="flex align-center gap-1 vika-slot-row" data-slot-idx="${idx}" style="flex-wrap:wrap;">
                 <input type="checkbox" class="checkbox vika-slot-enabled" style="width:18px;height:18px;flex-shrink:0;" aria-label="Включить слот ${hh}:${mm}" ${s.enabled ? "checked" : ""}>
-                <input type="time" class="vika-slot-time" style="min-height:40px;" value="${hh}:${mm}">
-                <select class="vika-slot-scenario" style="flex:1; min-width:100px; min-height:40px;">
+                <input type="time" class="vika-slot-time" style="min-height:48px;" value="${hh}:${mm}">
+                <select class="vika-slot-scenario" style="flex:1; min-width:100px; min-height:48px;">
                     <option value="morning" ${sc === "morning" ? "selected" : ""}>☀️ Утро</option>
                     <option value="workout" ${sc === "workout" ? "selected" : ""}>💪 Треня</option>
                     <option value="freq" ${sc === "freq" ? "selected" : ""}>🎧 Частоты</option>
@@ -8391,7 +8391,7 @@ function renderVikaScheduleSlots(slots) {
                     <option value="care" ${sc === "care" ? "selected" : ""}>❤️ Забота</option>
                     <option value="general" ${sc === "general" ? "selected" : ""}>📲 Общий</option>
                 </select>
-                <select class="vika-slot-mode" style="min-width:94px; min-height:40px;" aria-label="Режим звонка для слота ${hh}:${mm}">
+                <select class="vika-slot-mode" style="min-width:94px; min-height:48px;" aria-label="Режим звонка для слота ${hh}:${mm}">
                     <option value="auto" ${md === "auto" ? "selected" : ""}>⚡ Авто</option>
                     <option value="ai" ${md === "ai" ? "selected" : ""}>🧠 ИИ</option>
                     <option value="offline_clip" ${md === "offline_clip" ? "selected" : ""}>🎵 Оффлайн</option>
@@ -8442,8 +8442,8 @@ function renderVikaClipsUI(clips) {
                     <b>${escapeHtml(catTxt)}</b> · ${escapeHtml(c.displayName || c.name || c.fileName || "clip.ogg")} <span class="text-muted">(${kb} КБ)</span>
                 </div>
                 <div class="flex gap-1" style="flex-shrink:0;">
-                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:34px;" onclick="previewVikaClipUI('${safeId}')">▶</button>
-                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:34px; color:var(--danger);" onclick="deleteVikaClipUI('${safeId}')">🗑</button>
+                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px;" onclick="previewVikaClipUI('${safeId}')">▶</button>
+                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px; color:var(--danger);" onclick="deleteVikaClipUI('${safeId}')">🗑</button>
                 </div>
             </div>
         `;
@@ -8679,7 +8679,7 @@ window.loadVikaCallUI = () => {
                 banner.style.display = "flex";
                 banner.innerHTML = `
                     <span class="text-warning">🔁 Автоперезвон запланирован на <b>${escapeHtml(etaStr)}</b> (${escapeHtml(cfg.redialScenario || "general")})</span>
-                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:36px;" onclick="cancelVikaRedialUI()">✖ Отменить</button>
+                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:48px;" onclick="cancelVikaRedialUI()">✖ Отменить</button>
                 `;
             } else {
                 banner.style.display = "none";

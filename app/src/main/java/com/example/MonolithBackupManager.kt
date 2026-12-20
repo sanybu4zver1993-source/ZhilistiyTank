@@ -526,7 +526,7 @@ object MonolithBackupManager {
                                 exportedVideos++
                             }
                         } finally {
-                            if (tmpVid.exists()) runCatching { tmpVid.delete() }
+                            if (tmpVid.exists()) runCatching { VaultGalleryManager.shredTempFile(tmpVid) }
                         }
                     }
                     for (f in loopFiles) {

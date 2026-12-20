@@ -228,6 +228,7 @@ class MainActivity : ComponentActivity() {
         VaultProcessBridge.ensureBoundAsync(applicationContext)
         if (savedInstanceState == null) {
             wipePendingCameraFileOnLock()
+            VaultGalleryManager.wipeRewardPlayCache(applicationContext)
         }
         setFlagSecureInternal(false)
         updateStealthTaskDescription(VaultManager.hasActiveSession())
@@ -764,6 +765,7 @@ class MainActivity : ComponentActivity() {
                                 bridgeRef?.cancelPendingUnlock()
                                 mainHandler.post {
                                     wipePendingCameraFileOnLock()
+                                    dismissAndWipeRewardVideoDialog()
                                     runCatching {
                                         startService(Intent(this@MainActivity, VikaCallService::class.java).apply {
                                             action = VikaCallService.ACTION_HANGUP
@@ -1278,12 +1280,12 @@ class MainActivity : ComponentActivity() {
                 return@execute
             }
             if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
-                runCatching { tmpFile.delete() }
+                runCatching { VaultGalleryManager.shredTempFile(tmpFile) }
                 return@execute
             }
             mainHandler.post {
                 if (isFinishing || isDestroyed) {
-                    runCatching { tmpFile.delete() }
+                    runCatching { VaultGalleryManager.shredTempFile(tmpFile) }
                     return@post
                 }
                 runCatching { activeRewardVideoDialog?.dismiss() }
@@ -1358,7 +1360,7 @@ class MainActivity : ComponentActivity() {
                 dlg.setOnDismissListener {
                     runCatching { vv.stopPlayback() }
                     runCatching {
-                        if (tmpFile.exists()) tmpFile.delete()
+                        VaultGalleryManager.shredTempFile(tmpFile)
                         VaultGalleryManager.wipeRewardPlayCache(applicationContext)
                     }
                     if (activeRewardVideoDialog === dlg) activeRewardVideoDialog = null

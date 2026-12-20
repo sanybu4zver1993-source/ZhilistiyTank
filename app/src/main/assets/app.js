@@ -315,7 +315,8 @@ function createDefaultState() {
             aiEnabled: true,
             lockscreenVisible: false,
             scheduleMode: "full_day",
-            rewardDelaySec: 150
+            rewardDelaySec: 150,
+            rewardSendCaptionToAi: true
         },
         cnsTriggers: ["Дроны", "Тревога", "Новости", "Недосып", "Тяж. тренировка"],
         privacy: {
@@ -670,6 +671,7 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.coachPush.lockscreenVisible = Boolean(merged.coachPush.lockscreenVisible);
     merged.coachPush.scheduleMode = merged.coachPush.scheduleMode === "sparse_3h" ? "sparse_3h" : "full_day";
     merged.coachPush.rewardDelaySec = Math.max(15, Math.min(3600, Math.round(finiteOr(merged.coachPush.rewardDelaySec, 150))));
+    merged.coachPush.rewardSendCaptionToAi = merged.coachPush.rewardSendCaptionToAi !== false;
 
     merged.workoutPlan = safePlainAssign(Object.assign({}, def.workoutPlan), merged.workoutPlan);
     merged.workoutPlan.currentWeek = Math.max(1, Math.min(52, Math.round(finiteOr(merged.workoutPlan.currentWeek, 1))));

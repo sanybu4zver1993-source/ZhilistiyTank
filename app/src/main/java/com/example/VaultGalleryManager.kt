@@ -576,6 +576,10 @@ object VaultGalleryManager {
         }
     }
 
+    internal fun shredTempFile(file: File) {
+        if (file.exists()) shredFile(file)
+    }
+
     @Synchronized
     fun deletePhoto(ctx: Context, photoId: String): Boolean {
         val safeId = validateId(photoId)

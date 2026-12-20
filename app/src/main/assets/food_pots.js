@@ -1403,7 +1403,7 @@ window.renderActivePotsQuickBar = () => {
                 <div class="text-xs text-muted mb-1">На 100г: <b>${Math.round(pot.k100 || 0)} ккал</b> · Б${(pot.b100 || 0).toFixed(1)} Ж${(pot.f100 || 0).toFixed(1)} У${(pot.u100 || 0).toFixed(1)}</div>
                 <div class="flex justify-between align-center gap-1 flex-wrap">
                     <div class="preset-chip-row" style="flex:1;">${btnsHtml}</div>
-                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:32px; padding:2px 8px;" data-open-pot-type="${escapeHtml(t)}">Откр.</button>
+                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px; padding:4px 10px;" data-open-pot-type="${escapeHtml(t)}">Откр.</button>
                 </div>
             </div>
         `;
