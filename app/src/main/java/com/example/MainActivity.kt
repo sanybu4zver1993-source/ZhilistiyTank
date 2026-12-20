@@ -907,7 +907,7 @@ class MainActivity : ComponentActivity() {
                 BlackoutManager.recordMacroTrigger(applicationContext, "📤 Поделились текстом (${res.optInt("parsedCount", 0)} интерв.)")
                 val badge = res.optString("badgeText", "")
                 val toastMsg = if (badge.isNotBlank()) {
-                    "⚡ Расчёт: $badge"
+                    "⚡ Дневник: $badge"
                 } else {
                     "⚡ Текст графика сохранён (${res.optInt("parsedCount", 0)} интерв.)"
                 }
@@ -1647,6 +1647,8 @@ class MainActivity : ComponentActivity() {
             val staleFile = pendingCameraFile
             pendingCameraFile = null
             staleFile?.let { runCatching { it.delete() } }
+            // Reduce WebView LOS/cache footprint on 4 GB HyperOS devices when going to background
+            webViewRef?.clearCache(false)
         }
     }
 

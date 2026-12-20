@@ -53,7 +53,16 @@ function stripThinkingBlocks(rawText) {
     const openIdx = s.toLowerCase().indexOf("<think>");
     if (openIdx >= 0) s = s.slice(0, openIdx);
     s = s.replace(/^\s*\[THOUGHT\][\s\S]*?\[\/THOUGHT\]\s*/i, "");
-    return s.trim();
+    s = s.replace(/\[THOUGHT\][\s\S]*?\[\/THOUGHT\]/gi, "");
+    // Strip leaked English self-correction / JSON prompt meta-commentary from reasoning models
+    s = s.replace(/\s*\((?:wait,?\s+keep|let'?s\s+(?:write|keep|make|rephrase|count|check|output|return)|note:\s*keep|remember\s+to\s+keep|keep\s+it\s+(?:clean|valid|short)\s+json)[^)]{0,220}\)/gi, "");
+    s = s.replace(/^[ \t]*(?:wait,?\s+(?:keep|let'?s|i\s+should|we\s+should|need\s+to|no,)|let'?s\s+(?:write|make|rephrase|rewrite|keep|output|return|count|check)\b|write\s+a\s+simpler\s+(?:russian|text|response|push|message)\b|count\s+precisely\b|keep\s+it\s+(?:as\s+)?(?:a\s+)?clean\s+json\b|here(?:'s|\s+is)\s+(?:a|the)\s+(?:clean|valid|simpler)\s+json\b).*$/gim, "");
+    const hasCyr = /[А-Яа-яЁёІіЇїЄє]/.test(s);
+    const trimmedStart = s.trimStart();
+    if (hasCyr && !trimmedStart.startsWith("{") && !trimmedStart.startsWith("[") && !s.includes("```")) {
+        s = s.replace(/(?:\s*\((?:wait,|let'?s)\s+[^)]{0,200}\))?\s*(?:let'?s\s+write\s+a\s+simpler|write\s+a\s+simpler\s+russian\s+text|count\s+precisely\.?|keep\s+it\s+clean\s+json\s+string).*$/is, "");
+    }
+    return s.replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 function isBlacklistedModelForRole(modelId, role = "trainer_chat", provider = "") {
@@ -747,21 +756,40 @@ window.refreshAiBadgesOnly = () => {
                     const total = Number(kr.totalConfiguredCount || 0);
                     const scalar = Number(kr.scalarActiveCount || 0);
                     const poolAct = Number(kr.poolActiveCount || 0);
-                    const eng = escapeHtml(kr.storageEngine || "CharArray+Wipe");
                     krBadge.className = total > 0 ? "text-xs text-success" : "text-xs text-muted";
-                    krBadge.innerHTML = `🔑 <b>KeyRing RAM</b> (${eng}): активных ключей <b>${total}</b> (база: ${scalar} · пул: ${poolAct}) · авто-зануление при блокировке`;
+                    krBadge.innerHTML = `🔑 <b>Ключи в памяти:</b> активно <b>${total}</b> (основные: ${scalar} · пул: ${poolAct}) · очистка при блокировке`;
                 } else {
                     krBadge.className = "text-xs text-muted";
-                    krBadge.innerText = "🔒 KeyRing RAM очищен и занулён";
+                    krBadge.innerText = "🔒 Ключи очищены из памяти";
                 }
             } catch (_) {
-                krBadge.innerText = "🔑 KeyRing RAM: CharArray+Wipe";
+                krBadge.innerText = "🔑 Ключи защищены в памяти";
             }
         } else {
             krBadge.className = "text-xs text-muted";
-            krBadge.innerText = "🌐 Браузерный режим (KeyRing RAM активен в Android APK)";
+            krBadge.innerText = "🌐 Веб-режим (защита ключей активна в приложении)";
         }
     }
+    if (window.updateFullModelNamePills) window.updateFullModelNamePills();
+};
+
+window.updateFullModelNamePills = () => {
+    const pairs = [
+        ["trainerModelSelect", "trainerModelFullName"],
+        ["visionModelSelect", "visionModelFullName"],
+        ["aiPoolModelSelect", "aiPoolModelFullName"],
+        ["trainerReserveModelSelect", "trainerReserveModelFullName"],
+        ["visionReserveModelSelect", "visionReserveModelFullName"]
+    ];
+    pairs.forEach(([selId, pillId]) => {
+        const sel = document.getElementById(selId);
+        const pill = document.getElementById(pillId);
+        if (!pill) return;
+        const val = sel && sel.value && sel.value !== "__custom__" ? sel.value : "";
+        const manual = selId === "aiPoolModelSelect" ? (document.getElementById("aiPoolModelInput")?.value || "").trim() : "";
+        const shown = val || manual || "не выбрана";
+        pill.innerText = `Модель полностью: ${shown}`;
+    });
 };
 
 function nativeCallGemini(keyOrRole, modelId, payloadObj, deadlineMs = 38000) {
@@ -4445,6 +4473,11 @@ ${weeklyData}
 
         const card = document.getElementById("photoResultCard");
         if (card) card.style.display = "flex";
+        const bjuBadge = document.getElementById("photoBjuSavedBadge");
+        if (bjuBadge) {
+            bjuBadge.innerText = "⏳ Не записано в БЖУ";
+            bjuBadge.className = "badge-pill text-xs text-warning";
+        }
 
         const titleEl = document.getElementById("photoFoodTitle");
         if (titleEl) titleEl.innerText = name;
@@ -4798,7 +4831,16 @@ window.savePhotographerFood = () => {
     if (lastPhotoAnalysisMeta && Array.isArray(AppState.photoMealsLog)) {
         const hit = AppState.photoMealsLog.find(x => x && x.ts === lastPhotoAnalysisMeta.ts);
         if (hit) hit.savedToFood = true;
-        if (window.saveUIState) window.saveUIState();
+    }
+    if (window.renderFoodLog) window.renderFoodLog();
+    if (window.saveUIState) window.saveUIState();
+
+    const addedKcal = Math.round(Number(document.getElementById("photoFoodKcal")?.value) || 0);
+    const totalNow = Math.round(Number(AppState.food?.totalKcal) || 0);
+    const bjuBadge = document.getElementById("photoBjuSavedBadge");
+    if (bjuBadge) {
+        bjuBadge.innerText = "✅ Записано в БЖУ";
+        bjuBadge.className = "badge-pill text-xs text-success";
     }
 
     const card = document.getElementById("photoResultCard");
@@ -4812,7 +4854,27 @@ window.savePhotographerFood = () => {
         if (el) el.value = "";
     });
     window.clearPhotoMemory();
-    setPhotoStatus("<span class='text-success'>✅ Записано в твой дневной БЖУ (Тренер видит разбор)!</span>");
+    setPhotoStatus(`<span class='text-success'>✅ Записано в БЖУ (+${addedKcal} ккал · Итого сегодня: <b>${totalNow} ккал</b>)!</span>`);
+    if (window.showToast) window.showToast(`✅ +${addedKcal} ккал в БЖУ (сегодня ${totalNow} ккал)`);
+};
+
+window.openUnifiedPhotoChatModal = () => {
+    const m = document.getElementById("unifiedPhotoChatModal");
+    if (m) {
+        m.classList.add("open");
+        if (window.renderPhotographerSessionLogUI) window.renderPhotographerSessionLogUI();
+    }
+};
+
+window.closeUnifiedPhotoChatModal = () => {
+    const m = document.getElementById("unifiedPhotoChatModal");
+    if (m) m.classList.remove("open");
+};
+
+window.captureDossierGalleryByCategoryUI = (fromCamera) => {
+    const sel = document.getElementById("dossierGalleryCategorySelect");
+    const cat = sel ? sel.value : "personal";
+    if (window.captureGalleryPhotoUI) window.captureGalleryPhotoUI(cat, Boolean(fromCamera));
 };
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -5222,10 +5284,11 @@ window.refreshAiPoolCascadeOptions = (opts = {}) => {
         } else if (provider === "cloudflare") {
             hintBox.innerHTML = `<span class="text-warning">☁️ Вставь свой Cloudflare Account ID ниже и Workers AI токен.</span>`;
         } else {
-            const epShow = (urlInput?.value || resolveAiPoolEndpointForProvider(provider) || "Google AI SDK").slice(0, 52);
-            hintBox.innerText = `🔗 URL: ${epShow} · Модель: ${chosenModel || "укажи вручную"}`;
+            const epShow = (urlInput?.value || resolveAiPoolEndpointForProvider(provider) || "Google AI").slice(0, 52);
+            hintBox.innerText = `🔗 ${epShow}`;
         }
     }
+    if (window.updateFullModelNamePills) window.updateFullModelNamePills();
 };
 
 window.onAiPoolProviderChanged = (provider) => {
@@ -5805,7 +5868,16 @@ function renderKeyDiagLine(label, testObj) {
         : "";
     if (testObj.ok) {
         const ep = testObj.endpoint ? ` · ${escapeHtml(testObj.endpoint)}` : "";
-        const via = testObj.resolvedVia ? ` · DNS: ${escapeHtml(testObj.resolvedVia)}` : "";
+        let rawVia = String(testObj.resolvedVia || "");
+        rawVia = rawVia
+            .replace("system-private-dns-or-vpn", "системный защищённый DNS")
+            .replace("system-private-dns-failed", "резервный DNS")
+            .replace("orbot-socks5", "через Tor")
+            .replace("termux-loopback", "локально")
+            .replace("literal-public-ip", "прямой IP")
+            .replace("system", "системный DNS")
+            .replace("(cached)", " (из кэша)");
+        const via = rawVia ? ` · сеть: ${escapeHtml(rawVia)}` : "";
         return `<div>• <b>${escapeHtml(label)} (${escapeHtml(testObj.keyTag || "")}):</b> <span class="text-success">✅ ОК</span> <span class="text-muted">(тест: ${escapeHtml(testObj.model || "")}${selSuffix}${ep}${via} · ${testObj.ms || 0}мс)</span></div>`;
     }
     const status = Number(testObj.status) || 0;
@@ -9407,7 +9479,13 @@ window.triggerPhaseEngineCallNowUI = () => {
         return showToast("Входящий звонок доступен только в Android APK");
     }
     const ok = Boolean(window.AndroidBridge.triggerVikaCallNow("freq", "", ""));
-    showToast(ok ? "🎧 Запускаю звонок Вики по текущей частоте PhaseEngine!" : "⚠️ Звонок доступен только в Основном слоте");
+    showToast(ok ? "🎧 Запускаю звонок Вики по текущей частоте!" : "⚠️ Звонок доступен только в Основном слоте");
+};
+
+window.triggerPhaseEngineComboUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    window.applyPhaseEngineCallSlotsUI();
+    window.triggerPhaseEngineCallNowUI();
 };
 
 

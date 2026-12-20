@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Расчёт</string>
+    <string name="app_name">Дневник</string>
     <string name="tank_accessibility_service_desc">Поддерживает стабильную работу фоновых напоминаний и таймеров без чтения содержимого экрана.</string>
     <string name="vika_call_activity_label">Входящий вызов</string>
     <string name="stealth_calc_recents_label">Калькулятор</string>

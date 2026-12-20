@@ -507,34 +507,6 @@ object WaterSyncBus {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val useHalfSecondary = prompt.recommendedSips >= 6
-        val halfSips = (prompt.recommendedSips / 2).coerceAtLeast(1)
-        val halfMl = halfSips * prof.sipMl
-        val secondaryLabel: String
-        val secondaryPi: PendingIntent
-        if (useHalfSecondary) {
-            secondaryLabel = "💧 Половина ($halfSips ${sipWordRu(halfSips)})"
-            secondaryPi = PendingIntent.getBroadcast(
-                ctx,
-                1022,
-                Intent(ctx, TankAlarmReceiver::class.java).apply {
-                    action = ACTION_WATER_SIP_LOG
-                    putExtra(EXTRA_SIP_DELTA_ML, halfMl)
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        } else {
-            secondaryLabel = "⏰ Позже (30 мин)"
-            secondaryPi = PendingIntent.getBroadcast(
-                ctx,
-                1023,
-                Intent(ctx, TankAlarmReceiver::class.java).apply {
-                    action = ACTION_WATER_SNOOZE
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        }
-
         val soundUri = getWaterDropSoundUri(ctx)
         val primaryLabel = "✅ Выпил ${prompt.recommendedSips} ${sipWordRu(prompt.recommendedSips)}"
         val notification = NotificationCompat.Builder(ctx, WATER_CHANNEL_ID)
@@ -546,7 +518,6 @@ object WaterSyncBus {
             .setVibrate(longArrayOf(0L, 45L, 70L, 45L))
             .setContentIntent(contentPi)
             .addAction(0, primaryLabel, primaryPi)
-            .addAction(0, secondaryLabel, secondaryPi)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)

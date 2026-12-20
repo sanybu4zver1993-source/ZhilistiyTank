@@ -1,6 +1,6 @@
 {
-  "name": "Расчёт",
-  "description": "Бытовой калькулятор, счётчик и офлайн-заметки",
+  "name": "Дневник",
+  "description": "Личный дневник, калькулятор, счётчик и офлайн-заметки",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -18,7 +18,7 @@ class ExampleRobolectricTest {
   fun `read string from context`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
-    assertEquals("Расчёт", appName)
+    assertEquals("Дневник", appName)
   }
 
   @Test
@@ -829,7 +829,7 @@ class ExampleRobolectricTest {
       "visionModuleKeyWarning", "visionKeyStatusHint", "btnAnalyzePhotoTextOffline",
       "customTimerName", "customTimerWorkSec", "customTimerRestSec", "customTimerRounds", "customTimerStatus",
       "customExName", "customExSets", "customExReps", "customExNote", "customExercisesList",
-      "pvtSeriesBadge", "customCaffeineInput", "hidePrivateDossierFromAi", "settingFlagSecure"
+      "pvtSeriesBadge", "caffeineDrinkCalcBox", "hidePrivateDossierFromAi", "settingFlagSecure"
     ).forEach { requiredId ->
       org.junit.Assert.assertTrue("Missing required DOM id=$requiredId", counts.containsKey(requiredId))
     }
@@ -2279,14 +2279,12 @@ class ExampleRobolectricTest {
     val duplicateIds = idMatches.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
     org.junit.Assert.assertTrue("Duplicate IDs found in index.html: $duplicateIds", duplicateIds.isEmpty())
     listOf(
-      "apkIntegrityStatusBox",
-      "refreshApkIntegrityUI",
-      "pinApkSignatureBaselineUI",
       "settingFlagSecure",
       "settingBgAutoLock"
     ).forEach { token ->
       org.junit.Assert.assertTrue("index.html missing Part E token: $token", indexHtml.contains(token))
     }
+    org.junit.Assert.assertFalse("Broken APK verify box must be removed from index.html", indexHtml.contains("apkIntegrityStatusBox"))
 
     val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
     org.junit.Assert.assertTrue(appJs.contains("refreshApkIntegrityUI"))
@@ -3376,7 +3374,7 @@ class ExampleRobolectricTest {
       val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
       org.junit.Assert.assertTrue(html.contains("phaseEngineCard"))
       org.junit.Assert.assertTrue(html.contains("<option value=\"freq\">"))
-      org.junit.Assert.assertTrue(html.contains("applyPhaseEngineCallSlotsUI()"))
+      org.junit.Assert.assertTrue(html.contains("triggerPhaseEngineComboUI()"))
 
       val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
       org.junit.Assert.assertTrue(appJs.contains("renderPhaseEngineCardUI"))
@@ -3496,7 +3494,7 @@ class ExampleRobolectricTest {
       "visionReserveModelSelect",
       "btnPasteAiPoolKey",
       "pasteInputFromClipboardUI",
-      "Звонящий Тренер"
+      "📞 Звонок"
     ).forEach { token ->
       org.junit.Assert.assertTrue("index.html missing Part E token: $token", html.contains(token))
     }
@@ -4833,7 +4831,7 @@ class ExampleRobolectricTest {
 
       val notif = shadowNm.getNotification(WaterSyncBus.WATER_NOTIF_ID)
       org.junit.Assert.assertNotNull(notif)
-      assertEquals(2, notif.actions.size)
+      assertEquals(1, notif.actions.size)
       val calNow = java.util.Calendar.getInstance()
       val expectedPrompt = WaterSyncBus.buildSipReminderCopy(
         todayMl = 0,
@@ -4848,12 +4846,6 @@ class ExampleRobolectricTest {
         "Primary button must match recommended sips (${expectedPrompt.recommendedSips}): ${notif.actions[0].title}",
         notif.actions[0].title.toString().contains("Выпил ${expectedPrompt.recommendedSips}")
       )
-      if (expectedPrompt.recommendedSips >= 6) {
-        val half = expectedPrompt.recommendedSips / 2
-        org.junit.Assert.assertTrue(notif.actions[1].title.toString().contains("Половина ($half"))
-      } else {
-        org.junit.Assert.assertTrue(notif.actions[1].title.toString().contains("Позже"))
-      }
 
       // 5. Clicking primary notification action logs via TankAlarmReceiver without UI unlock
       val actionIntent = android.content.Intent(context, TankAlarmReceiver::class.java).apply {
@@ -5606,7 +5598,7 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertTrue(html.contains("id=\"btnVoicePhotoFollowUp\""))
       org.junit.Assert.assertTrue(html.contains("clearPhotoSessionChatUI()"))
       org.junit.Assert.assertTrue(html.contains("min-height:320px; max-height:64vh;"))
-      org.junit.Assert.assertTrue(html.contains("min-height:260px; max-height:58vh;"))
+      org.junit.Assert.assertTrue(html.contains("id=\"unifiedPhotoChatModal\""))
       org.junit.Assert.assertTrue(aiJs.contains("window.clearPhotoSessionChatUI"))
       org.junit.Assert.assertTrue(foodJs.contains("window.startVoicePhotoFollowUp"))
       listOf(
@@ -5627,8 +5619,8 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertTrue(WaterSyncBus.dispatchWaterSipNotification(context, isTest = true))
       val closedNotif = shadowNm.getNotification(WaterSyncBus.WATER_NOTIF_ID)
       org.junit.Assert.assertNotNull(closedNotif)
+      assertEquals(1, closedNotif.actions.size)
       org.junit.Assert.assertTrue(closedNotif.actions[0].title.toString().contains("Выпил 2"))
-      org.junit.Assert.assertTrue(closedNotif.actions[1].title.toString().contains("Позже"))
       TankAlarmReceiver().onReceive(
         context,
         android.content.Intent(context, TankAlarmReceiver::class.java).apply {
@@ -6044,7 +6036,7 @@ class ExampleRobolectricTest {
       android.webkit.WebView(context),
       VaultManager(context)
     )
-    bridge.showNotification("Расчёт", "Тест канала")
+    bridge.showNotification("Дневник", "Тест канала")
 
     val daily = nm.getNotificationChannel("daily_sync_v4")
     val blackout = nm.getNotificationChannel("power_schedule_v4")
@@ -6084,6 +6076,61 @@ class ExampleRobolectricTest {
       "vika_incoming_call_v2", "vika_incoming_call_alert_v1", "vika_call_quiet_v1"
     ).forEach { oldId ->
       org.junit.Assert.assertNull("Legacy channel $oldId must be deleted", nm.getNotificationChannel(oldId))
+    }
+  }
+
+  @Test
+  fun dnevnikPolish_reasoningScrubber_collagenSplit_uiAndManifestContracts() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    // 1. Leaked English reasoning / JSON meta-prose is scrubbed cleanly
+    val leaked = "Выпей воды и не тупи (wait, keep it clean JSON string). Let's write a simpler Russian text and count precisely."
+    val scrubbed = AiModelPolicy.stripThinkingBlocks(leaked)
+    org.junit.Assert.assertFalse("Wait meta leaked: $scrubbed", scrubbed.contains("wait, keep it clean", ignoreCase = true))
+    org.junit.Assert.assertFalse("Let's write leaked: $scrubbed", scrubbed.contains("Let's write a simpler", ignoreCase = true))
+    org.junit.Assert.assertFalse("Count precisely leaked: $scrubbed", scrubbed.contains("count precisely", ignoreCase = true))
+    org.junit.Assert.assertTrue("Russian message should survive: $scrubbed", scrubbed.contains("Выпей воды"))
+    org.junit.Assert.assertTrue(AiModelPolicy.looksLikeLeakedReasoning(leaked))
+    org.junit.Assert.assertTrue(AiModelPolicy.hasCyrillic("Привет, Саня!"))
+    org.junit.Assert.assertFalse(AiModelPolicy.hasCyrillic("Let's write a simpler JSON string"))
+
+    val parsedLeak = CoachScheduler.parsePushTitleBody(
+      """{"title":"Вода","body":"(wait, keep it clean JSON string). Let's write a simpler Russian text and count precisely."}""",
+      "Дневник"
+    )
+    org.junit.Assert.assertFalse(
+      "Leaked English reasoning must never become push body: ${parsedLeak.second}",
+      AiModelPolicy.looksLikeLeakedReasoning(parsedLeak.second)
+    )
+    val parsedPlainEnglish = CoachScheduler.parsePushTitleBody(
+      "Let's write a simpler Russian text and count precisely.",
+      "Дневник"
+    )
+    org.junit.Assert.assertEquals("", parsedPlainEnglish.second)
+
+    // 2. Three separate collagen bottles exist in app.js
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(appJs.contains("collagen_chicken"))
+    org.junit.Assert.assertTrue(appJs.contains("collagen_fish"))
+    org.junit.Assert.assertTrue(appJs.contains("collagen_beef"))
+
+    // 3. index.html contains unified chat, BJU button, full model name pills, and removes dead/broken buttons
+    val indexHtml = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(indexHtml.contains("id=\"unifiedPhotoChatModal\""))
+    org.junit.Assert.assertTrue(indexHtml.contains("id=\"btnSavePhotoFoodTop\""))
+    org.junit.Assert.assertTrue(indexHtml.contains("id=\"aiPoolModelFullName\""))
+    org.junit.Assert.assertTrue(indexHtml.contains("id=\"trainerModelFullName\""))
+    org.junit.Assert.assertTrue(indexHtml.contains("id=\"visionModelFullName\""))
+    org.junit.Assert.assertFalse(indexHtml.contains("openAutoStartUI()"))
+    org.junit.Assert.assertFalse(indexHtml.contains("Проверить APK"))
+    org.junit.Assert.assertFalse(indexHtml.contains("Расчёт"))
+
+    // 4. Manifest enables predictive back callback (fixes WindowOnBackDispatcher warning)
+    val manifestFile = java.io.File("src/main/AndroidManifest.xml")
+    if (manifestFile.exists()) {
+      val manifest = manifestFile.readText()
+      org.junit.Assert.assertTrue(manifest.contains("android:enableOnBackInvokedCallback=\"true\""))
+      org.junit.Assert.assertTrue(manifest.contains("Дневник: Фоновый сервис"))
     }
   }
 }

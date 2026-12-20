@@ -2014,8 +2014,8 @@ window.updatePvtBaselineUI = () => {
         if (hdrBadge) hdrBadge.innerText = `Baseline: ${med} мс (${hist.length})`;
         if (el) {
             el.innerText = hasTodayPvt
-                ? `Личный baseline (медиана по ${hist.length} сериям): ${med} мс`
-                : `Baseline: ${med} мс (${hist.length} сер.) · Сегодня PVT не пройден (точность ЦНС снижена, Z=0)`;
+                ? `Личная норма (по ${hist.length} сериям): ${med} мс`
+                : `Норма: ${med} мс (${hist.length} сер.) · Сегодня тест не пройден`;
         }
     }
 };
@@ -2354,7 +2354,45 @@ window.renderSupps = () => {
         }).join("") || "<p class='text-xs text-muted'>Нет активных добавок. Нажми ➕ БАД или включи архив.</p>";
 
     if (container) container.innerHTML = buildRows("supp", showArchived, false);
-    if (quick) quick.innerHTML = buildRows("qsupp", false, true);
+    if (quick) {
+        const activeKeys = Object.keys(meta).filter(k => meta[k] && !meta[k].archived);
+        let doneCount = 0;
+        const chipsHtml = activeKeys.map(key => {
+            const item = meta[key];
+            const dailyDose = Math.max(1, Math.round(Number(item.dailyDose) || 1));
+            const takenCount = counts[key] !== undefined
+                ? Math.max(0, Math.round(Number(counts[key]) || 0))
+                : (AppState.supps?.[key] ? dailyDose : 0);
+            const normMet = takenCount >= dailyDose;
+            if (normMet) doneCount += 1;
+            const shortName = String(item.label || key).replace(/\s*\([^)]*\)/g, "").trim();
+            return `
+                <button type="button" class="supp-quick-chip${normMet ? " done" : ""}" data-supp-quick-toggle="${escapeHtml(key)}">
+                    <span>${normMet ? "✅" : "⬜"}</span>
+                    <span style="min-width:0; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(shortName)}</span>
+                </button>
+            `;
+        }).join("");
+        quick.innerHTML = `
+            <div class="flex justify-between align-center gap-2 mb-1">
+                <span class="text-xs text-muted">Выполнено: <b class="text-success">${doneCount}/${activeKeys.length}</b></span>
+                <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:48px;" onclick="showModule('pharma')">📦 Банки и запасы</button>
+            </div>
+            <div class="supp-quick-chip-grid">${chipsHtml || "<span class='text-xs text-muted'>Нет активных добавок.</span>"}</div>
+        `;
+        quick.querySelectorAll("[data-supp-quick-toggle]").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const k = btn.dataset.suppQuickToggle;
+                if (!k) return;
+                const item = AppState.suppMeta?.[k];
+                const daily = Math.max(1, Math.round(Number(item?.dailyDose) || 1));
+                const cur = AppState.suppTakenCounts?.[k] !== undefined
+                    ? Math.max(0, Math.round(Number(AppState.suppTakenCounts[k]) || 0))
+                    : (AppState.supps?.[k] ? daily : 0);
+                window.takeSuppDose(k, cur >= daily ? -cur : 1);
+            });
+        });
+    }
 };
 
 window.takeSuppDose = (key, delta = 1) => {

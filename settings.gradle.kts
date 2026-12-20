@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Raschet"
+rootProject.name = "Dnevnik"
 
 include(":app")

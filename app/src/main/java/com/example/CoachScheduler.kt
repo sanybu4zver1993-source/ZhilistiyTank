@@ -2521,7 +2521,7 @@ object CoachScheduler {
         } else ""
 
         return """
-            Сгенерируй ОДНО уникальное, живое, нешаблонное push-уведомление для пользователя приложения «Расчёт».
+            Сгенерируй ОДНО уникальное, живое, нешаблонное push-уведомление для пользователя приложения «Дневник».
             Стиль: $toneDesc. Приём подачи на этот раз: ${anglePool[angleIdx]} — НИКОГДА не повторяй одинаковые фразы!
             Текущее время и дата: $nowHhMm ($todayIso, ${dayAbbrev(dow)}).
             Контрольная точка: ${cp.focusPrompt}.
@@ -2953,13 +2953,18 @@ object CoachScheduler {
         val noThink = AiModelPolicy.stripThinkingBlocks(rawText)
         val clean = noThink.replace("```json", "", ignoreCase = true).replace("```", "").trim()
         fun sanitizeText(s: String, maxLen: Int): String =
-            s.replace(Regex("""\s+"""), " ").trim().take(maxLen)
+            AiModelPolicy.stripThinkingBlocks(s)
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+                .take(maxLen)
 
         fun isReadablePushBody(b: String): Boolean {
             val trimmed = b.trim()
             if (trimmed.length < 10) return false
             if (trimmed.startsWith("{") || trimmed.startsWith("[")) return false
             if (trimmed.contains("\"title\"", ignoreCase = true) || trimmed.contains("\"body\"", ignoreCase = true)) return false
+            if (AiModelPolicy.looksLikeLeakedReasoning(trimmed)) return false
+            if (!AiModelPolicy.hasCyrillic(trimmed)) return false
             return true
         }
 
@@ -2994,7 +2999,7 @@ object CoachScheduler {
             }
         }
 
-        // Only allow plain-text fallback when there is zero JSON structure artifact
+        // Only allow plain-text fallback when there is zero JSON structure artifact and clean Cyrillic text
         if (!clean.contains("{") && !clean.contains("}") && !clean.contains("\"title", ignoreCase = true) && !clean.contains("\"body", ignoreCase = true)) {
             val plain = sanitizeText(clean, 320)
             if (isReadablePushBody(plain)) {

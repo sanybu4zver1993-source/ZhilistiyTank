@@ -539,19 +539,52 @@ object AiModelPolicy {
 
     private val THINK_BLOCK_REGEX = Regex("""(?is)<think>[\s\S]*?</think>""")
     private val UNCLOSED_THINK_REGEX = Regex("""(?is)<think>[\s\S]*$""")
+    private val THOUGHT_BRACKET_REGEX = Regex("""(?is)\[THOUGHT\][\s\S]*?\[/THOUGHT\]""")
+    private val LEAKED_PAREN_REASONING_REGEX = Regex(
+        """(?i)\s*\((?:wait,?\s+keep|let'?s\s+(?:write|keep|make|rephrase|count|check|output|return)|note:\s*keep|remember\s+to\s+keep|keep\s+it\s+(?:clean|valid|short)\s+json)[^)]{0,220}\)"""
+    )
+    private val LEAKED_REASONING_LINE_REGEX = Regex(
+        """(?im)^[ \t]*(?:wait,?\s+(?:keep|let'?s|i\s+should|we\s+should|need\s+to|no,)|let'?s\s+(?:write|make|rephrase|rewrite|keep|output|return|count|check)\b|write\s+a\s+simpler\s+(?:russian|text|response|push|message)\b|count\s+precisely\b|keep\s+it\s+(?:as\s+)?(?:a\s+)?clean\s+json\b|here(?:'s|\s+is)\s+(?:a|the)\s+(?:clean|valid|simpler)\s+json\b).*$"""
+    )
+    private val LEAKED_REASONING_TAIL_REGEX = Regex(
+        """(?is)(?:\s*\((?:wait,|let'?s)\s+[^)]{0,200}\))?\s*(?:let'?s\s+write\s+a\s+simpler|write\s+a\s+simpler\s+russian\s+text|count\s+precisely\.?|keep\s+it\s+clean\s+json\s+string).*$"""
+    )
+    private val CYRILLIC_REGEX = Regex("""[А-Яа-яЁёІіЇїЄє]""")
+    private val LEAKED_REASONING_DETECT_REGEX = Regex(
+        """(?i)(?:\bwait,\s*keep\s+it\b|\blet'?s\s+write\s+a\s+simpler\b|\bwrite\s+a\s+simpler\s+russian\b|\bclean\s+json\s+string\b|\bcount\s+precisely\b|\boutput\s+only\s+valid\s+json\b|\bdouble-?check\s+the\s+(?:count|json|characters)\b)"""
+    )
 
     /**
-     * Strips `<think>...</think>` blocks cleanly before UI display or JSON/KBJU parsing.
+     * Strips `<think>...</think>`, `[THOUGHT]...[/THOUGHT]`, and leaked English meta-reasoning prose
+     * cleanly before UI display or JSON/KBJU parsing.
      */
     fun stripThinkingBlocks(raw: String?): String {
         val input = raw?.trim().orEmpty()
         if (input.isEmpty()) return ""
         var cleaned = THINK_BLOCK_REGEX.replace(input, "").trim()
+        cleaned = THOUGHT_BRACKET_REGEX.replace(cleaned, "").trim()
         if (cleaned.contains("<think>", ignoreCase = true)) {
             cleaned = UNCLOSED_THINK_REGEX.replace(cleaned, "").trim()
         }
-        return cleaned.replace(Regex("""(?is)</?think>"""), "").trim()
+        cleaned = cleaned.replace(Regex("""(?is)</?think>"""), "").trim()
+        cleaned = LEAKED_PAREN_REASONING_REGEX.replace(cleaned, "").trim()
+        cleaned = LEAKED_REASONING_LINE_REGEX.replace(cleaned, "").trim()
+        // If a leaked English self-correction tail was appended to a Russian answer, drop the tail safely
+        val hasCyrillic = CYRILLIC_REGEX.containsMatchIn(cleaned)
+        val looksLikeJson = cleaned.trimStart().startsWith("{") || cleaned.trimStart().startsWith("[") || cleaned.contains("```")
+        if (hasCyrillic && !looksLikeJson) {
+            cleaned = LEAKED_REASONING_TAIL_REGEX.replace(cleaned, "").trim()
+        }
+        return cleaned.replace(Regex("""[ \t]{2,}"""), " ").replace(Regex("""\n{3,}"""), "\n\n").trim()
     }
+
+    fun looksLikeLeakedReasoning(text: String?): Boolean {
+        val s = text?.trim().orEmpty()
+        if (s.isEmpty()) return false
+        return LEAKED_REASONING_DETECT_REGEX.containsMatchIn(s)
+    }
+
+    fun hasCyrillic(text: String?): Boolean = CYRILLIC_REGEX.containsMatchIn(text.orEmpty())
 
     /**
      * Extracts assistant `content` from OpenAI-compat JSON while strictly ignoring `reasoning_content` / `reasoning`,
