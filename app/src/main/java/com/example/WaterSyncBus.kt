@@ -186,7 +186,7 @@ object WaterSyncBus {
             val recSips = 2
             val recMl = recSips * sipMl
             return WaterSipPrompt(
-                title = "💧 Саня, 2 глотка по жажде",
+                title = "💧 Саня, ебани 2 глотка по жажде",
                 body = "Норма закрыта ($pct%)! Без перелива — просто $recSips ${sipWordRu(recSips)}, если сухо во рту.",
                 recommendedSips = recSips,
                 recommendedMl = recMl,
@@ -210,8 +210,8 @@ object WaterSyncBus {
                 val recSips = 3
                 val recMl = recSips * sipMl
                 WaterSipPrompt(
-                    title = "💧 Саня, выпей сейчас $recSips ${sipWordRu(recSips)}",
-                    body = "Вечернее снижение — лишь $recSips ${sipWordRu(recSips)}, чтобы спать спокойно без ночных походов. Прогресс: $pct%.",
+                    title = "💧 Саня, ебани сейчас $recSips ${sipWordRu(recSips)}",
+                    body = "Саня, ебани там нахуй $recSips ${sipWordRu(recSips)} на ночь (до 12 глотков не надо, чтобы спать спокойно). Прогресс: $pct%.",
                     recommendedSips = recSips,
                     recommendedMl = recMl,
                     nextDelaySec = baseDelaySec
@@ -221,8 +221,8 @@ object WaterSyncBus {
                 val recSips = pacedSips.coerceIn(6, 9)
                 val recMl = recSips * sipMl
                 WaterSipPrompt(
-                    title = "💧 Саня, выпей сейчас $recSips ${sipWordRu(recSips)}",
-                    body = "Утренний запуск после сна — ровный темп до вечера без залпа. Прогресс: $pct%, осталось ~$sipsLeft ${sipWordRu(sipsLeft)}.",
+                    title = "💧 Саня, ебани сейчас $recSips ${sipWordRu(recSips)}",
+                    body = "Саня, ебани там нахуй 3–12 глотков воды с утра, ебать (рекомендую $recSips ${sipWordRu(recSips)}). Прогресс: $pct%, осталось ~$sipsLeft ${sipWordRu(sipsLeft)}.",
                     recommendedSips = recSips,
                     recommendedMl = recMl,
                     nextDelaySec = baseDelaySec
@@ -236,20 +236,9 @@ object WaterSyncBus {
                     pacedSips.coerceIn(4, 10)
                 }
                 val recMl = recSips * sipMl
-                val reasonLine = when {
-                    recSips >= 9 && neededMlPerSlot > 250 ->
-                        "Держу потолок $recSips ${sipWordRu(recSips)} за раз — чтобы вода усвоилась, а не ушла транзитом."
-                    recSips >= 8 ->
-                        "Чуть отстаёшь от ровного темпа — подтянем спокойно без залпа."
-                    recSips in 5..7 ->
-                        if (isCut) "Ровный ритм сушки под остаток дня: без тяжести и отёка."
-                        else "Ровный темп под остаток дня — легко усваивается."
-                    else ->
-                        "Идёшь отлично — держим мягкий темп до вечера."
-                }
                 WaterSipPrompt(
-                    title = "💧 Саня, выпей сейчас $recSips ${sipWordRu(recSips)}",
-                    body = "$reasonLine Прогресс: $pct%, осталось ~$sipsLeft ${sipWordRu(sipsLeft)}.",
+                    title = "💧 Саня, ебани сейчас $recSips ${sipWordRu(recSips)}",
+                    body = "Саня, ебани там нахуй $recSips ${sipWordRu(recSips)} (от 3 до 12 глотков, ебать) — жми ✅ чтобы зачлось! Прогресс: $pct%, осталось ~$sipsLeft ${sipWordRu(sipsLeft)}.",
                     recommendedSips = recSips,
                     recommendedMl = recMl,
                     nextDelaySec = baseDelaySec
@@ -508,7 +497,7 @@ object WaterSyncBus {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val soundUri = getWaterDropSoundUri(ctx)
-        val primaryLabel = "✅ Выпил ${prompt.recommendedSips} ${sipWordRu(prompt.recommendedSips)}"
+        val primaryLabel = "✅"
         val notification = NotificationCompat.Builder(ctx, WATER_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(if (isTest) "${prompt.title} (тест)" else prompt.title)
@@ -626,7 +615,7 @@ object WaterSyncBus {
             )
             computeQuietHoursAwareTriggerMillis(prompt.nextDelaySec)
         }
-        dispatchAlarmAt(ctx, WATER_NOTIF_ID, triggerAt, "💧 Саня, выпей сейчас 6 глотков", "Ровный ритм воды под остаток дня.")
+        dispatchAlarmAt(ctx, WATER_NOTIF_ID, triggerAt, "💧 Саня, ебани сейчас 6 глотков", "Саня, ебани там нахуй от 3 до 12 глотков воды, ебать — жми ✅!")
     }
 
     fun dispatchAlarmAt(ctx: Context, alarmId: Int, triggerAt: Long, title: String, body: String): Boolean {

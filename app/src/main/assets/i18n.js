@@ -289,7 +289,7 @@ window.TankI18n = (() => {
             water_reminder_toggle: "🔔 Афлайн-піналка па глытках (гук кроплі вады)"
         },
         "en-US": {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             lock_hide_btn: "🔒 Hide",
             vault_setup_title: "🔐 Create Crypto Vault",
             vault_setup_desc: "AES-256-GCM + TrustZone TEE. Set a calculator PIN or formula (4+ chars, e.g. 4815 or 35+17).",
@@ -367,17 +367,17 @@ window.TankI18n = (() => {
             water_reminder_toggle: "🔔 Offline sip reminders (water drop chime)"
         },
         "en-GB": {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             wiz_step_1_desc: "UI labels, dates and AI Coach/Vision replies adapt straight away to your selection.",
             presets_desc: "Share workout splits, pot recipes, supplement stacks & AI style — strictly WITHOUT API keys, tokens, photos or personal dossier."
         },
         "en-AU": {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             lock_hide_btn: "🔒 Stash It",
             wiz_finish: "✅ Ripper, All Done!"
         },
         de: {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             lock_hide_btn: "🔒 Verbergen",
             vault_setup_title: "🔐 Krypto-Tresor erstellen",
             vault_pin_label: "Zugangs-PIN",
@@ -419,7 +419,7 @@ window.TankI18n = (() => {
         "de-AT": { dash_title: "🎛 Tagesüberblick (AT)", wiz_finish: "✅ Passt, erledigt!" },
         "de-CH": { dash_title: "🎛 Tagesübersicht (CH)", wiz_finish: "✅ Erledigt!" },
         fr: {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             lock_hide_btn: "🔒 Masquer",
             vault_setup_title: "🔐 Créer le Coffre Crypto",
             vault_create_btn: "Créer et déverrouiller",
@@ -451,7 +451,7 @@ window.TankI18n = (() => {
         },
         "fr-CA": { lock_hide_btn: "🔒 Cacher", wiz_finish: "✅ C'est parti!" },
         es: {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             lock_hide_btn: "🔒 Ocultar",
             vault_setup_title: "🔐 Crear Bóveda Cripto",
             vault_create_btn: "Crear y entrar",
@@ -483,7 +483,7 @@ window.TankI18n = (() => {
         "es-MX": { dash_title: "🎛 Resumen de Hoy", wiz_finish: "✅ ¡Listo!" },
         "es-AR": { dash_title: "🎛 Panel del Día", wiz_finish: "✅ ¡Listo, dale!" },
         "pt-BR": {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             lock_hide_btn: "🔒 Ocultar",
             nav_dashboard: "🎛 Início",
             nav_dossier: "🗃 Dossiê",
@@ -507,7 +507,7 @@ window.TankI18n = (() => {
         },
         "pt-PT": { nav_workout: "🏋️ Treinos", wiz_finish: "✅ Concluir" },
         it: {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             lock_hide_btn: "🔒 Nascondi",
             nav_dashboard: "🎛 Home",
             nav_dossier: "🗃 Dossier",
@@ -530,7 +530,7 @@ window.TankI18n = (() => {
             wiz_finish: "✅ Completa"
         },
         pl: {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             lock_hide_btn: "🔒 Ukryj",
             vault_setup_title: "🔐 Utwórz Krypto-Sejf",
             vault_create_btn: "Utwórz i wejdź",
@@ -561,7 +561,7 @@ window.TankI18n = (() => {
             wiz_finish: "✅ Zakończ"
         },
         cs: {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             lock_hide_btn: "🔒 Skrýt",
             nav_dashboard: "🎛 Přehled",
             nav_dossier: "🗃 Dossier",
@@ -577,7 +577,7 @@ window.TankI18n = (() => {
             wiz_finish: "✅ Dokončit"
         },
         ro: {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             lock_hide_btn: "🔒 Ascunde",
             nav_dashboard: "🎛 Acasă",
             nav_dossier: "🗃 Dosar",
@@ -593,30 +593,85 @@ window.TankI18n = (() => {
             wiz_finish: "✅ Finalizează"
         },
         tr: {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Günlük",
             lock_hide_btn: "🔒 Gizle",
+            vault_setup_title: "🔐 Kasa Oluştur",
+            vault_setup_desc: "Hesap makinesi için kod veya formül belirle (en az 4 karakter, örn: 4815 veya 35+17).",
+            vault_pin_label: "Erişim kodu",
+            vault_pin_ph: "Örn: 4815 veya 35+17",
+            vault_create_btn: "Oluştur ve gir",
+            calc_hold_sos: "Çevrimdışı yardım için '=' tuşunu basılı tut",
             nav_dashboard: "🎛 Ana Sayfa",
-            nav_dossier: "🗃 Dosya",
+            nav_dossier: "🗃 Profil",
             nav_nutrition: "🍗 Makro",
-            nav_photographer: "📷 Foto YZ",
+            nav_photographer: "📷 Öğün Analizi",
             nav_water: "💧 Su",
-            nav_sleep: "🛌 Uyku & MSS",
+            nav_sleep: "🛌 Uyku ve MSS",
             nav_workout: "🏋️ Antrenman",
-            nav_biometrics: "🧬 Biyometri",
-            nav_pharma: "☕ Takviye",
+            nav_biometrics: "🧬 Tepki",
+            nav_pharma: "💊 Takviyeler",
             nav_chat: "💬 Koç",
-            nav_stegano: "🖼 Stego & QR",
+            nav_stegano: "🧱 Monolit",
             nav_settings: "⚙️ Ayarlar",
-            nav_sos: "🆘 SOS Protokolleri",
+            nav_sos: "🆘 SOS Protokolleri (Panik / Nüks / Kriz)",
             dash_title: "🎛 Operasyon Özeti",
+            air_alert_title: "🚨 Hava Saldırısı Uyarısı",
+            blackout_title: "⚡ Kesinti Programı",
+            meteo_title: "🌦 Hava, Güneş ve Fırtınalar",
+            cns_title_prefix: "🔋 MSS Kaynağı:",
+            activity_14d_title: "Aktivite (14 gün)",
+            supps_today_title: "💊 Bugünkü Takviye Yığını",
             btn_refresh: "🔄 Yenile",
+            dossier_title: "🗃 Kişisel Dosya",
+            export_med_btn: "📄 Tıbbi Rapor İndir (.txt)",
+            dossier_city_label: "Şehir / Saat Dilimi (Dünya + UA Radar)",
+            city_search_ph: "Şehir ara (İstanbul, Varşova, Tokyo...)",
+            btn_search_city: "🔍 Bul",
+            btn_save_dossier: "💾 Profili Kaydet",
+            gallery_title: "📸 Şifreli Form ve Öğün Galerisi",
+            chat_title: "💬 Yapay Zeka Koçu",
+            stegano_title: "🧱 Tek Monolit Yedek",
+            presets_title: "📦 Anahtarsız Hazır Ayarlar (.tankpreset.json)",
+            presets_desc: "Antrenman, yemek, takviye planı ve AI stilini paylaş — API anahtarları, tokenlar, fotoğraflar ve kişisel bilgiler HARİÇ.",
+            btn_export_preset: "📤 İndir",
+            btn_copy_preset: "📋 JSON Kopyala",
+            btn_import_preset: "📥 Dosya Yükle",
+            btn_paste_preset: "📝 JSON Yapıştır",
+            tankgal_title: "🖼 Taşınabilir Galeri Yedeği (.tankgal)",
+            tankgal_desc: "Şifreli form ve öğün fotoğraflarını başka cihaza aktar (Slot 0 · parolalı akış AES-256-GCM).",
+            tankgal_pass_ph: ".tankgal arşivi parolası (en az 4 karakter)",
+            btn_export_tankgal: "📦 .tankgal Dışa Aktar",
+            btn_import_tankgal: "📂 .tankgal İçe Aktar",
             settings_title: "⚙️ Ayarlar ve Güvenlik",
-            lang_card_title: "🌍 Dil ve Kurulum Sihirbazı",
+            lang_card_title: "🌍 Dil, Yerel Ayarlar ve Kurulum",
+            lang_select_label: "Arayüz ve AI yanıt dili",
+            wizard_launch_btn: "🧭 Kurulum Sihirbazını Başlat",
+            coach_push_title: "📣 Otonom AI Hatırlatıcıları ve HyperOS 2.0",
+            privacy_title: "🛡 Gizlilik ve Kilit",
+            pin_change_title: "🔐 PIN Kodunu Değiştir",
+            sos_title: "🆘 SOS Protokolleri (Çevrimdışı)",
+            radar_intl_pill: "🌍 Dünya (UA dışı)",
+            radar_intl_detail: "Uluslararası mod: hava uyarısı Ukrayna şehirleri içindir. Hava durumu, UV ve NOAA fırtına verileri tüm dünyada aktiftir!",
+            radar_pick_city: "📡 Şehir?",
             wiz_title: "🧭 İlk Kurulum Sihirbazı",
-            wiz_finish: "✅ Tamamla"
+            wiz_step_1_title: "1/4 · Dil ve Lehçe Seç",
+            wiz_step_1_desc: "Arayüz, tarihler ve Koç yanıtları (öğün analizi dahil) hemen seçilen dile uyarlanır.",
+            wiz_step_2_title: "2/4 · Şehir ve Saat Dilimi",
+            wiz_step_2_desc: "Doğru hava durumu, yerel saat ve uyarı radarı için kullanılır.",
+            wiz_step_3_title: "3/4 · Temel Ölçüler ve Hedef",
+            wiz_step_3_desc: "Su hedefi, makro değerler ve MSS toparlanma hesabı için yerel olarak saklanır.",
+            wiz_step_4_title: "4/4 · Gizlilik ve Yerel Kasa",
+            wiz_step_4_desc: "Anahtarların sadece kendi şifreli kasanda kalır. Başlamadan önce gizlilik filtrelerini ayarla.",
+            wiz_back: "← Geri",
+            wiz_next: "İleri →",
+            wiz_skip: "Atla",
+            wiz_finish: "✅ Kurulumu Tamamla",
+            water_tracker_title: "💧 Su Takibi (Yudum)",
+            water_daily_goal_label: "Günlük hedef:",
+            water_reminder_toggle: "🔔 Çevrimdışı yudum hatırlatıcı (su damlası sesi)"
         },
         ar: {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             lock_hide_btn: "🔒 إخفاء",
             vault_setup_title: "🔐 إنشاء الخزنة المشفرة",
             vault_create_btn: "إنشاء وفتح",
@@ -645,7 +700,7 @@ window.TankI18n = (() => {
             wiz_finish: "✅ إنهاء"
         },
         he: {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             lock_hide_btn: "🔒 הסתר",
             vault_setup_title: "🔐 יצירת כספת מוצפנת",
             vault_create_btn: "צור והיכנס",
@@ -673,7 +728,7 @@ window.TankI18n = (() => {
             wiz_finish: "✅ סיום"
         },
         hi: {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             lock_hide_btn: "🔒 छिपाएँ",
             nav_dashboard: "🎛 मुख्य",
             nav_dossier: "🗃 प्रोफ़ाइल",
@@ -689,7 +744,7 @@ window.TankI18n = (() => {
             wiz_finish: "✅ पूर्ण करें"
         },
         ja: {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             lock_hide_btn: "🔒 隠す",
             vault_setup_title: "🔐 暗号化ボールト作成",
             nav_dashboard: "🎛 ホーム",
@@ -716,7 +771,7 @@ window.TankI18n = (() => {
             wiz_finish: "✅ 完了"
         },
         ko: {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             lock_hide_btn: "🔒 숨기기",
             nav_dashboard: "🎛 홈",
             nav_dossier: "🗃 프로필",
@@ -742,7 +797,7 @@ window.TankI18n = (() => {
             wiz_finish: "✅ 완료"
         },
         "zh-Hans": {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             lock_hide_btn: "🔒 隐藏",
             vault_setup_title: "🔐 创建加密保险库",
             nav_dashboard: "🎛 主页",
@@ -769,7 +824,7 @@ window.TankI18n = (() => {
             wiz_finish: "✅ 完成设置"
         },
         "zh-Hant": {
-            app_title: "Veiny Tank v4.2 🦾",
+            app_title: "Diary",
             lock_hide_btn: "🔒 隱藏",
             nav_dashboard: "🎛 主頁",
             nav_dossier: "🗃 檔案",

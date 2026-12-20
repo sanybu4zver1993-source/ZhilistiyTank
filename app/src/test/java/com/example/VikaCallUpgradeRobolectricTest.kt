@@ -104,6 +104,12 @@ class VikaCallUpgradeRobolectricTest {
         )
         assertEquals(250, WaterSyncBus.getDisplayTotalMl(ctx))
         assertTrue(VikaCallService.uiState.value.voiceStatusHint.contains("+250"))
+
+        // Transient AudioFocus loss (notification chime / STT startup) must NOT show sticky interception error
+        service.handleAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertFalse(VikaCallService.uiState.value.voiceStatusHint.contains("Аудиофокус перехвачен"))
+        service.handleAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+
         WaterSyncBus.clearAll(ctx)
     }
 
@@ -120,13 +126,15 @@ class VikaCallUpgradeRobolectricTest {
     }
 
     @Test
-    fun incomingCallScreen_declutteredControls_water250_silencedBanner_and_moreSheet() {
-        var waterClicks = 0
+    fun incomingCallScreen_cellularDialerControls_bargeIn_and_emergencyFallback() {
+        var bargeInClicks = 0
+        var hangupClicks = 0
         val testState = VikaCallService.CallUiState(
             phase = VikaCallService.CallPhase.ACTIVE,
             callerName = "Вика-тренер",
             phraseText = "Саня, попей воды прямо сейчас!",
             isSpeakerOn = true,
+            isSpeakingOrPlaying = true,
             activeSttLabel = "Google STT",
             activeLlmLabel = "Gemini 2.5",
             voiceEngineLabel = "TTS",
@@ -142,60 +150,75 @@ class VikaCallUpgradeRobolectricTest {
                     hasCameraPermission = false,
                     onAnswer = {},
                     onDecline = {},
-                    onHangup = {},
-                    onReplay = {},
-                    onNextPhrase = {},
-                    onForceTts = {},
-                    onToggleSpeaker = {},
-                    onToggleMute = {},
-                    onToggleAutoListen = {},
-                    onToggleVideoMode = {},
+                    onHangup = { hangupClicks++ },
                     onToggleSelfCam = {},
-                    onMicPressed = {},
+                    onBargeIn = { bargeInClicks++ },
                     onQuickReply = {},
-                    onLogWater250 = { waterClicks++ },
                     onCloseFallback = {}
                 )
             }
         }
 
-        // Primary & clean 4-button utility row + hangup + pipeline badge
-        composeTestRule.onNodeWithTag("call_pipeline_status_badge").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("call_mic_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("call_done_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("call_water_button").assertIsDisplayed().performClick()
-        assertEquals(1, waterClicks)
-        composeTestRule.onNodeWithTag("call_replay_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("call_speaker_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("call_more_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("call_hangup_button").assertIsDisplayed()
+        // Cellular dialer UX: NO crowded bottom action bar buttons
+        composeTestRule.onNodeWithTag("call_mic_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("call_done_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("call_water_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("call_replay_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("call_speaker_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("call_more_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("call_more_sheet").assertDoesNotExist()
 
-        // HyperOS mic-silenced banner + repair buttons + text fallback visible
+        // Tap-to-barge-in on avatar & single red hangup button work cleanly
+        composeTestRule.onNodeWithTag("call_pipeline_status_badge").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("call_avatar_barge_in").assertIsDisplayed().performClick()
+        assertEquals(1, bargeInClicks)
+        composeTestRule.onNodeWithTag("call_hangup_button").assertIsDisplayed().performClick()
+        assertEquals(1, hangupClicks)
+
+        // Emergency HyperOS repair banner & fallback input still appear when OS silences mic
         composeTestRule.onNodeWithTag("call_mic_blocked_banner").assertIsDisplayed()
         composeTestRule.onNodeWithTag("call_fix_accessibility_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("call_fix_restricted_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("call_text_fallback_input").assertIsDisplayed()
-
-        // Open "Ещё" ModalBottomSheet and verify moved secondary actions
-        composeTestRule.onNodeWithTag("call_more_button").performClick()
-        composeTestRule.onNodeWithTag("call_more_sheet").assertExists()
-        composeTestRule.onNodeWithTag("call_toggle_text_input_button").assertExists()
-        composeTestRule.onNodeWithTag("call_video_toggle_button").assertExists()
-        composeTestRule.onNodeWithTag("call_auto_listen_button").assertExists()
-        composeTestRule.onNodeWithTag("call_mute_button").assertExists()
-        composeTestRule.onNodeWithTag("call_next_button").assertExists()
-        composeTestRule.onNodeWithTag("call_tts_button").assertExists()
     }
 
     @Test
-    fun webAssets_exposeRestrictedSettingsRepairButton() {
+    fun webAssets_exposeRestrictedSettingsRepairButton_and_turkishI18nParity() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val html = ctx.assets.open("index.html").bufferedReader().use { it.readText() }
         val js = ctx.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+        val i18nJs = ctx.assets.open("i18n.js").bufferedReader().use { it.readText() }
 
         assertTrue(html.contains("openRestrictedAppSettingsUI()"))
         assertTrue(js.contains("window.openRestrictedAppSettingsUI"))
         assertTrue(js.contains("accessibilityConnectedLive"))
         assertTrue(js.contains("accessibilityListedInSettings"))
+
+        // Turkish (tr) has no legacy Veiny Tank brand string and matches ru key set 100%
+        assertFalse("i18n.js must not leak Veiny Tank", i18nJs.contains("Veiny Tank"))
+        fun extractDictKeys(langKey: String): Set<String> {
+            val startMarker = Regex("""(?:^|\n)\s+$langKey:\s*\{""")
+            val m = startMarker.find(i18nJs) ?: error("Missing block for $langKey")
+            var depth = 0
+            var pos = m.range.last
+            val sb = StringBuilder()
+            while (pos < i18nJs.length) {
+                val ch = i18nJs[pos]
+                if (ch == '{') depth++
+                else if (ch == '}') {
+                    depth--
+                    if (depth == 0) break
+                }
+                sb.append(ch)
+                pos++
+            }
+            return Regex("""^\s*([a-z0-9_]+)\s*:""", RegexOption.MULTILINE)
+                .findAll(sb.toString())
+                .map { it.groupValues[1] }
+                .toSet()
+        }
+        val missingTr = extractDictKeys("ru") - extractDictKeys("tr")
+        assertTrue("Missing TR keys vs RU: $missingTr", missingTr.isEmpty())
+        assertTrue(i18nJs.contains("app_title: \"Günlük\""))
     }
 }

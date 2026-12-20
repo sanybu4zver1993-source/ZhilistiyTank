@@ -4790,7 +4790,8 @@ class ExampleRobolectricTest {
       assertEquals(8, morningPrompt.recommendedSips)
 
       val dayCutPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 1300, normMl = 2650, goal = "cut", hourOfDay = 14)
-      org.junit.Assert.assertTrue(dayCutPrompt.title.contains("Саня, выпей сейчас 6 глотков"))
+      org.junit.Assert.assertTrue(dayCutPrompt.title.contains("Саня, ебани сейчас 6 глотков"))
+      org.junit.Assert.assertTrue(dayCutPrompt.body.contains("глотк"))
       org.junit.Assert.assertFalse("Notification body should not show (~150 мл) clutter", dayCutPrompt.body.contains("150 мл"))
       assertEquals(6, dayCutPrompt.recommendedSips)
       assertEquals(150, dayCutPrompt.recommendedMl)
@@ -4842,9 +4843,10 @@ class ExampleRobolectricTest {
         sipMl = WaterSyncBus.DEFAULT_SIP_ML,
         minuteOfDay = calNow.get(java.util.Calendar.MINUTE)
       )
-      org.junit.Assert.assertTrue(
-        "Primary button must match recommended sips (${expectedPrompt.recommendedSips}): ${notif.actions[0].title}",
-        notif.actions[0].title.toString().contains("Выпил ${expectedPrompt.recommendedSips}")
+      org.junit.Assert.assertEquals(
+        "Primary button must be clean checkmark ✅: ${notif.actions[0].title}",
+        "✅",
+        notif.actions[0].title.toString()
       )
 
       // 5. Clicking primary notification action logs via TankAlarmReceiver without UI unlock
@@ -5620,7 +5622,7 @@ class ExampleRobolectricTest {
       val closedNotif = shadowNm.getNotification(WaterSyncBus.WATER_NOTIF_ID)
       org.junit.Assert.assertNotNull(closedNotif)
       assertEquals(1, closedNotif.actions.size)
-      org.junit.Assert.assertTrue(closedNotif.actions[0].title.toString().contains("Выпил 2"))
+      assertEquals("✅", closedNotif.actions[0].title.toString())
       TankAlarmReceiver().onReceive(
         context,
         android.content.Intent(context, TankAlarmReceiver::class.java).apply {

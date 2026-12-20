@@ -124,6 +124,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         const val ACTION_FORCE_TTS = "com.veinytank.app.CALL_FORCE_TTS"
         const val ACTION_START_LISTENING = "com.veinytank.app.CALL_START_LISTENING"
         const val ACTION_STOP_LISTENING = "com.veinytank.app.CALL_STOP_LISTENING"
+        const val ACTION_BARGE_IN = "com.veinytank.app.CALL_BARGE_IN"
         const val ACTION_SEND_QUICK_REPLY = "com.veinytank.app.CALL_SEND_QUICK_REPLY"
         const val ACTION_TOGGLE_AUTO_LISTEN = "com.veinytank.app.CALL_TOGGLE_AUTO_LISTEN"
         const val ACTION_TOGGLE_VIDEO_MODE = "com.veinytank.app.CALL_TOGGLE_VIDEO_MODE"
@@ -529,31 +530,51 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
 
     private var audioFocusRequest: AudioFocusRequest? = null
     private var audioFocusGranted = false
+    @Volatile
+    private var lastSelfFocusAbandonMs: Long = 0L
     private var noisyReceiverRegistered = false
     private var audioDeviceCallbackRegistered = false
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        handleAudioFocusChange(focusChange)
+    }
+
+    internal fun handleAudioFocusChange(focusChange: Int) {
+        val st = _uiState.value
         when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                // Transient chimes / STT startup must NOT kill active mic capture or leave sticky errors.
+                if (st.phase == CallPhase.RINGING && focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                    stopRingtoneAndVibration()
+                } else if (st.phase == CallPhase.ACTIVE && !st.isMuted) {
+                    runCatching { voicePlayer?.setVolume(0.20f, 0.20f) }
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                val selfReleaseRecent = (SystemClock.elapsedRealtime() - lastSelfFocusAbandonMs) in 0L..2_500L
+                if (st.isListening || isWhisperRecording.get() || selfReleaseRecent) {
+                    return
+                }
                 shouldAutoListenAfterSpeech = false
                 mainHandler.removeCallbacks(autoListenRunnable)
-                if (_uiState.value.phase == CallPhase.RINGING) {
+                if (st.phase == CallPhase.RINGING) {
                     stopRingtoneAndVibration()
-                } else if (_uiState.value.phase == CallPhase.ACTIVE) {
+                } else if (st.phase == CallPhase.ACTIVE && st.isSpeakingOrPlaying) {
                     stopVoicePlaybackOnly()
-                    stopListeningInternal()
                     _uiState.value = _uiState.value.copy(
-                        voiceStatusHint = "🔇 Аудиофокус перехвачен другим приложением"
+                        voiceStatusHint = "🔇 Другой звук перехватил динамик — жми 🔄 Повтор"
                     )
                 }
             }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                runCatching { voicePlayer?.setVolume(0.25f, 0.25f) }
-            }
             AudioManager.AUDIOFOCUS_GAIN -> {
-                val vol = if (_uiState.value.isMuted) 0f else 1f
+                val vol = if (st.isMuted) 0f else 1f
                 runCatching { voicePlayer?.setVolume(vol, vol) }
+                if (st.voiceStatusHint.contains("перехват", ignoreCase = true) ||
+                    st.voiceStatusHint.contains("Аудиофокус", ignoreCase = true)
+                ) {
+                    _uiState.value = _uiState.value.copy(voiceStatusHint = "")
+                }
             }
         }
     }
@@ -584,6 +605,8 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     private val isWhisperRecording = AtomicBoolean(false)
     private var currentTempWavFile: File? = null
     private var transcriptCommitted = false
+    @Volatile
+    private var consecutiveEmptySttRetries = 0
 
     private val ringTimeoutRunnable = Runnable {
         handleMissedTimeout()
@@ -685,8 +708,12 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     allowGeminiTts = currentConfig.voiceOutputMode == "gemini_first",
                     autoListenAfter = false
                 )
-                ACTION_START_LISTENING -> startListeningFlow()
+                ACTION_START_LISTENING -> {
+                    consecutiveEmptySttRetries = 0
+                    startListeningFlow()
+                }
                 ACTION_STOP_LISTENING -> stopListeningAndFinalizeWhisper()
+                ACTION_BARGE_IN -> handleBargeIn()
                 ACTION_SEND_QUICK_REPLY -> {
                     val txt = intent.getStringExtra(EXTRA_USER_TEXT)?.trim().orEmpty()
                     if (txt.isNotEmpty()) {
@@ -1112,8 +1139,12 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         )
         val autoVideo = st.isVideoMode || mode == "photo" || VikaCallManager.hasAnyCallVideo(this)
         val (accLive, accListed) = TankAccessibilityService.refreshStatus(this)
+        consecutiveEmptySttRetries = 0
         _uiState.value = st.copy(
             phase = CallPhase.ACTIVE,
+            isSpeakerOn = true,
+            autoListenEnabled = true,
+            liveDialogueEnabled = true,
             isVideoMode = autoVideo,
             afterGreetingMode = mode,
             mouthX = VikaCallManager.clampMouthX(freshCfg.mouthX),
@@ -1177,7 +1208,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                             clipFile,
                             label = "🎵 Голосовая запись",
                             deleteWhenDone = false,
-                            autoListenAfter = currentConfig.autoListenAfterReply
+                            autoListenAfter = true
                         )
                     }
                     preWavToPlay != null -> {
@@ -1186,7 +1217,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                             preWavToPlay,
                             label = preEngine.ifBlank { "🧠 Gemini TTS (${currentConfig.geminiTtsVoice})" },
                             deleteWhenDone = true,
-                            autoListenAfter = currentConfig.autoListenAfterReply
+                            autoListenAfter = true
                         )
                     }
                     stillWaitingAi && greetingAiPending -> {
@@ -1203,7 +1234,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                         speakViaCascade(
                             text = st.phraseText,
                             allowGeminiTts = currentConfig.voiceOutputMode == "gemini_first",
-                            autoListenAfter = currentConfig.autoListenAfterReply
+                            autoListenAfter = true
                         )
                     }
                 }
@@ -1402,10 +1433,12 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun abandonCallAudioFocus() {
+        lastSelfFocusAbandonMs = SystemClock.elapsedRealtime()
         runCatching {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                audioFocusRequest = null
             } else {
                 @Suppress("DEPRECATION")
                 am.abandonAudioFocus(audioFocusListener)
@@ -1644,6 +1677,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     }
 
                     override fun onBeginningOfSpeech() {
+                        consecutiveEmptySttRetries = 0
                         _uiState.value = _uiState.value.copy(micLevel = 0.65f)
                     }
 
@@ -1698,13 +1732,13 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                                 allowGroqFallback = (fallbackCloudEngine == "gemini" && VikaCallManager.findGroqKeysForWhisper(applicationContext).isNotEmpty()),
                                 allowAndroidFallback = false
                             )
+                        } else if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                            scheduleAutoListenRearmIfNeeded("🎙️ Слушаю — говори (тапни по Вике, чтобы перебить)")
                         } else {
                             val msg = when (error) {
-                                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                                    "Не расслышала — нажми 🎙️ или скажи громче"
                                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
                                     "Нет права RECORD_AUDIO — разреши микрофон"
-                                else -> "Сбой Android STT (#$error) — попробуй ещё раз"
+                                else -> "Сбой Android STT (#$error) — тапни по Вике"
                             }
                             _uiState.value = st.copy(isListening = false, micLevel = 0f, partialTranscript = "", voiceStatusHint = msg)
                         }
@@ -1718,30 +1752,18 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                             val sinceEnd = SystemClock.elapsedRealtime() - lastVikaSpeechEndedElapsedMs
                             when {
                                 isEchoOfLastSpokenText(text, lastVikaSpokenText, sinceEnd) -> {
-                                    _uiState.value = _uiState.value.copy(
-                                        isListening = false,
-                                        micLevel = 0f,
-                                        partialTranscript = "",
-                                        voiceStatusHint = "🔇 Эхо своей же речи отфильтровано — нажми 🎙️ и скажи"
-                                    )
+                                    scheduleAutoListenRearmIfNeeded("🔇 Эхо отфильтровано — слушаю дальше...")
                                 }
                                 VikaCallManager.isLikelyNoiseOrGarbageTranscript(text, heardSpeech = true) -> {
-                                    _uiState.value = _uiState.value.copy(
-                                        isListening = false,
-                                        micLevel = 0f,
-                                        partialTranscript = "",
-                                        voiceStatusHint = "Не расслышала — скажи чуть громче"
-                                    )
+                                    scheduleAutoListenRearmIfNeeded("🎙️ Не расслышала — скажи громче")
                                 }
-                                else -> submitUserUtterance(text, viaLabel = "🎤 Android STT")
+                                else -> {
+                                    consecutiveEmptySttRetries = 0
+                                    submitUserUtterance(text, viaLabel = "🎤 Android STT")
+                                }
                             }
                         } else {
-                            _uiState.value = _uiState.value.copy(
-                                isListening = false,
-                                micLevel = 0f,
-                                partialTranscript = "",
-                                voiceStatusHint = "Пусто — нажми 🎙️ и повтори"
-                            )
+                            scheduleAutoListenRearmIfNeeded("🎙️ Слушаю тебя — говори...")
                         }
                     }
 
@@ -1789,6 +1811,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     ) {
         if (!hasRecordAudioPermission()) return
         if (isWhisperRecording.getAndSet(true)) return
+        abandonCallAudioFocus()
 
         val isGeminiEngine = engine == "gemini"
         val engineTitle = if (isGeminiEngine) "🧠 Gemini Transcribe" else "🎙️ Groq Whisper"
@@ -2074,6 +2097,45 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    internal fun handleBargeIn() {
+        val st = _uiState.value
+        if (st.phase != CallPhase.ACTIVE || st.isThinking) return
+        consecutiveEmptySttRetries = 0
+        mainHandler.removeCallbacks(autoListenRunnable)
+        if (st.isListening) {
+            stopListeningAndFinalizeWhisper()
+            return
+        }
+        stopVoicePlaybackOnly()
+        startListeningFlow()
+    }
+
+    private fun scheduleAutoListenRearmIfNeeded(activeHint: String) {
+        val cur = _uiState.value
+        if (cur.phase != CallPhase.ACTIVE || cur.isThinking || cur.isSpeakingOrPlaying || cur.isMuted || cur.micSilencedByOs || cur.micFgsBlockedTextFallback) {
+            _uiState.value = cur.copy(isListening = false, micLevel = 0f, partialTranscript = "")
+            return
+        }
+        consecutiveEmptySttRetries++
+        if (consecutiveEmptySttRetries <= 4 && cur.autoListenEnabled && hasRecordAudioPermission()) {
+            _uiState.value = cur.copy(
+                isListening = false,
+                micLevel = 0f,
+                partialTranscript = "",
+                voiceStatusHint = activeHint
+            )
+            mainHandler.removeCallbacks(autoListenRunnable)
+            mainHandler.postDelayed(autoListenRunnable, 550L)
+        } else {
+            _uiState.value = cur.copy(
+                isListening = false,
+                micLevel = 0f,
+                partialTranscript = "",
+                voiceStatusHint = "🎙️ Тишина — тапни по Вике, чтобы заговорить"
+            )
+        }
+    }
+
     private fun stopListeningInternal() {
         isWhisperRecording.set(false)
         destroySpeechRecognizerOnly()
@@ -2085,6 +2147,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     private fun submitUserUtterance(rawText: String, viaLabel: String) {
         val text = rawText.trim()
         if (text.isEmpty() || _uiState.value.phase != CallPhase.ACTIVE) return
+        consecutiveEmptySttRetries = 0
         cancelPendingGreetingWait(markDelivered = true)
 
         val stBefore = _uiState.value
@@ -2102,7 +2165,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
 
         val scenarioSnap = stBefore.scenario
         val voiceMode = VikaCallManager.normalizeVoiceOutputMode(currentConfig.voiceOutputMode)
-        val autoListen = stBefore.autoListenEnabled
+        val autoListen = true
 
         aiExecutor.execute {
             val aiRes = if (voiceMode == "offline_only") {
@@ -2330,12 +2393,11 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         if (autoListenAfter &&
             cur.phase == CallPhase.ACTIVE &&
             cur.liveDialogueEnabled &&
-            cur.autoListenEnabled &&
             !cur.isMuted &&
             voicePlayer == null &&
             hasRecordAudioPermission()
         ) {
-            val adaptiveTailMs = if (cur.isSpeakerOn) 900L else 500L
+            val adaptiveTailMs = if (cur.isSpeakerOn) 380L else 220L
             mainHandler.removeCallbacks(autoListenRunnable)
             mainHandler.postDelayed(autoListenRunnable, adaptiveTailMs)
         }
