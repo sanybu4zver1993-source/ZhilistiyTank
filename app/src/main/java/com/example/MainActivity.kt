@@ -4298,7 +4298,20 @@ class WebAppInterface(
         mainHandler.post {
             try {
                 activity.launchExternalSystemFlow {
-                    activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    TankAccessibilityService.openAccessibilitySettingsWithGuidance(activity)
+                }
+            } catch (_: Exception) {
+                openAppDetailsSettings()
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun openRestrictedAppSettings() {
+        mainHandler.post {
+            try {
+                activity.launchExternalSystemFlow {
+                    TankAccessibilityService.openRestrictedSettingsAppInfoWithGuidance(activity)
                 }
             } catch (_: Exception) {
                 openAppDetailsSettings()

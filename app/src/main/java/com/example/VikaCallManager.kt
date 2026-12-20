@@ -432,9 +432,13 @@ object VikaCallManager {
         val clips = listClips(ctx)
         val redialAt = sp.getLong(KEY_REDIAL_AT_MS, 0L)
         val activeRedialAt = if (redialAt > System.currentTimeMillis()) redialAt else 0L
+        val (accLive, accListed) = TankAccessibilityService.refreshStatus(ctx)
         return cfg.toJson()
             .put("clipsCount", clips.size)
             .put("fullScreenIntentGranted", BlackoutManager.canUseFullScreenIntentCompat(ctx))
+            .put("accessibilityConnectedLive", accLive)
+            .put("accessibilityListedInSettings", accListed)
+            .put("isApi33Plus", Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
             .put("redialScheduledAtMs", activeRedialAt)
             .put("redialScenario", sp.getString(KEY_REDIAL_SCENARIO, "") ?: "")
             .put("quotaStatus", getGeminiTtsQuotaStatusJson(ctx))
@@ -1026,7 +1030,8 @@ object VikaCallManager {
         val text: String,
         val providerLabel: String,
         val fellBackToOffline: Boolean,
-        val ttsText: String = text
+        val ttsText: String = text,
+        val errorReason: String = ""
     )
 
     data class GeminiTtsResult(
@@ -1781,6 +1786,14 @@ object VikaCallManager {
         }
 
         val voicePool = selectOrderedVoicePool(pushCfg)
+        var lastErrorReason = ""
+
+        fun formatRespErr(resp: ResilientNetwork.HttpResponse, tag: String): String = when {
+            resp.status == 429 -> "лимит 429 ($tag)"
+            resp.status == 401 || resp.status == 403 -> "ключ отклонён ${resp.status} ($tag)"
+            resp.status > 0 -> "HTTP ${resp.status} ($tag)"
+            else -> resp.error.take(42).ifBlank { "нет сети / таймаут ($tag)" }
+        }
 
         fun executeOpenAiVoiceEntry(
             endpointUrl: String,
@@ -1792,8 +1805,12 @@ object VikaCallManager {
             thinkingDisabled: Boolean,
             thinkingMode: String = if (thinkingDisabled) "off" else "auto"
         ): DialogueAiResult? {
-            if (remainingMs() < 1_200L) return null
+            if (remainingMs() < 1_200L) {
+                if (lastErrorReason.isBlank()) lastErrorReason = "таймаут бюджета ($label)"
+                return null
+            }
             if (allowLoopback && !ResilientNetwork.isLoopbackEndpointReachable(endpointUrl, 250)) {
+                lastErrorReason = "локальный сервер недоступен ($label)"
                 return null
             }
             val prov = AiModelPolicy.resolveProviderFromUrlOrTag(endpointUrl, providerTag)
@@ -1887,8 +1904,12 @@ object VikaCallManager {
                             ttsText = vocalOut.ifBlank { clean }
                         )
                     }
-                } else if (resp.status == 401 || resp.status == 403) {
-                    break
+                    lastErrorReason = "пустой ответ ($label)"
+                } else {
+                    lastErrorReason = formatRespErr(resp, label)
+                    if (resp.status == 401 || resp.status == 403) {
+                        break
+                    }
                 }
             }
             return null
@@ -2001,8 +2022,12 @@ object VikaCallManager {
                                 ttsText = vocalOut.ifBlank { clean }
                             )
                         }
-                    } else if (resp.status == 401 || resp.status == 403 || resp.status == 429) {
-                        break
+                        lastErrorReason = "пустой ответ ($model)"
+                    } else {
+                        lastErrorReason = formatRespErr(resp, "Google")
+                        if (resp.status == 401 || resp.status == 403 || resp.status == 429) {
+                            break
+                        }
                     }
                 }
             }
@@ -2012,7 +2037,8 @@ object VikaCallManager {
             ok = false,
             text = buildContextualOfflineReply(ctx, scenario, userUtterance),
             providerLabel = "Оффлайн",
-            fellBackToOffline = true
+            fellBackToOffline = true,
+            errorReason = lastErrorReason.ifBlank { "нет активного AI-ключа" }
         )
     }
 

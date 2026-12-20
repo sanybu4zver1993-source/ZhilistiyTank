@@ -8229,7 +8229,9 @@ window.refreshAutomationStatusUI = () => {
         if (box) {
             const accStatus = st.accessibilityConnectedLive
                 ? "<span class='text-success'>✅ подключён (live)</span>"
-                : (st.accessibilityEnabled ? "<span class='text-warning'>⚠️ включён, перезапусти</span>" : "<span class='text-muted'>⚪ выкл</span>");
+                : (st.accessibilityListedInSettings || st.accessibilityEnabled
+                    ? "<span class='text-warning'>⚠️ включён, но заглушен HyperOS (Сбойные сервисы) — сними ⋮ и перезапусти</span>"
+                    : "<span class='text-muted'>⚪ выкл</span>");
             box.innerHTML = [
                 `🛡 Shizuku: ${st.shizukuInstalled ? yn(st.shizukuPermGranted, "право выдано", "установлен, нужно право") : "<span class='text-muted'>не найден</span>"}`,
                 `📟 Termux: ${st.termuxInstalled ? yn(st.termuxPermGranted, "RUN_COMMAND OK", "установлен, нужно право") : "<span class='text-muted'>не найден</span>"}`,
@@ -8259,6 +8261,12 @@ window.openNotifListenerSettingsUI = () => {
 window.openAccessibilitySettingsUI = () => {
     if (window.AndroidBridge?.openAccessibilitySettings) {
         window.AndroidBridge.openAccessibilitySettings();
+    }
+};
+
+window.openRestrictedAppSettingsUI = () => {
+    if (window.AndroidBridge?.openRestrictedAppSettings) {
+        window.AndroidBridge.openRestrictedAppSettings();
     }
 };
 
@@ -8554,7 +8562,15 @@ window.renderVikaVoiceQuotaStatus = (cfg) => {
         ? `<span class="text-success">🎙️ Микрофон разрешён</span>`
         : `<span class="text-danger">🔇 Нужен доступ к микрофону</span>`;
 
-    box.innerHTML = `${geminiBadge}<br>${whisperBadge}<br>${micBadge}`;
+    const accLive = Boolean(cfg?.accessibilityConnectedLive);
+    const accListed = Boolean(cfg?.accessibilityListedInSettings);
+    const accBadge = accLive
+        ? `<span class="text-success">♿ Спец. сервис: подключён (live · фоновый захват разблокирован)</span>`
+        : accListed
+            ? `<span class="text-warning">⚠️ Спец. сервис заглушен HyperOS (Сбойные сервисы) — нажми «🔓 Ограничения (⋮)» и перевключи «♿ Спец. возможности»</span>`
+            : `<span class="text-muted">⚪ Спец. сервис выкл — включи «Дневник: Фоновый сервис», если HyperOS глушит микрофон</span>`;
+
+    box.innerHTML = `${geminiBadge}<br>${whisperBadge}<br>${micBadge}<br>${accBadge}`;
 };
 
 window.renderVikaGreetingVideoStatus = (cfgOrGreeting) => {

@@ -3457,21 +3457,21 @@ function classifyUvIndex(uvVal, isDay = 1) {
     }
     const uv = Math.max(0, Math.round(Number(uvVal) * 10) / 10);
     if (uv < 0.1 || isDay === 0) {
-        return { status: "night", label: "ночь / нет солнца", cls: "uv-night", shortTag: "ночь", spfShort: "не нужен" };
+        return { status: "night", label: "ночь · без SPF", cls: "uv-night", shortTag: "ночь · без SPF", spfShort: "не нужен" };
     }
     if (uv < 3.0) {
-        return { status: "low", label: "низкое (норма)", cls: "uv-low", shortTag: "низк.", spfShort: "опц. 15–30" };
+        return { status: "low", label: "норма", cls: "uv-low", shortTag: "норма", spfShort: "опц. 15–30" };
     }
     if (uv < 6.0) {
-        return { status: "moderate", label: "умеренное", cls: "uv-mod", shortTag: "умер.", spfShort: "SPF 30+" };
+        return { status: "moderate", label: "умеренное", cls: "uv-mod", shortTag: "умер. · SPF 30", spfShort: "SPF 30" };
     }
     if (uv < 8.0) {
-        return { status: "high", label: "высокое", cls: "uv-high", shortTag: "высок.", spfShort: "SPF 30–50" };
+        return { status: "high", label: "высокое", cls: "uv-high", shortTag: "выс. · SPF 30-50", spfShort: "SPF 30–50" };
     }
     if (uv < 11.0) {
-        return { status: "very_high", label: "очень высокое!", cls: "uv-vhigh", shortTag: "оч.выс.", spfShort: "SPF 50+" };
+        return { status: "very_high", label: "очень высокое!", cls: "uv-vhigh", shortTag: "SPF 50+", spfShort: "SPF 50+" };
     }
-    return { status: "extreme", label: "экстремальное!", cls: "uv-extreme", shortTag: "экстр.", spfShort: "SPF 50+!" };
+    return { status: "extreme", label: "экстремальное!", cls: "uv-extreme", shortTag: "SPF 50+!", spfShort: "SPF 50+!" };
 }
 
 function buildSpfAdvice(uvNow, uvMaxToday, directWm2, cloudPct, tempC, isDay, monthIdx) {
@@ -3484,26 +3484,26 @@ function buildSpfAdvice(uvNow, uvMaxToday, directWm2, cloudPct, tempC, isDay, mo
 
     if (isDay === 0 || uv < 0.1) {
         if (uvMax >= 3.0) {
-            return `Сейчас темно (SPF не нужен). Днём пик УФ до ${uvMax.toFixed(1)} — планируй SPF 30+.`;
+            return `Ночь — SPF не нужен. Днём пик до ${uvMax.toFixed(1)} (ориентир SPF 30+).`;
         }
-        return "Сейчас темно, SPF не нужен. Обычное стекло днём режет UVB, но пропускает большую часть UVA.";
+        return "Ночь — SPF не нужен.";
     }
     if (uv >= 8.0) {
         return "SPF 50+ обязательно (улица и у солнечного окна), очки и минимум прямых лучей.";
     }
     if (uv >= 6.0) {
-        return "SPF 30–50 (если уже есть 50 — мажь смело). На улице и у окна лучше беречь лицо.";
+        return "SPF 30–50 (если уже есть 50 — мажь смело).";
     }
     if (uv >= 3.0) {
-        return `SPF 30+ на улицу и при прямом солнце у окна${isSnowRisk ? " (при снеге отражение усиливает дозу)" : ""}.`;
+        return `SPF 30+ на улицу и при прямом солнце у окна${isSnowRisk ? " (снег усиливает дозу)" : ""}.`;
     }
     if (brightDirect || (isSnowRisk && (clouds === null || clouds < 60))) {
-        return `УФ низкий, но солнце яркое/снег отражает: при долгом сидении у солнечного окна или прогулке — SPF 15–30 (или SPF 50, если он уже есть).`;
+        return "УФ низкий, но солнце яркое/снег отражает: при прогулке или у солнечного окна хватит SPF 20–30 (или 50, если уже есть).";
     }
     if (isWinterMonth) {
-        return "Зима, УФ низкий: если балкон/окна не на юг и нет прямого солнца — SPF 15–30 хватит (SPF 50 можно спокойно домазывать ради привычки и защиты от UVA через стекло).";
+        return "Зима, УФ низкий: без прямого солнца дома не обязателен; на выход или у окна хватит SPF 20–30.";
     }
-    return "УФ низкий: для короткого выхода SPF обычно не нужен, при долгой работе у окна — лёгкий SPF 15–30 от UVA.";
+    return "УФ низкий: для короткого выхода SPF не нужен, при долгой работе у окна — лёгкий SPF 20–30.";
 }
 
 function windDegToCompass(deg) {
@@ -3749,10 +3749,12 @@ window.onWeatherLoaded = (wrapperStr) => {
             if (cloudPct !== null) radParts.push(`облачн. <b>${cloudPct}%</b>`);
             if (solarSumMj !== null) radParts.push(`за день <b>${solarSumMj} МДж/м²</b>`);
             const radLine = radParts.length ? radParts.join(" · ") : "нет данных по радиации";
+            const uvScaleLegend = `<div class="text-xs mt-1" style="line-height:1.45; opacity:0.95;"><span class="uv-night">0 ночь</span> · <span class="uv-low">0.1–2.9 норма (без / 20)</span> · <span class="uv-mod">3–5.9 жёлт. SPF 30</span> · <span class="uv-high">6–7.9 оранж. 30–50</span> · <span class="uv-vhigh">8+ красн. SPF 50+</span></div>`;
             const solarHtml = `
                 <div>☀️ Солнце / УФ: ${uvNowStr}${uvMaxPart}</div>
                 <div class="text-xs text-muted mt-1">🔆 Радиация: ${radLine}</div>
                 <div class="text-xs mt-1" style="line-height:1.35;">🧴 <b>SPF:</b> ${escapeHtml(spfAdvice)} <span class="text-muted">(обновл. ${escapeHtml(updatedHm)} · авто 1ч)</span></div>
+                ${uvScaleLegend}
             `;
 
             lastWeatherFetchMs = Date.now();
@@ -4269,7 +4271,7 @@ window.HELP_TOPICS = {
     },
     meteo: {
         title: "🌦 Погода, солнце и бури",
-        body: "Сводка погоды, солнечной активности (Open-Meteo, автообновление раз в час) и магнитных бурь (NOAA SWPC).\n\nНормы давления (мм рт. ст.):\n• < 740 — очень низкое\n• 740–747 — пониженное\n• 748–765 — норма (белый)\n• 766–774 — повышенное\n• ≥ 775 — очень высокое\n\nШкала УФ-индекса ВОЗ (и SPF):\n• 0 — ночь (SPF не нужен)\n• 0.1–2.9 — низкое (белый): зима/пасмурно; на улице коротко не нужен, у окна или со снегом — SPF 15–30\n• 3.0–5.9 — умеренное (жёлтый): SPF 30+\n• 6.0–7.9 — высокое (оранжевый): SPF 30–50\n• 8.0–10.9 — очень высокое (красный): SPF 50+\n• ≥ 11.0 — экстремальное (малиновый): SPF 50+ и тень\n\nПро окно: обычное стекло режет UVB (ожоги), но пропускает большую часть UVA (старение и пигментация). На северную/северо-западную сторону без прямого солнца зимой доза минимальна."
+        body: "Сводка погоды, солнечной активности (Open-Meteo, автообновление раз в час) и магнитных бурь (NOAA SWPC).\n\nНормы давления (мм рт. ст.):\n• < 740 — очень низкое\n• 740–747 — пониженное\n• 748–765 — норма (белый)\n• 766–774 — повышенное\n• ≥ 775 — очень высокое\n\nШкала УФ-индекса ВОЗ (и SPF):\n• 0 — ночь (серый, SPF не нужен)\n• 0.1–2.9 — норма (белый): зима/дом без SPF, у окна или со снегом — SPF 20–30\n• 3.0–5.9 — умеренный (жёлтый): SPF 30\n• 6.0–7.9 — высокий (оранжевый): SPF 30–50\n• ≥ 8.0 — очень высокий (красный/малиновый): SPF 50+\n\nПро окно: обычное стекло режет UVB (ожоги), но пропускает большую часть UVA (старение и пигментация). На теневой стороне зимой без прямого солнца доза минимальна."
     },
     cns: {
         title: "🔋 Ресурс ЦНС и Триггеры",

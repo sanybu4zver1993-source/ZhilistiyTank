@@ -671,16 +671,8 @@ object BlackoutManager {
     }
 
     fun isAccessibilityEnabledForApp(ctx: Context): Boolean {
-        if (TankAccessibilityService.isConnected()) return true
-        val flat = runCatching {
-            Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-        }.getOrNull() ?: return false
-        val fullName = "${ctx.packageName}/${TankAccessibilityService::class.java.name}"
-        val shortName = "${ctx.packageName}/.TankAccessibilityService"
-        return flat.split(':').any { entry ->
-            val clean = entry.trim()
-            clean.equals(fullName, ignoreCase = true) || clean.equals(shortName, ignoreCase = true)
-        }
+        val (live, listed) = TankAccessibilityService.refreshStatus(ctx)
+        return live || listed
     }
 
     fun canUseFullScreenIntentCompat(ctx: Context): Boolean {
@@ -717,6 +709,7 @@ object BlackoutManager {
             true
         }
         val fullScreenIntentGranted = canUseFullScreenIntentCompat(ctx)
+        val (accLive, accListed) = TankAccessibilityService.refreshStatus(ctx)
 
         return JSONObject()
             .put("shizukuInstalled", shizukuInstalled)
@@ -725,8 +718,10 @@ object BlackoutManager {
             .put("termuxPermGranted", termuxPerm)
             .put("macrodroidInstalled", macrodroidInstalled)
             .put("notifListenerGranted", isNotificationListenerEnabled(ctx))
-            .put("accessibilityEnabled", isAccessibilityEnabledForApp(ctx))
-            .put("accessibilityConnectedLive", TankAccessibilityService.isConnected())
+            .put("accessibilityEnabled", accLive || accListed)
+            .put("accessibilityConnectedLive", accLive)
+            .put("accessibilityListedInSettings", accListed)
+            .put("isApi33Plus", Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
             .put("postNotificationsGranted", notifPerm)
             .put("exactAlarmsGranted", exactAlarm)
             .put("fullScreenIntentGranted", fullScreenIntentGranted)

@@ -86,6 +86,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         val autoListenEnabled: Boolean = true,
         val partialTranscript: String = "",
         val activeSttLabel: String = "",
+        val activeLlmLabel: String = "Оффлайн",
         val voiceEngineLabel: String = "Оффлайн",
         val voiceStatusHint: String = "",
         val micLevel: Float = 0f,
@@ -95,7 +96,10 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         val startedAtMs: Long = 0L,
         val elapsedSec: Int = 0,
         val playbackMode: String = "IDLE", // CLIP, GEMINI_TTS, TTS, IDLE
-        val micFgsBlockedTextFallback: Boolean = false
+        val micFgsBlockedTextFallback: Boolean = false,
+        val micSilencedByOs: Boolean = false,
+        val accessibilityConnected: Boolean = false,
+        val accessibilityListedInSettings: Boolean = false
     )
 
     companion object {
@@ -125,6 +129,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         const val ACTION_TOGGLE_VIDEO_MODE = "com.veinytank.app.CALL_TOGGLE_VIDEO_MODE"
         const val ACTION_TOGGLE_SELF_CAM = "com.veinytank.app.CALL_TOGGLE_SELF_CAM"
         const val ACTION_ENABLE_SELF_CAM = "com.veinytank.app.CALL_ENABLE_SELF_CAM"
+        const val ACTION_LOG_WATER_250 = "com.veinytank.app.CALL_LOG_WATER_250"
         const val ACTION_SET_SCREEN_VISIBLE = "com.veinytank.app.CALL_SET_SCREEN_VISIBLE"
 
         const val EXTRA_SCENARIO = "extra_scenario"
@@ -152,6 +157,31 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
 
         internal fun canProceedWithMicrophoneCapture(hasRecordPerm: Boolean, micFgsPromoted: Boolean): Boolean =
             hasRecordPerm && micFgsPromoted
+
+        /**
+         * Never use MODE_IN_CALL. On HyperOS 2.0 / Helio G85, speaker mode must stay in MODE_NORMAL
+         * so AudioPolicyService does not engage VoIP capture suppression (isClientSilenced).
+         */
+        internal fun resolveDesiredAudioMode(speakerOn: Boolean): Int =
+            if (speakerOn) AudioManager.MODE_NORMAL else AudioManager.MODE_IN_COMMUNICATION
+
+        internal fun isZeroPcmOrSilenced(
+            totalSamples: Int,
+            sampleRate: Int,
+            maxPeakAbs: Int,
+            osSilenced: Boolean
+        ): Boolean = osSilenced || (totalSamples >= sampleRate / 2 && maxPeakAbs == 0)
+
+        fun refreshAccessibilityStatus(ctx: Context) {
+            val (live, listed) = TankAccessibilityService.refreshStatus(ctx)
+            val cur = _uiState.value
+            if (cur.accessibilityConnected != live || cur.accessibilityListedInSettings != listed) {
+                _uiState.value = cur.copy(
+                    accessibilityConnected = live,
+                    accessibilityListedInSettings = listed
+                )
+            }
+        }
 
         internal fun normalizeEchoTokens(raw: String): List<String> {
             return raw.lowercase()
@@ -254,6 +284,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 cfg.voiceOutputMode == "offline_only" -> "🔒 Оффлайн-фразы"
                 else -> "🗣️ Android TTS"
             }
+            val (accLive, accListed) = TankAccessibilityService.refreshStatus(ctx)
             val next = CallUiState(
                 phase = CallPhase.RINGING,
                 callerName = cfg.effectiveCallerName(),
@@ -277,6 +308,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 autoListenEnabled = cfg.autoListenAfterReply,
                 partialTranscript = "",
                 activeSttLabel = "",
+                activeLlmLabel = if (clipObj != null) "Голосовая запись" else "Оффлайн",
                 voiceEngineLabel = initialVoiceLabel,
                 voiceStatusHint = "",
                 micLevel = 0f,
@@ -284,7 +316,11 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 redialNoticeMin = cfg.redialOnDeclineMinutes,
                 startedAtMs = 0L,
                 elapsedSec = 0,
-                playbackMode = if (clipObj != null) "CLIP" else "TTS"
+                playbackMode = if (clipObj != null) "CLIP" else "TTS",
+                micFgsBlockedTextFallback = false,
+                micSilencedByOs = false,
+                accessibilityConnected = accLive,
+                accessibilityListedInSettings = accListed
             )
             _uiState.value = next
             return next
@@ -669,6 +705,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 }
                 ACTION_TOGGLE_SELF_CAM -> _uiState.value = _uiState.value.copy(isSelfCamEnabled = !_uiState.value.isSelfCamEnabled)
                 ACTION_ENABLE_SELF_CAM -> _uiState.value = _uiState.value.copy(isSelfCamEnabled = true)
+                ACTION_LOG_WATER_250 -> handleLogWater250()
                 ACTION_SET_SCREEN_VISIBLE -> {
                     val visible = intent.getBooleanExtra(EXTRA_SCREEN_VISIBLE, false)
                     handleSetScreenVisible(visible)
@@ -895,8 +932,13 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                         _uiState.value = cur.copy(
                             phraseText = finalLine,
                             transcriptTurns = nextTurns,
+                            activeLlmLabel = llmLabel,
                             voiceEngineLabel = if (aiRes.fellBackToOffline) "🔒 Оффлайн" else "🧠 $llmLabel",
-                            voiceStatusHint = if (aiRes.fellBackToOffline) "🔒 Оффлайн-фраза готова" else "🧠 Готово: $llmLabel"
+                            voiceStatusHint = if (aiRes.fellBackToOffline) {
+                                if (aiRes.errorReason.isNotBlank()) "🔒 ${aiRes.errorReason} -> оффлайн-фраза" else "🔒 Оффлайн-фраза готова"
+                            } else {
+                                "🧠 Готово: $llmLabel"
+                            }
                         )
                         if (isWaitingActive) {
                             waitingForAiGreetingOnActive = false
@@ -1069,12 +1111,16 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             badge = openBadge
         )
         val autoVideo = st.isVideoMode || mode == "photo" || VikaCallManager.hasAnyCallVideo(this)
+        val (accLive, accListed) = TankAccessibilityService.refreshStatus(this)
         _uiState.value = st.copy(
             phase = CallPhase.ACTIVE,
             isVideoMode = autoVideo,
             afterGreetingMode = mode,
             mouthX = VikaCallManager.clampMouthX(freshCfg.mouthX),
             mouthY = VikaCallManager.clampMouthY(freshCfg.mouthY),
+            activeLlmLabel = llmSnap ?: st.activeLlmLabel,
+            accessibilityConnected = accLive,
+            accessibilityListedInSettings = accListed,
             startedAtMs = System.currentTimeMillis(),
             elapsedSec = 0,
             transcriptTurns = listOf(openTurn)
@@ -1165,7 +1211,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 runCatching { preWavToPlay.delete() }
             }
         }
-        // Brief settle delay lets HyperOS/MTK finish routing ringtone -> MODE_IN_COMMUNICATION without clipping first syllable.
+        // Brief settle delay lets HyperOS/MTK finish routing ringtone -> active audio mode without clipping first syllable.
         mainHandler.postDelayed(launchGreetingAudio, 150L)
     }
 
@@ -1303,6 +1349,17 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         applySpeakerRouting(nextSpeaker)
     }
 
+    private fun handleLogWater250() {
+        val st = _uiState.value
+        val newTotal = WaterSyncBus.enqueueFromSource(applicationContext, 250, "vika_call", slot = 0)
+        val msg = if (newTotal > 0) {
+            "💧 +250 мл записано (всего за сегодня: $newTotal мл)"
+        } else {
+            "💧 +250 мл (выбери Основной слот для синхронизации)"
+        }
+        _uiState.value = st.copy(voiceStatusHint = msg)
+    }
+
     private fun toggleAutoListen() {
         val cur = _uiState.value
         val next = !cur.autoListenEnabled
@@ -1318,12 +1375,13 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     private fun requestCallAudioFocus(): Boolean {
         return runCatching {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val useMediaAttrs = _uiState.value.isSpeakerOn
             val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                .setUsage(if (useMediaAttrs) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_VOICE_COMMUNICATION)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build()
             val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                     .setAudioAttributes(attrs)
                     .setAcceptsDelayedFocusGain(false)
                     .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
@@ -1334,8 +1392,8 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 @Suppress("DEPRECATION")
                 am.requestAudioFocus(
                     audioFocusListener,
-                    AudioManager.STREAM_VOICE_CALL,
-                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+                    if (useMediaAttrs) AudioManager.STREAM_MUSIC else AudioManager.STREAM_VOICE_CALL,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
                 )
             }
             audioFocusGranted = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
@@ -1394,20 +1452,30 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     private fun applySpeakerRouting(speakerOn: Boolean) {
         runCatching {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            am.mode = AudioManager.MODE_IN_COMMUNICATION
+            val desiredMode = resolveDesiredAudioMode(speakerOn)
+            am.mode = desiredMode
+            if (speakerOn) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    am.clearCommunicationDevice()
+                } else {
+                    @Suppress("DEPRECATION")
+                    am.isBluetoothScoOn = false
+                    @Suppress("DEPRECATION")
+                    am.stopBluetoothSco()
+                }
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = true
+                return@runCatching
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val devices = am.availableCommunicationDevices
-                val targetDevice = if (speakerOn) {
-                    devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-                } else {
-                    devices.firstOrNull {
-                        it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                            it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                            it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                            it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-                    } ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
-                }
+                val targetDevice = devices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                        it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                        it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                        it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                } ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
                 if (targetDevice != null) {
                     am.setCommunicationDevice(targetDevice)
                 } else {
@@ -1422,7 +1490,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                         it.type == AudioDeviceInfo.TYPE_USB_HEADSET
                 }
                 @Suppress("DEPRECATION")
-                if (!speakerOn && hasBtSco && !hasWiredOrUsb) {
+                if (hasBtSco && !hasWiredOrUsb) {
                     am.startBluetoothSco()
                     am.isBluetoothScoOn = true
                 } else {
@@ -1431,7 +1499,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 }
             }
             @Suppress("DEPRECATION")
-            am.isSpeakerphoneOn = speakerOn
+            am.isSpeakerphoneOn = false
         }
     }
 
@@ -1494,14 +1562,16 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             )
             return
         }
-        if (_uiState.value.micFgsBlockedTextFallback) {
-            _uiState.value = _uiState.value.copy(micFgsBlockedTextFallback = false)
+        if (_uiState.value.micFgsBlockedTextFallback || _uiState.value.micSilencedByOs) {
+            _uiState.value = _uiState.value.copy(
+                micFgsBlockedTextFallback = false,
+                micSilencedByOs = false
+            )
         }
 
         mainHandler.removeCallbacks(autoListenRunnable)
         stopVoicePlaybackOnly()
         stopListeningInternal()
-        requestCallAudioFocus()
         applySpeakerRouting(_uiState.value.isSpeakerOn)
 
         val mode = VikaCallManager.normalizeSttMode(currentConfig.sttMode)
@@ -1544,10 +1614,20 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun isAnyRecordingSilencedByOs(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        return runCatching {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.activeRecordingConfigurations.any { it.isClientSilenced }
+        }.getOrDefault(false)
+    }
+
     private fun startAndroidSpeechRecognizer(fallbackCloudEngine: String) {
         mainHandler.post {
             if (_uiState.value.phase != CallPhase.ACTIVE) return@post
             try {
+                // Release our own playback AudioFocus before starting system STT so Google Voice Search does not get audio clash
+                abandonCallAudioFocus()
                 val sr = SpeechRecognizer.createSpeechRecognizer(applicationContext)
                 speechRecognizer = sr
                 _uiState.value = _uiState.value.copy(
@@ -1579,9 +1659,26 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     }
 
                     override fun onError(error: Int) {
+                        val osSilencedNow = isAnyRecordingSilencedByOs()
                         destroySpeechRecognizerOnly()
                         val st = _uiState.value
                         if (st.phase != CallPhase.ACTIVE) return
+                        if (osSilencedNow || error == SpeechRecognizer.ERROR_AUDIO) {
+                            val (accLive, accListed) = TankAccessibilityService.refreshStatus(applicationContext)
+                            if (osSilencedNow || !accLive) {
+                                _uiState.value = st.copy(
+                                    isListening = false,
+                                    micLevel = 0f,
+                                    partialTranscript = "",
+                                    micSilencedByOs = true,
+                                    micFgsBlockedTextFallback = true,
+                                    accessibilityConnected = accLive,
+                                    accessibilityListedInSettings = accListed,
+                                    voiceStatusHint = "🔇 HyperOS заглушил микрофон (Audio #$error) — включи Спец. сервис ниже или пиши текстом"
+                                )
+                                return
+                            }
+                        }
                         val shouldTryCloud = fallbackCloudEngine.isNotEmpty() && (
                             error == SpeechRecognizer.ERROR_NETWORK ||
                                 error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
@@ -1714,14 +1811,44 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             var aec: AcousticEchoCanceler? = null
             var ns: NoiseSuppressor? = null
             var wavFile: File? = null
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val osSilencedFlag = AtomicBoolean(false)
+            var recordingCallback: AudioManager.AudioRecordingCallback? = null
             try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && am != null) {
+                    val cb = object : AudioManager.AudioRecordingCallback() {
+                        override fun onRecordingConfigChanged(configs: MutableList<android.media.AudioRecordingConfiguration>?) {
+                            if (configs?.any { it.isClientSilenced } == true) {
+                                osSilencedFlag.set(true)
+                            }
+                        }
+                    }
+                    recordingCallback = cb
+                    runCatching { am.registerAudioRecordingCallback(cb, mainHandler) }
+                }
+
+                val preferredSource = if (_uiState.value.isSpeakerOn) {
+                    MediaRecorder.AudioSource.MIC
+                } else {
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                }
                 recorder = AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    preferredSource,
                     sampleRate,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
                     minBuf * 2
                 )
+                if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                    runCatching { recorder.release() }
+                    recorder = AudioRecord(
+                        MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                        sampleRate,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        minBuf * 2
+                    )
+                }
                 if (recorder.state != AudioRecord.STATE_INITIALIZED) {
                     isWhisperRecording.set(false)
                     mainHandler.post {
@@ -1750,10 +1877,14 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 val chunk = ShortArray(minOf(1024, minBuf / 2).coerceAtLeast(320))
                 var heardSpeech = false
                 var silentSamples = 0
+                var maxPeakAbs = 0
                 val maxTrailingSilenceSamples = (sampleRate * 1.55).toInt()
                 var uiStep = 0
 
                 recorder.startRecording()
+                if (isAnyRecordingSilencedByOs()) {
+                    osSilencedFlag.set(true)
+                }
                 while (isWhisperRecording.get() && totalRead < maxSamples && _uiState.value.phase == CallPhase.ACTIVE) {
                     val read = recorder.read(chunk, 0, chunk.size)
                     if (read > 0) {
@@ -1763,7 +1894,9 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
 
                         var sumAbs = 0L
                         for (i in 0 until copyLen) {
-                            sumAbs += abs(chunk[i].toInt())
+                            val a = abs(chunk[i].toInt())
+                            sumAbs += a
+                            if (a > maxPeakAbs) maxPeakAbs = a
                         }
                         val avgAmp = sumAbs / copyLen.coerceAtLeast(1)
                         val level = (avgAmp / 4000f).coerceIn(0.08f, 1.0f)
@@ -1774,11 +1907,17 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                             silentSamples += copyLen
                         }
                         if ((++uiStep % 4) == 0) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && isAnyRecordingSilencedByOs()) {
+                                osSilencedFlag.set(true)
+                            }
                             mainHandler.post {
                                 if (isWhisperRecording.get()) {
                                     _uiState.value = _uiState.value.copy(micLevel = level)
                                 }
                             }
+                        }
+                        if (osSilencedFlag.get()) {
+                            break
                         }
                         if (heardSpeech && totalRead > sampleRate && silentSamples >= maxTrailingSilenceSamples) {
                             break
@@ -1789,6 +1928,22 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 }
                 isWhisperRecording.set(false)
                 runCatching { recorder.stop() }
+
+                if (isZeroPcmOrSilenced(totalRead, sampleRate, maxPeakAbs, osSilencedFlag.get())) {
+                    mainHandler.post {
+                        val (accLive, accListed) = TankAccessibilityService.refreshStatus(applicationContext)
+                        _uiState.value = _uiState.value.copy(
+                            isListening = false,
+                            micLevel = 0f,
+                            micSilencedByOs = true,
+                            micFgsBlockedTextFallback = true,
+                            accessibilityConnected = accLive,
+                            accessibilityListedInSettings = accListed,
+                            voiceStatusHint = "🔇 HyperOS заглушил микрофон (нулевой PCM / isClientSilenced) — включи Спец. сервис ниже или пиши текстом"
+                        )
+                    }
+                    return@execute
+                }
 
                 if (!heardSpeech || totalRead < sampleRate / 4 || _uiState.value.phase != CallPhase.ACTIVE) {
                     mainHandler.post {
@@ -1878,6 +2033,9 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     )
                 }
             } finally {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && recordingCallback != null && am != null) {
+                    runCatching { am.unregisterAudioRecordingCallback(recordingCallback) }
+                }
                 runCatching { aec?.release() }
                 runCatching { ns?.release() }
                 runCatching { recorder?.release() }
@@ -1902,12 +2060,17 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun destroySpeechRecognizerOnly() {
-        mainHandler.post {
+        val cleanup = {
             runCatching {
                 speechRecognizer?.cancel()
                 speechRecognizer?.destroy()
             }
             speechRecognizer = null
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            cleanup()
+        } else {
+            mainHandler.post { cleanup() }
         }
     }
 
@@ -1973,8 +2136,13 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     clipId = "",
                     clipTitle = "",
                     transcriptTurns = cur.transcriptTurns + replyTurn,
+                    activeLlmLabel = aiRes.providerLabel,
                     voiceEngineLabel = if (aiRes.fellBackToOffline) "🔒 Оффлайн" else "🧠 ${aiRes.providerLabel}",
-                    voiceStatusHint = if (aiRes.fellBackToOffline) "🔒 Нет сети/лимита AI -> оффлайн-ответ" else "🧠 Ответ: ${aiRes.providerLabel}"
+                    voiceStatusHint = if (aiRes.fellBackToOffline) {
+                        if (aiRes.errorReason.isNotBlank()) "🔒 ${aiRes.errorReason} -> оффлайн-ответ" else "🔒 Нет сети/лимита AI -> оффлайн-ответ"
+                    } else {
+                        "🧠 Ответ: ${aiRes.providerLabel}"
+                    }
                 )
 
                 val tryGeminiTts = !aiRes.fellBackToOffline && voiceMode == "gemini_first"
@@ -2100,7 +2268,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             chimePlayer = mp
             mp.setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setUsage(if (_uiState.value.isSpeakerOn) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
             )
@@ -2311,12 +2479,13 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 currentWavEnvelope = FloatArray(0)
             }
 
+            requestCallAudioFocus()
             var isPrepared = false
             val mp = MediaPlayer()
             localPlayer = mp
             mp.setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setUsage(if (_uiState.value.isSpeakerOn) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
@@ -2459,6 +2628,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
 
     private fun enqueueTtsUtterance(text: String) {
         val engine = tts ?: return
+        requestCallAudioFocus()
         currentTtsText = text
         lastVikaSpokenText = text
         ttsUtteranceActive = true

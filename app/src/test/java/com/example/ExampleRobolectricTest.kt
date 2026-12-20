@@ -6156,6 +6156,11 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(appJs.contains("shortwave_radiation,direct_radiation,cloud_cover"))
     org.junit.Assert.assertTrue(appJs.contains("uv_index_max,shortwave_radiation_sum"))
     org.junit.Assert.assertTrue(appJs.contains("window.refreshWeather(false);"))
+    org.junit.Assert.assertTrue(appJs.contains("жёлт. SPF 30"))
+    org.junit.Assert.assertTrue(appJs.contains("оранж. 30–50"))
+    org.junit.Assert.assertTrue(appJs.contains("красн. SPF 50+"))
+    org.junit.Assert.assertFalse(appJs.contains("Белова"))
+    org.junit.Assert.assertFalse(appJs.contains("Александров"))
 
     val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
     org.junit.Assert.assertTrue(aiJs.contains("w.uvIndex"))

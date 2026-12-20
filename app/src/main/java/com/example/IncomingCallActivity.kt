@@ -61,25 +61,28 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -219,6 +222,12 @@ class IncomingCallActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         TankCrashLogger.installGlobalHandler(applicationContext)
         configureLockscreenFlags()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            window.decorView.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.decorView.importantForContentCapture = android.view.View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -330,6 +339,9 @@ class IncomingCallActivity : ComponentActivity() {
                     onQuickReply = { txt ->
                         VikaCallService.dispatchAction(this, VikaCallService.ACTION_SEND_QUICK_REPLY, txt)
                     },
+                    onLogWater250 = {
+                        VikaCallService.dispatchAction(this, VikaCallService.ACTION_LOG_WATER_250)
+                    },
                     onCloseFallback = { finish() }
                 )
             }
@@ -340,6 +352,7 @@ class IncomingCallActivity : ComponentActivity() {
         super.onStart()
         dismissFloatingCallNotificationOverlay()
         VikaCallService.setCallScreenVisible(this, true)
+        VikaCallService.refreshAccessibilityStatus(this)
         if (VikaCallService.uiState.value.phase == VikaCallService.CallPhase.RINGING && !VikaCallService.isServiceRunning) {
             VikaCallService.dispatchAction(this, VikaCallService.ACTION_ATTACH_RINGING)
         }
@@ -349,6 +362,7 @@ class IncomingCallActivity : ComponentActivity() {
         super.onResume()
         dismissFloatingCallNotificationOverlay()
         VikaCallService.setCallScreenVisible(this, true)
+        VikaCallService.refreshAccessibilityStatus(this)
     }
 
     private fun dismissFloatingCallNotificationOverlay() {
@@ -406,8 +420,9 @@ class IncomingCallActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun IncomingCallScreen(
+internal fun IncomingCallScreen(
     state: VikaCallService.CallUiState,
     hasCameraPermission: Boolean,
     onAnswer: () -> Unit,
@@ -423,6 +438,7 @@ private fun IncomingCallScreen(
     onToggleSelfCam: () -> Unit,
     onMicPressed: () -> Unit,
     onQuickReply: (String) -> Unit,
+    onLogWater250: () -> Unit = {},
     onCloseFallback: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -551,6 +567,28 @@ private fun IncomingCallScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+
+                if (isActive) {
+                    Spacer(modifier = Modifier.height(5.dp))
+                    val sttBadge = state.activeSttLabel.ifBlank { "🎤 готов" }
+                    val llmBadge = state.activeLlmLabel.ifBlank { "Оффлайн" }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF111A2B),
+                        border = BorderStroke(1.dp, Color(0xFF23324D)),
+                        modifier = Modifier.testTag("call_pipeline_status_badge")
+                    ) {
+                        Text(
+                            text = "$sttBadge · 🧠 $llmBadge · ${state.voiceEngineLabel}",
+                            color = Color(0xFF9DB4CC),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
 
             // Center Content: Avatar / 2.5D Video Viewport + Live Transcript
@@ -586,9 +624,10 @@ private fun IncomingCallScreen(
                         neonMagenta = neonMagenta
                     )
                 } else {
-                    val ringBoxSize = if (isActive) 98.dp else 192.dp
-                    val avatarSize = if (isActive) 74.dp else 142.dp
-                    Spacer(modifier = Modifier.height(if (isActive) 4.dp else 0.dp))
+                    val compactHeight = availH < 580.dp
+                    val ringBoxSize = if (isActive) (if (compactHeight) 62.dp else 98.dp) else 192.dp
+                    val avatarSize = if (isActive) (if (compactHeight) 48.dp else 74.dp) else 142.dp
+                    Spacer(modifier = Modifier.height(if (isActive) (if (compactHeight) 2.dp else 4.dp) else 0.dp))
                     Vika25DPortraitAvatar(
                         avatarBmp = avatarBmp,
                         callerName = state.callerName,
@@ -671,7 +710,7 @@ private fun IncomingCallScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .heightIn(min = 84.dp)
+                            .heightIn(min = if (availH < 580.dp) 44.dp else 84.dp)
                     ) {
                         Column(
                             modifier = Modifier
@@ -763,7 +802,7 @@ private fun IncomingCallScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(if (availH < 580.dp) 4.dp else 10.dp))
 
             // Bottom Action Controls
             when (state.phase) {
@@ -837,11 +876,86 @@ private fun IncomingCallScreen(
 
                 VikaCallService.CallPhase.ACTIVE -> {
                     var fallbackDraft by remember { mutableStateOf("") }
+                    var showManualTextInput by remember { mutableStateOf(false) }
+                    var showMoreSheet by remember { mutableStateOf(false) }
+
+                    val compactControls = availH < 580.dp
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(if (compactControls) 5.dp else 8.dp)
                     ) {
-                        if (state.micFgsBlockedTextFallback) {
+                        if (state.micSilencedByOs || state.micFgsBlockedTextFallback) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFF231320),
+                                border = BorderStroke(1.dp, Color(0xFFF43F5E).copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("call_mic_blocked_banner")
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(if (compactControls) 4.dp else 6.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = if (compactControls) 6.dp else 8.dp)
+                                ) {
+                                    val accFixHint = when {
+                                        state.accessibilityConnected ->
+                                            "🔇 HyperOS глушит микрофон — пиши текстом или проверь маршрут"
+                                        state.accessibilityListedInSettings ->
+                                            "⚠️ Спец. сервис «Дневник: Фоновый сервис» заглушен HyperOS (Сбойные сервисы) — сними ⋮ ограничения и перевключи"
+                                        else ->
+                                            "🔇 Микрофон заблокирован ОС — включи «Дневник: Фоновый сервис» или пиши текстом"
+                                    }
+                                    Text(
+                                        text = accFixHint,
+                                        color = Color(0xFFFDA4AF),
+                                        fontSize = if (compactControls) 11.sp else 11.5.sp,
+                                        lineHeight = if (compactControls) 14.sp else 15.sp,
+                                        maxLines = if (compactControls) 2 else 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = { TankAccessibilityService.openAccessibilitySettingsWithGuidance(ctx) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("call_fix_accessibility_button")
+                                        ) {
+                                            Text(
+                                                "♿ Спец. возможности",
+                                                fontSize = 11.5.sp,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        FilledTonalButton(
+                                            onClick = { TankAccessibilityService.openRestrictedSettingsAppInfoWithGuidance(ctx) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("call_fix_restricted_button")
+                                        ) {
+                                            Text(
+                                                "🔓 Ограничения (⋮)",
+                                                fontSize = 11.5.sp,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (state.micFgsBlockedTextFallback || state.micSilencedByOs || showManualTextInput) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -885,34 +999,10 @@ private fun IncomingCallScreen(
                             }
                         }
 
-                        // Quick silent replies
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            val quickChips = listOf(
-                                "👍 Погнали",
-                                "✅ Сделал",
-                                "💧 Вода есть",
-                                "🕯️ Света нет",
-                                "😴 Позже"
-                            )
-                            items(quickChips) { chip ->
-                                FilledTonalButton(
-                                    onClick = { onQuickReply(chip.substringAfter(' ')) },
-                                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(36.dp)
-                                ) {
-                                    Text(chip, fontSize = 11.5.sp, maxLines = 1, softWrap = false)
-                                }
-                            }
-                        }
-
-                        // Primary Voice Dialogue + Video Mode + Auto-Listen Toggle
+                        // Primary Row: Big green Speak + Done
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Button(
@@ -924,8 +1014,8 @@ private fun IncomingCallScreen(
                                 shape = RoundedCornerShape(16.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp),
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp)
+                                    .weight(1.35f)
+                                    .height(if (compactControls) 48.dp else 52.dp)
                                     .testTag("call_mic_button")
                             ) {
                                 Text(
@@ -935,7 +1025,7 @@ private fun IncomingCallScreen(
                                         else -> "🎙️ Сказать"
                                     },
                                     fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 13.5.sp,
+                                    fontSize = 14.sp,
                                     color = Color.Black,
                                     maxLines = 1,
                                     softWrap = false,
@@ -943,113 +1033,46 @@ private fun IncomingCallScreen(
                                 )
                             }
 
-                            Surface(
-                                onClick = onToggleVideoMode,
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (state.isVideoMode) neonCyan.copy(alpha = 0.22f) else Color(0xFF172235),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (state.isVideoMode) neonCyan else Color(0xFF2B3C57)
+                            Button(
+                                onClick = { onQuickReply("Сделал") },
+                                enabled = !state.isThinking,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF1D3557),
+                                    contentColor = Color.White
                                 ),
-                                modifier = Modifier
-                                    .height(50.dp)
-                                    .widthIn(min = 56.dp)
-                                    .testTag("call_video_toggle_button")
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 10.dp)
-                                ) {
-                                    Text(
-                                        text = if (state.isVideoMode) "📹 Аудио" else "📹 Видео",
-                                        color = if (state.isVideoMode) neonCyan else Color(0xFFD5E2F0),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-
-                            if (state.isVideoMode) {
-                                val camOn = hasCameraPermission && state.isSelfCamEnabled
-                                Surface(
-                                    onClick = onToggleSelfCam,
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = if (camOn) Color(0xFF14352B) else Color(0xFF1E1928),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (camOn) Color(0xFF34D399).copy(alpha = 0.72f) else Color(0xFF475569)
-                                    ),
-                                    modifier = Modifier
-                                        .height(50.dp)
-                                        .widthIn(min = 50.dp)
-                                        .testTag("call_self_cam_button")
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 9.dp)
-                                    ) {
-                                        Text(
-                                            text = if (camOn) "📷" else "🚫",
-                                            fontSize = 15.sp,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
-                            }
-
-                            Surface(
-                                onClick = onToggleAutoListen,
+                                border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.55f)),
                                 shape = RoundedCornerShape(16.dp),
-                                color = if (state.autoListenEnabled) Color(0xFF18313B) else Color(0xFF172235),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (state.autoListenEnabled) Color(0xFF34D399).copy(alpha = 0.65f) else Color(0xFF2B3C57)
-                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
                                 modifier = Modifier
-                                    .height(50.dp)
-                                    .widthIn(min = 52.dp)
-                                    .testTag("call_auto_listen_button")
+                                    .weight(1f)
+                                    .height(if (compactControls) 48.dp else 52.dp)
+                                    .testTag("call_done_button")
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 10.dp)
-                                ) {
-                                    Text(
-                                        text = if (state.autoListenEnabled) "🔄" else "⏸",
-                                        fontSize = 16.sp,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
+                                Text(
+                                    text = "✅ Сделал",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
 
-                        // Compact Balanced Call Utilities Row (5 crisp non-wrapping buttons >= 48.dp touch target)
+                        // Clean 4-button Utility Row (no clipped chips, no duplicates, >= 48.dp touch target)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             CallUtilityChip(
-                                emoji = if (state.isSpeakerOn) "🔊" else "📱",
-                                label = if (state.isSpeakerOn) "Громко" else "Ухо",
-                                active = state.isSpeakerOn,
-                                onClick = onToggleSpeaker,
+                                emoji = "💧",
+                                label = "+250",
+                                active = false,
+                                onClick = onLogWater250,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("call_speaker_button")
-                            )
-                            CallUtilityChip(
-                                emoji = if (state.isMuted) "🔇" else "🔈",
-                                label = if (state.isMuted) "Тихо" else "Звук",
-                                active = !state.isMuted,
-                                onClick = onToggleMute,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("call_mute_button")
+                                    .testTag("call_water_button")
                             )
                             CallUtilityChip(
                                 icon = Icons.Filled.Refresh,
@@ -1061,22 +1084,22 @@ private fun IncomingCallScreen(
                                     .testTag("call_replay_button")
                             )
                             CallUtilityChip(
-                                icon = Icons.Filled.PlayArrow,
-                                label = "След.",
-                                active = false,
-                                onClick = onNextPhrase,
+                                emoji = if (state.isSpeakerOn) "🔊" else "📱",
+                                label = if (state.isSpeakerOn) "Динамик" else "Ухо",
+                                active = state.isSpeakerOn,
+                                onClick = onToggleSpeaker,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("call_next_button")
+                                    .testTag("call_speaker_button")
                             )
                             CallUtilityChip(
-                                emoji = "🗣️",
-                                label = "TTS",
-                                active = false,
-                                onClick = onForceTts,
+                                emoji = "⚙️",
+                                label = "Ещё",
+                                active = showMoreSheet,
+                                onClick = { showMoreSheet = true },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("call_tts_button")
+                                    .testTag("call_more_button")
                             )
                         }
 
@@ -1087,7 +1110,7 @@ private fun IncomingCallScreen(
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(54.dp)
+                                .height(if (compactControls) 48.dp else 54.dp)
                                 .shadow(8.dp, RoundedCornerShape(999.dp))
                                 .testTag("call_hangup_button")
                         ) {
@@ -1106,6 +1129,228 @@ private fun IncomingCallScreen(
                                 maxLines = 1,
                                 softWrap = false
                             )
+                        }
+                    }
+
+                    if (showMoreSheet) {
+                        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                        ModalBottomSheet(
+                            onDismissRequest = { showMoreSheet = false },
+                            sheetState = sheetState,
+                            containerColor = Color(0xFF0E1726),
+                            contentColor = Color.White,
+                            modifier = Modifier.testTag("call_more_sheet")
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 16.dp)
+                                    .padding(bottom = 24.dp)
+                            ) {
+                                Text(
+                                    text = "⚙️ Дополнительно и диагностика",
+                                    color = neonCyan,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+
+                                // Pipeline & Accessibility status panel
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color(0xFF131E33),
+                                    border = BorderStroke(1.dp, Color(0xFF283A57)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(10.dp)
+                                    ) {
+                                        val accLine = when {
+                                            state.accessibilityConnected -> "✅ Спец. сервис: подключён (live)"
+                                            state.accessibilityListedInSettings -> "⚠️ Спец. сервис заглушен HyperOS (Сбойные сервисы)"
+                                            else -> "⚪ Спец. сервис выключен"
+                                        }
+                                        Text(
+                                            text = "Слух: ${state.activeSttLabel.ifBlank { "готов" }} · Мозг: ${state.activeLlmLabel.ifBlank { "Оффлайн" }}\nГолос: ${state.voiceEngineLabel}\n$accLine",
+                                            color = Color(0xFFD6E4F2),
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 16.sp
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            FilledTonalButton(
+                                                onClick = { TankAccessibilityService.openAccessibilitySettingsWithGuidance(ctx) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                            ) {
+                                                Text("♿ Спец. возможности", fontSize = 11.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            FilledTonalButton(
+                                                onClick = { TankAccessibilityService.openRestrictedSettingsAppInfoWithGuidance(ctx) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                            ) {
+                                                Text("🔓 Ограничения (⋮)", fontSize = 11.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Quick replies
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        "👍 Погнали" to "Погнали",
+                                        "🕯️ Света нет" to "Света нет",
+                                        "😴 Позже" to "Позже"
+                                    ).forEach { (label, reply) ->
+                                        FilledTonalButton(
+                                            onClick = {
+                                                onQuickReply(reply)
+                                                showMoreSheet = false
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                        ) {
+                                            Text(label, fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+
+                                // Secondary toggles (2 columns, 48.dp min height, full readable labels)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            showManualTextInput = !showManualTextInput
+                                            showMoreSheet = false
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("call_toggle_text_input_button")
+                                    ) {
+                                        Text(
+                                            if (showManualTextInput) "⌨️ Скрыть текст" else "⌨️ Текст вручную",
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    FilledTonalButton(
+                                        onClick = onToggleVideoMode,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("call_video_toggle_button")
+                                    ) {
+                                        Text(
+                                            if (state.isVideoMode) "📹 Аудио-режим" else "📹 Видео-режим",
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = onToggleAutoListen,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("call_auto_listen_button")
+                                    ) {
+                                        Text(
+                                            if (state.autoListenEnabled) "🎙️ Авто-слух: ВКЛ" else "⏸ Авто-слух: ВЫКЛ",
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    FilledTonalButton(
+                                        onClick = onToggleMute,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("call_mute_button")
+                                    ) {
+                                        Text(
+                                            if (state.isMuted) "🔇 Звук: ВЫКЛ" else "🔈 Звук: ВКЛ",
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            onNextPhrase()
+                                            showMoreSheet = false
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("call_next_button")
+                                    ) {
+                                        Text("▶ След. фраза", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            onForceTts()
+                                            showMoreSheet = false
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("call_tts_button")
+                                    ) {
+                                        Text("🗣️ Повтор TTS", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+
+                                if (state.isVideoMode) {
+                                    val camOn = hasCameraPermission && state.isSelfCamEnabled
+                                    FilledTonalButton(
+                                        onClick = onToggleSelfCam,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("call_self_cam_button")
+                                    ) {
+                                        Text(
+                                            if (camOn) "📷 Селфи-камера: ВКЛ" else "🚫 Селфи-камера: ВЫКЛ",
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
