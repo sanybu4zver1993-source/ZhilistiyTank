@@ -1325,10 +1325,14 @@
                                 <br><br>Задай сильный пароль (мин. 8 символов) и сохрани его отдельно — на любом новом телефоне всё восстановится 1-в-1!
                             </div>
                         </details>
-                        <input type="password" id="monolithPassInput" placeholder="Сильный пароль для .tankmon (мин. 8 символов)" autocomplete="new-password">
+                        <input type="password" id="monolithPassInput" placeholder="Пароль для бэкапа (мин. 8 символов)" autocomplete="new-password">
                         <div class="grid-2 gap-2">
-                            <button type="button" id="btnExportMonolith" class="btn btn-primary btn-sm" style="min-height:48px;" onclick="exportMonolithBackupUI()">🧱 Экспорт .tankmon</button>
-                            <button type="button" id="btnImportMonolith" class="btn btn-success btn-sm" style="min-height:48px;" onclick="importMonolithBackupUI()">📥 Импорт .tankmon</button>
+                            <button type="button" id="btnExportMonolith" class="btn btn-primary btn-sm" style="min-height:48px;" onclick="openMonolithSaveChoiceUI()">💾 Сделать бэкап</button>
+                            <button type="button" id="btnImportMonolith" class="btn btn-success btn-sm" style="min-height:48px;" onclick="openMonolithRestoreChoiceUI()">📥 Восстановить</button>
+                        </div>
+                        <div class="grid-2 gap-2">
+                            <button type="button" id="btnBackupProton" class="btn btn-outline btn-sm" style="min-height:48px; border-color:rgba(138,107,255,0.55); color:#c9b8ff;" onclick="shareMonolithBackupUI(true)">☁️ Бэкап в Proton</button>
+                            <button type="button" id="btnShareMonolith" class="btn btn-outline btn-sm" style="min-height:48px;" onclick="shareMonolithBackupUI(false)">📤 В MEGA / ПК / др.</button>
                         </div>
                         <div id="monolithStatusBox" class="text-xs text-muted"></div>
                     </div>

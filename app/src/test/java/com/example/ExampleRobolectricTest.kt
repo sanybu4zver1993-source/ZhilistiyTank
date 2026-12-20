@@ -6239,5 +6239,89 @@ class ExampleRobolectricTest {
       CoachScheduler.clearAll(context)
     }
   }
+
+  @Test
+  fun `monolithBackup_protonShareAndMultiAppChoice_intentsAndCleanup_workCleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val shareDir = java.io.File(context.cacheDir, MainActivity.BACKUP_SHARE_DIR_NAME)
+    shareDir.deleteRecursively()
+
+    try {
+      // 1. Share intent wraps ACTION_SEND inside chooser with read grant, ClipData, and */*
+      val sampleUri = android.net.Uri.parse("content://${context.packageName}.fileprovider/backup_share/calc_backup_2026-12-20.bak")
+      val chooserIntent = MainActivity.buildMonolithShareIntent(
+        context = context,
+        fileUri = sampleUri,
+        fileName = "calc_backup_2026-12-20.bak",
+        preferProton = false
+      )
+      assertEquals(android.content.Intent.ACTION_CHOOSER, chooserIntent.action)
+      val innerSend = chooserIntent.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)
+      org.junit.Assert.assertNotNull(innerSend)
+      assertEquals(android.content.Intent.ACTION_SEND, innerSend!!.action)
+      assertEquals("*/*", innerSend.type)
+      assertEquals(sampleUri, innerSend.getParcelableExtra<android.net.Uri>(android.content.Intent.EXTRA_STREAM))
+      org.junit.Assert.assertNotNull(innerSend.clipData)
+      org.junit.Assert.assertTrue((innerSend.flags and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
+
+      // preferProton falls back gracefully to chooser when Proton Drive isn't installed in test env
+      val protonFallbackIntent = MainActivity.buildMonolithShareIntent(
+        context = context,
+        fileUri = sampleUri,
+        fileName = "calc_backup_2026-12-20.bak",
+        preferProton = true
+      )
+      assertEquals(android.content.Intent.ACTION_CHOOSER, protonFallbackIntent.action)
+
+      // 2. Import intent supports both SAF explorer mode and GET_CONTENT cloud/app mode
+      val safImport = MainActivity.buildMonolithImportIntent("saf", null)
+      assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT, safImport.action)
+      assertEquals("*/*", safImport.type)
+
+      val appImport = MainActivity.buildMonolithImportIntent("content", null)
+      assertEquals(android.content.Intent.ACTION_CHOOSER, appImport.action)
+      val innerGet = appImport.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)
+      org.junit.Assert.assertNotNull(innerGet)
+      assertEquals(android.content.Intent.ACTION_GET_CONTENT, innerGet!!.action)
+      assertEquals("*/*", innerGet.type)
+
+      // 3. Stale backup_share cleanup respects age TTL and deleteAll=true
+      shareDir.mkdirs()
+      val oldFile = java.io.File(shareDir, "old.bak").apply {
+        writeText("old")
+        setLastModified(1_000_000L)
+      }
+      val freshFile = java.io.File(shareDir, "fresh.bak").apply {
+        writeText("fresh")
+        setLastModified(100_000_000L)
+      }
+      MainActivity.cleanupBackupShareDir(
+        context = context,
+        maxAgeMs = 30 * 60_000L,
+        deleteAll = false,
+        nowMs = 100_050_000L
+      )
+      org.junit.Assert.assertFalse(oldFile.exists())
+      org.junit.Assert.assertTrue(freshFile.exists())
+
+      MainActivity.cleanupBackupShareDir(context = context, deleteAll = true)
+      org.junit.Assert.assertFalse(freshFile.exists())
+
+      // 4. UI assets & FileProvider paths expose Proton & multi-app backup buttons cleanly
+      val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+      val secJs = context.assets.open("security_stego.js").bufferedReader().use { it.readText() }
+      val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(html.contains("id=\"btnBackupProton\""))
+      org.junit.Assert.assertTrue(html.contains("id=\"btnShareMonolith\""))
+      org.junit.Assert.assertTrue(html.contains("openMonolithSaveChoiceUI()"))
+      org.junit.Assert.assertTrue(html.contains("openMonolithRestoreChoiceUI()"))
+      org.junit.Assert.assertTrue(secJs.contains("shareMonolithBackupUI"))
+      org.junit.Assert.assertTrue(secJs.contains("importMonolithBackupFromAppUI"))
+      org.junit.Assert.assertTrue(appJs.contains("btnBackupProton"))
+      org.junit.Assert.assertTrue(appJs.contains("openMonolithSaveChoiceUI"))
+    } finally {
+      shareDir.deleteRecursively()
+    }
+  }
 }
 

@@ -1821,38 +1821,145 @@ function setMonolithStatus(html) {
     if (box) box.innerHTML = html;
 }
 
+function setMonolithBusy(busy) {
+    ["btnExportMonolith", "btnImportMonolith", "btnBackupProton", "btnShareMonolith"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = Boolean(busy);
+    });
+}
+
+function getValidatedMonolithPass(forRestore = false) {
+    const pass = (document.getElementById("monolithPassInput")?.value || "").trim();
+    if (pass.length < 8) {
+        showToast(forRestore
+            ? "Сначала введи пароль от архива бэкапа (мин. 8 символов)"
+            : "⚠️ Задай сильный пароль минимум 8 символов (в бэкапе все API-ключи!)");
+        return "";
+    }
+    return pass;
+}
+
+window.openMonolithSaveChoiceUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (VaultSession.slot !== 0) {
+        return showToast("🔒 Монолит-бэкап доступен только в основном контуре (Слот 0)");
+    }
+    const pass = getValidatedMonolithPass(false);
+    if (!pass) return;
+    window.openAppModal("💾 Куда сохранить бэкап?", `
+        <div class="flex-col gap-2">
+            <p class="text-xs text-muted" style="margin:0; line-height:1.45;">
+                Архив шифруется на телефоне (AES-256-GCM + пароль). Выбери, куда его положить:
+            </p>
+            <button type="button" class="btn btn-primary btn-sm" style="min-height:48px; justify-content:flex-start;" onclick="closeAppModal(); exportMonolithBackupUI();">
+                📁 В Проводник / Fossil / Загрузки (папка телефона или флешка)
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" style="min-height:48px; justify-content:flex-start; border-color:rgba(138,107,255,0.6); color:#c9b8ff;" onclick="closeAppModal(); shareMonolithBackupUI(true);">
+                ☁️ В Proton Drive (сразу в облако)
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" style="min-height:48px; justify-content:flex-start;" onclick="closeAppModal(); shareMonolithBackupUI(false);">
+                📤 В MEGA / На Хромбук (Quick Share) / другое приложение
+            </button>
+        </div>
+    `);
+};
+
+window.openMonolithRestoreChoiceUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (VaultSession.slot !== 0) {
+        return showToast("🔒 Восстановление монолита доступно только в основном контуре (Слот 0)");
+    }
+    const pass = getValidatedMonolithPass(true);
+    if (!pass) return;
+    window.openAppModal("📥 Откуда загрузить бэкап?", `
+        <div class="flex-col gap-2">
+            <p class="text-xs text-muted" style="margin:0; line-height:1.45;">
+                Выбери источник файла <code>calc_backup_....bak</code> или <code>.tankmon</code>:
+            </p>
+            <button type="button" class="btn btn-success btn-sm" style="min-height:48px; justify-content:flex-start;" onclick="closeAppModal(); importMonolithBackupUI();">
+                📁 Из Проводника / Загрузок (Download/Raschet и память)
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" style="min-height:48px; justify-content:flex-start; border-color:rgba(138,107,255,0.6); color:#c9b8ff;" onclick="closeAppModal(); importMonolithBackupFromAppUI();">
+                ☁️ Из облака / приложения (Proton, MEGA, Fossil…)
+            </button>
+            <div class="text-xs text-muted" style="line-height:1.4; opacity:0.9;">
+                💡 Если Proton Drive не даёт выбрать файл напрямую из списка: открой <b>Proton Drive</b> → на файле нажми <b>⋮ → Скачать</b>, и выбери его здесь через «Загрузки».
+            </div>
+        </div>
+    `);
+};
+
 window.exportMonolithBackupUI = () => {
     if (!window.assertVaultUnlocked()) return;
     if (VaultSession.slot !== 0) {
         return showToast("🔒 Монолит-бэкап доступен только в основном контуре (Слот 0)");
     }
-    const pass = (document.getElementById("monolithPassInput")?.value || "").trim();
-    if (pass.length < 8) {
-        return showToast("⚠️ Задай сильный пароль минимум 8 символов (в архиве все API-ключи!)");
-    }
+    const pass = getValidatedMonolithPass(false);
+    if (!pass) return;
     if (!window.AndroidBridge || !window.AndroidBridge.exportMonolithBackupAsync) {
         return showToast("Доступно в Android APK");
     }
     if (window.flushVaultNow) window.flushVaultNow(true);
-    setMonolithStatus("<span class='text-primary'>⏳ Выбери место для сохранения .tankmon (потоковый AES-256-GCM)...</span>");
+    setMonolithStatus("<span class='text-primary'>⏳ Выбери папку в Проводнике для сохранения бэкапа...</span>");
     window.AndroidBridge.exportMonolithBackupAsync(pass, "onMonolithExportResult");
 };
 
+window.shareMonolithBackupUI = (preferProton = false) => {
+    if (!window.assertVaultUnlocked()) return;
+    if (VaultSession.slot !== 0) {
+        return showToast("🔒 Монолит-бэкап доступен только в основном контуре (Слот 0)");
+    }
+    const pass = getValidatedMonolithPass(false);
+    if (!pass) return;
+    if (!window.AndroidBridge || !window.AndroidBridge.shareMonolithBackupAsync) {
+        return showToast("Доступно в Android APK");
+    }
+    if (window.flushVaultNow) window.flushVaultNow(true);
+    setMonolithBusy(true);
+    setMonolithStatus(preferProton
+        ? "<span class='text-primary'>⏳ Шифрую бэкап (AES-256-GCM) для Proton Drive...</span>"
+        : "<span class='text-primary'>⏳ Шифрую бэкап (AES-256-GCM) и открываю список приложений...</span>");
+    window.AndroidBridge.shareMonolithBackupAsync(pass, Boolean(preferProton), "onMonolithShareResult");
+};
+
+window.onMonolithShareResult = (resStr) => {
+    setMonolithBusy(false);
+    const passEl = document.getElementById("monolithPassInput");
+    if (passEl) passEl.value = "";
+    try {
+        const res = JSON.parse(resStr || "{}");
+        if (res.locked) return window.lockToStealth();
+        if (!res.ok) {
+            setMonolithStatus(`<span class='text-danger'>❌ ${escapeHtml(res.error || "Ошибка подготовки бэкапа")}</span>`);
+            return showToast("❌ " + (res.error || "Ошибка подготовки бэкапа"));
+        }
+        const where = res.target === "proton"
+            ? "Proton Drive"
+            : "выбранное приложение (Proton / MEGA / Хромбук / Проводник)";
+        const info = `☁️ Зашифрован ${res.fileName || "бэкап"} (${res.totalKb || 0} КБ · фото ${res.photoCount || 0}, видео ${res.videoCount || 0}, клипы ${res.clipCount || 0}) → открыт ${where}`;
+        setMonolithStatus(`<span class='text-success'>${escapeHtml(info)}</span>`);
+        showToast("✅ Подтверди загрузку в открывшемся окне!");
+    } catch (_) {
+        setMonolithStatus("<span class='text-danger'>❌ Ошибка подготовки отправки</span>");
+    }
+};
+
 window.onMonolithExportResult = (resStr) => {
+    setMonolithBusy(false);
     const passEl = document.getElementById("monolithPassInput");
     if (passEl) passEl.value = "";
     try {
         const res = JSON.parse(resStr || "{}");
         if (res.locked) return window.lockToStealth();
         if (res.cancelled) {
-            setMonolithStatus("<span class='text-muted'>Экспорт монолита отменён</span>");
+            setMonolithStatus("<span class='text-muted'>Сохранение бэкапа отменено</span>");
             return;
         }
         if (!res.ok) {
-            setMonolithStatus(`<span class='text-danger'>❌ ${escapeHtml(res.error || "Ошибка экспорта .tankmon")}</span>`);
-            return showToast("❌ " + (res.error || "Ошибка экспорта .tankmon"));
+            setMonolithStatus(`<span class='text-danger'>❌ ${escapeHtml(res.error || "Ошибка сохранения .tankmon")}</span>`);
+            return showToast("❌ " + (res.error || "Ошибка сохранения .tankmon"));
         }
-        const info = `✅ Монолит сохранён: фото ${res.photoCount || 0}, видео ${res.videoCount || 0}, клипы ${res.clipCount || 0} (${res.totalKb || 0} КБ)`;
+        const info = `✅ Бэкап сохранён: фото ${res.photoCount || 0}, видео ${res.videoCount || 0}, клипы ${res.clipCount || 0} (${res.totalKb || 0} КБ)`;
         setMonolithStatus(`<span class='text-success'>${escapeHtml(info)}</span>`);
         showToast(info);
     } catch (_) {
@@ -1863,20 +1970,33 @@ window.onMonolithExportResult = (resStr) => {
 window.importMonolithBackupUI = () => {
     if (!window.assertVaultUnlocked()) return;
     if (VaultSession.slot !== 0) {
-        return showToast("🔒 Импорт монолита доступен только в основном контуре (Слот 0)");
+        return showToast("🔒 Восстановление монолита доступно только в основном контуре (Слот 0)");
     }
-    const pass = (document.getElementById("monolithPassInput")?.value || "").trim();
-    if (pass.length < 8) {
-        return showToast("Сначала введи пароль от архива .tankmon (мин. 8 символов)");
-    }
+    const pass = getValidatedMonolithPass(true);
+    if (!pass) return;
     if (!window.AndroidBridge || !window.AndroidBridge.importMonolithBackupAsync) {
         return showToast("Доступно в Android APK");
     }
-    setMonolithStatus("<span class='text-primary'>⏳ Выбери файл .tankmon для потоковой проверки и восстановления...</span>");
+    setMonolithStatus("<span class='text-primary'>⏳ Выбери файл бэкапа в Проводнике...</span>");
     window.AndroidBridge.importMonolithBackupAsync(pass, "onMonolithImportResult");
 };
 
+window.importMonolithBackupFromAppUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (VaultSession.slot !== 0) {
+        return showToast("🔒 Восстановление монолита доступно только в основном контуре (Слот 0)");
+    }
+    const pass = getValidatedMonolithPass(true);
+    if (!pass) return;
+    if (!window.AndroidBridge || !window.AndroidBridge.importMonolithBackupFromAppAsync) {
+        return window.importMonolithBackupUI();
+    }
+    setMonolithStatus("<span class='text-primary'>⏳ Выбери файл бэкапа в Proton Drive, MEGA или Проводнике...</span>");
+    window.AndroidBridge.importMonolithBackupFromAppAsync(pass, "onMonolithImportResult");
+};
+
 window.onMonolithImportResult = (resStr) => {
+    setMonolithBusy(false);
     const passEl = document.getElementById("monolithPassInput");
     if (passEl) passEl.value = "";
     if (!VaultSession.unlocked || VaultSession.slot !== 0) return;
@@ -1884,12 +2004,12 @@ window.onMonolithImportResult = (resStr) => {
         const res = JSON.parse(resStr || "{}");
         if (res.locked) return window.lockToStealth();
         if (res.cancelled) {
-            setMonolithStatus("<span class='text-muted'>Импорт монолита отменён</span>");
+            setMonolithStatus("<span class='text-muted'>Восстановление бэкапа отменено</span>");
             return;
         }
         if (!res.ok) {
-            setMonolithStatus(`<span class='text-danger'>❌ ${escapeHtml(res.error || "Ошибка расшифровки .tankmon")}</span>`);
-            return showToast("❌ " + (res.error || "Ошибка импорта .tankmon"));
+            setMonolithStatus(`<span class='text-danger'>❌ ${escapeHtml(res.error || "Ошибка расшифровки бэкапа")}</span>`);
+            return showToast("❌ " + (res.error || "Ошибка восстановления"));
         }
         if (Number.isFinite(Number(res.sessionGen)) && Number(res.sessionGen) > 0) {
             VaultSession.gen = Number(res.sessionGen);
@@ -1900,11 +2020,11 @@ window.onMonolithImportResult = (resStr) => {
             if (window.markVaultSynced) window.markVaultSynced(null);
             if (window.hydrateAllUI) window.hydrateAllUI();
         }
-        const info = `✅ Монолит восстановлен: фото ${res.restoredPhotos || 0}, видео ${res.restoredVideos || 0}, клипы ${res.restoredClips || 0}`;
+        const info = `✅ Восстановлено из бэкапа: фото ${res.restoredPhotos || 0}, видео ${res.restoredVideos || 0}, клипы ${res.restoredClips || 0}`;
         setMonolithStatus(`<span class='text-success'>${escapeHtml(info)}</span>`);
         showToast(info);
     } catch (e) {
-        setMonolithStatus(`<span class='text-danger'>❌ ${escapeHtml(e.message || "Ошибка импорта .tankmon")}</span>`);
+        setMonolithStatus(`<span class='text-danger'>❌ ${escapeHtml(e.message || "Ошибка восстановления бэкапа")}</span>`);
     }
 };
 

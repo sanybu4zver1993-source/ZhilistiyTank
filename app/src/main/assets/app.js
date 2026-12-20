@@ -4314,8 +4314,8 @@ window.HELP_TOPICS = {
         body: "Тест скорости реакции: 5 замеров в окне браузера или в нативном окне с точной синхронизацией экрана.\n\nЖми мгновенно при появлении красного сигнала. Личная норма формируется после 3+ полных серий."
     },
     stegano: {
-        title: "🧱 Единый бэкап (.tankmon)",
-        body: "Один зашифрованный архив со всем сразу: досье, подписи, фото, награды, видео, голосовые клипы, все ключи, пул моделей, логи и расписание звонков.\n\nПапка по умолчанию: Download/БЕКАП ИНФЫ ТАНКА."
+        title: "🧱 Единый бэкап (Проводник / Proton / MEGA / ПК)",
+        body: "Один зашифрованный архив со всем сразу: досье, подписи, фото, награды, видео, голосовые клипы, все ключи, пул моделей, логи и расписание звонков.\n\n• Папка по умолчанию в Проводнике: Download/БЕКАП ИНФЫ ТАНКА (файл calc_backup_....bak).\n• Кнопка «☁️ Бэкап в Proton» шифрует файл и отправляет в Proton Drive (или выбор облака).\n• Для восстановления из Proton Drive можно выбрать файл напрямую через «Из облака / приложения» или скачать его в Загрузки и забрать из Проводника."
     },
     settings_keys: {
         title: "🤖 Ключи и модели",
@@ -4479,7 +4479,7 @@ window.verifyDomContract = () => {
         "aiPoolProviderSelect", "aiPoolRolePresetSelect", "aiPoolModelSelect", "aiPoolThinkingSelect",
         "trainerReserveProviderSelect", "trainerReserveModelSelect",
         "visionReserveProviderSelect", "visionReserveModelSelect",
-        "monolithPassInput", "btnExportMonolith", "btnImportMonolith", "monolithStatusBox"
+        "monolithPassInput", "btnExportMonolith", "btnImportMonolith", "btnBackupProton", "btnShareMonolith", "monolithStatusBox"
     ];
     const missing = requiredIds.filter(id => !document.getElementById(id));
     if (missing.length > 0) {
@@ -4491,7 +4491,8 @@ window.verifyDomContract = () => {
         "updateSecurityPrivacySettings", "refreshEnvironmentTelemetry", "saveWorkoutPlan",
         "updateCoachPushSettingsUI", "refreshBlackoutUI", "ingestBlackoutTextUI", "refreshAutomationStatusUI",
         "searchCitiesUI", "openOnboardingWizard", "exportKeylessPresetUI", "exportGalleryTankgalUI",
-        "exportMonolithBackupUI", "importMonolithBackupUI", "markVaultDirty",
+        "exportMonolithBackupUI", "importMonolithBackupUI", "openMonolithSaveChoiceUI", "openMonolithRestoreChoiceUI",
+        "shareMonolithBackupUI", "importMonolithBackupFromAppUI", "markVaultDirty",
         "saveAiPoolProfileUI", "loadVikaCallUI", "runPhotoCheckLiteUI", "analyzePhotoPoseOfflineUI",
         "recalcSleepHoursFromTimes", "addBeverageCaffeineUI", "openSavedWeeklyDigestsModalUI", "askPhotographerFollowUpUI",
         "toggleActivePotConstructorUI", "onAiPoolCloudflareAccountChanged",

@@ -141,6 +141,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var tankgalImportLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var monolithExportLauncher: ActivityResultLauncher<Intent>
     private lateinit var monolithImportLauncher: ActivityResultLauncher<Intent>
+    private lateinit var monolithShareLauncher: ActivityResultLauncher<Intent>
     private lateinit var vikaAudioImportLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var vikaFolderImportLauncher: ActivityResultLauncher<Uri?>
     private lateinit var vikaVideoLoopPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>
@@ -229,6 +230,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             wipePendingCameraFileOnLock()
             VaultGalleryManager.wipeRewardPlayCache(applicationContext)
+            cleanupBackupShareDir(applicationContext, deleteAll = false)
         }
         setFlagSecureInternal(false)
         updateStealthTaskDescription(VaultManager.hasActiveSession())
@@ -529,6 +531,10 @@ class MainActivity : ComponentActivity() {
                 }
                 invokeJsCallback(cbName, res)
             }
+        }
+
+        monolithShareLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            clearExternalFlowGrace()
         }
 
         vikaAudioImportLauncher = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -1479,7 +1485,102 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    fun launchMonolithImportPicker(password: String, callbackName: String) {
+    fun launchMonolithShareFlow(password: String, preferProton: Boolean, callbackName: String) {
+        mainHandler.post {
+            if (!VaultManager.hasActiveSession() || VaultManager.getActiveSlot() != 0) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@post
+            }
+            val capturedGen = VaultManager.getSessionGeneration()
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+            val fileName = "calc_backup_$stamp.bak"
+
+            imageExecutor.execute {
+                var rawVaultBytes: ByteArray? = null
+                var shareFile: File? = null
+                try {
+                    if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                        invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                        return@execute
+                    }
+                    cleanupBackupShareDir(applicationContext, deleteAll = true)
+                    val dir = File(cacheDir, BACKUP_SHARE_DIR_NAME).apply { mkdirs() }
+                    val targetFile = File(dir, fileName)
+                    shareFile = targetFile
+
+                    rawVaultBytes = vaultManager.exportActiveSlotRawJsonWithKeyRing()
+                    val payloadBytes = rawVaultBytes
+                    if (payloadBytes == null) {
+                        runCatching { targetFile.delete() }
+                        invokeJsCallback(
+                            callbackName,
+                            JSONObject().put("ok", false).put("error", "Не удалось прочитать зашифрованный сейф для бэкапа").toString()
+                        )
+                        return@execute
+                    }
+
+                    val expObj = FileOutputStream(targetFile).use { outStream ->
+                        MonolithBackupManager.exportMonolithArchive(applicationContext, password, payloadBytes, outStream)
+                    }
+                    if (!expObj.optBoolean("ok", false)) {
+                        runCatching { targetFile.delete() }
+                        invokeJsCallback(callbackName, expObj.toString())
+                        return@execute
+                    }
+
+                    mainHandler.post {
+                        if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                            runCatching { targetFile.delete() }
+                            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                            return@post
+                        }
+                        try {
+                            val fileUri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", targetFile)
+                            val (launchIntent, usedProton) = buildMonolithShareIntentWithFlag(
+                                context = applicationContext,
+                                fileUri = fileUri,
+                                fileName = fileName,
+                                preferProton = preferProton
+                            )
+                            launchExternalSystemFlow(ttlMs = 180_000L) {
+                                try {
+                                    monolithShareLauncher.launch(launchIntent)
+                                } catch (_: Exception) {
+                                    val fallback = buildMonolithShareIntent(
+                                        context = applicationContext,
+                                        fileUri = fileUri,
+                                        fileName = fileName,
+                                        preferProton = false
+                                    )
+                                    monolithShareLauncher.launch(fallback)
+                                }
+                            }
+                            expObj.put("launched", true)
+                            expObj.put("target", if (usedProton) "proton" else "chooser")
+                            expObj.put("fileName", fileName)
+                            invokeJsCallback(callbackName, expObj.toString())
+                        } catch (e: Exception) {
+                            runCatching { targetFile.delete() }
+                            invokeJsCallback(
+                                callbackName,
+                                JSONObject().put("ok", false).put("error", e.message ?: "Не удалось открыть меню отправки").toString()
+                            )
+                        }
+                    }
+                } catch (t: Throwable) {
+                    runCatching { shareFile?.delete() }
+                    invokeJsCallback(
+                        callbackName,
+                        JSONObject().put("ok", false).put("error", t.message ?: "Ошибка подготовки бэкапа к отправке").toString()
+                    )
+                } finally {
+                    rawVaultBytes?.fill(0)
+                }
+            }
+        }
+    }
+
+    fun launchMonolithImportPicker(password: String, callbackName: String, mode: String = "saf") {
         mainHandler.post {
             if (!VaultManager.hasActiveSession() || VaultManager.getActiveSlot() != 0) {
                 clearPendingMonolithState()
@@ -1489,15 +1590,7 @@ class MainActivity : ComponentActivity() {
             pendingMonolithCallbackName = callbackName
             pendingMonolithSessionGen = VaultManager.getSessionGeneration()
             pendingMonolithPass = password
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "*/*"
-                buildMonolithInitialUri()?.let {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, it)
-                    }
-                }
-            }
+            val intent = buildMonolithImportIntent(mode, buildMonolithInitialUri())
             try {
                 launchExternalSystemFlow(ttlMs = 180_000L) {
                     monolithImportLauncher.launch(intent)
@@ -1717,6 +1810,108 @@ class MainActivity : ComponentActivity() {
                 return false
             }
             return (nowElapsedMs - backgroundedAtMs) >= autoLockSec * 1000L
+        }
+
+        internal const val BACKUP_SHARE_DIR_NAME = "backup_share"
+        internal const val BACKUP_SHARE_MAX_AGE_MS = 30 * 60_000L
+
+        internal fun cleanupBackupShareDir(
+            context: Context,
+            maxAgeMs: Long = BACKUP_SHARE_MAX_AGE_MS,
+            deleteAll: Boolean = false,
+            nowMs: Long = System.currentTimeMillis()
+        ) {
+            runCatching {
+                val dir = File(context.cacheDir, BACKUP_SHARE_DIR_NAME)
+                if (!dir.exists() || !dir.isDirectory) return
+                dir.listFiles()?.forEach { f ->
+                    val expired = deleteAll || (nowMs - f.lastModified()) > maxAgeMs
+                    if (expired) {
+                        runCatching { f.delete() }
+                    }
+                }
+            }
+        }
+
+        internal fun findProtonDriveSendComponent(context: Context, baseSendIntent: Intent): ComponentName? {
+            val pm = context.packageManager
+            val resolved = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.queryIntentActivities(
+                        baseSendIntent,
+                        PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.queryIntentActivities(baseSendIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                }
+            }.getOrDefault(emptyList())
+
+            val match = resolved.firstOrNull { info ->
+                val pkg = info.activityInfo?.packageName?.lowercase().orEmpty()
+                val label = runCatching { info.loadLabel(pm).toString().lowercase() }.getOrDefault("")
+                pkg.contains("proton") && (pkg.contains("drive") || label.contains("proton drive"))
+            } ?: return null
+
+            return ComponentName(match.activityInfo.packageName, match.activityInfo.name)
+        }
+
+        internal fun buildMonolithShareIntentWithFlag(
+            context: Context,
+            fileUri: Uri,
+            fileName: String,
+            preferProton: Boolean
+        ): Pair<Intent, Boolean> {
+            val baseIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "*/*"
+                putExtra(Intent.EXTRA_STREAM, fileUri)
+                putExtra(Intent.EXTRA_SUBJECT, fileName)
+                putExtra(Intent.EXTRA_TITLE, fileName)
+                clipData = ClipData.newRawUri(fileName, fileUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            if (preferProton) {
+                val protonComponent = findProtonDriveSendComponent(context, baseIntent)
+                if (protonComponent != null) {
+                    val directIntent = Intent(baseIntent).apply {
+                        component = protonComponent
+                    }
+                    return directIntent to true
+                }
+            }
+            val chooserTitle = if (preferProton) {
+                "Отправить бэкап в Proton Drive"
+            } else {
+                "Куда сохранить бэкап (Proton, MEGA, Проводник, Хромбук...)"
+            }
+            return Intent.createChooser(baseIntent, chooserTitle) to false
+        }
+
+        fun buildMonolithShareIntent(
+            context: Context,
+            fileUri: Uri,
+            fileName: String,
+            preferProton: Boolean = false
+        ): Intent = buildMonolithShareIntentWithFlag(context, fileUri, fileName, preferProton).first
+
+        fun buildMonolithImportIntent(mode: String, initialUri: Uri? = null): Intent {
+            return if (mode == "content") {
+                val getContent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+                Intent.createChooser(getContent, "Выбрать бэкап (Proton, MEGA, Проводник...)")
+            } else {
+                Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    initialUri?.let {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, it)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -4098,7 +4293,45 @@ class WebAppInterface(
             )
             return
         }
-        activity.launchMonolithImportPicker(cleanPass, callbackName)
+        activity.launchMonolithImportPicker(cleanPass, callbackName, "saf")
+    }
+
+    @JavascriptInterface
+    fun importMonolithBackupFromAppAsync(password: String, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val cleanPass = password.trim()
+        if (cleanPass.length < MonolithBackupManager.MIN_PASSPHRASE_LENGTH) {
+            invokeJsCallback(
+                callbackName,
+                JSONObject().put("ok", false)
+                    .put("error", "Введи пароль .tankmon (мин. ${MonolithBackupManager.MIN_PASSPHRASE_LENGTH} символов)")
+                    .toString()
+            )
+            return
+        }
+        activity.launchMonolithImportPicker(cleanPass, callbackName, "content")
+    }
+
+    @JavascriptInterface
+    fun shareMonolithBackupAsync(password: String, preferProton: Boolean, callbackName: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val cleanPass = password.trim()
+        if (cleanPass.length < MonolithBackupManager.MIN_PASSPHRASE_LENGTH) {
+            invokeJsCallback(
+                callbackName,
+                JSONObject().put("ok", false)
+                    .put("error", "Пароль бэкапа минимум ${MonolithBackupManager.MIN_PASSPHRASE_LENGTH} символов (внутри все API-ключи!)")
+                    .toString()
+            )
+            return
+        }
+        activity.launchMonolithShareFlow(cleanPass, preferProton, callbackName)
     }
 
     @JavascriptInterface
