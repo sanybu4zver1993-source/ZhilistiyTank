@@ -1327,12 +1327,18 @@
                         </details>
                         <input type="password" id="monolithPassInput" placeholder="Пароль для бэкапа (мин. 8 символов)" autocomplete="new-password">
                         <div class="grid-2 gap-2">
-                            <button type="button" id="btnExportMonolith" class="btn btn-primary btn-sm" style="min-height:48px;" onclick="openMonolithSaveChoiceUI()">💾 Сделать бэкап</button>
-                            <button type="button" id="btnImportMonolith" class="btn btn-success btn-sm" style="min-height:48px;" onclick="openMonolithRestoreChoiceUI()">📥 Восстановить</button>
+                            <button type="button" id="btnExportMonolith" class="btn btn-primary btn-sm" style="min-height:56px; flex-direction:column; gap:2px;" onclick="openMonolithSaveChoiceUI()">
+                                <span>📤 Сохранить ➔</span>
+                                <span style="font-size:10px; opacity:0.9; font-weight:500;">в телефон / облако</span>
+                            </button>
+                            <button type="button" id="btnImportMonolith" class="btn btn-success btn-sm" style="min-height:56px; flex-direction:column; gap:2px;" onclick="openMonolithRestoreChoiceUI()">
+                                <span>📥 Загрузить ⬅</span>
+                                <span style="font-size:10px; opacity:0.9; font-weight:500;">с телефона в сейф</span>
+                            </button>
                         </div>
                         <div class="grid-2 gap-2">
-                            <button type="button" id="btnBackupProton" class="btn btn-outline btn-sm" style="min-height:48px; border-color:rgba(138,107,255,0.55); color:#c9b8ff;" onclick="shareMonolithBackupUI(true)">☁️ Бэкап в Proton</button>
-                            <button type="button" id="btnShareMonolith" class="btn btn-outline btn-sm" style="min-height:48px;" onclick="shareMonolithBackupUI(false)">📤 В MEGA / ПК / др.</button>
+                            <button type="button" id="btnBackupProton" class="btn btn-outline btn-sm" style="min-height:48px; border-color:rgba(138,107,255,0.55); color:#c9b8ff;" onclick="shareMonolithBackupUI(true)">☁️ Бэкап в Proton ➔</button>
+                            <button type="button" id="btnShareMonolith" class="btn btn-outline btn-sm" style="min-height:48px;" onclick="shareMonolithBackupUI(false)">📤 В MEGA / ПК ➔</button>
                         </div>
                         <div id="monolithStatusBox" class="text-xs text-muted"></div>
                     </div>

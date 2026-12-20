@@ -1846,19 +1846,19 @@ window.openMonolithSaveChoiceUI = () => {
     }
     const pass = getValidatedMonolithPass(false);
     if (!pass) return;
-    window.openAppModal("💾 Куда сохранить бэкап?", `
+    window.openAppModal("📤 Сохранить ➔ Куда? (в телефон / облако)", `
         <div class="flex-col gap-2">
             <p class="text-xs text-muted" style="margin:0; line-height:1.45;">
-                Архив шифруется на телефоне (AES-256-GCM + пароль). Выбери, куда его положить:
+                Выгружаем зашифрованный бэкап <b>из приложения ➔ наружу</b>. Выбери куда:
             </p>
             <button type="button" class="btn btn-primary btn-sm" style="min-height:48px; justify-content:flex-start;" onclick="closeAppModal(); exportMonolithBackupUI();">
-                📁 В Проводник / Fossil / Загрузки (папка телефона или флешка)
+                📁 ➔ В Проводник / Fossil / Загрузки (память телефона или флешка)
             </button>
             <button type="button" class="btn btn-outline btn-sm" style="min-height:48px; justify-content:flex-start; border-color:rgba(138,107,255,0.6); color:#c9b8ff;" onclick="closeAppModal(); shareMonolithBackupUI(true);">
-                ☁️ В Proton Drive (сразу в облако)
+                ☁️ ➔ В Proton Drive (сразу в облако)
             </button>
             <button type="button" class="btn btn-outline btn-sm" style="min-height:48px; justify-content:flex-start;" onclick="closeAppModal(); shareMonolithBackupUI(false);">
-                📤 В MEGA / На Хромбук (Quick Share) / другое приложение
+                📤 ➔ В MEGA / На Хромбук (Quick Share) / другое приложение
             </button>
         </div>
     `);
@@ -1871,19 +1871,19 @@ window.openMonolithRestoreChoiceUI = () => {
     }
     const pass = getValidatedMonolithPass(true);
     if (!pass) return;
-    window.openAppModal("📥 Откуда загрузить бэкап?", `
+    window.openAppModal("📥 Загрузить ⬅ Откуда? (в приложение)", `
         <div class="flex-col gap-2">
             <p class="text-xs text-muted" style="margin:0; line-height:1.45;">
-                Выбери источник файла <code>calc_backup_....bak</code> или <code>.tankmon</code>:
+                Закидываем сохранённый бэкап <b>обратно ⬅ в приложение</b> (<code>calc_backup_....bak</code>):
             </p>
             <button type="button" class="btn btn-success btn-sm" style="min-height:48px; justify-content:flex-start;" onclick="closeAppModal(); importMonolithBackupUI();">
-                📁 Из Проводника / Загрузок (Download/Raschet и память)
+                📁 ⬅ Из Проводника / Загрузок (с телефона или флешки)
             </button>
             <button type="button" class="btn btn-outline btn-sm" style="min-height:48px; justify-content:flex-start; border-color:rgba(138,107,255,0.6); color:#c9b8ff;" onclick="closeAppModal(); importMonolithBackupFromAppUI();">
-                ☁️ Из облака / приложения (Proton, MEGA, Fossil…)
+                ☁️ ⬅ Из облака / приложения (Proton, MEGA, Fossil…)
             </button>
             <div class="text-xs text-muted" style="line-height:1.4; opacity:0.9;">
-                💡 Если Proton Drive не даёт выбрать файл напрямую из списка: открой <b>Proton Drive</b> → на файле нажми <b>⋮ → Скачать</b>, и выбери его здесь через «Загрузки».
+                💡 Если Proton Drive не даёт выбрать файл напрямую: открой <b>Proton Drive</b> → на файле нажми <b>⋮ → Скачать</b>, и выбери его здесь «с телефона».
             </div>
         </div>
     `);
