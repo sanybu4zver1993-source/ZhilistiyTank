@@ -983,6 +983,13 @@ window.startVoicePhotoManualNote = () => {
     });
 };
 
+window.startVoicePhotoFollowUp = () => {
+    launchUnifiedVoiceInput("Надиктуй уточнение к блюду (масло, соус, вес, половина порции)...", {
+        inputId: "photoFollowUpInput",
+        append: true
+    });
+};
+
 window.startVoiceDossierText = () => {
     launchUnifiedVoiceInput("Надиктуй текст для личного досье...", {
         inputId: "dossierFullText",

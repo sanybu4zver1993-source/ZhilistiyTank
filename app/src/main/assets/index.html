@@ -173,7 +173,7 @@
                 <select id="wizLangSelect" onchange="onLanguageChanged(this.value, false)"></select>
                 <div id="wizBackupRestoreBox" class="card bg-dark flex-col gap-1 mt-1" style="padding:8px; border-color:rgba(3,218,198,0.28);">
                     <div class="text-xs font-bold text-primary">📦 Есть старый бэкап?</div>
-                    <p class="text-xs text-muted" style="margin:0; line-height:1.35;">Можно сразу восстановить базу (<code>.tank</code>) или шифрованные фото (<code>.tankgal</code>) и пропустить ручной ввод.</p>
+                    <p class="text-xs text-muted" style="margin:0; line-height:1.35;">Восстанови старый бэкап (<code>.tank</code> / <code>.tankgal</code>) или монолит <code>.tankmon</code> в Настройках.</p>
                     <div class="grid-2 gap-1 mt-1">
                         <button type="button" id="btnWizRestoreTank" class="btn btn-outline btn-sm" onclick="restoreTankFromWizardUI()">💾 .tank база</button>
                         <button type="button" id="btnWizRestoreTankgal" class="btn btn-outline btn-sm" onclick="restoreTankgalFromWizardUI()">🖼 .tankgal фото</button>
@@ -878,12 +878,21 @@
                         <button class="btn btn-success mt-1" id="btnSavePhotoFood" onclick="savePhotographerFood()">✅ Записать в итог БЖУ</button>
                     </div>
 
-                    <div id="photoSessionLogCard" class="card flex-col gap-2 mt-2" style="border-color:rgba(0,229,255,0.35);">
-                        <h3 style="margin:0;">🧾 Лента разборов еды за сегодня (память 48ч)</h3>
-                        <div id="photoSessionLogBox" class="flex-col gap-2 text-xs"></div>
-                        <div class="flex gap-2">
-                            <input type="text" id="photoFollowUpInput" placeholder="Уточни блюдо (напр. было 2 ложки масла или без соуса)..." style="flex:1;">
-                            <button type="button" id="btnPhotoFollowUp" class="btn btn-outline btn-sm" style="width:auto; flex-shrink:0;" onclick="askPhotographerFollowUpUI()">💬 Уточнить по блюдам сегодня</button>
+                    <div id="photoSessionLogCard" class="card flex-col gap-2 mt-2" style="border-color:rgba(0,229,255,0.35); min-height:48vh; display:flex; flex-direction:column;">
+                        <div class="card-head">
+                            <h3 style="margin:0;">💬 Чат разбора еды (память 48ч)</h3>
+                            <div class="flex align-center gap-1">
+                                <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:48px; padding:0 10px;" onclick="clearPhotoSessionChatUI()" aria-label="Очистить чат разборов">🧹</button>
+                                <button type="button" class="help-dot-btn" onclick="openHelpTopic('photo_chat')" aria-label="Справка по чату разборов">?</button>
+                            </div>
+                        </div>
+                        <div id="photoSessionLogBox" style="flex:1; min-height:260px; max-height:58vh; overflow-y:auto; background:#0d1117; padding:10px; border-radius:8px; display:flex; flex-direction:column; gap:10px;"></div>
+                        <div class="chat-composer">
+                            <textarea id="photoFollowUpInput" rows="3" placeholder="Спроси или уточни блюдо: было 2 ложки масла, без соуса, съел половину..." style="width:100%; min-height:72px; resize:vertical;"></textarea>
+                            <div class="chat-composer-actions" style="flex-wrap:wrap;">
+                                <button type="button" id="btnVoicePhotoFollowUp" class="btn btn-outline btn-sm" style="width:auto; min-width:52px; min-height:48px; padding:0 12px;" onclick="startVoicePhotoFollowUp()" title="Голосовой ввод уточнения">🎤 Голос</button>
+                                <button type="button" id="btnPhotoFollowUp" class="btn btn-primary btn-sm" style="flex:1; min-width:140px; min-height:48px;" onclick="askPhotographerFollowUpUI()">🚀 Отправить / Уточнить</button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -937,7 +946,7 @@
                             </div>
                             <details class="text-xs text-muted">
                                 <summary style="cursor:pointer; min-height:48px; display:flex; align-items:center;">🔬 Как работают глотки на сушке ▾</summary>
-                                <p id="waterScienceHint" class="text-xs text-muted" style="line-height:1.4; margin-top:4px;">Пиналка просто говорит, сколько глотков выпить прямо сейчас: утром 8, днём на сушке 6 (или 8–10, если сильно отстал), вечером 3, после закрытия нормы 2 по жажде. Точный объём в мл считаешь сам кнопками выше или вводом.</p>
+                                <p id="waterScienceHint" class="text-xs text-muted" style="line-height:1.4; margin-top:4px;">Глотки считаются динамически из остатка нормы до 21:30 и интервала пиналки: без залпов (обычно 4–10 глотков, потолок ~250 мл за раз для нормального усвоения) и со снижением до 3 глотков после 21:00 для спокойного сна. Объём в мл отмечаешь сам выше.</p>
                             </details>
                         </div>
 
@@ -1265,7 +1274,10 @@
                             <img id="trainerHeaderAvatarImg" class="avatar-header-thumb" src="avatars/avatar_trainer.jpg" alt="Аватар Вики" onclick="openAvatarPickerModal('trainer')" title="Сменить аватар Вики">
                             <h2 style="margin:0;" data-i18n="chat_title">💬 ИИ-Тренер</h2>
                         </div>
-                        <span id="chatModelBadge" class="badge-pill">Модель не выбрана</span>
+                        <div class="flex align-center gap-1">
+                            <span id="chatModelBadge" class="badge-pill">Модель не выбрана</span>
+                            <button type="button" class="help-dot-btn" onclick="openHelpTopic('chat')" aria-label="Справка по чату тренера">?</button>
+                        </div>
                     </div>
                     <div id="chatKeyStatusHint" class="text-xs text-warning mb-2" style="display:none;"></div>
                     <div class="input-group mb-2">
@@ -1280,9 +1292,9 @@
                         <button class="btn btn-outline btn-sm" onclick="generate14DayDigest()">📊 Разбор за 14 дней</button>
                         <button class="btn btn-outline btn-sm" onclick="clearTrainerChat()">🧹 Очистить чат</button>
                     </div>
-                    <div class="card flex-col gap-2" style="min-height: 54vh; display:flex; flex-direction:column;">
-                        <div id="chatHistory" style="flex:1; min-height:240px; max-height:52vh; overflow-y:auto; background:#0d1117; padding:10px; border-radius:8px; display:flex; flex-direction:column; gap:10px;">
-                            <div class="text-muted text-sm text-center">Укажи ключ Gemini (или OpenAI-резерв / Пул AI) в ⚙️ Настройки. Пиши, диктуй 🎤 или прикрепляй фото 📷 — всё учту и запишу в статистику.</div>
+                    <div class="card flex-col gap-2" style="min-height: 66vh; display:flex; flex-direction:column;">
+                        <div id="chatHistory" style="flex:1; min-height:320px; max-height:64vh; overflow-y:auto; background:#0d1117; padding:10px; border-radius:8px; display:flex; flex-direction:column; gap:10px;">
+                            <div class="text-muted text-sm text-center">Пиши, диктуй 🎤 или кидай фото 📷. Ключи (Gemini / OpenAI-резерв / Пул AI) — в ⚙️ Настройках (? справа).</div>
                         </div>
                         <div id="chatPhotoAttachBar" class="card bg-dark align-center gap-2" style="display:none; padding:6px 8px; border-color:rgba(0,229,255,0.4);"></div>
                         <div id="chatAiExclusivesBar" class="chat-exclusives-strip">
@@ -1292,12 +1304,12 @@
                             <button type="button" class="btn btn-outline btn-sm" onclick="runChatExclusiveFeatureUI('voice_reply')">🎙️ Ответ вслух</button>
                         </div>
                         <div class="chat-composer">
-                            <textarea id="chatInput" rows="2" placeholder="Напиши или надиктуй: вопрос, еда, вода, витамины, свет, сон..." style="width:100%; min-height:54px; resize:vertical;"></textarea>
+                            <textarea id="chatInput" rows="3" placeholder="Напиши или надиктуй: вопрос, еда, вода, витамины, свет, сон..." style="width:100%; min-height:74px; resize:vertical;"></textarea>
                             <div class="chat-composer-actions" style="flex-wrap:wrap;">
-                                <button id="btnPhotoChat" type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:52px; min-height:46px; padding:0 12px;" onclick="attachPhotoForChatUI()" title="Прикрепить фото">📷 Фото</button>
-                                <button id="btnPhotoCheckLiteChat" type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:52px; min-height:46px; padding:0 10px;" onclick="runPhotoCheckLiteUI()" title="Склейка 2–3 фото 512px + ML Kit осанка (экономия токенов)">⚡ Чек 512px</button>
-                                <button id="btnVoiceChat" type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:52px; min-height:46px; padding:0 12px;" onclick="startVoiceChat()" title="Голосовой ввод">🎤 Голос</button>
-                                <button id="chatSendBtn" type="button" class="btn btn-primary btn-sm" style="flex:1; min-width:110px; min-height:46px;" onclick="sendChatMessage()">🚀 Отправить</button>
+                                <button id="btnPhotoChat" type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:52px; min-height:48px; padding:0 12px;" onclick="attachPhotoForChatUI()" title="Прикрепить фото">📷 Фото</button>
+                                <button id="btnPhotoCheckLiteChat" type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:52px; min-height:48px; padding:0 10px;" onclick="runPhotoCheckLiteUI()" title="Склейка 2–3 фото 512px + ML Kit осанка (экономия токенов)">⚡ Чек 512px</button>
+                                <button id="btnVoiceChat" type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:52px; min-height:48px; padding:0 12px;" onclick="startVoiceChat()" title="Голосовой ввод">🎤 Голос</button>
+                                <button id="chatSendBtn" type="button" class="btn btn-primary btn-sm" style="flex:1; min-width:110px; min-height:48px;" onclick="sendChatMessage()">🚀 Отправить</button>
                             </div>
                         </div>
                     </div>

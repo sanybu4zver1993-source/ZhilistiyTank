@@ -146,7 +146,8 @@ object WaterSyncBus {
                 goal = cleanGoal,
                 hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
                 intervalOverrideMin = cleanInterval,
-                sipMl = DEFAULT_SIP_ML
+                sipMl = DEFAULT_SIP_ML,
+                minuteOfDay = cal.get(Calendar.MINUTE)
             )
             scheduleWaterReminderWithQuietHours(ctx, prompt.nextDelaySec)
         } else {
@@ -161,7 +162,8 @@ object WaterSyncBus {
         goal: String,
         hourOfDay: Int,
         intervalOverrideMin: Int = 0,
-        sipMl: Int = DEFAULT_SIP_ML
+        sipMl: Int = DEFAULT_SIP_ML,
+        minuteOfDay: Int = 0
     ): WaterSipPrompt {
         val safeNorm = normMl.coerceAtLeast(1500)
         val safeToday = todayMl.coerceAtLeast(0)
@@ -191,56 +193,62 @@ object WaterSyncBus {
             )
         }
 
+        val intervalMin = (baseDelaySec / 60L).toInt().coerceAtLeast(30)
+        // Evening fluid taper starts at 21:00; pace active hydration across remaining waking window until 21:30
+        val taperEndMin = 21 * 60 + 30
+        val nowMin = (hourOfDay.coerceIn(0, 23) * 60) + minuteOfDay.coerceIn(0, 59)
+        val remainingWakingMin = (taperEndMin - nowMin).coerceAtLeast(intervalMin)
+        val slotsLeft = (remainingWakingMin.toDouble() / intervalMin.toDouble()).coerceAtLeast(1.0)
+        val neededMlPerSlot = (remaining.toDouble() / slotsLeft).roundToInt()
+
+        val unitMl = sipMl.coerceIn(15, 40).toDouble()
+        val pacedSips = (neededMlPerSlot.toDouble() / unitMl).roundToInt()
+
         return when {
-            hourOfDay in 6..10 && safeToday < 450 -> {
-                val recSips = 8
-                val recMl = recSips * sipMl
-                WaterSipPrompt(
-                    title = "💧 Саня, выпей сейчас $recSips ${sipWordRu(recSips)}",
-                    body = "Утренний запуск после сна — $recSips ${sipWordRu(recSips)} заходят идеально. Прогресс: $pct%.",
-                    recommendedSips = recSips,
-                    recommendedMl = recMl,
-                    nextDelaySec = baseDelaySec
-                )
-            }
             hourOfDay >= 21 -> {
                 val recSips = 3
                 val recMl = recSips * sipMl
                 WaterSipPrompt(
                     title = "💧 Саня, выпей сейчас $recSips ${sipWordRu(recSips)}",
-                    body = "Вечерний режим — лишь $recSips ${sipWordRu(recSips)}, чтобы спокойно спать и не бегать ночью. Прогресс: $pct%.",
+                    body = "Вечернее снижение — лишь $recSips ${sipWordRu(recSips)}, чтобы спать спокойно без ночных походов. Прогресс: $pct%.",
                     recommendedSips = recSips,
                     recommendedMl = recMl,
                     nextDelaySec = baseDelaySec
                 )
             }
-            isCut -> {
-                val recSips = when {
-                    remaining < 150 -> mlToSips(remaining, sipMl).coerceIn(2, 5)
-                    hourOfDay in 16..20 && pct < 25 -> 10
-                    hourOfDay in 14..20 && pct < 45 -> 8
-                    else -> 6
-                }
+            hourOfDay in 6..10 && safeToday < 450 -> {
+                val recSips = pacedSips.coerceIn(6, 9)
                 val recMl = recSips * sipMl
-                val reasonLine = when (recSips) {
-                    10 -> "Сильно отстал на сушке — догоняй ровно без залпа."
-                    8 -> "Чуть отстаёшь на сушке — подтянем воду спокойно."
-                    else -> "Ровный ритм сушки: без отёка и тяжести."
-                }
                 WaterSipPrompt(
                     title = "💧 Саня, выпей сейчас $recSips ${sipWordRu(recSips)}",
-                    body = "$reasonLine Прогресс: $pct%, осталось ~$sipsLeft ${sipWordRu(sipsLeft)}.",
+                    body = "Утренний запуск после сна — ровный темп до вечера без залпа. Прогресс: $pct%, осталось ~$sipsLeft ${sipWordRu(sipsLeft)}.",
                     recommendedSips = recSips,
                     recommendedMl = recMl,
                     nextDelaySec = baseDelaySec
                 )
             }
             else -> {
-                val recSips = if (remaining < 150) mlToSips(remaining, sipMl).coerceIn(2, 5) else 6
+                val recSips = if (remaining < 150) {
+                    mlToSips(remaining, sipMl).coerceIn(2, 5)
+                } else {
+                    // Cap single resting bolus at ~250 ml (10 sips) to stay well within gastric emptying and avoid AVP-suppressed diuresis
+                    pacedSips.coerceIn(4, 10)
+                }
                 val recMl = recSips * sipMl
+                val reasonLine = when {
+                    recSips >= 9 && neededMlPerSlot > 250 ->
+                        "Держу потолок $recSips ${sipWordRu(recSips)} за раз — чтобы вода усвоилась, а не ушла транзитом."
+                    recSips >= 8 ->
+                        "Чуть отстаёшь от ровного темпа — подтянем спокойно без залпа."
+                    recSips in 5..7 ->
+                        if (isCut) "Ровный ритм сушки под остаток дня: без тяжести и отёка."
+                        else "Ровный темп под остаток дня — легко усваивается."
+                    else ->
+                        "Идёшь отлично — держим мягкий темп до вечера."
+                }
                 WaterSipPrompt(
                     title = "💧 Саня, выпей сейчас $recSips ${sipWordRu(recSips)}",
-                    body = "Хорошо усваивается без тяжести. Прогресс: $pct%, осталось ~$sipsLeft ${sipWordRu(sipsLeft)}.",
+                    body = "$reasonLine Прогресс: $pct%, осталось ~$sipsLeft ${sipWordRu(sipsLeft)}.",
                     recommendedSips = recSips,
                     recommendedMl = recMl,
                     nextDelaySec = baseDelaySec
@@ -260,7 +268,8 @@ object WaterSyncBus {
             goal = prof.goal,
             hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
             intervalOverrideMin = prof.intervalMin,
-            sipMl = prof.sipMl
+            sipMl = prof.sipMl,
+            minuteOfDay = cal.get(Calendar.MINUTE)
         )
         return JSONObject()
             .put("enabled", prof.enabled)
@@ -357,7 +366,8 @@ object WaterSyncBus {
                 goal = prof.goal,
                 hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
                 intervalOverrideMin = prof.intervalMin,
-                sipMl = prof.sipMl
+                sipMl = prof.sipMl,
+                minuteOfDay = cal.get(Calendar.MINUTE)
             )
             scheduleWaterReminderWithQuietHours(ctx, prompt.nextDelaySec)
         }
@@ -454,7 +464,8 @@ object WaterSyncBus {
             goal = prof.goal,
             hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
             intervalOverrideMin = prof.intervalMin,
-            sipMl = prof.sipMl
+            sipMl = prof.sipMl,
+            minuteOfDay = cal.get(Calendar.MINUTE)
         )
 
         if (!isTest) {
@@ -594,7 +605,8 @@ object WaterSyncBus {
             goal = prof.goal,
             hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
             intervalOverrideMin = prof.intervalMin,
-            sipMl = prof.sipMl
+            sipMl = prof.sipMl,
+            minuteOfDay = cal.get(Calendar.MINUTE)
         )
         return dispatchAlarmAt(ctx, WATER_NOTIF_ID, triggerAt, prompt.title, prompt.body)
     }
@@ -629,17 +641,19 @@ object WaterSyncBus {
         val triggerAt = if (savedTs > now + 60_000L) {
             savedTs
         } else {
+            val calNow = Calendar.getInstance()
             val prompt = buildSipReminderCopy(
                 todayMl = getDisplayTotalMl(ctx),
                 normMl = prof.normMl,
                 goal = prof.goal,
-                hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+                hourOfDay = calNow.get(Calendar.HOUR_OF_DAY),
                 intervalOverrideMin = prof.intervalMin,
-                sipMl = prof.sipMl
+                sipMl = prof.sipMl,
+                minuteOfDay = calNow.get(Calendar.MINUTE)
             )
             computeQuietHoursAwareTriggerMillis(prompt.nextDelaySec)
         }
-        dispatchAlarmAt(ctx, WATER_NOTIF_ID, triggerAt, "💧 Саня, выпей сейчас 6 глотков", "Ровный ритм воды на сушке.")
+        dispatchAlarmAt(ctx, WATER_NOTIF_ID, triggerAt, "💧 Саня, выпей сейчас 6 глотков", "Ровный ритм воды под остаток дня.")
     }
 
     fun dispatchAlarmAt(ctx: Context, alarmId: Int, triggerAt: Long, title: String, body: String): Boolean {

@@ -3186,27 +3186,44 @@ window.renderPhotographerSessionLogUI = () => {
     const log = ensureTodayDailyChatLog();
     const list = Array.isArray(log.photographer) ? log.photographer : [];
     if (list.length === 0) {
-        box.innerHTML = `<div class="text-xs text-muted">Разборов за последние 48 ч пока нет. Сфоткай еду или уточни порцию ниже.</div>`;
+        box.innerHTML = `<div class="text-sm text-muted text-center" style="margin:auto 0;">Разборов за последние 48 ч пока нет. Сфоткай еду, разбери по тексту или напиши вопрос ниже.</div>`;
         return;
     }
-    box.innerHTML = list.slice(-12).map(item => {
-        const isFollow = item.source === "followup_user" || item.source === "followup_ai";
-        const who = item.source === "followup_user" ? "Ты" : (item.source === "followup_ai" ? "📸 Вика · Разбор (уточн.)" : `🍽 ${item.name || "Блюдо"}`);
+    box.innerHTML = list.slice(-24).map(item => {
+        const isUser = item.source === "followup_user";
+        const isFollowAi = item.source === "followup_ai";
+        const who = isUser ? "Ты" : (isFollowAi ? "📸 Вика · Пересчёт" : `🍽 ${item.name || "Блюдо"}`);
         const macrosBadge = Number(item.kcal) > 0
             ? `<span class="badge-pill text-xs">${Math.round(item.kcal)} ккал · Б:${Math.round(item.b || 0)} Ж:${Math.round(item.f || 0)} У:${Math.round(item.u || 0)}</span>`
             : "";
-        const txt = isFollow ? (item.verdict || item.name || "") : (item.verdict || "");
+        const txt = (isUser || isFollowAi) ? (item.verdict || item.name || "") : (item.verdict || "");
+        const bubbleStyle = isUser
+            ? "align-self:flex-end;max-width:86%;background:rgba(0,229,255,0.14);border:1px solid rgba(0,229,255,0.45);border-radius:14px 14px 4px 14px;padding:9px 11px;"
+            : "align-self:flex-start;max-width:92%;background:rgba(255,255,255,0.06);border:1px solid var(--border);border-radius:14px 14px 14px 4px;padding:9px 11px;";
         return `
-            <div class="card bg-dark flex-col gap-1" style="padding:8px;border:1px solid var(--border);">
-                <div class="flex justify-between align-center gap-1" style="flex-wrap:wrap;">
-                    <span class="text-xs font-bold ${item.source === "followup_user" ? "text-primary" : "text-success"}">${escapeHtml(who)} · ${escapeHtml(item.time || "")}</span>
+            <div style="${bubbleStyle} display:flex; flex-direction:column; gap:5px;">
+                <div class="flex justify-between align-center gap-2" style="flex-wrap:wrap;">
+                    <span class="text-xs font-bold ${isUser ? "text-primary" : "text-success"}">${escapeHtml(who)} · ${escapeHtml(item.time || "")}</span>
                     ${macrosBadge}
                 </div>
-                ${txt ? `<div class="text-xs" style="white-space:pre-wrap;line-height:1.4;">${escapeHtml(txt.slice(0, 480))}${txt.length > 480 ? "…" : ""}</div>` : ""}
+                ${txt ? `<div class="text-sm" style="white-space:pre-wrap;line-height:1.42;word-break:break-word;">${escapeHtml(txt)}</div>` : ""}
             </div>
         `;
     }).join("");
     box.scrollTop = box.scrollHeight;
+};
+
+window.clearPhotoSessionChatUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const log = ensureTodayDailyChatLog();
+    if (!Array.isArray(log.photographer) || log.photographer.length === 0) {
+        return showToast("Чат разборов уже пуст");
+    }
+    if (!confirm("Очистить чат разборов еды за 48ч? (Записанные в итог БЖУ блюда останутся)")) return;
+    log.photographer = [];
+    if (window.renderPhotographerSessionLogUI) window.renderPhotographerSessionLogUI();
+    if (window.saveUIState) window.saveUIState();
+    showToast("🧹 Чат разборов очищен");
 };
 
 window.askPhotographerFollowUpUI = async () => {
@@ -3281,7 +3298,7 @@ ${safeMsgForCloud}
     } catch (e) {
         res = { ok: false, error: e?.message || "Ошибка сети" };
     } finally {
-        if (btn) { btn.disabled = false; btn.innerText = "💬 Уточнить по блюдам сегодня"; }
+        if (btn) { btn.disabled = false; btn.innerText = "🚀 Отправить / Уточнить"; }
     }
     if (!VaultSession.unlocked || VaultSession.gen !== reqGen) return;
     if (!res.ok) {

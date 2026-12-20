@@ -3549,7 +3549,7 @@ class ExampleRobolectricTest {
       "const isKeyless = window.isKeylessCustomEndpoint(url);",
       "const visionRoute = window.getActiveAiRouteSummary(\"vision\");",
       "sourceLabel === \"Вика Vision\"",
-      "btn.innerText = \"💬 Уточнить по блюдам сегодня\""
+      "btn.innerText = \"🚀 Отправить / Уточнить\""
     ).forEach { token ->
       org.junit.Assert.assertTrue("cyberpunk_ai.js missing Part Zh token: $token", aiJs.contains(token))
     }
@@ -4799,11 +4799,19 @@ class ExampleRobolectricTest {
       assertEquals(50L * 60L, dayCutPrompt.nextDelaySec)
 
       val dayCutLagPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 600, normMl = 2650, goal = "cut", hourOfDay = 14)
-      assertEquals(8, dayCutLagPrompt.recommendedSips)
+      // Dynamic pacing: 2050 ml left / 9.0 slots (14:00..21:30 @ 50 min) ≈ 228 ml -> 9 sips
+      assertEquals(9, dayCutLagPrompt.recommendedSips)
       assertEquals(50L * 60L, dayCutLagPrompt.nextDelaySec)
 
       val dayCutHeavyLagPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 400, normMl = 2650, goal = "cut", hourOfDay = 17)
+      // Dynamic pacing exceeds 250 ml/slot, capped at 10 sips to respect gastric emptying / AVP
       assertEquals(10, dayCutHeavyLagPrompt.recommendedSips)
+
+      val dayCutAheadPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 2200, normMl = 2650, goal = "cut", hourOfDay = 15)
+      assertEquals(4, dayCutAheadPrompt.recommendedSips)
+
+      val dayCutHalfHourPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 1300, normMl = 2650, goal = "cut", hourOfDay = 14, minuteOfDay = 30)
+      org.junit.Assert.assertTrue(dayCutHalfHourPrompt.recommendedSips in 6..7)
 
       val nightPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 2100, normMl = 2650, goal = "cut", hourOfDay = 21)
       assertEquals(3, nightPrompt.recommendedSips)
@@ -4826,13 +4834,15 @@ class ExampleRobolectricTest {
       val notif = shadowNm.getNotification(WaterSyncBus.WATER_NOTIF_ID)
       org.junit.Assert.assertNotNull(notif)
       assertEquals(2, notif.actions.size)
+      val calNow = java.util.Calendar.getInstance()
       val expectedPrompt = WaterSyncBus.buildSipReminderCopy(
         todayMl = 0,
         normMl = 2650,
         goal = "cut",
-        hourOfDay = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
+        hourOfDay = calNow.get(java.util.Calendar.HOUR_OF_DAY),
         intervalOverrideMin = 60,
-        sipMl = WaterSyncBus.DEFAULT_SIP_ML
+        sipMl = WaterSyncBus.DEFAULT_SIP_ML,
+        minuteOfDay = calNow.get(java.util.Calendar.MINUTE)
       )
       org.junit.Assert.assertTrue(
         "Primary button must match recommended sips (${expectedPrompt.recommendedSips}): ${notif.actions[0].title}",
@@ -5579,12 +5589,24 @@ class ExampleRobolectricTest {
       val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
       val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
       val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+      val foodJs = context.assets.open("food_pots.js").bufferedReader().use { it.readText() }
       org.junit.Assert.assertFalse(html.contains("少量多次"))
       org.junit.Assert.assertFalse(appJs.contains("少量多次"))
       org.junit.Assert.assertFalse(html.contains("Фотограф"))
       org.junit.Assert.assertTrue(html.contains("id=\"waterScienceHint\""))
       org.junit.Assert.assertTrue(html.contains("openHelpTopic('photo_food')"))
+      org.junit.Assert.assertTrue(html.contains("openHelpTopic('photo_chat')"))
+      org.junit.Assert.assertTrue(html.contains("openHelpTopic('chat')"))
       org.junit.Assert.assertTrue(appJs.contains("photo_food:"))
+      org.junit.Assert.assertTrue(appJs.contains("photo_chat:"))
+      org.junit.Assert.assertTrue(appJs.contains("chat:"))
+      org.junit.Assert.assertTrue(html.contains("<textarea id=\"photoFollowUpInput\""))
+      org.junit.Assert.assertTrue(html.contains("id=\"btnVoicePhotoFollowUp\""))
+      org.junit.Assert.assertTrue(html.contains("clearPhotoSessionChatUI()"))
+      org.junit.Assert.assertTrue(html.contains("min-height:320px; max-height:64vh;"))
+      org.junit.Assert.assertTrue(html.contains("min-height:260px; max-height:58vh;"))
+      org.junit.Assert.assertTrue(aiJs.contains("window.clearPhotoSessionChatUI"))
+      org.junit.Assert.assertTrue(foodJs.contains("window.startVoicePhotoFollowUp"))
       listOf(
         "dossierBloodPresetSelect",
         "customExPresetSelect",
