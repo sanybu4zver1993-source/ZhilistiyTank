@@ -498,13 +498,21 @@ object AiModelPolicy {
         unsupportedReasoningEffortPairs.clear()
     }
 
-    fun shouldSendReasoningEffort(endpointUrl: String, modelId: String, thinkingDisabled: Boolean = false): String? {
-        if (thinkingDisabled) return null
+    fun shouldSendReasoningEffort(
+        endpointUrl: String,
+        modelId: String,
+        thinkingDisabled: Boolean = false,
+        thinkingMode: String = if (thinkingDisabled) "off" else "auto"
+    ): String? {
+        if (thinkingDisabled || thinkingMode.equals("off", ignoreCase = true)) return null
         val ep = endpointUrl.trim().lowercase()
         val m = modelId.trim().lowercase()
         if (ep.contains("api.z.ai") || ep.contains("open.bigmodel.cn") || ep.contains("127.0.0.1")) return null
         if (isReasoningEffortUnsupported(ep, m)) return null
-        return "medium"
+        return when (thinkingMode.trim().lowercase()) {
+            "minimal", "low", "fast" -> "minimal"
+            else -> "medium"
+        }
     }
 
     const val CLOUDFLARE_LEGACY_CALL_REPLACEMENT = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"

@@ -273,7 +273,7 @@
                 <button class="nav-btn" data-mod="biometrics" data-i18n="nav_biometrics" onclick="showModule('biometrics')">🧬 Биометрия</button>
                 <button class="nav-btn" data-mod="pharma" data-i18n="nav_pharma" onclick="showModule('pharma')">☕ Фарма</button>
                 <button class="nav-btn" data-mod="chat" data-i18n="nav_chat" onclick="showModule('chat')">💬 Тренер</button>
-                <button class="nav-btn" data-mod="stegano" data-i18n="nav_stegano" onclick="showModule('stegano')">🖼 Стего & QR</button>
+                <button class="nav-btn" data-mod="stegano" data-i18n="nav_stegano" onclick="showModule('stegano')">🧱 Монолит</button>
                 <button class="nav-btn" data-mod="settings" data-i18n="nav_settings" onclick="showModule('settings')">⚙️ Настройки</button>
                 <button class="nav-btn bg-danger nav-span-full" data-mod="sos" data-i18n="nav_sos" onclick="showModule('sos')">🆘 SOS Протоколы (Паника / Срыв / Отхода)</button>
             </nav>
@@ -1303,95 +1303,36 @@
                     </div>
                 </div>
 
-                <!-- 10. СТЕГАНОГРАФИЯ, БЭКАП И QR -->
+                <!-- 10. ЕДИНЫЙ МОНОЛИТ-БЭКАП (.tankmon) -->
                 <div id="module-stegano" class="module">
-                    <h2 data-i18n="stegano_title">🖼 Стеганография, Бэкап и QR</h2>
-                    <label class="flex align-center gap-2 text-xs text-muted mb-2" style="cursor:pointer;">
-                        <input type="checkbox" id="backupIncludeApiKeys" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked>
-                        <span>🔑 Включать API-ключи в зашифрованный бэкап (PNG / .tank)</span>
-                    </label>
+                    <h2 data-i18n="stegano_title">🧱 Единый монолит-бэкап</h2>
                     <div class="card flex-col gap-2 mb-2" style="border-color:rgba(255,179,0,0.55);">
                         <div class="card-head">
-                            <h3>🛡 Единый монолит-бэкап (.tankmon)</h3>
+                            <h3>🛡 Всё в одном файле (.tankmon)</h3>
                             <button type="button" class="help-dot-btn" onclick="openHelpTopic('stegano')" aria-label="Справка по монолит-бэкапу">?</button>
                         </div>
+                        <div class="text-xs text-muted" style="line-height:1.45;">
+                            📁 Папка по умолчанию: <strong style="color:var(--primary);">Download/БЕКАП ИНФЫ ТАНКА</strong>
+                        </div>
+                        <div id="stegoVaultUsageHint" class="text-xs text-muted">Сейф: — · Всё сохраняется одним потоковым зашифрованным файлом .tankmon</div>
                         <details class="text-xs text-muted">
-                            <summary style="cursor:pointer; min-height:48px; display:flex; align-items:center; color:var(--warning);">⚠️ Что внутри архива и правила пароля ▾</summary>
-                            <p class="text-xs text-warning" style="line-height:1.35; margin-top:4px;">
-                                В архив попадут: полное Досье, подписи фото, все фото/видео/клипы, все 17 API-ключей, выбранные модели и настройки рассуждений. Задай сильный пароль (мин. 8 символов) — привязки к этому телефону нет, восстановится на любом новом!
-                            </p>
+                            <summary style="cursor:pointer; min-height:48px; display:flex; align-items:center; color:var(--warning);">✅ Что входит в монолит и правила пароля ▾</summary>
+                            <div class="text-xs text-warning" style="line-height:1.45; margin-top:4px;">
+                                В один зашифрованный архив <strong>.tankmon</strong> (AES-256-GCM, PBKDF2 600k, без привязки к телефону) автоматически попадает ВСЁ:
+                                <br>• полное Досье, анкета и все подписи под фото;
+                                <br>• все твои фотографии и откровенные фото от Вики;
+                                <br>• видео-приветствие, видео-луп и аудио-клипы звонков;
+                                <br>• все API-ключи, мульти-пул провайдеров, выбранные модели и режимы thinking;
+                                <br>• логи воды, еды, тренировок, сна, БАДов, графики света и расписание звонков.
+                                <br><br>Задай сильный пароль (мин. 8 символов) и сохрани его отдельно — на любом новом телефоне всё восстановится 1-в-1!
+                            </div>
                         </details>
                         <input type="password" id="monolithPassInput" placeholder="Сильный пароль для .tankmon (мин. 8 символов)" autocomplete="new-password">
                         <div class="grid-2 gap-2">
-                            <button type="button" id="btnExportMonolith" class="btn btn-primary btn-sm" onclick="exportMonolithBackupUI()">🧱 Экспорт .tankmon</button>
-                            <button type="button" id="btnImportMonolith" class="btn btn-success btn-sm" onclick="importMonolithBackupUI()">📥 Импорт .tankmon</button>
+                            <button type="button" id="btnExportMonolith" class="btn btn-primary btn-sm" style="min-height:48px;" onclick="exportMonolithBackupUI()">🧱 Экспорт .tankmon</button>
+                            <button type="button" id="btnImportMonolith" class="btn btn-success btn-sm" style="min-height:48px;" onclick="importMonolithBackupUI()">📥 Импорт .tankmon</button>
                         </div>
                         <div id="monolithStatusBox" class="text-xs text-muted"></div>
-                    </div>
-
-                    <div class="card flex-col gap-2 mb-2">
-                        <div class="card-head">
-                            <h3>PNG-Стего (AES-256-GCM + Deflate)</h3>
-                            <button type="button" class="help-dot-btn" onclick="openHelpTopic('stegano')" aria-label="Справка по бэкапам">?</button>
-                        </div>
-                        <div id="stegoVaultUsageHint" class="text-xs text-muted">Сейф: — · PNG-стего: лимит 512 КБ</div>
-                        <input type="password" id="steganoPassInput" placeholder="Пароль шифрования PNG (мин. 4 символа)">
-                        <div class="grid-2 gap-2">
-                            <button class="btn btn-primary btn-sm" onclick="exportStegoBackup()">📥 Скачать PNG</button>
-                            <button class="btn btn-success btn-sm" onclick="document.getElementById('steganoDecodeInput').click()">📤 Восстановить PNG</button>
-                        </div>
-                        <input type="file" id="steganoDecodeInput" accept="image/png" style="display:none" onchange="importStegoBackup(event)">
-                    </div>
-
-                    <div class="card flex-col gap-2 mb-2">
-                        <h3>Зашифрованный резерв (.tank)</h3>
-                        <input type="password" id="tankBackupPassInput" placeholder="Пароль для .tank файла">
-                        <div class="grid-2 gap-2">
-                            <button class="btn btn-outline btn-sm" style="border-color:var(--success); color:var(--success);" onclick="exportEncryptedJSON()">💾 Экспорт .tank</button>
-                            <button class="btn btn-outline btn-sm" onclick="document.getElementById('tankImportInput').click()">📂 Импорт .tank</button>
-                        </div>
-                        <input type="file" id="tankImportInput" accept=".tank,.json,application/json,application/octet-stream" style="display:none" onchange="importEncryptedJSON(event)">
-                    </div>
-
-                    <div class="card flex-col gap-2 mb-2" style="border-color:rgba(3,218,198,0.4);">
-                        <div class="card-head">
-                            <h3 data-i18n="tankgal_title">🖼 Бэкап галереи (.tankgal)</h3>
-                            <button type="button" class="help-dot-btn" onclick="openHelpTopic('stegano')" aria-label="Справка по архиву галереи">?</button>
-                        </div>
-                        <input type="password" id="tankgalPassInput" data-i18n-placeholder="tankgal_pass_ph" placeholder="Пароль для архива .tankgal (мин. 4 символа)">
-                        <div class="grid-2 gap-2">
-                            <button type="button" class="btn btn-primary btn-sm" data-i18n="btn_export_tankgal" onclick="exportGalleryTankgalUI()">📦 Экспорт .tankgal</button>
-                            <button type="button" class="btn btn-success btn-sm" data-i18n="btn_import_tankgal" onclick="importGalleryTankgalUI()">📂 Импорт .tankgal</button>
-                        </div>
-                        <div id="tankgalStatusBox" class="text-xs text-muted"></div>
-                    </div>
-
-                    <div class="card flex-col gap-2 mb-2" style="border-color:rgba(187,134,252,0.4);">
-                        <div class="card-head">
-                            <h3 data-i18n="presets_title">📦 Пресеты без ключей (.tankpreset)</h3>
-                            <button type="button" class="help-dot-btn" onclick="openHelpTopic('stegano')" aria-label="Справка по пресетам">?</button>
-                        </div>
-                        <div class="grid-2 gap-2">
-                            <button type="button" class="btn btn-outline btn-sm" data-i18n="btn_export_preset" onclick="exportKeylessPresetUI()">📤 Скачать пресет</button>
-                            <button type="button" class="btn btn-outline btn-sm" data-i18n="btn_copy_preset" onclick="copyKeylessPresetUI()">📋 Копировать JSON</button>
-                            <button type="button" class="btn btn-outline btn-sm" data-i18n="btn_import_preset" onclick="document.getElementById('presetImportInput').click()">📥 Файл пресета</button>
-                            <button type="button" id="presetPasteBtn" class="btn btn-outline btn-sm" data-i18n="btn_paste_preset" onclick="openPastePresetModalUI()">📝 Вставить JSON</button>
-                        </div>
-                        <input type="file" id="presetImportInput" accept=".json,.tankpreset.json,application/json,text/plain" style="display:none" onchange="importKeylessPresetFileUI(event)">
-                    </div>
-
-                    <div class="card flex-col gap-2 text-center">
-                        <div class="card-head">
-                            <h3>📲 Быстрый QR-Обмен</h3>
-                            <button type="button" class="help-dot-btn" onclick="openHelpTopic('stegano')" aria-label="Справка по QR">?</button>
-                        </div>
-                        <input type="text" id="qrInputText" placeholder="Текст для QR (или пусто для экстренной мед-карты)">
-                        <label class="flex align-center gap-2 text-xs text-muted text-left" style="cursor:pointer;">
-                            <input type="checkbox" id="qrIncludeConditions" class="checkbox" style="width:18px;height:18px;">
-                            Включить хронические диагнозы в авто-QR
-                        </label>
-                        <button class="btn btn-outline btn-sm" onclick="generateSummaryQR()">Сгенерировать QR</button>
-                        <div id="qrOutput" class="flex justify-center mt-1" style="background:#fff; padding:10px; border-radius:8px; display:none;"></div>
                     </div>
                 </div>
 

@@ -446,6 +446,37 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     private var preloadedGreetingText: String = ""
     @Volatile
     private var preloadedGreetingEngine: String = ""
+    @Volatile
+    private var greetingAiPending: Boolean = false
+    @Volatile
+    private var greetingDeliveredInCall: Boolean = false
+    @Volatile
+    private var waitingForAiGreetingOnActive: Boolean = false
+
+    private fun cancelPendingGreetingWait(markDelivered: Boolean = true) {
+        mainHandler.removeCallbacks(greetingWaitTimeoutRunnable)
+        waitingForAiGreetingOnActive = false
+        if (markDelivered) {
+            greetingDeliveredInCall = true
+        }
+    }
+
+    private val greetingWaitTimeoutRunnable = Runnable {
+        if (!waitingForAiGreetingOnActive || greetingDeliveredInCall) return@Runnable
+        waitingForAiGreetingOnActive = false
+        val st = _uiState.value
+        if (st.phase == CallPhase.ACTIVE && st.clipId.isEmpty()) {
+            greetingDeliveredInCall = true
+            _uiState.value = st.copy(
+                voiceStatusHint = "🔒 Модель не успела — перешла на дерзкий оффлайн"
+            )
+            speakViaCascade(
+                text = st.phraseText,
+                allowGeminiTts = currentConfig.voiceOutputMode == "gemini_first",
+                autoListenAfter = currentConfig.autoListenAfterReply
+            )
+        }
+    }
 
     private fun clearPreloadedGreetingWav(deleteFile: Boolean = true) {
         val oldFile = preloadedGreetingWav
@@ -817,6 +848,9 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         }
         if (shouldUseAiGreeting) {
             val greetGen = ++preloadedGreetingGen
+            greetingAiPending = true
+            greetingDeliveredInCall = false
+            waitingForAiGreetingOnActive = false
             val voiceModeSnap = VikaCallManager.normalizeVoiceOutputMode(currentConfig.voiceOutputMode)
             val voiceNameSnap = currentConfig.geminiTtsVoice
             val scenarioSnap = prepared.scenario
@@ -839,19 +873,43 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
 
                 mainHandler.post {
                     if (greetGen != preloadedGreetingGen) return@post
+                    greetingAiPending = false
                     val cur = _uiState.value
-                    if (cur.phase == CallPhase.RINGING) {
+                    val isWaitingActive = cur.phase == CallPhase.ACTIVE && waitingForAiGreetingOnActive && !greetingDeliveredInCall
+                    if (cur.phase == CallPhase.RINGING || isWaitingActive) {
                         activeLlmLabel = llmLabel
+                        val nextTurns = if (isWaitingActive && cur.transcriptTurns.isNotEmpty()) {
+                            val first = cur.transcriptTurns.first().copy(
+                                text = finalLine,
+                                badge = if (aiRes.fellBackToOffline) "Оффлайн" else "Старт · $llmLabel"
+                            )
+                            listOf(first) + cur.transcriptTurns.drop(1)
+                        } else {
+                            cur.transcriptTurns
+                        }
                         _uiState.value = cur.copy(
                             phraseText = finalLine,
+                            transcriptTurns = nextTurns,
                             voiceEngineLabel = if (aiRes.fellBackToOffline) "🔒 Оффлайн" else "🧠 $llmLabel",
                             voiceStatusHint = if (aiRes.fellBackToOffline) "🔒 Оффлайн-фраза готова" else "🧠 Готово: $llmLabel"
                         )
+                        if (isWaitingActive) {
+                            waitingForAiGreetingOnActive = false
+                            greetingDeliveredInCall = true
+                            mainHandler.removeCallbacks(greetingWaitTimeoutRunnable)
+                            speakViaCascade(
+                                text = finalLine,
+                                allowGeminiTts = currentConfig.voiceOutputMode == "gemini_first",
+                                autoListenAfter = currentConfig.autoListenAfterReply
+                            )
+                        }
                     }
                 }
 
-                // Pre-synthesize Gemini TTS WAV right while the call is ringing so answer starts speaking instantly.
-                if (voiceModeSnap == "gemini_first" && !aiRes.fellBackToOffline && finalLine.isNotBlank() && greetGen == preloadedGreetingGen) {
+                // Pre-synthesize Gemini TTS WAV only while the call is still ringing (avoid wasting TTS quota after answer).
+                if (voiceModeSnap == "gemini_first" && !aiRes.fellBackToOffline && finalLine.isNotBlank() &&
+                    greetGen == preloadedGreetingGen && _uiState.value.phase == CallPhase.RINGING
+                ) {
                     val ttsRes = runCatching {
                         VikaCallManager.synthesizeGeminiTtsWav(
                             ctx = applicationContext,
@@ -1041,8 +1099,11 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         val preText = preloadedGreetingText
         val preEngine = preloadedGreetingEngine
         val usePreloadedWav = preWav != null && preWav.exists() && preWav.length() > 44L && preText == st.phraseText
-        // Consume/invalidate preloaded greeting slot so ring-time synth never overwrites active call later.
-        preloadedGreetingGen++
+        val stillWaitingAi = !usePreloadedWav && st.clipId.isEmpty() && greetingAiPending
+        if (!stillWaitingAi) {
+            // Only invalidate ring-time generation when we are NOT waiting for its AI text to arrive!
+            preloadedGreetingGen++
+        }
         if (usePreloadedWav) {
             clearPreloadedGreetingWav(deleteFile = false)
         } else {
@@ -1051,26 +1112,44 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
 
         val answerGen = voiceMediaGen
         val clipFile = if (st.clipId.isNotEmpty()) VikaCallManager.resolveClipFile(this, st.clipId) else null
-        val launchGreetingAudio = {
+        val launchGreetingAudio: () -> Unit = {
             if (voiceMediaGen == answerGen && _uiState.value.phase == CallPhase.ACTIVE) {
                 when {
-                    clipFile != null -> playAudioFile(
-                        clipFile,
-                        label = "🎵 Голосовая запись",
-                        deleteWhenDone = false,
-                        autoListenAfter = currentConfig.autoListenAfterReply
-                    )
-                    usePreloadedWav && preWav != null -> playAudioFile(
-                        preWav,
-                        label = preEngine.ifBlank { "🧠 Gemini TTS (${currentConfig.geminiTtsVoice})" },
-                        deleteWhenDone = true,
-                        autoListenAfter = currentConfig.autoListenAfterReply
-                    )
-                    else -> speakViaCascade(
-                        text = st.phraseText,
-                        allowGeminiTts = currentConfig.voiceOutputMode == "gemini_first",
-                        autoListenAfter = currentConfig.autoListenAfterReply
-                    )
+                    clipFile != null -> {
+                        greetingDeliveredInCall = true
+                        playAudioFile(
+                            clipFile,
+                            label = "🎵 Голосовая запись",
+                            deleteWhenDone = false,
+                            autoListenAfter = currentConfig.autoListenAfterReply
+                        )
+                    }
+                    usePreloadedWav && preWav != null -> {
+                        greetingDeliveredInCall = true
+                        playAudioFile(
+                            preWav,
+                            label = preEngine.ifBlank { "🧠 Gemini TTS (${currentConfig.geminiTtsVoice})" },
+                            deleteWhenDone = true,
+                            autoListenAfter = currentConfig.autoListenAfterReply
+                        )
+                    }
+                    stillWaitingAi && greetingAiPending -> {
+                        // Hold briefly so quick answer (2-3s) receives the live NVIDIA/Cloudflare line instead of canned offline fallback.
+                        waitingForAiGreetingOnActive = true
+                        _uiState.value = _uiState.value.copy(
+                            voiceStatusHint = "🧠 Вика на связи, жду живую фразу от модели..."
+                        )
+                        mainHandler.removeCallbacks(greetingWaitTimeoutRunnable)
+                        mainHandler.postDelayed(greetingWaitTimeoutRunnable, 5_500L)
+                    }
+                    else -> {
+                        greetingDeliveredInCall = true
+                        speakViaCascade(
+                            text = st.phraseText,
+                            allowGeminiTts = currentConfig.voiceOutputMode == "gemini_first",
+                            autoListenAfter = currentConfig.autoListenAfterReply
+                        )
+                    }
                 }
             } else if (usePreloadedWav && preWav != null) {
                 runCatching { preWav.delete() }
@@ -1153,6 +1232,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     private fun replayCurrentAudio() {
         val st = _uiState.value
         if (st.phase != CallPhase.ACTIVE) return
+        cancelPendingGreetingWait(markDelivered = true)
         val clipFile = if (st.clipId.isNotEmpty()) VikaCallManager.resolveClipFile(this, st.clipId) else null
         if (clipFile != null) {
             playAudioFile(clipFile, label = "🎵 Голосовая запись", deleteWhenDone = false, autoListenAfter = false)
@@ -1164,6 +1244,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     private fun playNextClipOrPhrase() {
         val st = _uiState.value
         if (st.phase != CallPhase.ACTIVE) return
+        cancelPendingGreetingWait(markDelivered = true)
         val nextClip = if (currentConfig.preferVoiceClips) {
             VikaCallManager.pickNextClip(this, st.scenario, avoidClipId = st.clipId)
         } else null
@@ -1375,6 +1456,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     internal fun startListeningFlow() {
         val st = _uiState.value
         if (st.phase != CallPhase.ACTIVE || st.isThinking) return
+        cancelPendingGreetingWait(markDelivered = true)
         val hasPerm = hasRecordAudioPermission()
         if (!hasPerm) {
             _uiState.value = st.copy(
@@ -1830,6 +1912,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     private fun submitUserUtterance(rawText: String, viaLabel: String) {
         val text = rawText.trim()
         if (text.isEmpty() || _uiState.value.phase != CallPhase.ACTIVE) return
+        cancelPendingGreetingWait(markDelivered = true)
 
         val stBefore = _uiState.value
         val userTurn = VikaCallManager.DialogueTurn(role = "user", text = text, badge = viaLabel)
@@ -2390,6 +2473,10 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         mainHandler.removeCallbacks(callTickerRunnable)
         mainHandler.removeCallbacks(autoListenRunnable)
         mainHandler.removeCallbacks(mouthEnvelopeRunnable)
+        mainHandler.removeCallbacks(greetingWaitTimeoutRunnable)
+        greetingAiPending = false
+        greetingDeliveredInCall = false
+        waitingForAiGreetingOnActive = false
         preloadedGreetingGen++
         clearPreloadedGreetingWav(deleteFile = true)
         activeLlmLabel = ""

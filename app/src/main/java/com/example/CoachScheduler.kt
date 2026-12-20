@@ -2607,7 +2607,8 @@ object CoachScheduler {
         fallbackTitle: String,
         allowLoopback: Boolean,
         thinkingDisabled: Boolean,
-        expectedProvider: String = ""
+        expectedProvider: String = "",
+        thinkingMode: String = if (thinkingDisabled) "off" else "auto"
     ): AiPushAttemptResult {
         if (ResilientNetwork.checkCustomAiEndpoint(endpointUrl, allowLoopback = allowLoopback) != null) {
             return AiPushAttemptResult()
@@ -2642,7 +2643,7 @@ object CoachScheduler {
             if (isZai && thinkingDisabled) {
                 payload.put("thinking", JSONObject().put("type", "disabled"))
             }
-            val effort = AiModelPolicy.shouldSendReasoningEffort(endpointUrl, candModel, thinkingDisabled)
+            val effort = AiModelPolicy.shouldSendReasoningEffort(endpointUrl, candModel, thinkingDisabled, thinkingMode)
             if (effort != null) {
                 payload.put("reasoning_effort", effort)
             }
@@ -2789,7 +2790,8 @@ object CoachScheduler {
                 fallbackTitle = cp.defaultTitle,
                 allowLoopback = isLoopback,
                 thinkingDisabled = entry.thinkingDisabled,
-                expectedProvider = entry.provider
+                expectedProvider = entry.provider,
+                thinkingMode = entry.thinkingMode
             )
             if (oaiRes.sawQuota429) sawQuota = true
             if (oaiRes.success != null) {

@@ -82,11 +82,13 @@ class VaultManager(private val context: Context) {
             val roles: List<String> = listOf("trainer_chat", "auto_push", "vision"),
             val thinkingDisabled: Boolean = false,
             val allowLoopback: Boolean = false,
-            val supportsVision: Boolean = false
+            val supportsVision: Boolean = false,
+            val thinkingMode: String = if (thinkingDisabled) "off" else "auto"
         ) {
             fun toRawJson(): JSONObject {
                 val rArr = JSONArray()
                 roles.forEach { rArr.put(it) }
+                val normMode = normalizeThinkingMode(thinkingMode, thinkingDisabled)
                 return JSONObject()
                     .put("id", id)
                     .put("label", label)
@@ -97,7 +99,8 @@ class VaultManager(private val context: Context) {
                     .put("enabled", enabled)
                     .put("priority", priority)
                     .put("roles", rArr)
-                    .put("thinkingDisabled", thinkingDisabled)
+                    .put("thinkingDisabled", thinkingDisabled || normMode == "off")
+                    .put("thinkingMode", normMode)
                     .put("allowLoopback", allowLoopback)
                     .put("supportsVision", supportsVision)
             }
@@ -105,6 +108,7 @@ class VaultManager(private val context: Context) {
             fun toSanitizedJson(): JSONObject {
                 val rArr = JSONArray()
                 roles.forEach { rArr.put(it) }
+                val normMode = normalizeThinkingMode(thinkingMode, thinkingDisabled)
                 return JSONObject()
                     .put("id", id)
                     .put("label", label)
@@ -117,9 +121,19 @@ class VaultManager(private val context: Context) {
                     .put("enabled", enabled)
                     .put("priority", priority)
                     .put("roles", rArr)
-                    .put("thinkingDisabled", thinkingDisabled)
+                    .put("thinkingDisabled", thinkingDisabled || normMode == "off")
+                    .put("thinkingMode", normMode)
                     .put("allowLoopback", allowLoopback)
                     .put("supportsVision", supportsVision)
+            }
+        }
+
+        fun normalizeThinkingMode(raw: String?, thinkingDisabled: Boolean = false): String {
+            if (thinkingDisabled) return "off"
+            return when (raw?.trim()?.lowercase()) {
+                "off", "disabled", "none" -> "off"
+                "minimal", "low", "fast" -> "minimal"
+                else -> "auto"
             }
         }
 
@@ -239,6 +253,8 @@ class VaultManager(private val context: Context) {
                 }
                 val isLoopbackHost = endpoint.startsWith("http://127.0.0.1", ignoreCase = true) ||
                     endpoint.startsWith("https://127.0.0.1", ignoreCase = true)
+                val parsedThinkingDisabled = o.optBoolean("thinkingDisabled", provider == "zai")
+                val parsedThinkingMode = normalizeThinkingMode(o.optString("thinkingMode", ""), parsedThinkingDisabled)
                 out.add(
                     AiPoolProfile(
                         id = id,
@@ -250,9 +266,10 @@ class VaultManager(private val context: Context) {
                         enabled = enabled,
                         priority = priority,
                         roles = rolesList,
-                        thinkingDisabled = o.optBoolean("thinkingDisabled", provider == "zai"),
+                        thinkingDisabled = parsedThinkingDisabled || parsedThinkingMode == "off",
                         allowLoopback = o.optBoolean("allowLoopback", provider == "termux" || isLoopbackHost) && (provider == "termux" || isLoopbackHost),
-                        supportsVision = o.optBoolean("supportsVision", false)
+                        supportsVision = o.optBoolean("supportsVision", false),
+                        thinkingMode = parsedThinkingMode
                     )
                 )
             }

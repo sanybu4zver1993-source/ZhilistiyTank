@@ -48,7 +48,8 @@ object VaultKeyRing {
         val roles: List<String>,
         val thinkingDisabled: Boolean,
         val allowLoopback: Boolean,
-        val supportsVision: Boolean
+        val supportsVision: Boolean,
+        val thinkingMode: String = if (thinkingDisabled) "off" else "auto"
     ) {
         fun zeroKey() {
             apiKeyChars.fill('\u0000')
@@ -67,7 +68,8 @@ object VaultKeyRing {
             roles = roles.toList(),
             thinkingDisabled = thinkingDisabled,
             allowLoopback = allowLoopback,
-            supportsVision = supportsVision
+            supportsVision = supportsVision,
+            thinkingMode = thinkingMode
         )
     }
 
@@ -133,7 +135,8 @@ object VaultKeyRing {
                     roles = p.roles.toList(),
                     thinkingDisabled = p.thinkingDisabled,
                     allowLoopback = p.allowLoopback,
-                    supportsVision = p.supportsVision
+                    supportsVision = p.supportsVision,
+                    thinkingMode = p.thinkingMode
                 )
             )
         }
@@ -274,7 +277,10 @@ object VaultKeyRing {
         if (rolesList.isEmpty()) rolesList.addAll(listOf("trainer_chat", "auto_push"))
         val isLoopbackHost = endpoint.startsWith("http://127.0.0.1", ignoreCase = true) ||
             endpoint.startsWith("https://127.0.0.1", ignoreCase = true)
-        val thinkingDisabled = if (incoming.has("thinkingDisabled")) incoming.optBoolean("thinkingDisabled", false) else (existing?.thinkingDisabled ?: (provider == "zai"))
+        val rawThinkingDisabled = if (incoming.has("thinkingDisabled")) incoming.optBoolean("thinkingDisabled", false) else (existing?.thinkingDisabled ?: (provider == "zai"))
+        val rawThinkingMode = if (incoming.has("thinkingMode")) incoming.optString("thinkingMode", "") else (existing?.thinkingMode ?: "")
+        val thinkingMode = VaultManager.normalizeThinkingMode(rawThinkingMode, rawThinkingDisabled)
+        val thinkingDisabled = rawThinkingDisabled || thinkingMode == "off"
         val allowLoopback = (if (incoming.has("allowLoopback")) incoming.optBoolean("allowLoopback", false) else (existing?.allowLoopback ?: (provider == "termux" || isLoopbackHost))) && (provider == "termux" || isLoopbackHost)
         val supportsVision = if (incoming.has("supportsVision")) incoming.optBoolean("supportsVision", false) else (existing?.supportsVision ?: false)
 
@@ -290,7 +296,8 @@ object VaultKeyRing {
             roles = rolesList,
             thinkingDisabled = thinkingDisabled,
             allowLoopback = allowLoopback,
-            supportsVision = supportsVision
+            supportsVision = supportsVision,
+            thinkingMode = thinkingMode
         )
         current.removeAll { it.id == id }
         if (current.size >= 24) return@synchronized false

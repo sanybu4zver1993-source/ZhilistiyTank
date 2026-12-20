@@ -1794,7 +1794,7 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(appJs.contains("onNativeDeepLinkModule"))
     org.junit.Assert.assertTrue(appJs.contains("autoCalcWaterNormFromWeight"))
     org.junit.Assert.assertTrue(appJs.contains("collagen"))
-    org.junit.Assert.assertTrue(appJs.contains("512 КБ"))
+    org.junit.Assert.assertTrue(appJs.contains(".tankmon"))
 
     val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
     org.junit.Assert.assertTrue(cnsJs.contains("recalcSleepHoursFromTimes"))
@@ -3668,7 +3668,7 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertTrue(cloudVoicePrompt.contains("Встал в 08:10"))
       org.junit.Assert.assertTrue(cloudVoicePrompt.contains("СВЕТА НЕТ"))
       org.junit.Assert.assertTrue(cloudVoicePrompt.contains("PhaseEngine сейчас:"))
-      org.junit.Assert.assertTrue(cloudVoicePrompt.contains("16–28 слов"))
+      org.junit.Assert.assertTrue(cloudVoicePrompt.contains("18–32 слова"))
 
       val localVoicePrompt = VikaCallManager.buildVoiceCallSystemPrompt(
         ctx = context,
@@ -3680,7 +3680,7 @@ class ExampleRobolectricTest {
       )
       org.junit.Assert.assertTrue(localVoicePrompt.contains("секретный адрес дома"))
       org.junit.Assert.assertTrue(localVoicePrompt.contains("личный триггер"))
-      org.junit.Assert.assertTrue(localVoicePrompt.contains("максимум 42 слова"))
+      org.junit.Assert.assertTrue(localVoicePrompt.contains("максимум 45 слов"))
 
       val strictPrompt = VikaCallManager.buildVoiceCallSystemPrompt(
         ctx = context,
@@ -3945,11 +3945,25 @@ class ExampleRobolectricTest {
         temperature = 0.85,
         maxTokens = 320,
         allowLoopback = false,
-        thinkingDisabled = false
+        thinkingDisabled = true,
+        thinkingMode = "off"
       )
       assertEquals("disabled", zaiPayload.getJSONObject("thinking").getString("type"))
       assertEquals(320, zaiPayload.getInt("max_tokens"))
       org.junit.Assert.assertFalse(zaiPayload.has("reasoning_effort"))
+
+      val zaiAutoPayload = VikaCallManager.buildCallOpenAiPayloadJson(
+        endpointUrl = "https://api.z.ai/api/paas/v4/chat/completions",
+        providerTag = "zai",
+        modelId = "glm-4.7-flash",
+        messages = dummyMsgs,
+        temperature = 0.85,
+        maxTokens = 320,
+        allowLoopback = false,
+        thinkingDisabled = false,
+        thinkingMode = "auto"
+      )
+      org.junit.Assert.assertFalse("Z.AI auto mode must respect user setting and omit forced thinking=disabled", zaiAutoPayload.has("thinking"))
 
       // 4. JSON padding never adds extra keys inside JSON (prevents strict OpenAI HTTP 400)
       val origKeys = nimPayload.length()
@@ -5605,6 +5619,123 @@ class ExampleRobolectricTest {
     } finally {
       nm.cancelAll()
       WaterSyncBus.clearAll(context)
+    }
+  }
+
+  @Test
+  fun `thinkingMode persists end-to-end NVIDIA respects off minimal PhaseEngine includes live time and backup tab is monolith-only`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    VaultKeyRing.clearAll()
+    try {
+      // 1. VaultManager.AiPoolProfile & VaultKeyRing preserve thinkingMode="minimal" and "off"
+      val profileJson = org.json.JSONObject()
+        .put("id", "nv_call_min")
+        .put("label", "NVIDIA Call Minimal")
+        .put("provider", "nvidia")
+        .put("endpointUrl", "https://integrate.api.nvidia.com/v1/chat/completions")
+        .put("apiKey", "nvapi-test-12345")
+        .put("modelId", "nvidia/nemotron-3.5-lightning-30b-a3b")
+        .put("enabled", true)
+        .put("priority", 5)
+        .put("thinkingDisabled", false)
+        .put("thinkingMode", "minimal")
+        .put("roles", org.json.JSONArray().put("vika_call"))
+      val added = VaultKeyRing.upsertPoolProfile(profileJson.toString())
+      org.junit.Assert.assertTrue(added)
+      val poolAfter = VaultKeyRing.getRawPoolList()
+      assertEquals(1, poolAfter.size)
+      assertEquals("minimal", poolAfter[0].thinkingMode)
+      assertEquals(false, poolAfter[0].thinkingDisabled)
+      val rawRoundTrip = VaultManager.parseAiPoolJson(
+        org.json.JSONArray().put(poolAfter[0].toRawJson()).toString()
+      )
+      assertEquals("minimal", rawRoundTrip[0].thinkingMode)
+
+      val offProfile = org.json.JSONObject(profileJson.toString())
+        .put("id", "nv_call_off")
+        .put("thinkingDisabled", true)
+        .put("thinkingMode", "off")
+      org.junit.Assert.assertTrue(VaultKeyRing.upsertPoolProfile(offProfile.toString()))
+      val offEntry = VaultKeyRing.getRawPoolList().first { it.id == "nv_call_off" }
+      assertEquals("off", offEntry.thinkingMode)
+      assertEquals(true, offEntry.thinkingDisabled)
+
+      // 2. AiModelPolicy.shouldSendReasoningEffort honors off / minimal / auto
+      AiModelPolicy.clearReasoningEffortUnsupportedCache()
+      org.junit.Assert.assertNull(
+        AiModelPolicy.shouldSendReasoningEffort(
+          "https://integrate.api.nvidia.com/v1/chat/completions",
+          "nvidia/nemotron-3.5-lightning-30b-a3b",
+          thinkingDisabled = true,
+          thinkingMode = "off"
+        )
+      )
+      assertEquals(
+        "minimal",
+        AiModelPolicy.shouldSendReasoningEffort(
+          "https://integrate.api.nvidia.com/v1/chat/completions",
+          "nvidia/nemotron-3.5-lightning-30b-a3b",
+          thinkingDisabled = false,
+          thinkingMode = "minimal"
+        )
+      )
+      assertEquals(
+        "medium",
+        AiModelPolicy.shouldSendReasoningEffort(
+          "https://openrouter.ai/api/v1/chat/completions",
+          "deepseek/deepseek-v4-flash",
+          thinkingDisabled = false,
+          thinkingMode = "auto"
+        )
+      )
+
+      // 3. VikaCallManager.buildCallOpenAiPayloadJson omits reasoning_effort for NVIDIA when off, emits minimal when minimal
+      val msgs = org.json.JSONArray().put(org.json.JSONObject().put("role", "user").put("content", "Привет"))
+      val offPayload = VikaCallManager.buildCallOpenAiPayloadJson(
+        endpointUrl = "https://integrate.api.nvidia.com/v1/chat/completions",
+        providerTag = "nvidia",
+        modelId = "nvidia/nemotron-3.5-lightning-30b-a3b",
+        messages = msgs,
+        temperature = 0.92,
+        maxTokens = 160,
+        allowLoopback = false,
+        thinkingDisabled = true,
+        thinkingMode = "off"
+      )
+      org.junit.Assert.assertFalse("NVIDIA off mode must omit reasoning_effort", offPayload.has("reasoning_effort"))
+
+      val minPayload = VikaCallManager.buildCallOpenAiPayloadJson(
+        endpointUrl = "https://integrate.api.nvidia.com/v1/chat/completions",
+        providerTag = "nvidia",
+        modelId = "nvidia/nemotron-3.5-lightning-30b-a3b",
+        messages = msgs,
+        temperature = 0.92,
+        maxTokens = 160,
+        allowLoopback = false,
+        thinkingDisabled = false,
+        thinkingMode = "minimal"
+      )
+      assertEquals("minimal", minPayload.optString("reasoning_effort"))
+
+      // 4. PhaseEngine live phrase contains HH:MM clock time
+      val phrase = VikaCallManager.buildPhaseEngineCallPhrase(System.currentTimeMillis())
+      org.junit.Assert.assertTrue("PhaseEngine phrase missing HH:MM time: $phrase", Regex("""\d{2}:\d{2}""").containsMatchIn(phrase))
+
+      // 5. #module-stegano in index.html is strictly monolith-only with default folder hint
+      val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+      val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(html.contains("Download/БЕКАП ИНФЫ ТАНКА"))
+      org.junit.Assert.assertTrue(html.contains("id=\"btnExportMonolith\""))
+      org.junit.Assert.assertTrue(html.contains("id=\"btnImportMonolith\""))
+      org.junit.Assert.assertFalse(html.contains("id=\"steganoPassInput\""))
+      org.junit.Assert.assertFalse(html.contains("id=\"tankBackupPassInput\""))
+      org.junit.Assert.assertFalse(html.contains("id=\"tankgalPassInput\""))
+      org.junit.Assert.assertFalse(html.contains("id=\"presetPasteBtn\""))
+      org.junit.Assert.assertFalse(html.contains("id=\"qrInputText\""))
+      org.junit.Assert.assertFalse("app.js must not mention old 512KB PNG-stego limit", appJs.contains("512 КБ"))
+      org.junit.Assert.assertTrue(appJs.contains("Download/БЕКАП ИНФЫ ТАНКА"))
+    } finally {
+      VaultKeyRing.clearAll()
     }
   }
 }

@@ -135,8 +135,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var voiceFoodLauncher: ActivityResultLauncher<Intent>
     private lateinit var tankgalExportLauncher: ActivityResultLauncher<String>
     private lateinit var tankgalImportLauncher: ActivityResultLauncher<Array<String>>
-    private lateinit var monolithExportLauncher: ActivityResultLauncher<String>
-    private lateinit var monolithImportLauncher: ActivityResultLauncher<Array<String>>
+    private lateinit var monolithExportLauncher: ActivityResultLauncher<Intent>
+    private lateinit var monolithImportLauncher: ActivityResultLauncher<Intent>
     private lateinit var vikaAudioImportLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var vikaFolderImportLauncher: ActivityResultLauncher<Uri?>
     private lateinit var vikaVideoLoopPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>
@@ -447,7 +447,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        monolithExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        monolithExportLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             clearExternalFlowGrace()
             val cbName = pendingMonolithCallbackName
             val capturedGen = pendingMonolithSessionGen
@@ -459,6 +459,7 @@ class MainActivity : ComponentActivity() {
                 invokeJsCallback(cbName, JSONObject().put("ok", false).put("locked", true).toString())
                 return@registerForActivityResult
             }
+            val uri = if (result.resultCode == RESULT_OK) result.data?.data else null
             if (uri == null) {
                 invokeJsCallback(cbName, JSONObject().put("ok", false).put("cancelled", true).toString())
                 return@registerForActivityResult
@@ -489,7 +490,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        monolithImportLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        monolithImportLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             clearExternalFlowGrace()
             val cbName = pendingMonolithCallbackName
             val capturedGen = pendingMonolithSessionGen
@@ -501,6 +502,7 @@ class MainActivity : ComponentActivity() {
                 invokeJsCallback(cbName, JSONObject().put("ok", false).put("locked", true).toString())
                 return@registerForActivityResult
             }
+            val uri = if (result.resultCode == RESULT_OK) result.data?.data else null
             if (uri == null) {
                 invokeJsCallback(cbName, JSONObject().put("ok", false).put("cancelled", true).toString())
                 return@registerForActivityResult
@@ -1269,6 +1271,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun buildMonolithInitialUri(): Uri? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            android.provider.DocumentsContract.buildDocumentUri(
+                "com.android.externalstorage.documents",
+                "primary:Download/БЕКАП ИНФЫ ТАНКА"
+            )
+        } else null
+    }.getOrNull()
+
     fun launchMonolithExportPicker(password: String, callbackName: String) {
         mainHandler.post {
             if (!VaultManager.hasActiveSession() || VaultManager.getActiveSlot() != 0) {
@@ -1280,9 +1291,19 @@ class MainActivity : ComponentActivity() {
             pendingMonolithSessionGen = VaultManager.getSessionGeneration()
             pendingMonolithPass = password
             val stamp = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/octet-stream"
+                putExtra(Intent.EXTRA_TITLE, "veiny_tank_monolith_$stamp.tankmon")
+                buildMonolithInitialUri()?.let {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, it)
+                    }
+                }
+            }
             try {
                 launchExternalSystemFlow(ttlMs = 180_000L) {
-                    monolithExportLauncher.launch("veiny_tank_monolith_$stamp.tankmon")
+                    monolithExportLauncher.launch(intent)
                 }
             } catch (e: Exception) {
                 clearPendingMonolithState()
@@ -1301,9 +1322,18 @@ class MainActivity : ComponentActivity() {
             pendingMonolithCallbackName = callbackName
             pendingMonolithSessionGen = VaultManager.getSessionGeneration()
             pendingMonolithPass = password
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                buildMonolithInitialUri()?.let {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, it)
+                    }
+                }
+            }
             try {
                 launchExternalSystemFlow(ttlMs = 180_000L) {
-                    monolithImportLauncher.launch(arrayOf("*/*"))
+                    monolithImportLauncher.launch(intent)
                 }
             } catch (e: Exception) {
                 clearPendingMonolithState()

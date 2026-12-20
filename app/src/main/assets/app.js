@@ -1127,7 +1127,7 @@ window.updateVaultUsageUI = (overrideRes = null) => {
             barEl.style.background = "var(--success)";
         }
         if (stegoHintEl) {
-            stegoHintEl.innerText = "Сейф: — · Для PNG-стего лимит 512 КБ; если выше — используй .tank бэкап.";
+            stegoHintEl.innerText = "Сейф: — · Всё сохраняется одним зашифрованным файлом .tankmon";
             stegoHintEl.className = "text-xs text-muted";
         }
         return;
@@ -1147,13 +1147,8 @@ window.updateVaultUsageUI = (overrideRes = null) => {
         barEl.style.background = pct >= 80 ? "var(--danger)" : (pct >= 55 ? "var(--warning)" : "var(--success)");
     }
     if (stegoHintEl) {
-        if (usedBytes > 512 * 1024) {
-            stegoHintEl.innerText = `⚠️ Сейф ${usedKb} КБ (> 512 КБ)! Картинка PNG-стего не вместит весь сейф — выбери .tank файл!`;
-            stegoHintEl.className = "text-xs text-warning";
-        } else {
-            stegoHintEl.innerText = `Сейф: ${usedKb} / ${capKb} КБ · PNG-стего лимит: 512 КБ (влезает ✅)`;
-            stegoHintEl.className = "text-xs text-success";
-        }
+        stegoHintEl.innerText = `Сейф: ${usedKb} / ${capKb} КБ · всё сохраняется одним файлом .tankmon`;
+        stegoHintEl.className = "text-xs " + (pct >= 80 ? "text-warning" : "text-success");
     }
 };
 
@@ -1606,7 +1601,7 @@ window.wipeRuntimeSensitiveDom = () => {
         "photoContextInput", "photoFoodNameInput", "photoFoodB", "photoFoodF", "photoFoodU", "photoFoodKcal", "photoManualNoteInput",
         "dossierYear", "dossierBlood", "dossierHeight", "dossierWeight", "dossierAllergies", "dossierConditions", "dossierFullText",
         "dossierUserDesc", "galleryWeightInput", "galleryNoteInput",
-        "chatInput", "steganoPassInput", "tankBackupPassInput",
+        "chatInput",
         "oldCurrentPin", "newCurrentPin",
         "geminiTrainerKey", "geminiTrainerBackupKey", "trainerCustomUrl", "trainerCustomKey", "trainerCustomModel",
         "geminiVisionKey", "geminiVisionBackupKey", "visionCustomUrl", "visionCustomKey", "visionCustomModel",
@@ -1614,9 +1609,9 @@ window.wipeRuntimeSensitiveDom = () => {
         "customWaterInput", "customCaffeineInput", "quickFoodSearchInput", "quickFoodGramsInput",
         "customExName", "customExSets", "customExReps", "customExNote",
         "customTimerName", "customTimerWorkSec", "customTimerRestSec", "customTimerRounds",
-        "qrInputText", "squatPlanTextarea", "weeklyWorkoutTextarea",
+        "squatPlanTextarea", "weeklyWorkoutTextarea",
         "blackoutInputText", "termuxScriptPathInput", "termuxScriptArgsInput", "macroTitleInput", "macroPayloadInput",
-        "citySearchInput", "wizCitySearchInput", "wizHeightInput", "wizWeightInput", "wizWaterNormInput", "tankgalPassInput", "monolithPassInput",
+        "citySearchInput", "wizCitySearchInput", "wizHeightInput", "wizWeightInput", "wizWaterNormInput", "monolithPassInput",
         "rewardPhotoNoteInput", "dailyUserCommentInput",
         "aiPoolEditId", "aiPoolLabelInput", "aiPoolUrlInput", "aiPoolKeyInput", "aiPoolModelInput", "aiPoolPriorityInput",
         "vikaCallerLabelInput", "vikaTestPhraseInput",
@@ -1662,7 +1657,7 @@ window.wipeRuntimeSensitiveDom = () => {
         if (el) el.style.display = "none";
     });
     const stegoHint = document.getElementById("stegoVaultUsageHint");
-    if (stegoHint) stegoHint.innerText = "Сейф: — · Для PNG-стего лимит 512 КБ; если выше — используй .tank бэкап.";
+    if (stegoHint) stegoHint.innerText = "Сейф: — · Всё сохраняется одним зашифрованным файлом .tankmon";
     if (window.clearGallerySelectionUI) window.clearGallerySelectionUI(true);
     const dcBadge = document.getElementById("dailyCommentStatusBadge");
     if (dcBadge) {
@@ -4081,8 +4076,8 @@ window.HELP_TOPICS = {
         body: "Тест скорости психомоторной реакции: 5 замеров с калибровкой по кадру (rAF + pointerdown) или в нативном окне VSYNC Compose.\n\nЖми мгновенно при появлении красного сигнала. Личный baseline формируется после 3+ полных серий."
     },
     stegano: {
-        title: "🖼 Бэкапы, Стего и Пресеты",
-        body: "• PNG-Стего (AES-256-GCM + Deflate, лимит 512 КБ): прячет зашифрованную базу внутрь картинки (Alpha=255). В мессенджерах отправляй ТОЛЬКО как файл/документ без сжатия.\n• .tank — зашифрованный бинарный резерв всей базы.\n• .tankgal — потоковый зашифрованный архив фото (Слот 0).\n• .tankpreset.json — обмен рецептами, схемами БАДов и тренировок строго БЕЗ ключей, фото и досье."
+        title: "🧱 Единый монолит (.tankmon)",
+        body: "Один зашифрованный архив (AES-256-GCM, потоковая запись) со всем добром сразу: досье, подписи под фото, твои фотки, 18+ мотивация Вики, видео, голосовые записи, все API-ключи, пул провайдеров, выбранные модели, режимы раздумий, логи и расписание звонков.\n\nПо умолчанию папка: Download/БЕКАП ИНФЫ ТАНКА."
     },
     settings_keys: {
         title: "🤖 Ключи Gemini и RAM KeyRing",
@@ -4217,7 +4212,7 @@ window.verifyDomContract = () => {
         "squatPacerDisplay", "btnToggleSquatPacer",
         "blackoutStatusBadge", "blackoutCard", "blackoutDetailBox",
         "proIntegrationsDetails", "automationCapabilitiesBox", "macrosListContainer",
-        "citySearchInput", "citySearchResults", "onboardingWizardModal", "tankgalPassInput", "presetPasteBtn",
+        "citySearchInput", "citySearchResults", "onboardingWizardModal",
         "aiPoolListBox", "vikaCallCard", "btnPhotoCheckLiteChat", "galleryPostureResultBox",
         "dossierWaist", "dossierChest", "dossierBiceps", "btnAutoCalcWaterNorm", "btnOpenOfflineDigests",
         "photoSessionLogBox", "photoFollowUpInput", "sleepBedTime", "sleepWakeTime", "workoutOverloadHintBox",
