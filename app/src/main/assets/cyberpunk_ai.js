@@ -3328,17 +3328,33 @@ window.renderPhotographerSessionLogUI = () => {
     box.scrollTop = box.scrollHeight;
 };
 
+window.confirmClearPhotoSessionChatUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const log = ensureTodayDailyChatLog();
+    log.photographer = [];
+    if (window.closeAppModal) window.closeAppModal();
+    if (window.renderPhotographerSessionLogUI) window.renderPhotographerSessionLogUI();
+    if (window.saveUIState) window.saveUIState();
+    showToast("🧹 Чат разборов очищен");
+};
+
 window.clearPhotoSessionChatUI = () => {
     if (!window.assertVaultUnlocked()) return;
     const log = ensureTodayDailyChatLog();
     if (!Array.isArray(log.photographer) || log.photographer.length === 0) {
         return showToast("Чат разборов уже пуст");
     }
-    if (!confirm("Очистить чат разборов еды за 48ч? (Записанные в итог БЖУ блюда останутся)")) return;
-    log.photographer = [];
-    if (window.renderPhotographerSessionLogUI) window.renderPhotographerSessionLogUI();
-    if (window.saveUIState) window.saveUIState();
-    showToast("🧹 Чат разборов очищен");
+    if (window.openAppModal) {
+        window.openAppModal("🧹 Очистить разборы еды?", `
+            <p class="text-sm text-muted mb-2" style="line-height:1.45;">Очистить чат разборов еды за 48ч? Записанные в итог БЖУ блюда останутся.</p>
+            <div class="grid-2 gap-2">
+                <button type="button" class="btn btn-outline" onclick="closeAppModal()">Отмена</button>
+                <button type="button" class="btn btn-danger" onclick="confirmClearPhotoSessionChatUI()">Очистить</button>
+            </div>
+        `);
+        return;
+    }
+    window.confirmClearPhotoSessionChatUI();
 };
 
 window.askPhotographerFollowUpUI = async () => {
@@ -5457,7 +5473,10 @@ window.onAiPoolModelSelectChanged = (val) => {
     const modInput = document.getElementById("aiPoolModelInput");
     const adv = document.getElementById("aiPoolAdvancedDetails");
     if (val === "__custom__") {
-        if (adv) adv.open = true;
+        if (adv) {
+            adv.open = true;
+            if (window.openAccordionsForElement) window.openAccordionsForElement(adv);
+        }
         if (modInput) {
             modInput.value = "";
             modInput.focus();
@@ -5521,7 +5540,10 @@ window.onReserveModelChanged = (role, modelVal) => {
     const modEl = document.getElementById(isVision ? "visionCustomModel" : "trainerCustomModel");
     const adv = document.getElementById(isVision ? "visionReserveAdvancedDetails" : "trainerReserveAdvancedDetails");
     if (modelVal === "__custom__") {
-        if (adv) adv.open = true;
+        if (adv) {
+            adv.open = true;
+            if (window.openAccordionsForElement) window.openAccordionsForElement(adv);
+        }
         if (modEl) {
             modEl.value = "";
             modEl.focus();
@@ -5735,6 +5757,14 @@ window.editAiPoolProfileUI = (profileId) => {
     setC("aiPoolRoleVision", roles.includes("vision"));
     setC("aiPoolRoleVoice", roles.includes("voice_call"));
     window.refreshAiPoolCascadeOptions({ syncEndpoint: false, autoSelectFirst: false });
+    const poolAnchor = document.getElementById("settingsAccPool") || document.getElementById("aiPoolProviderSelect");
+    if (poolAnchor) {
+        if (window.openAccordionsForElement) window.openAccordionsForElement(poolAnchor);
+        else if (poolAnchor.tagName === "DETAILS") poolAnchor.open = true;
+        if (poolAnchor.scrollIntoView) {
+            try { poolAnchor.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (_) {}
+        }
+    }
     showToast(`✏️ Редактируем «${prof.label}» (ключ можно не вводить заново)`);
 };
 
@@ -7067,7 +7097,11 @@ window.openPersonalGalleryFromAvatarCard = () => {
     window.setGalleryFilter("personal");
     setTimeout(() => {
         const el = document.getElementById("personalDossierGalleryCard");
-        if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
+        if (el) {
+            if (window.openAccordionsForElement) window.openAccordionsForElement(el);
+            else if (el.tagName === "DETAILS") el.open = true;
+            if (el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
     }, 80);
 };
 
@@ -8344,6 +8378,8 @@ window.ingestBlackoutTextUI = () => {
             };
             renderBlackoutStatusObj(res);
             if (inp) inp.value = "";
+            const boDet = document.getElementById("blackoutInputDetails");
+            if (boDet) boDet.open = false;
             if (window.flushVaultNow) window.flushVaultNow(); else if (window.saveUIState) window.saveUIState();
             if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
             if (window.drainNativeCoachMessages) window.drainNativeCoachMessages(true);

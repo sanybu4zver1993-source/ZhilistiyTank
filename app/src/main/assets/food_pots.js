@@ -1033,6 +1033,7 @@ window.onUnifiedVoiceResult = (resStr) => {
             el.value = clean;
         }
         if (typeof cfg.onAfter === "function") cfg.onAfter(clean);
+        if (window.openAccordionsForElement) window.openAccordionsForElement(el);
         el.focus();
         showToast("🎤 Распознано");
     } catch (_) {}
@@ -1633,7 +1634,11 @@ window.quickAddPotIngredient = (key) => {
         const gSel = document.getElementById("potGrainSelect");
         const gInp = document.getElementById("potGrainGramsInput");
         if (gSel) gSel.value = key;
-        if (gInp) { gInp.disabled = false; gInp.focus(); }
+        if (gInp) {
+            if (window.openAccordionsForElement) window.openAccordionsForElement(gInp);
+            gInp.disabled = false;
+            gInp.focus();
+        }
         window.updatePotLivePreview();
         showToast(`🌾 Выбрана крупа: ${key}`);
         return;

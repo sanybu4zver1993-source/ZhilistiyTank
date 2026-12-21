@@ -6522,5 +6522,61 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(appJs.contains("manualFoodFieldsDetails"))
     org.junit.Assert.assertTrue(appJs.contains("manualDet.open = true"))
   }
+
+  @Test
+  fun part4AccordionDeepLinksAndLockReset_workCleanly() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    val cyberJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    val foodJs = context.assets.open("food_pots.js").bufferedReader().use { it.readText() }
+
+    val idMatches = Regex("""\bid\s*=\s*["']([^"']+)["']""").findAll(html).map { it.groupValues[1] }.toList()
+    val duplicateIds = idMatches.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate DOM ids found in index.html: $duplicateIds", duplicateIds.isEmpty())
+
+    val openDetails = Regex("""<details\b""").findAll(html).count()
+    val closeDetails = Regex("""</details>""").findAll(html).count()
+    assertEquals("Unbalanced <details> tags in index.html", openDetails, closeDetails)
+
+    org.junit.Assert.assertTrue(appJs.contains("window.openAccordionsForElement ="))
+    org.junit.Assert.assertTrue(appJs.contains("""details.settings-acc, details.settings-subacc"""))
+    org.junit.Assert.assertTrue(appJs.contains("""det.id === "vikaSlotsDetails""""))
+
+    org.junit.Assert.assertTrue(cyberJs.contains("""document.getElementById("settingsAccPool")"""))
+    org.junit.Assert.assertTrue(cyberJs.contains("""document.getElementById("personalDossierGalleryCard")"""))
+    org.junit.Assert.assertTrue(cyberJs.contains("""document.getElementById("blackoutInputDetails")"""))
+    org.junit.Assert.assertTrue(cyberJs.contains("if (boDet) boDet.open = false;"))
+    org.junit.Assert.assertTrue(cyberJs.contains("window.openAccordionsForElement(adv)"))
+
+    org.junit.Assert.assertTrue(foodJs.contains("window.openAccordionsForElement(el)"))
+    org.junit.Assert.assertTrue(foodJs.contains("window.openAccordionsForElement(gInp)"))
+  }
+
+  @Test
+  fun part5BloodGroupLayoutAndUiPolish_workCleanly() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    val cyberJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+
+    val idMatches = Regex("""\bid\s*=\s*["']([^"']+)["']""").findAll(html).map { it.groupValues[1] }.toList()
+    val duplicateIds = idMatches.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate DOM ids found in index.html: $duplicateIds", duplicateIds.isEmpty())
+
+    val openDetails = Regex("""<details\b""").findAll(html).count()
+    val closeDetails = Regex("""</details>""").findAll(html).count()
+    assertEquals("Unbalanced <details> tags in index.html", openDetails, closeDetails)
+
+    org.junit.Assert.assertTrue(html.contains("""id="dossierBloodPresetSelect" class="cascade-select" style="width:100%;""""))
+    org.junit.Assert.assertTrue(html.contains("""<option value="__custom__">Другое (вручную)</option>"""))
+    org.junit.Assert.assertTrue(html.contains("""id="dossierBlood" class="mt-1" style="display:none; width:100%;""""))
+    org.junit.Assert.assertTrue(html.contains("""id="vikaImportCategorySelect" style="width:100%;""""))
+    org.junit.Assert.assertTrue(html.contains("""style="cursor:pointer; min-height:48px;">"""))
+    org.junit.Assert.assertTrue(appJs.contains("""bloodSel.value = "__custom__";"""))
+    org.junit.Assert.assertTrue(appJs.contains("""if (val === "__custom__")"""))
+    org.junit.Assert.assertFalse(cyberJs.contains("""if (!confirm("Очистить чат разборов еды"""))
+    org.junit.Assert.assertTrue(cyberJs.contains("window.confirmClearPhotoSessionChatUI = () =>"))
+  }
 }
 

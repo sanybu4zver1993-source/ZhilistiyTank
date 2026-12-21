@@ -432,20 +432,19 @@
                             </div>
                             <div class="input-group">
                                 <label>Группа крови</label>
-                                <div class="flex gap-1">
-                                    <select id="dossierBloodPresetSelect" class="cascade-select" style="flex:1;" aria-label="Быстрый выбор группы крови" onchange="onDossierBloodPresetChanged(this.value)">
-                                        <option value="">Выбор ▾</option>
-                                        <option value="I (O)+">I (O)+</option>
-                                        <option value="I (O)-">I (O)-</option>
-                                        <option value="II (A)+">II (A)+</option>
-                                        <option value="II (A)-">II (A)-</option>
-                                        <option value="III (B)+">III (B)+</option>
-                                        <option value="III (B)-">III (B)-</option>
-                                        <option value="IV (AB)+">IV (AB)+</option>
-                                        <option value="IV (AB)-">IV (AB)-</option>
-                                    </select>
-                                    <input type="text" id="dossierBlood" style="flex:1; min-width:0;" placeholder="Напр: II (A)+" onchange="saveDossier()">
-                                </div>
+                                <select id="dossierBloodPresetSelect" class="cascade-select" style="width:100%;" aria-label="Выбор группы крови" onchange="onDossierBloodPresetChanged(this.value)">
+                                    <option value="">Не выбрана</option>
+                                    <option value="I (O)+">I (O)+</option>
+                                    <option value="I (O)-">I (O)-</option>
+                                    <option value="II (A)+">II (A)+</option>
+                                    <option value="II (A)-">II (A)-</option>
+                                    <option value="III (B)+">III (B)+</option>
+                                    <option value="III (B)-">III (B)-</option>
+                                    <option value="IV (AB)+">IV (AB)+</option>
+                                    <option value="IV (AB)-">IV (AB)-</option>
+                                    <option value="__custom__">Другое (вручную)</option>
+                                </select>
+                                <input type="text" id="dossierBlood" class="mt-1" style="display:none; width:100%;" placeholder="Напр: II (A)+" onchange="saveDossier()">
                             </div>
                         </div>
 
@@ -485,22 +484,20 @@
                             <textarea id="dossierConditions" rows="2" placeholder="Гастрит, травма плеча..." onchange="saveDossier()"></textarea>
                         </div>
 
-                        <div class="grid-2 gap-2">
-                            <div class="input-group">
-                                <label>Главная цель</label>
-                                <select id="dossierGoal" onchange="saveDossier()">
-                                    <option value="maintenance">Поддержание</option>
-                                    <option value="fat_loss">Сушка</option>
-                                    <option value="muscle_gain">Масса</option>
-                                    <option value="rehab">Восстановление ЦНС</option>
-                                </select>
-                            </div>
-                            <div class="input-group">
-                                <label>Норма воды (мл)</label>
-                                <div class="flex gap-1">
-                                    <input type="number" id="dossierWaterNorm" placeholder="3000" style="flex:1;" onchange="saveDossier()">
-                                    <button type="button" id="btnAutoCalcWaterNorm" class="btn btn-outline btn-sm" style="width:auto; flex-shrink:0;" onclick="autoCalcWaterNormFromWeight()" title="Рассчитать норму по весу и цели">🧪 По науке</button>
-                                </div>
+                        <div class="input-group">
+                            <label>Главная цель</label>
+                            <select id="dossierGoal" onchange="saveDossier()">
+                                <option value="maintenance">Поддержание</option>
+                                <option value="fat_loss">Сушка</option>
+                                <option value="muscle_gain">Масса</option>
+                                <option value="rehab">Восстановление ЦНС</option>
+                            </select>
+                        </div>
+                        <div class="input-group">
+                            <label>Норма воды (мл)</label>
+                            <div class="flex gap-1">
+                                <input type="number" id="dossierWaterNorm" placeholder="3000" style="flex:1;" onchange="saveDossier()">
+                                <button type="button" id="btnAutoCalcWaterNorm" class="btn btn-outline btn-sm" style="width:auto; flex-shrink:0;" onclick="autoCalcWaterNormFromWeight()" title="Рассчитать норму по весу и цели">🧪 По науке</button>
                             </div>
                         </div>
 
@@ -1319,7 +1316,7 @@
                                 <button class="btn btn-outline btn-sm" style="width:auto;" onclick="openSuppsInventoryModal()">⚙️ Банки</button>
                             </div>
                         </div>
-                        <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer;">
+                        <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:48px;">
                             <input type="checkbox" id="showArchivedSuppsToggle" class="checkbox" style="width:18px;height:18px;" onchange="renderSupps()">
                             Показать скрытые / архивные БАДы
                         </label>
@@ -2025,8 +2022,8 @@
                                     <span class="settings-acc-chevron" aria-hidden="true">▾</span>
                                 </summary>
                                 <div class="settings-subacc-body">
-                                    <div class="flex gap-2">
-                                        <select id="vikaImportCategorySelect" style="flex:1;">
+                                    <div class="flex-col gap-1">
+                                        <select id="vikaImportCategorySelect" style="width:100%;">
                                             <option value="auto" selected>✨ Авто по имени</option>
                                             <option value="general">📲 Общие</option>
                                             <option value="morning">☀️ Утро</option>
@@ -2035,8 +2032,10 @@
                                             <option value="tease">😈 Подкол</option>
                                             <option value="care">❤️ Забота / Вода</option>
                                         </select>
-                                        <button type="button" class="btn btn-primary btn-sm" style="width:auto;" onclick="importVikaClipsUI()">🎵 .ogg</button>
-                                        <button type="button" class="btn btn-outline btn-sm" style="width:auto;" onclick="importVikaFolderClipsUI()">📁</button>
+                                        <div class="grid-2 gap-1">
+                                            <button type="button" class="btn btn-primary btn-sm" onclick="importVikaClipsUI()">🎵 Импорт .ogg</button>
+                                            <button type="button" class="btn btn-outline btn-sm" onclick="importVikaFolderClipsUI()">📁 Папка</button>
+                                        </div>
                                     </div>
                                     <div id="vikaClipsListBox" class="flex-col gap-1 mt-1"></div>
                                 </div>

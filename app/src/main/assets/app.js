@@ -58,6 +58,19 @@ window.showToast = (msg) => {
     setTimeout(() => { if (t.parentNode) t.remove(); }, 2500);
 };
 
+window.openAccordionsForElement = (target) => {
+    const el = typeof target === "string" ? document.getElementById(target) : target;
+    if (!el) return null;
+    let node = el;
+    while (node && node !== document.body) {
+        if (node.tagName === "DETAILS" && !node.open) {
+            node.open = true;
+        }
+        node = node.parentElement;
+    }
+    return el;
+};
+
 window.pasteInputFromClipboardUI = async (inputId, afterFn) => {
     const el = document.getElementById(inputId);
     if (!el) return;
@@ -73,6 +86,7 @@ window.pasteInputFromClipboardUI = async (inputId, afterFn) => {
         } catch (_) {}
     }
     if (!txt) {
+        window.openAccordionsForElement(el);
         el.focus();
         return showToast("📋 Буфер обмена пуст — вставь вручную через удержание в поле");
     }
@@ -1744,6 +1758,9 @@ window.wipeRuntimeSensitiveDom = () => {
     if (autoNotifCb) autoNotifCb.checked = false;
     const proDet = document.getElementById("proIntegrationsDetails");
     if (proDet) proDet.open = false;
+    document.querySelectorAll("details.settings-acc, details.settings-subacc").forEach(det => {
+        det.open = (det.id === "vikaSlotsDetails");
+    });
     ["foodKcalBar", "bBar", "fBar", "uBar", "vaultStorageBar"].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.style.width = "0%";
@@ -2019,7 +2036,23 @@ window.calcScientificWaterNormUI = () => {
 window.loadDossierUI = () => {
     const d = AppState.dossier || {};
     document.getElementById("dossierYear").value = d.year || "";
-    document.getElementById("dossierBlood").value = d.blood || "";
+    const bloodVal = String(d.blood || "").trim();
+    const bloodInp = document.getElementById("dossierBlood");
+    const bloodSel = document.getElementById("dossierBloodPresetSelect");
+    if (bloodInp) bloodInp.value = bloodVal;
+    if (bloodSel) {
+        const hasPreset = Array.from(bloodSel.options).some(o => o.value === bloodVal && bloodVal !== "__custom__");
+        if (!bloodVal) {
+            bloodSel.value = "";
+            if (bloodInp) bloodInp.style.display = "none";
+        } else if (hasPreset) {
+            bloodSel.value = bloodVal;
+            if (bloodInp) bloodInp.style.display = "none";
+        } else {
+            bloodSel.value = "__custom__";
+            if (bloodInp) bloodInp.style.display = "block";
+        }
+    }
     document.getElementById("dossierHeight").value = d.height || "";
     document.getElementById("dossierWeight").value = d.weight || "";
     if (document.getElementById("dossierWaist")) document.getElementById("dossierWaist").value = d.waist || "";
@@ -2710,6 +2743,7 @@ window.applyFoodPreset = (name, b, f, u, k) => {
     }
     const manualDet = document.getElementById("manualFoodFieldsDetails");
     if (manualDet) manualDet.open = true;
+    if (window.openAccordionsForElement && nameEl) window.openAccordionsForElement(nameEl);
     if (nameEl && nameEl.scrollIntoView) {
         try { nameEl.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {}
     }
@@ -4527,10 +4561,14 @@ window.verifyDomContract = () => {
 window.onDossierBloodPresetChanged = (val) => {
     const inp = document.getElementById("dossierBlood");
     if (!inp) return;
-    if (val) {
-        inp.value = val;
-        if (window.saveDossier) window.saveDossier();
+    if (val === "__custom__") {
+        inp.style.display = "block";
+        inp.focus();
+        return;
     }
+    inp.style.display = "none";
+    inp.value = val || "";
+    if (window.saveDossier) window.saveDossier();
 };
 
 window.onCustomExPresetChanged = (val) => {
