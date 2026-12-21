@@ -1249,8 +1249,8 @@ window.renderCustomExercisesUI = () => {
                     <div class="text-xs text-muted">${meta}</div>
                 </div>
                 <div class="flex gap-1 align-center" style="flex-shrink:0;">
-                    <button type="button" class="btn btn-success btn-sm" style="width:auto; min-height:34px; padding:4px 8px;" data-ex-log="${escapeHtml(ex.id)}" title="Зачесть выполнение">✅</button>
-                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:34px; padding:4px 8px; color:var(--danger);" data-ex-del="${escapeHtml(ex.id)}" title="Удалить упражнение">✖</button>
+                    <button type="button" class="btn btn-success btn-sm" style="width:48px; min-width:48px; min-height:48px; padding:0;" data-ex-log="${escapeHtml(ex.id)}" title="Зачесть выполнение">✅</button>
+                    <button type="button" class="btn btn-outline btn-sm" style="width:48px; min-width:48px; min-height:48px; padding:0; color:var(--danger);" data-ex-del="${escapeHtml(ex.id)}" title="Удалить упражнение">✖</button>
                 </div>
             </div>
         `;
@@ -2722,29 +2722,29 @@ window.openSuppsInventoryModal = () => {
             <div class="card bg-dark mb-1 supp-inv-row" data-inv-search="${escapeHtml((item.label || key).toLowerCase())}" style="padding:8px;">
                 <div class="flex justify-between align-center mb-1 gap-1">
                     <span class="text-xs font-bold">${escapeHtml(item.label)}</span>
-                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-height:30px; padding:2px 8px;" data-action="toggle-archive-supp" data-supp-id="${escapeHtml(key)}">${archText}</button>
+                    <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px; padding:6px 10px;" data-action="toggle-archive-supp" data-supp-id="${escapeHtml(key)}">${archText}</button>
                 </div>
                 <div class="grid-2 gap-1 mb-1">
                     <div class="input-group">
                         <label style="font-size:10px;">Остаток (${escapeHtml(item.unit || "шт")})</label>
-                        <input type="number" style="min-height:34px;padding:4px 8px;font-size:12px;" data-inv-qty="${escapeHtml(key)}" value="${AppState.suppsInventory[key] ?? 0}">
+                        <input type="number" style="min-height:48px;padding:6px 8px;font-size:13px;" data-inv-qty="${escapeHtml(key)}" value="${AppState.suppsInventory[key] ?? 0}">
                     </div>
                     <div class="input-group">
                         <label style="font-size:10px;">Норма / день</label>
-                        <input type="number" min="1" max="20" style="min-height:34px;padding:4px 8px;font-size:12px;" data-inv-daily="${escapeHtml(key)}" value="${item.dailyDose ?? 1}">
+                        <input type="number" min="1" max="20" style="min-height:48px;padding:6px 8px;font-size:13px;" data-inv-daily="${escapeHtml(key)}" value="${item.dailyDose ?? 1}">
                     </div>
                 </div>
                 <div class="grid-2 gap-1">
                     <div class="input-group">
                         <label style="font-size:10px;">Доза (${escapeHtml(item.doseUnit || "мг")})</label>
-                        <input type="number" step="0.1" style="min-height:34px;padding:4px 8px;font-size:12px;" data-inv-mg="${escapeHtml(key)}" value="${item.doseMg ?? 0}">
+                        <input type="number" step="0.1" style="min-height:48px;padding:6px 8px;font-size:13px;" data-inv-mg="${escapeHtml(key)}" value="${item.doseMg ?? 0}">
                     </div>
                     <div class="input-group">
                         <label style="font-size:10px;">Срок (ММ.ГГГГ)</label>
-                        <input type="text" style="min-height:34px;padding:4px 8px;font-size:12px;" data-inv-exp="${escapeHtml(key)}" value="${escapeHtml(item.expiresAt || "")}" placeholder="12.2027">
+                        <input type="text" style="min-height:48px;padding:6px 8px;font-size:13px;" data-inv-exp="${escapeHtml(key)}" value="${escapeHtml(item.expiresAt || "")}" placeholder="12.2027">
                     </div>
                 </div>
-                <input type="text" class="mt-1" style="min-height:32px;padding:4px 8px;font-size:11px;" data-inv-lot="${escapeHtml(key)}" value="${escapeHtml(item.lot || "")}" placeholder="Заметка / курс / серия">
+                <input type="text" class="mt-1" style="min-height:48px;padding:6px 8px;font-size:12px;" data-inv-lot="${escapeHtml(key)}" value="${escapeHtml(item.lot || "")}" placeholder="Заметка / курс / серия">
             </div>
         `;
     }).join("");

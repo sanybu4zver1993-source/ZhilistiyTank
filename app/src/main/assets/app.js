@@ -677,7 +677,7 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.dailyChatLog = {
         day: today,
         trainer: Array.isArray(rawDailyChat.trainer) ? rawDailyChat.trainer.filter(keepRecentChatItem).slice(-100) : [],
-        photographer: Array.isArray(rawDailyChat.photographer) ? rawDailyChat.photographer.filter(keepRecentChatItem).slice(-40) : []
+        photographer: Array.isArray(rawDailyChat.photographer) ? rawDailyChat.photographer.filter(keepRecentChatItem).slice(-80) : []
     };
 
     merged.avatars = safePlainAssign(Object.assign({}, def.avatars), safeRaw.avatars);
@@ -1307,7 +1307,7 @@ window.checkDailyReset = () => {
         AppState.dailyChatLog = {
             day: today,
             trainer: pruneChatList(AppState.dailyChatLog?.trainer, 100),
-            photographer: pruneChatList(AppState.dailyChatLog?.photographer, 40)
+            photographer: pruneChatList(AppState.dailyChatLog?.photographer, 80)
         };
         const prevSkipPref = AppState.dailyComment?.skipCompleted !== false;
         AppState.dailyComment = {
@@ -1325,7 +1325,7 @@ window.checkDailyReset = () => {
             AppState.dailyChatLog = {
                 day: today,
                 trainer: pruneChatList(AppState.dailyChatLog?.trainer, 100),
-                photographer: pruneChatList(AppState.dailyChatLog?.photographer, 40)
+                photographer: pruneChatList(AppState.dailyChatLog?.photographer, 80)
             };
         }
         if (!AppState.dailyComment || AppState.dailyComment.day !== today) {
@@ -1810,6 +1810,8 @@ window.showModule = (id) => {
     const target = document.getElementById(`module-${id}`);
     if (!target) return;
     window.activeModuleId = id;
+    const isImmersiveChat = id === "chat" || id === "photographer";
+    document.body.classList.toggle("chat-immersive-mode", isImmersiveChat);
     document.querySelectorAll(".module").forEach(el => el.classList.remove("active"));
     target.classList.add("active");
     document.querySelectorAll(".nav-btn").forEach(btn => {
@@ -1837,8 +1839,15 @@ window.showModule = (id) => {
         if (window.renderDossierGalleryUI) window.renderDossierGalleryUI();
         if (window.renderRewardGalleryUI) window.renderRewardGalleryUI();
     }
-    if ((id === "chat" || id === "photographer") && window.loadApiKeysUI) {
-        window.loadApiKeysUI();
+    if (id === "chat" || id === "photographer") {
+        if (window.loadApiKeysUI) window.loadApiKeysUI();
+        if (id === "photographer" && window.renderPhotographerSessionLogUI) {
+            window.renderPhotographerSessionLogUI();
+        }
+        setTimeout(() => {
+            const box = document.getElementById(id === "chat" ? "chatHistory" : "photoSessionLogBox");
+            if (box) box.scrollTop = box.scrollHeight;
+        }, 40);
     }
     if (id === "settings") {
         if (window.refreshExactAlarmStatus) window.refreshExactAlarmStatus();

@@ -3548,7 +3548,7 @@ class ExampleRobolectricTest {
       "const isKeyless = window.isKeylessCustomEndpoint(url);",
       "const visionRoute = window.getActiveAiRouteSummary(\"vision\");",
       "sourceLabel === \"Вика Vision\"",
-      "btn.innerText = \"🚀 Отправить / Уточнить\""
+      "btn.innerText = \"🚀 Отправить\""
     ).forEach { token ->
       org.junit.Assert.assertTrue("cyberpunk_ai.js missing Part Zh token: $token", aiJs.contains(token))
     }
@@ -6646,6 +6646,45 @@ class ExampleRobolectricTest {
     assertEquals(0, VikaCallManager.CallConfig().redialOnDeclineMinutes)
     assertEquals("supps", VikaCallManager.normalizeScenario("vitamins"))
     org.junit.Assert.assertTrue(VikaCallManager.scenarioLabelRu("supps").contains("БАДы"))
+  }
+
+  @Test
+  fun finalImmersiveChatVikaVisionParity_andTouchTargets_workCleanly() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val css = context.assets.open("style.css").bufferedReader().use { it.readText() }
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+    val potsJs = context.assets.open("food_pots.js").bufferedReader().use { it.readText() }
+
+    // 1. Both chats open directly as full-viewport messenger (no separate fullscreen overlay)
+    org.junit.Assert.assertTrue(html.contains("id=\"btnChatBackToMenu\""))
+    org.junit.Assert.assertTrue(html.contains("id=\"chatToolsDrawer\""))
+    org.junit.Assert.assertTrue(html.contains("id=\"photoToolsDrawer\""))
+    org.junit.Assert.assertFalse(css.contains(".fullscreen-chat-overlay"))
+    org.junit.Assert.assertTrue(css.contains("body.chat-immersive-mode #module-chat.active"))
+    org.junit.Assert.assertTrue(css.contains("body.chat-immersive-mode #module-photographer.active"))
+    org.junit.Assert.assertTrue(appJs.contains("const isImmersiveChat = id === \"chat\" || id === \"photographer\";"))
+    org.junit.Assert.assertTrue(appJs.contains("document.body.classList.toggle(\"chat-immersive-mode\", isImmersiveChat);"))
+
+    // 2. Unified Vika persona & multi-turn follow-up + 48h/80-entry instant vault persistence
+    org.junit.Assert.assertTrue(aiJs.contains("window.toggleChatToolsDrawer = (drawerId)"))
+    org.junit.Assert.assertTrue(aiJs.contains("buildAvatarPromptContext(\"vision\", msg)"))
+    org.junit.Assert.assertTrue(aiJs.contains("\"update_dish\""))
+    org.junit.Assert.assertTrue(aiJs.contains("recordDailyPhotographerEntry"))
+    org.junit.Assert.assertTrue(aiJs.contains(".slice(-80)"))
+    org.junit.Assert.assertTrue(appJs.contains(".slice(-80)"))
+    org.junit.Assert.assertTrue(appJs.contains("pruneChatList(AppState.dailyChatLog?.photographer, 80)"))
+    org.junit.Assert.assertTrue(aiJs.contains("data-photo-speak"))
+    org.junit.Assert.assertTrue(aiJs.contains("data-photo-copy"))
+    org.junit.Assert.assertFalse(aiJs.contains("Сервисный пересчёт порции"))
+
+    // 3. Touch targets >= 48px and responsive pot row
+    org.junit.Assert.assertFalse(cnsJs.contains("min-height:34px"))
+    org.junit.Assert.assertFalse(cnsJs.contains("min-height:30px"))
+    org.junit.Assert.assertTrue(cnsJs.contains("min-width:48px; min-height:48px"))
+    org.junit.Assert.assertTrue(potsJs.contains("data-action=\"remove-row\""))
   }
 }
 

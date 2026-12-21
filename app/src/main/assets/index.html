@@ -44,7 +44,7 @@
             } catch (_) {}
             if (window.AIRouter) window.AIRouter.cache = {};
             if (window.createDefaultState) window.AppState = window.createDefaultState();
-            document.body.classList.remove('lockscreen-sos-mode');
+            document.body.classList.remove('lockscreen-sos-mode', 'chat-immersive-mode');
             if (window.closeAppModal) window.closeAppModal();
             if (window.wipeRuntimeSensitiveDom) window.wipeRuntimeSensitiveDom();
             const appBox = document.getElementById('appContainer');
@@ -146,7 +146,7 @@
         <div class="modal-box">
             <div class="flex justify-between align-center mb-2">
                 <h3 id="appModalTitle" style="margin:0;">Меню</h3>
-                <button class="btn btn-outline btn-sm" style="width:auto;" onclick="closeAppModal()">✖</button>
+                <button class="btn btn-outline btn-sm" style="width:auto; min-width:48px;" onclick="closeAppModal()">✖</button>
             </div>
             <div id="appModalBody"></div>
         </div>
@@ -249,6 +249,7 @@
     <div id="appContainer" class="app-container" style="display:none;">
         <header>
             <div class="header-top">
+                <button type="button" id="btnChatBackToMenu" class="btn btn-outline btn-sm" onclick="showModule('dashboard')" title="Назад в меню">← Меню</button>
                 <h1 data-i18n="app_title">Дневник</h1>
                 <button class="btn btn-outline btn-sm" style="width:auto;" onclick="lockToStealth()" data-i18n="lock_hide_btn" data-i18n-title="lock_hide_btn" title="Скрыть">🔒 Скрыть</button>
             </div>
@@ -304,7 +305,7 @@
                             <h3 data-i18n="blackout_title">⚡ График света (ЧОЕ / ДТЭК)</h3>
                             <div class="card-head-actions">
                                 <button type="button" class="help-dot-btn" onclick="openHelpTopic('blackout')" aria-label="Справка по графику света">?</button>
-                                <button class="btn btn-outline btn-sm" style="width:auto;" onclick="refreshBlackoutUI(true)">🔄</button>
+                                <button class="btn btn-outline btn-sm" style="width:auto; min-width:48px;" onclick="refreshBlackoutUI(true)">🔄</button>
                             </div>
                         </div>
                         <div id="blackoutDetailBox" class="text-sm text-muted mb-1">График не загружен.</div>
@@ -836,69 +837,100 @@
                     </div>
                 </div>
 
-                <!-- 3.5. ИИ-ФОТОГРАФ ЕДЫ -->
+                <!-- 3.5. ИИ-ФОТОГРАФ ЕДЫ (FULLSCREEN ЧАТ С ВИКОЙ) -->
                 <div id="module-photographer" class="module">
-                    <div class="flex justify-between align-center mb-2 gap-2">
-                        <div class="flex align-center gap-2">
+                    <div class="chat-topbar">
+                        <div class="chat-topbar-left">
                             <img id="visionHeaderAvatarImg" class="avatar-header-thumb" src="avatars/avatar_photographer.jpg" alt="Аватар Vision" onclick="openAvatarPickerModal('vision')" title="Сменить аватар сервиса еды">
-                            <h2 style="margin:0;">📷 Разбор еды · Вика</h2>
+                            <h2>📷 Вика · Еда</h2>
                         </div>
-                        <span id="visionModelBadge" class="badge-pill">Модель не выбрана</span>
-                    </div>
-
-                    <div id="visionModuleKeyWarning" class="text-xs text-warning mb-2" style="display:none;"></div>
-
-                    <div class="card flex-col gap-2 mb-2" style="padding:10px;">
-                        <div class="grid-2 gap-2 align-center">
-                            <div class="input-group" style="margin:0;">
-                                <label>🎭 Стиль общения</label>
-                                <select id="visionStyleSelect" onchange="onAiStyleChanged('vision', this.value)">
-                                    <option value="cheeky_wife">😈 Дерзкая кибер-жена</option>
-                                    <option value="strict_coach">🦾 Жёсткий тренер</option>
-                                    <option value="calm_med">🩺 Спокойный врач</option>
-                                </select>
-                            </div>
-                            <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:48px;">
-                                <input type="checkbox" id="visionSyncStyleCheck" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="onSyncAiStylesChanged(this.checked)">
-                                <span>🔗 Синхр. с Тренером и Пушами</span>
-                            </label>
-                        </div>
-                    </div>
-
-                    <div class="card flex-col gap-2 mb-2">
-                        <div class="card-head">
-                            <h3>📸 Оценка тарелки</h3>
+                        <div class="chat-topbar-right">
+                            <span id="visionModelBadge" class="badge-pill">Модель не выбрана</span>
+                            <button type="button" id="btnPhotoToolsToggle" class="btn btn-outline btn-sm compact-icon-btn" onclick="toggleChatToolsDrawer('photoToolsDrawer')" title="Инструменты, стиль и текстовый ввод" aria-label="Инструменты разбора еды">⚙️</button>
                             <button type="button" class="help-dot-btn" onclick="openHelpTopic('photo_food')" aria-label="Справка по разбору еды">?</button>
                         </div>
-
-                        <div class="grid-2 gap-2">
-                            <button class="btn btn-primary" id="btnCameraFood" onclick="takeFoodCameraPhoto()">📸 Сфоткать</button>
-                            <button class="btn btn-success" id="btnGalleryFood" onclick="pickFoodPhoto()">🖼 Из галереи</button>
-                        </div>
-
-                        <div class="input-group">
-                            <label>Подсказка к тарелке (можно голосом)</label>
-                            <div class="flex gap-1 align-center">
-                                <input type="text" id="photoContextInput" placeholder="Напр: тарелка 24см, жарил на масле" style="flex:1; min-width:0;">
-                                <button type="button" class="btn btn-outline btn-sm compact-icon-btn" id="btnVoicePhoto" onclick="startVoicePhotoHint()" title="Голосовой ввод">🎤</button>
-                            </div>
-                        </div>
-
-                        <div id="photoPreviewWrap" class="flex-col gap-2" style="display:none;">
-                            <img id="photoPreviewImg" class="photo-preview-img" alt="Предпросмотр блюда">
-                            <button class="btn btn-outline btn-sm" onclick="reanalyzeLastFoodPhoto()">🔁 Переанализировать с подсказкой</button>
-                        </div>
-
-                        <div id="photoStatusBox" class="text-sm font-bold"></div>
-                        <div id="photoLocalMlBox" class="card bg-dark text-xs text-muted" style="display:none; padding:8px 10px; border-color:rgba(0,229,255,0.35);"></div>
                     </div>
 
-                    <div id="photoResultCard" class="card flex-col gap-2 mb-2" style="display:none;">
+                    <div id="visionModuleKeyWarning" class="text-xs text-warning" style="display:none; flex-shrink:0;"></div>
+
+                    <details id="photoToolsDrawer" class="card settings-subacc chat-tools-drawer">
+                        <summary class="settings-acc-summary" style="min-height:48px; padding:6px 10px;">
+                            <span class="settings-acc-title text-xs">🎛 Стиль, подсказка к фото и ручной разбор</span>
+                            <span class="settings-acc-chevron" aria-hidden="true">▾</span>
+                        </summary>
+                        <div class="settings-subacc-body flex-col gap-2" style="padding:8px 10px 10px;">
+                            <div class="grid-2 gap-2 align-center">
+                                <div class="input-group" style="margin:0;">
+                                    <label>🎭 Стиль общения</label>
+                                    <select id="visionStyleSelect" onchange="onAiStyleChanged('vision', this.value)">
+                                        <option value="cheeky_wife">😈 Дерзкая кибер-жена</option>
+                                        <option value="strict_coach">🦾 Жёсткий тренер</option>
+                                        <option value="calm_med">🩺 Спокойный врач</option>
+                                    </select>
+                                </div>
+                                <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:48px;">
+                                    <input type="checkbox" id="visionSyncStyleCheck" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="onSyncAiStylesChanged(this.checked)">
+                                    <span>🔗 Синхр. с Тренером</span>
+                                </label>
+                            </div>
+
+                            <div class="input-group" style="margin:0;">
+                                <label>Подсказка к тарелке (перед фото)</label>
+                                <div class="flex gap-1 align-center">
+                                    <input type="text" id="photoContextInput" placeholder="Напр: тарелка 24см, жарил на масле" style="flex:1; min-width:0;">
+                                    <button type="button" class="btn btn-outline btn-sm compact-icon-btn" id="btnVoicePhoto" onclick="startVoicePhotoHint()" title="Голосовой ввод">🎤</button>
+                                </div>
+                            </div>
+
+                            <details id="photoManualEntryCard" class="card settings-acc" style="padding:0;">
+                                <summary class="settings-acc-summary" style="min-height:48px; padding:6px 10px;">
+                                    <span class="settings-acc-title text-xs">✍️ Разбор текстом (Вика / Оффлайн)</span>
+                                    <span class="settings-acc-chevron" aria-hidden="true">▾</span>
+                                </summary>
+                                <div class="settings-acc-body">
+                                    <input type="hidden" id="photoFoodNameInput" value="">
+                                    <input type="hidden" id="photoFoodKcal" value="">
+                                    <input type="hidden" id="photoFoodB" value="">
+                                    <input type="hidden" id="photoFoodF" value="">
+                                    <input type="hidden" id="photoFoodU" value="">
+
+                                    <div class="input-group">
+                                        <label>Дополнительный текст / подробное описание (можно голосом)</label>
+                                        <div class="flex gap-1 align-center">
+                                            <textarea id="photoManualNoteInput" rows="2" placeholder="Напр: творог 200г, сметана 30г, банан 1 шт..." style="flex:1; min-width:0;"></textarea>
+                                            <button type="button" class="btn btn-outline btn-sm compact-icon-btn" id="btnVoicePhotoNote" onclick="startVoicePhotoManualNote()" title="Голосовой ввод текста">🎤</button>
+                                        </div>
+                                    </div>
+
+                                    <div class="grid-2 gap-2">
+                                        <button type="button" class="btn btn-outline btn-sm" id="btnAnalyzePhotoText" onclick="analyzePhotographerTextNote()">🧠 Разбор (Вика)</button>
+                                        <button type="button" class="btn btn-outline btn-sm" id="btnAnalyzePhotoTextOffline" onclick="analyzePhotographerTextOffline()" style="border-color:var(--success); color:var(--success);">⚡ Оффлайн</button>
+                                    </div>
+                                </div>
+                            </details>
+
+                            <div class="flex gap-2 align-center">
+                                <button type="button" class="btn btn-outline btn-sm" style="flex:1;" onclick="runWeeklyMealDigestUI()">📊 Отчёт (7д)</button>
+                                <button type="button" class="btn btn-outline btn-sm" style="flex:1;" onclick="clearPhotoSessionChatUI()">🧹 Очистить чат</button>
+                                <button type="button" class="help-dot-btn" onclick="openHelpTopic('photo_chat')" aria-label="Справка по чату разборов">?</button>
+                            </div>
+                        </div>
+                    </details>
+
+                    <div id="photoStatusBox" class="text-xs font-bold" style="flex-shrink:0;"></div>
+                    <div id="photoLocalMlBox" class="card bg-dark text-xs text-muted" style="display:none; flex-shrink:0; padding:8px 10px; border-color:rgba(0,229,255,0.35);"></div>
+
+                    <div id="photoPreviewWrap" class="flex-col gap-1" style="display:none; flex-shrink:0;">
+                        <img id="photoPreviewImg" class="photo-preview-img" style="max-height:22vh;" alt="Предпросмотр блюда">
+                        <button class="btn btn-outline btn-sm" onclick="reanalyzeLastFoodPhoto()">🔁 Переанализировать с подсказкой</button>
+                    </div>
+
+                    <div id="photoResultCard" class="card flex-col gap-2 chat-result-scroll" style="display:none;">
                         <div class="flex justify-between align-center gap-2 flex-wrap">
                             <h3 id="photoFoodTitle" style="margin:0; flex:1 1 auto; min-width:0;">Распознанное блюдо</h3>
                             <span id="photoConfidenceBadge" class="badge-pill" style="flex-shrink:0;">—</span>
                         </div>
-                        <p id="photoWeightRange" class="text-sm text-primary font-bold"></p>
+                        <p id="photoWeightRange" class="text-sm text-primary font-bold" style="margin:0;"></p>
 
                         <div class="flex gap-2 align-center">
                             <img id="photoResultAvatarImg" class="chat-avatar-circle" src="avatars/avatar_photographer.jpg" alt="Аватар сервиса еды" onclick="openAvatarPickerModal('vision')" title="Сменить аватар сервиса еды">
@@ -912,65 +944,27 @@
                         </div>
 
                         <div id="photoUncertainBox" class="uncertain-box text-xs" style="display:none;"></div>
-
                         <div id="photoItemsBreakdown" class="flex-col gap-1 text-xs text-muted"></div>
 
                         <div class="flex gap-1 align-center flex-wrap">
                             <span id="photoBjuSavedBadge" class="badge-pill text-xs text-warning">⏳ Не записано в БЖУ</span>
                         </div>
 
-                        <button type="button" class="btn btn-success" id="btnSavePhotoFoodTop" onclick="savePhotographerFood()">✅ Записать в БЖУ</button>
-
-                        <div class="grid-2 gap-2 mt-1">
+                        <div class="grid-2 gap-2">
+                            <button type="button" class="btn btn-success btn-sm" id="btnSavePhotoFoodTop" onclick="savePhotographerFood()">✅ Записать в БЖУ</button>
                             <button type="button" class="btn btn-outline btn-sm" id="btnDiscussPhotoWithTrainer" onclick="discussLastPhotoWithTrainer()">💬 К Тренеру</button>
-                            <button type="button" class="btn btn-outline btn-sm" onclick="runWeeklyMealDigestUI()">📊 Отчёт (7д)</button>
                         </div>
                     </div>
 
-                    <details id="photoManualEntryCard" class="card settings-acc mb-2">
-                        <summary class="settings-acc-summary">
-                            <span class="settings-acc-title">✍️ Доп. описание текстом и голосом</span>
-                            <span class="settings-acc-right">
-                                <button type="button" class="help-dot-btn" onclick="event.preventDefault(); event.stopPropagation(); openHelpTopic('photo_food')" aria-label="Справка по разбору еды">?</button>
-                                <span class="settings-acc-chevron" aria-hidden="true">▾</span>
-                            </span>
-                        </summary>
-                        <div class="settings-acc-body">
-                            <input type="hidden" id="photoFoodNameInput" value="">
-                            <input type="hidden" id="photoFoodKcal" value="">
-                            <input type="hidden" id="photoFoodB" value="">
-                            <input type="hidden" id="photoFoodF" value="">
-                            <input type="hidden" id="photoFoodU" value="">
-
-                            <div class="input-group">
-                                <label>Дополнительный текст / подробное описание (можно голосом)</label>
-                                <div class="flex gap-1 align-center">
-                                    <textarea id="photoManualNoteInput" rows="2" placeholder="Напр: творог 200г, сметана 30г, банан 1 шт..." style="flex:1; min-width:0;"></textarea>
-                                    <button type="button" class="btn btn-outline btn-sm compact-icon-btn" id="btnVoicePhotoNote" onclick="startVoicePhotoManualNote()" title="Голосовой ввод текста">🎤</button>
-                                </div>
-                            </div>
-
-                            <div class="grid-2 gap-2">
-                                <button type="button" class="btn btn-outline btn-sm" id="btnAnalyzePhotoText" onclick="analyzePhotographerTextNote()">🧠 Разбор (Вика)</button>
-                                <button type="button" class="btn btn-outline btn-sm" id="btnAnalyzePhotoTextOffline" onclick="analyzePhotographerTextOffline()" style="border-color:var(--success); color:var(--success);">⚡ Оффлайн</button>
-                            </div>
-                        </div>
-                    </details>
-
-                    <div id="photoSessionInlineCard" class="card flex-col gap-2 mt-2" style="border-color:rgba(0,229,255,0.35);">
-                        <div class="card-head">
-                            <h3 style="margin:0;">💬 Чат разбора еды (48ч)</h3>
-                            <div class="card-head-actions">
-                                <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px;" onclick="clearPhotoSessionChatUI()" aria-label="Очистить чат">🧹</button>
-                                <button type="button" class="help-dot-btn" onclick="openHelpTopic('photo_chat')" aria-label="Справка по чату разборов">?</button>
-                            </div>
-                        </div>
-                        <div id="photoSessionLogBox" style="min-height:180px; max-height:380px; overflow-y:auto; background:#0d1117; padding:10px; border-radius:10px; border:1px solid var(--border); display:flex; flex-direction:column; gap:10px;"></div>
+                    <div id="photoSessionInlineCard" class="card chat-fullscreen-card" style="border-color:rgba(0,229,255,0.35);">
+                        <div id="photoSessionLogBox" class="chat-history-scroll"></div>
                         <div class="chat-composer">
-                            <textarea id="photoFollowUpInput" rows="2" placeholder="Уточни блюдо: было 2 ложки масла, без соуса, съел половину..." style="width:100%; min-height:56px; resize:vertical;"></textarea>
-                            <div class="chat-composer-actions" style="flex-wrap:wrap;">
-                                <button type="button" id="btnVoicePhotoFollowUp" class="btn btn-outline btn-sm" style="width:auto; min-width:52px; min-height:48px; padding:0 12px;" onclick="startVoicePhotoFollowUp()" title="Голосовой ввод">🎤 Голос</button>
-                                <button type="button" id="btnPhotoFollowUp" class="btn btn-primary btn-sm" style="flex:1; min-width:140px; min-height:48px;" onclick="askPhotographerFollowUpUI()">🚀 Уточнить</button>
+                            <textarea id="photoFollowUpInput" rows="1" placeholder="Сфоткай тарелку, уточни порцию или просто поговори с Викой..." style="width:100%; min-height:46px; max-height:110px; resize:none;"></textarea>
+                            <div class="chat-composer-actions">
+                                <button type="button" id="btnCameraFood" class="btn btn-outline btn-sm compact-icon-btn" onclick="takeFoodCameraPhoto()" title="Сфоткать еду">📸</button>
+                                <button type="button" id="btnGalleryFood" class="btn btn-outline btn-sm compact-icon-btn" onclick="pickFoodPhoto()" title="Выбрать фото из галереи">🖼</button>
+                                <button type="button" id="btnVoicePhotoFollowUp" class="btn btn-outline btn-sm compact-icon-btn" onclick="startVoicePhotoFollowUp()" title="Голосовой ввод">🎤</button>
+                                <button type="button" id="btnPhotoFollowUp" class="btn btn-primary btn-sm chat-send-primary-btn" onclick="askPhotographerFollowUpUI()">🚀 Отправить</button>
                             </div>
                         </div>
                     </div>
@@ -1329,49 +1323,61 @@
                     </div>
                 </div>
 
-                <!-- 9. ИИ-ТРЕНЕР -->
+                <!-- 9. ИИ-ТРЕНЕР (FULLSCREEN МЕССЕНДЖЕР) -->
                 <div id="module-chat" class="module">
-                    <div class="flex justify-between align-center mb-2 gap-2">
-                        <div class="flex align-center gap-2">
+                    <div class="chat-topbar">
+                        <div class="chat-topbar-left">
                             <img id="trainerHeaderAvatarImg" class="avatar-header-thumb" src="avatars/avatar_trainer.jpg" alt="Аватар Вики" onclick="openAvatarPickerModal('trainer')" title="Сменить аватар Вики">
-                            <h2 style="margin:0;" data-i18n="chat_title">💬 ИИ-Тренер</h2>
+                            <h2 data-i18n="chat_title">💬 Вика · Тренер</h2>
                         </div>
-                        <div class="flex align-center gap-1">
+                        <div class="chat-topbar-right">
                             <span id="chatModelBadge" class="badge-pill">Модель не выбрана</span>
+                            <button type="button" id="btnChatToolsToggle" class="btn btn-outline btn-sm compact-icon-btn" onclick="toggleChatToolsDrawer('chatToolsDrawer')" title="Стиль, разбор 14д и быстрые протоколы" aria-label="Инструменты чата тренера">⚙️</button>
                             <button type="button" class="help-dot-btn" onclick="openHelpTopic('chat')" aria-label="Справка по чату тренера">?</button>
                         </div>
                     </div>
-                    <div id="chatKeyStatusHint" class="text-xs text-warning mb-2" style="display:none;"></div>
-                    <div class="input-group mb-2">
-                        <label>🎭 Характер Вики (единый стиль ИИ)</label>
-                        <select id="trainerStyleSelect" onchange="onAiStyleChanged('trainer', this.value)">
-                            <option value="cheeky_wife">😈 Дерзкая кибер-жена</option>
-                            <option value="strict_coach">🦾 Жёсткий тренер</option>
-                            <option value="calm_med">🩺 Спокойный врач</option>
-                        </select>
-                    </div>
-                    <div class="grid-2 gap-2 mb-2">
-                        <button class="btn btn-outline btn-sm" onclick="generate14DayDigest()">📊 Разбор 14д</button>
-                        <button class="btn btn-outline btn-sm" onclick="clearTrainerChat()">🧹 Очистить</button>
-                    </div>
-                    <div class="card flex-col gap-2" style="min-height: 66vh; display:flex; flex-direction:column;">
-                        <div id="chatHistory" style="flex:1; min-height:320px; max-height:64vh; overflow-y:auto; background:#0d1117; padding:10px; border-radius:8px; display:flex; flex-direction:column; gap:10px;">
+
+                    <div id="chatKeyStatusHint" class="text-xs text-warning" style="display:none; flex-shrink:0;"></div>
+
+                    <details id="chatToolsDrawer" class="card settings-subacc chat-tools-drawer">
+                        <summary class="settings-acc-summary" style="min-height:48px; padding:6px 10px;">
+                            <span class="settings-acc-title text-xs">🎛 Характер Вики, отчёт 14д и быстрые кнопки</span>
+                            <span class="settings-acc-chevron" aria-hidden="true">▾</span>
+                        </summary>
+                        <div class="settings-subacc-body flex-col gap-2" style="padding:8px 10px 10px;">
+                            <div class="input-group" style="margin:0;">
+                                <label>🎭 Характер Вики (единый стиль ИИ)</label>
+                                <select id="trainerStyleSelect" onchange="onAiStyleChanged('trainer', this.value)">
+                                    <option value="cheeky_wife">😈 Дерзкая кибер-жена</option>
+                                    <option value="strict_coach">🦾 Жёсткий тренер</option>
+                                    <option value="calm_med">🩺 Спокойный врач</option>
+                                </select>
+                            </div>
+                            <div class="grid-2 gap-2">
+                                <button type="button" class="btn btn-outline btn-sm" onclick="generate14DayDigest()">📊 Разбор 14д</button>
+                                <button type="button" class="btn btn-outline btn-sm" onclick="clearTrainerChat()">🧹 Очистить</button>
+                            </div>
+                            <div id="chatAiExclusivesBar" class="chat-exclusives-strip">
+                                <button type="button" class="btn btn-outline btn-sm" onclick="runChatExclusiveFeatureUI('blackout')">⚡ Блэкаут-план</button>
+                                <button type="button" class="btn btn-outline btn-sm" onclick="runChatExclusiveFeatureUI('cns_pvt')">🧬 ЦНС + PVT</button>
+                                <button type="button" class="btn btn-outline btn-sm" onclick="runChatExclusiveFeatureUI('bju_gap')">🥩 Добор БЖУ</button>
+                                <button type="button" class="btn btn-outline btn-sm" onclick="runChatExclusiveFeatureUI('voice_reply')">🎙️ Ответ вслух</button>
+                            </div>
+                        </div>
+                    </details>
+
+                    <div class="card chat-fullscreen-card">
+                        <div id="chatHistory" class="chat-history-scroll">
                             <div class="text-muted text-sm text-center">Пиши, диктуй 🎤 или кидай фото 📷. Ключи (Gemini / OpenAI-резерв / Пул AI) — в ⚙️ Настройках.</div>
                         </div>
-                        <div id="chatPhotoAttachBar" class="card bg-dark align-center gap-2" style="display:none; padding:6px 8px; border-color:rgba(0,229,255,0.4);"></div>
-                        <div id="chatAiExclusivesBar" class="chat-exclusives-strip">
-                            <button type="button" class="btn btn-outline btn-sm" onclick="runChatExclusiveFeatureUI('blackout')">⚡ Блэкаут-план</button>
-                            <button type="button" class="btn btn-outline btn-sm" onclick="runChatExclusiveFeatureUI('cns_pvt')">🧬 ЦНС + PVT</button>
-                            <button type="button" class="btn btn-outline btn-sm" onclick="runChatExclusiveFeatureUI('bju_gap')">🥩 Добор БЖУ</button>
-                            <button type="button" class="btn btn-outline btn-sm" onclick="runChatExclusiveFeatureUI('voice_reply')">🎙️ Ответ вслух</button>
-                        </div>
+                        <div id="chatPhotoAttachBar" class="card bg-dark align-center gap-2" style="display:none; flex-shrink:0; padding:6px 8px; border-color:rgba(0,229,255,0.4);"></div>
                         <div class="chat-composer">
-                            <textarea id="chatInput" rows="2" placeholder="Вопрос, еда, вода, витамины, свет, сон..." style="width:100%; min-height:56px; resize:vertical;"></textarea>
-                            <div class="chat-composer-actions" style="flex-wrap:wrap;">
-                                <button id="btnPhotoChat" type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:52px; min-height:48px; padding:0 12px;" onclick="attachPhotoForChatUI()" title="Прикрепить фото">📷 Фото</button>
-                                <button id="btnPhotoCheckLiteChat" type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:52px; min-height:48px; padding:0 10px;" onclick="runPhotoCheckLiteUI()" title="Склейка 2–3 фото 512px + ML Kit осанка (экономия токенов)">⚡ Чек 512px</button>
-                                <button id="btnVoiceChat" type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:52px; min-height:48px; padding:0 12px;" onclick="startVoiceChat()" title="Голосовой ввод">🎤 Голос</button>
-                                <button id="chatSendBtn" type="button" class="btn btn-primary btn-sm" style="flex:1; min-width:110px; min-height:48px;" onclick="sendChatMessage()">🚀 Отправить</button>
+                            <textarea id="chatInput" rows="1" placeholder="Напиши Вике: вопрос, еда, вода, витамины, свет, сон..." style="width:100%; min-height:46px; max-height:110px; resize:none;"></textarea>
+                            <div class="chat-composer-actions">
+                                <button id="btnPhotoChat" type="button" class="btn btn-outline btn-sm compact-icon-btn" onclick="attachPhotoForChatUI()" title="Прикрепить фото">📷</button>
+                                <button id="btnPhotoCheckLiteChat" type="button" class="btn btn-outline btn-sm compact-icon-btn" onclick="runPhotoCheckLiteUI()" title="Склейка 2–3 фото 512px + ML Kit осанка">⚡</button>
+                                <button id="btnVoiceChat" type="button" class="btn btn-outline btn-sm compact-icon-btn" onclick="startVoiceChat()" title="Голосовой ввод">🎤</button>
+                                <button id="chatSendBtn" type="button" class="btn btn-primary btn-sm chat-send-primary-btn" onclick="sendChatMessage()">🚀 Отправить</button>
                             </div>
                         </div>
                     </div>

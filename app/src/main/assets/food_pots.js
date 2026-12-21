@@ -1738,18 +1738,22 @@ window.renderPotRowsOnly = () => {
             ? `<span class="text-xs text-muted" style="flex-shrink:0;">≈${Math.round(eqGrams)}г</span>`
             : "";
         return `
-            <div class="flex gap-1 align-center">
-                <select style="flex:2; min-width:0;" data-row-id="${row.id}" data-row-field="ingredientKey">
-                    <option value="" disabled ${!mappedSelected ? "selected" : ""}>Выбери продукт...</option>
-                    ${options}
-                </select>
-                <input type="number" step="0.5" min="0" style="flex:1; min-width:0;" placeholder="${escapeHtml(ph)}" value="${escapeHtml(row.grams)}" data-row-id="${row.id}" data-row-field="grams">
-                <select class="pot-unit-select" style="min-width:56px; max-width:66px; padding:6px 4px;" data-row-id="${row.id}" data-row-field="unit">
-                    <option value="g" ${unit === "g" ? "selected" : ""}>г</option>
-                    <option value="pcs" ${unit === "pcs" ? "selected" : ""}>шт</option>
-                </select>
-                ${pcsHint}
-                <button class="btn btn-danger btn-sm" style="width:auto; flex-shrink:0;" data-action="remove-row" data-row-id="${row.id}">✖</button>
+            <div class="card bg-dark flex-col gap-1" style="padding:8px;">
+                <div class="flex gap-1 align-center">
+                    <select style="flex:1; min-width:0;" data-row-id="${row.id}" data-row-field="ingredientKey">
+                        <option value="" disabled ${!mappedSelected ? "selected" : ""}>Выбери продукт...</option>
+                        ${options}
+                    </select>
+                    <button type="button" class="btn btn-danger btn-sm compact-icon-btn" data-action="remove-row" data-row-id="${row.id}" aria-label="Удалить ингредиент">✖</button>
+                </div>
+                <div class="flex gap-1 align-center">
+                    <input type="number" step="0.5" min="0" style="flex:1; min-width:0;" placeholder="${escapeHtml(ph)}" value="${escapeHtml(row.grams)}" data-row-id="${row.id}" data-row-field="grams">
+                    <select class="pot-unit-select" style="width:74px; flex-shrink:0; padding:6px 4px;" data-row-id="${row.id}" data-row-field="unit">
+                        <option value="g" ${unit === "g" ? "selected" : ""}>г</option>
+                        <option value="pcs" ${unit === "pcs" ? "selected" : ""}>шт</option>
+                    </select>
+                    ${pcsHint}
+                </div>
             </div>
         `;
     }).join("");

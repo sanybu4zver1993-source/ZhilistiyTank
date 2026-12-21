@@ -168,7 +168,7 @@ main {
     color: var(--text-main);
     border: 1px solid var(--border);
     border-radius: 10px;
-    padding: 7px 4px;
+    padding: 6px 5px;
     min-height: 48px;
     min-width: 0;
     font-size: 11.5px;
@@ -176,8 +176,11 @@ main {
     font-weight: 600;
     cursor: pointer;
     text-align: center;
-    overflow-wrap: anywhere;
-    word-break: break-word;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow-wrap: break-word;
+    word-break: normal;
     transition: transform 0.1s, border-color 0.2s, background-color 0.2s;
 }
 
@@ -621,21 +624,128 @@ textarea {
     color: #a7f3d0;
 }
 
-.fullscreen-chat-overlay {
+#btnChatBackToMenu {
     display: none;
-    position: fixed;
-    inset: 0;
-    z-index: 2600;
-    background: #0a0e14;
+    width: auto;
+    min-width: 48px;
+    flex-shrink: 0;
+}
+
+body.chat-immersive-mode #btnChatBackToMenu {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+body.chat-immersive-mode header {
+    padding: calc(8px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) 8px calc(12px + env(safe-area-inset-left, 0px));
+}
+
+body.chat-immersive-mode .header-top {
+    margin-bottom: 0;
+}
+
+body.chat-immersive-mode .status-bar,
+body.chat-immersive-mode #navGrid {
+    display: none !important;
+}
+
+body.chat-immersive-mode main {
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow: hidden;
+    padding: 8px calc(10px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px));
+    display: flex;
     flex-direction: column;
-    padding: 12px;
-    padding-top: max(12px, env(safe-area-inset-top));
-    padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+
+body.chat-immersive-mode #modulesContainer {
+    flex: 1 1 0%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+body.chat-immersive-mode #module-chat.active,
+body.chat-immersive-mode #module-photographer.active {
+    flex: 1 1 0%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow: hidden;
+}
+
+.chat-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+    min-height: 48px;
+}
+
+.chat-topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.chat-topbar-left h2 {
+    margin: 0;
+    font-size: 16px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.chat-topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    max-width: 62%;
+}
+
+.chat-topbar-right .badge-pill {
+    max-width: 138px;
+    flex-shrink: 1;
+}
+
+.chat-tools-drawer {
+    flex-shrink: 0;
+    max-height: 42vh;
+    overflow-y: auto;
+}
+
+.chat-fullscreen-card {
+    flex: 1 1 0%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+}
+
+.chat-history-scroll {
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow-y: auto;
+    background: #0d1117;
+    padding: 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
     gap: 10px;
 }
 
-.fullscreen-chat-overlay.open {
-    display: flex;
+.chat-result-scroll {
+    flex-shrink: 0;
+    max-height: 36vh;
+    overflow-y: auto;
 }
 
 .macro-mini-fill {
@@ -758,19 +868,35 @@ textarea {
 .chat-composer {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
     width: 100%;
+    flex-shrink: 0;
 }
 
 .chat-composer textarea {
     width: 100%;
+    min-height: 48px;
+    max-height: 112px;
+    padding: 10px 12px;
+    resize: none;
 }
 
 .chat-composer-actions {
     display: flex;
     align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
+    gap: 6px;
+    flex-wrap: nowrap;
+}
+
+.chat-composer-actions .compact-icon-btn {
+    padding: 0 !important;
+    font-size: 17px;
+}
+
+.chat-send-primary-btn {
+    flex: 1 1 auto;
+    min-width: 96px;
+    min-height: 48px;
 }
 
 /* Supplements v5 Steppers & Status Badges */
