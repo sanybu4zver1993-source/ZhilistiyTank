@@ -969,7 +969,7 @@ window.renderCnsDashboard = () => {
             const lastPt = validPts[validPts.length - 1];
             const lastV = round1(lastPt.y);
             const unit = activeCnsChartMetric === "sleep" ? "ч" : (activeCnsChartMetric === "weight" ? " кг" : (activeCnsChartMetric === "kcal" ? " ккал" : ""));
-            statsEl.innerHTML = `Точек: <b>${validPts.length}</b> · Мин: <b>${minV}${unit}</b> · Сред: <b>${avgV}${unit}</b> · Макс: <b>${maxV}${unit}</b> · Посл (${lastPt.date.slice(5)}): <b>${lastV}${unit}</b>`;
+            statsEl.innerHTML = `Точек: <b>${validPts.length}</b> · Мин: <b>${minV}${unit}</b> · Сред: <b>${avgV}${unit}</b> · Макс: <b>${maxV}${unit}</b><br>Последнее (${lastPt.date.slice(5)}): <b>${lastV}${unit}</b>`;
         }
     }
 };
@@ -1110,6 +1110,8 @@ window.startCustomIntervalTimer = () => {
     if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
 
     setNativeKeepScreenOn(true);
+    const stopBtnCustom = document.getElementById("btnStopIsoTimer");
+    if (stopBtnCustom) stopBtnCustom.disabled = false;
     customTimerState = {
         name,
         workSec,
@@ -1155,6 +1157,8 @@ window.startCustomIntervalTimer = () => {
                     }
                     const disp = document.getElementById("isoTimerDisplay");
                     if (disp) disp.innerText = "00:00";
+                    const stopBtnDone = document.getElementById("btnStopIsoTimer");
+                    if (stopBtnDone) stopBtnDone.disabled = true;
                     const st = document.getElementById("customTimerStatus");
                     if (st) st.innerText = `✅ Завершено: ${doneCfg.name} (${doneCfg.rounds}×${doneCfg.workSec}с)`;
                     showToast(`🔥 Таймер «${doneCfg.name}» завершён!`);
@@ -1188,6 +1192,8 @@ window.startIsoTimer = (seconds, type) => {
     window.stopIsoTimer(true);
     setNativeKeepScreenOn(true);
     isoEndAt = Date.now() + seconds * 1000;
+    const stopBtn = document.getElementById("btnStopIsoTimer");
+    if (stopBtn) stopBtn.disabled = false;
     const display = document.getElementById("isoTimerDisplay");
     if (display) display.innerText = formatTimerMMSS(seconds);
     const st = document.getElementById("customTimerStatus");
@@ -1200,6 +1206,7 @@ window.startIsoTimer = (seconds, type) => {
             clearInterval(isoTimerInterval);
             isoTimerInterval = null;
             setNativeKeepScreenOn(false);
+            if (stopBtn) stopBtn.disabled = true;
             window.haptic([80, 60, 120]);
             playGentleChime432();
             if (VaultSession.unlocked) window.logEvent("isometric_done", { type, expected: seconds });
@@ -1217,6 +1224,8 @@ window.stopIsoTimer = (silent = false) => {
     customIntervalTimer = null;
     customTimerState = null;
     setNativeKeepScreenOn(false);
+    const stopBtn = document.getElementById("btnStopIsoTimer");
+    if (stopBtn) stopBtn.disabled = true;
     const display = document.getElementById("isoTimerDisplay");
     if (display) display.innerText = "00:00";
     const st = document.getElementById("customTimerStatus");
@@ -2254,10 +2263,13 @@ window.renderSupps = () => {
         if (lowStockNames.length > 0) {
             warnLine += `<div class="text-warning mt-1">🪫 Мало / на исходе: ${escapeHtml(lowStockNames.slice(0, 4).join(", "))}</div>`;
         }
+        const summaryTxt = totalDailyNorm === activeKeys.length
+            ? `💊 Принято сегодня: <b class="text-success">${completedSupps}/${activeKeys.length}</b>${mgStr}`
+            : `💊 Принято: <b class="text-success">${completedSupps}/${activeKeys.length}</b> поз. (${totalPillsToday}/${totalDailyNorm} доз)${mgStr}`;
         summaryBar.innerHTML = `
             <div class="card bg-dark text-xs" style="padding:8px 10px; border-color:rgba(3,218,198,0.35);">
                 <div class="flex justify-between align-center flex-wrap gap-1">
-                    <span>💊 Принято сегодня: <b class="text-success">${totalPillsToday}/${totalDailyNorm}</b> (${completedSupps}/${activeKeys.length} позиций)${mgStr}</span>
+                    <span>${summaryTxt}</span>
                 </div>
                 ${warnLine}
             </div>
@@ -2301,7 +2313,7 @@ window.renderSupps = () => {
             const doseBadge = doseStr ? `<span class="badge-pill">${escapeHtml(doseStr)}</span>` : "";
             const normBadge = normMet
                 ? `<span class="supp-badge-ok">✓ ${takenCount}/${dailyDose} ${escapeHtml(unit)}${totalTodayDoseVal > 0 ? ` · ${Math.round(totalTodayDoseVal)} ${escapeHtml(item.doseUnit || "мг")}` : ""}</span>`
-                : `<span class="text-xs ${takenCount > 0 ? "text-warning font-bold" : "text-muted"}">Сегодня: ${takenCount}/${dailyDose} ${escapeHtml(unit)}</span>`;
+                : (takenCount > 0 ? `<span class="text-xs text-warning font-bold">Сегодня: ${takenCount}/${dailyDose} ${escapeHtml(unit)}</span>` : `<span class="text-xs text-muted">Не принято</span>`);
             const archBadge = item.archived ? `<span class="badge-pill">архив</span>` : "";
             const archClass = item.archived ? " supp-archived" : "";
 
@@ -2341,7 +2353,7 @@ window.renderSupps = () => {
                     </div>
                     <div class="supp-compact-sub">
                         <div class="supp-compact-meta">
-                            ${normBadge} ${takenTime} · <span class="${stockClass}">${stock} ${escapeHtml(unit)} (на ~${daysLeft} дн.)</span> ${expiryHtml}${lotInfo}
+                            ${normBadge} ${takenTime}
                         </div>
                         <div class="supp-compact-actions">
                             <button type="button" class="supp-stepper-btn supp-stepper-minus" data-supp-step="-1" data-supp-key="${escapeHtml(key)}" ${takenCount <= 0 ? "disabled" : ""}>-1</button>
@@ -2349,6 +2361,12 @@ window.renderSupps = () => {
                             <button type="button" class="supp-stepper-btn" data-supp-step="+2" data-supp-key="${escapeHtml(key)}">+2</button>
                         </div>
                     </div>
+                    <details class="mt-1" style="padding-left:26px;">
+                        <summary class="text-xs text-muted" style="cursor:pointer;">Запас и срок ▾</summary>
+                        <div class="text-xs text-muted mt-1" style="line-height:1.35;">
+                            <span class="${stockClass}">${stock} ${escapeHtml(unit)} (на ~${daysLeft} дн.)</span> ${expiryHtml}${lotInfo}
+                        </div>
+                    </details>
                 </div>
             `;
         }).join("") || "<p class='text-xs text-muted'>Нет активных добавок. Нажми ➕ БАД или включи архив.</p>";

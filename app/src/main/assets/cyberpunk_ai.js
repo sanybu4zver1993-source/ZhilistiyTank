@@ -4067,6 +4067,7 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
 - КОММЕНТАРИЙ ПОЛЬЗОВАТЕЛЯ ЗА СЕГОДНЯ (\`today_user_comment\`): перед ответом обязательно проверь \`today_user_comment\`. Саня пишет живым текстом со своими временами (во сколько проснулся, сколько минут делал упражнения). Если он встал раньше/позже и уже описал выполненные шаги (Микулин, Джефф, 10м/20м паузы, Мориарти, коллаген + Вит C, душ, тренировка) — не повторяй то, что уже сделано! Учти реальное время, похвали и чётко скажи, через сколько минут и что делать дальше (с привязкой ко времени света).
 - ЛОКАЛЬНАЯ МОТИВАЦИОННАЯ ГАЛЕРЕЯ (\`reward_stash_summary\`): если \`total_count > 0\`, у Сани в локальной зашифрованной папке лежат твои личные бонус-фото и видео (байты/картинки в облако не идут). Если в \`items\` видны поля \`note\` (название) и \`mediaType\` (\`photo\`/\`video\`) — когда Саня закрыл тренировку/протокол, старается по режиму или прямо просит показать тебя/прислать бонус, САМА выбери наиболее подходящий по названию, тегам и настроению элемент (желательно с \`already_shown_this_cycle: false\`), верни его точный \`id\` в \`"reward_id"\`, поставь \`"attach_reward_photo": true\`, и прямо в \`"reply"\` скажи в духе «На, лови ...» с живым дерзким комментарием к этому фото или видео (НЕ пиши сам \`id\` в тексте и НИКОГДА не считай слова в скобках!). Если \`note\` скрыты (\`privacy_mode = "cloud_metadata_only"\`) — не выдумывай детали кадра.
 - Всегда держи режим на контроле: гоняй за недобор воды, белка/калорий (сравнивай \`today_food\` с расчётной нормой \`macro_targets\`), недобор дневной нормы витаминов (\`taken_count_today < daily_dose\`) или истекающий срок годности банки, жидкий Гавискон, поздний кофеин, недосып, приседания по текущему дню (\`workout_plan\`) или перегруз ЦНС.
+- ЖЁСТКИЙ ЗАПРЕТ НА ЗАВЫШЕННУЮ НОРМУ БЕЛКА И УЧЁТ КОЛЛАГЕНА: при росте 173 см, весе ~101 кг и талии 109–110 см на сушке считай белок от сухой/целевой массы (~73 кг) — норма **125–150 г белка** и **~1900–2100 ккал/сутки**. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО ругать за «недобор» ниже 200 г белка! Учитывай, что Саня ежедневно с 06.12.2026 ест **~200 г домашнего куриного коллагена/холодца** (это ещё +15–25 г неполноценного белка и ~70–150 ккал, не заменяет полноценный белок).
 - Если в <today_chat_recall> есть история чата с тобой (включая разосланные push-уведомления и предупреждения об отключении света) — опирайся на неё точно, без галлюцинаций.
 - Никаких соплей, морализаторства и корпоративных извинений «как ИИ-модель».
 
@@ -4984,16 +4985,16 @@ window.savePhotographerFood = () => {
 };
 
 window.openUnifiedPhotoChatModal = () => {
-    const m = document.getElementById("unifiedPhotoChatModal");
-    if (m) {
-        m.classList.add("open");
+    const inlineCard = document.getElementById("photoSessionInlineCard");
+    if (inlineCard) {
+        if (inlineCard.tagName === "DETAILS") inlineCard.open = true;
         if (window.renderPhotographerSessionLogUI) window.renderPhotographerSessionLogUI();
+        try { inlineCard.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (_) {}
     }
 };
 
 window.closeUnifiedPhotoChatModal = () => {
-    const m = document.getElementById("unifiedPhotoChatModal");
-    if (m) m.classList.remove("open");
+    // Чат по фото теперь встроен прямо во вкладку «Фото еды».
 };
 
 window.captureDossierGalleryByCategoryUI = (fromCamera) => {
@@ -6060,15 +6061,16 @@ function renderKeyDiagLine(label, testObj) {
         const ep = testObj.endpoint ? ` · ${escapeHtml(testObj.endpoint)}` : "";
         let rawVia = String(testObj.resolvedVia || "");
         rawVia = rawVia
-            .replace("system-private-dns-or-vpn", "системный защищённый DNS")
+            .replace(/\(cached\)/gi, "")
+            .replace("system-private-dns-or-vpn", "защищённый DNS")
             .replace("system-private-dns-failed", "резервный DNS")
-            .replace("orbot-socks5", "через Tor")
+            .replace("orbot-socks5", "Tor")
             .replace("termux-loopback", "локально")
             .replace("literal-public-ip", "прямой IP")
             .replace("system", "системный DNS")
-            .replace("(cached)", " (из кэша)");
-        const via = rawVia ? ` · сеть: ${escapeHtml(rawVia)}` : "";
-        return `<div>• <b>${escapeHtml(label)} (${escapeHtml(testObj.keyTag || "")}):</b> <span class="text-success">✅ ОК</span> <span class="text-muted">(тест: ${escapeHtml(testObj.model || "")}${selSuffix}${ep}${via} · ${testObj.ms || 0}мс)</span></div>`;
+            .trim();
+        const via = rawVia ? ` · ${escapeHtml(rawVia)}` : "";
+        return `<div>• <b>${escapeHtml(label)} (${escapeHtml(testObj.keyTag || "")}):</b> <span class="text-success">✅ ОК</span> <span class="text-muted">(${escapeHtml(testObj.model || "")}${selSuffix}${ep}${via} · ${testObj.ms || 0}мс)</span></div>`;
     }
     const status = Number(testObj.status) || 0;
     if (status === 429) {
@@ -6296,6 +6298,47 @@ window.runGlobalNetworkDiagnosticsUI = async () => {
 };
 
 window.testGeminiKeyConnection = window.runGlobalNetworkDiagnosticsUI;
+
+window.toggleNextDnsVisibilityUI = () => {
+    const inp = document.getElementById("nextDnsHostInput");
+    const btn = document.getElementById("btnToggleNextDnsVis");
+    if (!inp) return;
+    const isHidden = inp.type === "password";
+    inp.type = isHidden ? "text" : "password";
+    if (btn) btn.innerText = isHidden ? "🙈" : "👁";
+};
+
+window.testSingleRoleUI = async (role) => {
+    if (!window.assertVaultUnlocked()) return;
+    const statusBox = document.getElementById("geminiTestStatus");
+    if (role === "voice") {
+        if (window.testVikaTtsNowUI) {
+            if (statusBox) statusBox.innerHTML = "<span class='text-primary'>📞 Проверяю голос звонка...</span>";
+            window.testVikaTtsNowUI();
+        } else {
+            showToast("Тест звонка доступен в Android APK");
+        }
+        return;
+    }
+    const isVision = role === "vision";
+    const label = isVision ? "Фото еды (Vision)" : "Тренер";
+    if (statusBox) statusBox.innerHTML = `<span class='text-primary'>⏳ Проверяю ${label}...</span>`;
+    try {
+        window.syncApiKeysFromInputs(true);
+        const res = await window.AIRouter.callGemini(
+            isVision ? "vision" : "trainer",
+            [{ role: "user", parts: [{ text: "Ответь ровно двумя словами: СВЯЗЬ ЕСТЬ" }] }],
+            { temperature: 0.1, thinkingLevel: "LOW", noCache: true }
+        );
+        if (statusBox) {
+            statusBox.innerHTML = res.ok
+                ? `<span class='text-success'>✅ ${label}: ОК (${escapeHtml(res.source || "")}) — ${escapeHtml(String(res.text || "").slice(0, 40))}</span>`
+                : `<span class='text-danger'>❌ ${label}: ${escapeHtml(res.error || "ошибка")}</span>`;
+        }
+    } catch (e) {
+        if (statusBox) statusBox.innerHTML = `<span class='text-danger'>❌ ${label}: ${escapeHtml(e?.message || String(e))}</span>`;
+    }
+};
 
 window.loadApiKeysUI = () => {
     const k = AppState.apiKeys || {};
@@ -8313,8 +8356,7 @@ function renderBlackoutStatusObj(st) {
                 `<span class="badge-pill" style="margin:2px 4px 2px 0;">${iv.kind === "LIMIT" ? "⚠️" : "🕯"} ${escapeHtml(iv.label || "")}</span>`
             ).join("");
             const stCls = st.status === "BLACKOUT_NOW" ? "text-danger" : (st.status === "UPCOMING" ? "text-warning" : "text-success");
-            const srcNote = st.source ? ` · ${escapeHtml(st.source)}` : "";
-            box.innerHTML = `<div class="${stCls} font-bold mb-1">${escapeHtml(st.aiSummary || st.badgeText || "")}</div><div>${chips}</div><div class="text-xs text-muted mt-1">Оффлайн-разбор (0 ток.)${srcNote}</div>${rawAccordion}`;
+            box.innerHTML = `<div class="${stCls} font-bold mb-1">${escapeHtml(st.aiSummary || st.badgeText || "")}</div><div>${chips}</div>${rawAccordion}`;
         } else if (st.status === "STALE") {
             box.innerHTML = `<span class="text-warning font-bold">⚠️ График света устарел (> 36ч без обновлений). Вставь свежий график!</span>${rawAccordion}`;
         } else if (st.status === "CLEAR") {
@@ -8332,16 +8374,7 @@ function renderBlackoutStatusObj(st) {
     }
 
     if (winHint) {
-        if (st.windowKey) {
-            const syncIcon = st.aiWindowSynced ? "✓ ИИ" : "⏳ ИИ";
-            const mWin = /^(\d{4})-(\d{2})-(\d{2})_(AM|PM)$/i.exec(String(st.windowKey).trim());
-            const prettyWin = mWin
-                ? `${mWin[3]}.${mWin[2]} · ${mWin[4].toUpperCase() === "PM" ? "PM" : "AM"}`
-                : String(st.windowKey);
-            winHint.innerHTML = `🕒 Окно: <b>${escapeHtml(prettyWin)}</b> · ${escapeHtml(syncIcon)}`;
-        } else {
-            winHint.innerHTML = "";
-        }
+        winHint.innerHTML = "";
     }
 }
 
@@ -8676,11 +8709,15 @@ function renderVikaScheduleSlots(slots) {
         { hour: 9, minute: 0, scenario: "morning", enabled: true, mode: "auto" },
         { hour: 15, minute: 0, scenario: "workout", enabled: true, mode: "auto" },
         { hour: 21, minute: 0, scenario: "care", enabled: false, mode: "auto" }
-    ]).slice(0, 10);
+    ]).slice(0, 10).map(s => ({
+        ...s,
+        hour: Math.max(0, Math.min(23, Number(s.hour) || 0)),
+        minute: Math.max(0, Math.min(59, Number(s.minute) || 0))
+    })).sort((a, b) => (a.hour * 60 + a.minute) - (b.hour * 60 + b.minute));
     const canDelete = list.length > 1;
     box.innerHTML = list.map((s, idx) => {
-        const hh = String(Math.max(0, Math.min(23, Number(s.hour) || 0))).padStart(2, "0");
-        const mm = String(Math.max(0, Math.min(59, Number(s.minute) || 0))).padStart(2, "0");
+        const hh = String(s.hour).padStart(2, "0");
+        const mm = String(s.minute).padStart(2, "0");
         const sc = String(s.scenario || "general");
         const md = (s.mode === "ai" || s.mode === "offline_clip") ? s.mode : "auto";
         return `
@@ -8702,6 +8739,7 @@ function renderVikaScheduleSlots(slots) {
                         <option value="morning" ${sc === "morning" ? "selected" : ""}>☀️ Утро и вода</option>
                         <option value="workout" ${sc === "workout" ? "selected" : ""}>💪 Тренировка</option>
                         <option value="freq" ${sc === "freq" ? "selected" : ""}>🎧 Частоты PhaseEngine</option>
+                        <option value="supps" ${sc === "supps" ? "selected" : ""}>💊 Витамины / БАДы</option>
                         <option value="tease" ${sc === "tease" ? "selected" : ""}>😈 Подкол и заряд</option>
                         <option value="care" ${sc === "care" ? "selected" : ""}>❤️ Забота и сон</option>
                         <option value="general" ${sc === "general" ? "selected" : ""}>📲 Общий вызов</option>
@@ -8715,6 +8753,30 @@ function renderVikaScheduleSlots(slots) {
 
 window.updateVikaSlotsSummaryBadge = updateVikaSlotsSummaryBadge;
 
+window.shiftMorningVikaSlotsUI = () => {
+    const now = new Date();
+    const baseMin = now.getHours() * 60 + now.getMinutes();
+    const addMin = (offset) => {
+        const total = (baseMin + offset) % (24 * 60);
+        return { hour: Math.floor(total / 60), minute: total % 60 };
+    };
+    const tFreq = addMin(10);
+    const tCollagen = addMin(105); // +1ч45м
+    const tSupps = addMin(150);    // +2ч30м
+    const current = readVikaScheduleSlotsFromDom();
+    const keepEvening = current.filter(s => s.scenario === "care" || s.scenario === "workout" || s.scenario === "tease").slice(0, 7);
+    const updated = [
+        { hour: tFreq.hour, minute: tFreq.minute, scenario: "freq", enabled: true, mode: "auto" },
+        { hour: tCollagen.hour, minute: tCollagen.minute, scenario: "general", enabled: true, mode: "auto" },
+        { hour: tSupps.hour, minute: tSupps.minute, scenario: "supps", enabled: true, mode: "auto" },
+        ...keepEvening
+    ].slice(0, 10);
+    renderVikaScheduleSlots(updated);
+    if (window.saveVikaCallConfigUI) window.saveVikaCallConfigUI(true);
+    const fmt = (t) => `${String(t.hour).padStart(2, "0")}:${String(t.minute).padStart(2, "0")}`;
+    showToast(`🌅 Сдвинуто от пробуждения: ${fmt(tFreq)} (частоты), ${fmt(tCollagen)} (коллаген+C), ${fmt(tSupps)} (БАДы)`);
+};
+
 window.addVikaCallSlotUI = () => {
     const current = readVikaScheduleSlotsFromDom();
     if (current.length >= 10) {
@@ -8723,6 +8785,7 @@ window.addVikaCallSlotUI = () => {
     const usedHours = new Set(current.map(s => Number(s.hour)));
     const preferred = [
         { hour: 12, scenario: "freq" },
+        { hour: 13, scenario: "supps" },
         { hour: 18, scenario: "workout" },
         { hour: 20, scenario: "tease" },
         { hour: 22, scenario: "care" },
@@ -8764,7 +8827,7 @@ function renderVikaClipsUI(clips) {
         box.innerHTML = `<div class="text-xs text-muted">Пока нет загруженных .ogg / аудио-фраз — звонок работает через встроенный голос TTS (100% оффлайн).</div>`;
         return;
     }
-    const catLabels = { morning: "☀️ Утро", workout: "💪 Трен.", freq: "🎧 Частоты", tease: "😈 Подкол", care: "❤️ Забота", general: "📲 Общие" };
+    const catLabels = { morning: "☀️ Утро", workout: "💪 Трен.", freq: "🎧 Частоты", supps: "💊 БАДы", tease: "😈 Подкол", care: "❤️ Забота", general: "📲 Общие" };
     box.innerHTML = list.map(c => {
         const safeId = escapeHtml(c.id || "");
         const catTxt = catLabels[c.category] || c.category || "general";
@@ -8998,7 +9061,7 @@ window.loadVikaCallUI = () => {
         setV("vikaCallerLabelInput", cfg.callerLabel || "Вика-тренер 🔥");
         setC("vikaStealthCallerToggle", cfg.stealthCallerName);
         setC("vikaPreferClipsToggle", Boolean(cfg.preferVoiceClips));
-        setV("vikaRedialMinutesSelect", cfg.redialOnDeclineMinutes ?? 5);
+        setV("vikaRedialMinutesSelect", cfg.redialOnDeclineMinutes ?? 0);
         setC("vikaTtsAiToggle", cfg.ttsOnlineAiEnabled !== false);
         setC("vikaLiveDialogueToggle", cfg.liveDialogueEnabled !== false);
         setC("vikaAutoListenToggle", cfg.autoListenAfterReply !== false);
@@ -9052,7 +9115,7 @@ window.saveVikaCallConfigUI = (silent = false) => {
         callerLabel: (document.getElementById("vikaCallerLabelInput")?.value || "Вика-тренер 🔥").trim() || "Вика-тренер 🔥",
         stealthCallerName: Boolean(document.getElementById("vikaStealthCallerToggle")?.checked),
         preferVoiceClips: Boolean(document.getElementById("vikaPreferClipsToggle")?.checked),
-        redialOnDeclineMinutes: parseInt(document.getElementById("vikaRedialMinutesSelect")?.value || "5", 10) || 0,
+        redialOnDeclineMinutes: parseInt(document.getElementById("vikaRedialMinutesSelect")?.value || "0", 10) || 0,
         ttsOnlineAiEnabled: Boolean(document.getElementById("vikaTtsAiToggle")?.checked),
         liveDialogueEnabled: Boolean(document.getElementById("vikaLiveDialogueToggle")?.checked),
         autoListenAfterReply: Boolean(document.getElementById("vikaAutoListenToggle")?.checked),
@@ -9692,26 +9755,29 @@ window.renderPhaseEngineCardUI = () => {
     const rec = window.getPhaseEngineRecommendationNow();
     if (nowBox && rec) {
         nowBox.innerHTML = `
-            <div class="flex justify-between align-center gap-2">
-                <div class="font-bold text-sm text-primary">${rec.icon} Сейчас по часам: ${escapeHtml(rec.name)}</div>
-                <span class="badge-pill text-xs">${escapeHtml(rec.duration)}</span>
+            <div class="flex justify-between align-center flex-wrap gap-1">
+                <div class="font-bold text-sm text-primary" style="min-width:0; word-break:break-word;">${rec.icon} Сейчас: ${escapeHtml(rec.name)}</div>
+                <span class="badge-pill text-xs" style="white-space:nowrap;">${escapeHtml(rec.duration)}</span>
             </div>
-            <div class="text-xs text-main">🔊 Громкость: <b>${escapeHtml(rec.volume)}</b> · 🕒 Для тебя: ${escapeHtml(rec.sanyaWindow)}</div>
-            <div class="text-xs text-muted">${escapeHtml(rec.effect)}</div>
-            <div class="text-xs text-warning">💪 После тренировки сразу включай <b>⚡ Титан Athlete (10–20м, 5–7/15)</b>.</div>
+            <div class="text-xs text-main">🔊 <b>${escapeHtml(rec.volume)}</b> · 🕒 ${escapeHtml(rec.sanyaWindow)}</div>
+            <details class="mt-1">
+                <summary class="text-xs text-muted" style="cursor:pointer;">Подробнее ▾</summary>
+                <div class="text-xs text-muted mt-1" style="line-height:1.35;">${escapeHtml(rec.effect)}</div>
+                <div class="text-xs text-warning mt-1">💪 После тренировки: <b>⚡ Титан Athlete (10–20м, 5–7/15)</b>.</div>
+            </details>
         `;
     }
     if (listBox) {
         listBox.innerHTML = window.PHASE_ENGINE_PROTOCOLS.map(p => `
-            <div class="card" style="padding:8px; background:#0d131a; border-color:${p.id === rec?.id ? "rgba(0,229,255,0.5)" : "var(--border)"};">
-                <div class="flex justify-between align-center gap-2">
-                    <span class="text-xs font-bold text-main">${p.icon} ${p.num}. ${escapeHtml(p.name)}</span>
-                    <span class="text-xs text-primary">${escapeHtml(p.windowText)}</span>
-                </div>
-                <div class="text-xs text-muted">⏳ ${escapeHtml(p.duration)} · 🔊 ${escapeHtml(p.volume)} · [${escapeHtml(p.evidence)}]</div>
-                <div class="text-xs text-main" style="margin-top:2px;">${escapeHtml(p.sanyaWindow)}</div>
-                <div class="text-xs text-muted" style="margin-top:2px;">${escapeHtml(p.effect)} (${escapeHtml(p.doi)})</div>
-            </div>
+            <details class="card" style="padding:8px; background:#0d131a; border-color:${p.id === rec?.id ? "rgba(0,229,255,0.5)" : "var(--border)"};">
+                <summary class="flex justify-between align-center flex-wrap gap-1" style="cursor:pointer; list-style:none;">
+                    <span class="text-xs font-bold text-main" style="min-width:0; word-break:break-word;">${p.icon} ${p.num}. ${escapeHtml(p.name)}</span>
+                    <span class="text-xs text-primary" style="white-space:nowrap;">${escapeHtml(p.windowText)}</span>
+                </summary>
+                <div class="text-xs text-muted mt-1" style="line-height:1.35;">⏳ ${escapeHtml(p.duration)} · 🔊 ${escapeHtml(p.volume)} · [${escapeHtml(p.evidence)}]</div>
+                <div class="text-xs text-main mt-1" style="line-height:1.35;">${escapeHtml(p.sanyaWindow)}</div>
+                <div class="text-xs text-muted mt-1" style="line-height:1.35;">${escapeHtml(p.effect)} (${escapeHtml(p.doi)})</div>
+            </details>
         `).join("");
     }
 };
@@ -9739,7 +9805,7 @@ window.applyPhaseEngineCallSlotsUI = () => {
             callerLabel: cfg.callerLabel || "Вика-тренер 🔥",
             stealthCallerName: Boolean(cfg.stealthCallerName),
             preferVoiceClips: Boolean(cfg.preferVoiceClips),
-            redialOnDeclineMinutes: Number.isFinite(Number(cfg.redialOnDeclineMinutes)) ? Number(cfg.redialOnDeclineMinutes) : 5,
+            redialOnDeclineMinutes: Number.isFinite(Number(cfg.redialOnDeclineMinutes)) ? Number(cfg.redialOnDeclineMinutes) : 0,
             ttsOnlineAiEnabled: cfg.ttsOnlineAiEnabled !== false,
             liveDialogueEnabled: cfg.liveDialogueEnabled !== false,
             autoListenAfterReply: cfg.autoListenAfterReply !== false,

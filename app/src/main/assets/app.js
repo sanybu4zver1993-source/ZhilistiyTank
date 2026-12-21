@@ -266,15 +266,15 @@ function createDefaultState() {
         dossier: {
             year: "",
             blood: "",
-            height: "",
-            weight: "",
-            waist: "",
+            height: "173",
+            weight: "101",
+            waist: "109",
             chest: "",
             biceps: "",
             allergies: "",
-            conditions: "",
-            goal: "maintenance",
-            waterNorm: 3000,
+            conditions: "3-местный сколиоз, правая кисть, травма плеча, колени, рефлюкс в ремиссии ~1 год",
+            goal: "fat_loss",
+            waterNorm: 2650,
             region: "",
             cityLat: null,
             cityLon: null,
@@ -282,7 +282,7 @@ function createDefaultState() {
             cityCountryCode: "",
             cityTimezone: "",
             cityAdmin1: "",
-            fullText: ""
+            fullText: "Досье v4.0: куриный коллаген (старт 06.12.2026 = день 16 на 21.12.2026; 200 г/день — +15–25 г неполноценного белка и ~70–150 ккал без верхнего жира). Опорно-двигательный аппарат: 3-местный сколиоз, правая кисть, травма плеча (локти ~45°), колени. ЖКТ: рефлюкс в ремиссии ~1 год. Цель на сушке при домашней активности: 125–150 г полноценного белка и ~1900–2100 ккал."
         },
         longMemory: { summary: "", updatedAt: 0 },
         savedWeeklyDigests: { meal: null, physique: null },
@@ -2008,9 +2008,8 @@ window.autoCalcWaterNormFromWeight = () => {
     const normEl = document.getElementById("dossierWaterNorm");
     if (normEl) normEl.value = String(normMl);
     window.saveDossier();
-    const sips = Math.max(1, Math.ceil(normMl / 25));
     const rate = goal === "cut" ? 34 : (goal === "bulk" ? 32 : 30);
-    showToast(`💧 По науке: ${normMl} мл (~${sips} глотков · ${Math.round(w)} кг × ${rate} мл)`);
+    showToast(`💧 Норма: ${normMl} мл/сутки (${Math.round(w)} кг × ${rate} мл)`);
 };
 
 window.calcScientificWaterNormUI = () => {
@@ -2025,11 +2024,10 @@ window.calcScientificWaterNormUI = () => {
     window.syncWaterFromNative(true);
     window.syncWaterHydrationToNative();
     saveUIState();
-    const sips = Math.max(1, Math.ceil(normMl / 25));
     if (!Number.isFinite(w) || w < 35) {
-        showToast(`💧 Базовая цель: ${normMl} мл (~${sips} глотков). Уточни вес в Досье!`);
+        showToast(`💧 Базовая цель: ${normMl} мл. Уточни вес в Досье!`);
     } else {
-        showToast(`🧪 Сушка-норма: ${normMl} мл/сутки (~${sips} глотков по 5–6 каждые ~55м)`);
+        showToast(`💧 Цель по воде: ${normMl} мл/сутки`);
     }
 };
 
@@ -2143,13 +2141,11 @@ window.addCustomWater = () => {
     const input = document.getElementById("customWaterInput");
     const raw = safeParseInt(input.value, 0);
     if (raw > 0) {
-        // Если ввели маленькое число (1..20), считаем что пользователь ввёл глотки (~25 мл/глоток), иначе мл!
-        const ml = raw <= 20 ? raw * 25 : raw;
-        window.addWater(ml);
+        window.addWater(raw);
         input.value = "";
-        if (raw <= 20) showToast(`💧 +${raw} глотков (~${ml} мл)`);
+        showToast(`💧 +${raw} мл`);
     } else {
-        showToast("Укажи объём в мл или число глотков (1–20)");
+        showToast("Укажи объём в мл");
     }
 };
 
@@ -2215,20 +2211,15 @@ window.syncWaterFromNative = (pushOnly = false) => {
     }
 
     const norm = window.getWaterNorm();
-    const sipMl = Math.max(15, safeParseInt(AppState.waterSettings?.sipMl, 25));
-    const normSips = Math.max(1, Math.ceil(norm / sipMl));
-    const drunkSips = AppState.water > 0 ? Math.max(1, Math.round(AppState.water / sipMl)) : 0;
     const remMl = Math.max(0, norm - AppState.water);
-    const remSips = remMl > 0 ? Math.max(1, Math.ceil(remMl / sipMl)) : 0;
 
     if (document.getElementById("waterNormLabel")) document.getElementById("waterNormLabel").innerText = norm;
     if (document.getElementById("waterNormDisplay")) document.getElementById("waterNormDisplay").innerText = norm;
-    if (document.getElementById("waterNormSipsLabel")) document.getElementById("waterNormSipsLabel").innerText = `≈ ${normSips} глотков`;
     if (document.getElementById("waterLevel")) document.getElementById("waterLevel").innerText = AppState.water;
-    if (document.getElementById("waterSipsSummary")) {
-        document.getElementById("waterSipsSummary").innerText = remSips > 0
-            ? `≈ ${drunkSips} глотков выпито · осталось ~${remSips} глотков`
-            : `✅ Норма закрыта (${drunkSips} глотков)! Дальше 1–2 глотка по жажде.`;
+    if (document.getElementById("waterRemainingSummary")) {
+        document.getElementById("waterRemainingSummary").innerText = remMl > 0
+            ? `Осталось: ${remMl} мл`
+            : `✅ Цель закрыта (${AppState.water} мл)!`;
     }
     if (document.getElementById("waterBar")) {
         const pct = Math.min(100, (AppState.water / norm) * 100);
@@ -2712,19 +2703,39 @@ window.computeMacroTargets = () => {
     const age = (Number.isFinite(yRaw) && yRaw >= 1930 && yRaw <= curYear - 12) ? (curYear - yRaw) : 32;
     const isEstimated = !(Number.isFinite(wRaw) && wRaw >= 35 && Number.isFinite(hRaw) && hRaw >= 130);
 
-    const bmr = 10 * weight + 6.25 * height - 5 * age + 5;
-    let tdee = Math.round(bmr * 1.45);
     const goal = d.goal || "maintenance";
-    if (goal === "fat_loss") tdee -= 400;
+    const refIdealKg = Math.round(Math.pow(height / 100, 2) * 24.5);
+    const isCuttingOverweight = goal === "fat_loss" && weight > refIdealKg + 5;
+    const proteinBaseKg = isCuttingOverweight
+        ? Math.min(weight, Math.max(refIdealKg, Math.round(weight * 0.72)))
+        : weight;
+
+    const bmr = 10 * weight + 6.25 * height - 5 * age + 5;
+    const activityMult = goal === "fat_loss" ? 1.25 : 1.4;
+    let tdee = Math.round(bmr * activityMult);
+    if (goal === "fat_loss") tdee -= 450;
     else if (goal === "muscle_gain") tdee += 300;
     else if (goal === "rehab") tdee += 100;
 
-    const kcal = Math.max(1400, Math.round(tdee / 10) * 10);
-    const b = Math.round(weight * (goal === "fat_loss" ? 2.0 : (goal === "muscle_gain" ? 1.9 : 1.8)));
-    const f = Math.round(weight * (goal === "fat_loss" ? 0.8 : 0.95));
-    const u = Math.round(Math.max(200, kcal - b * 4 - f * 9) / 4);
+    const kcal = Math.max(1500, Math.round(tdee / 10) * 10);
+    const b = Math.round(proteinBaseKg * (goal === "fat_loss" ? 1.9 : (goal === "muscle_gain" ? 1.9 : 1.7)));
+    const f = Math.round(proteinBaseKg * (goal === "fat_loss" ? 0.85 : 0.9));
+    const u = Math.round(Math.max(180, kcal - b * 4 - f * 9) / 4);
+    const bMin = Math.round(proteinBaseKg * 1.7);
+    const bMax = Math.round(proteinBaseKg * 2.05);
 
-    return { kcal, b, f, u, goal, isEstimated };
+    return {
+        kcal,
+        b,
+        f,
+        u,
+        bMin,
+        bMax,
+        proteinBaseKg,
+        goal,
+        isEstimated,
+        collagenNote: "куриный коллаген 200 г/день = +15–25 г неполноценного белка и ~70–150 ккал без верхнего жира"
+    };
 };
 
 window.applyFoodPreset = (name, b, f, u, k) => {
@@ -3785,12 +3796,10 @@ window.onWeatherLoaded = (wrapperStr) => {
             if (cloudPct !== null) radParts.push(`облачн. <b>${cloudPct}%</b>`);
             if (solarSumMj !== null) radParts.push(`за день <b>${solarSumMj} МДж/м²</b>`);
             const radLine = radParts.length ? radParts.join(" · ") : "нет данных по радиации";
-            const uvScaleLegend = `<div class="text-xs mt-1" style="line-height:1.45; opacity:0.95;"><span class="uv-night">0 ночь</span> · <span class="uv-low">0.1–2.9 норма (без / 20)</span> · <span class="uv-mod">3–5.9 жёлт. SPF 30</span> · <span class="uv-high">6–7.9 оранж. 30–50</span> · <span class="uv-vhigh">8+ красн. SPF 50+</span></div>`;
             const solarHtml = `
                 <div>☀️ Солнце / УФ: ${uvNowStr}${uvMaxPart}</div>
                 <div class="text-xs text-muted mt-1">🔆 Радиация: ${radLine}</div>
-                <div class="text-xs mt-1" style="line-height:1.35;">🧴 <b>SPF:</b> ${escapeHtml(spfAdvice)} <span class="text-muted">(обновл. ${escapeHtml(updatedHm)} · авто 1ч)</span></div>
-                ${uvScaleLegend}
+                <div class="text-xs mt-1" style="line-height:1.35;">🧴 <b>SPF:</b> ${escapeHtml(spfAdvice)} <span class="text-muted">(обновл. ${escapeHtml(updatedHm)})</span></div>
             `;
 
             lastWeatherFetchMs = Date.now();
@@ -4334,16 +4343,17 @@ window.HELP_TOPICS = {
         body: "• Текстовый и голосовой ввод считает бутерброды, крупы, мясо, молочку и фрукты без интернета (0 токенов).\n• «МЕГА-ВАРКА (Кастрюля)» считает калорийность и КБЖУ всей кастрюли по сырым ингредиентам и списывает съеденные граммы."
     },
     water: {
-        title: "💧 Вода по глоткам (по науке)",
-        body: "• Работают: суточная цель под вес, ровный темп до 21:30, комфортный приём без залпов (обычно 4–10 глотков, потолок ~250 мл за раз) и снижение после 21:00 до 3 глотков для спокойного сна.\n• Напоминание делит остаток нормы на оставшиеся интервалы. Одна кнопка в уведомлении сразу отмечает глотки.\n• Точные миллилитры отмечаешь сам кнопками +100/+500/+1Л или в поле ввода."
+        title: "💧 Вода (мл)",
+        body: "• Указывай реальный объём в миллилитрах или пользуйся кнопками +250 / +500 мл.\n• Напоминания распределяют остаток цели ровно по дню и снижают объём вечером после 21:00 для спокойного сна."
     },
     sleep_mood: {
         title: "🎭 Настроение, Аналитика и Логи",
-        body: "• Настроение фиксируется с точным временем и сразу учитывается в ответах.\n• Раздел «Инсайты» ищет связи по реальным замерам реакции (нужно от 14 парных дней).\n• Дневная лента собирает воду, еду, добавки, кофеин, сон и тренировки."
+        body: "• Настроение фиксируется с точным временем и сразу учитывается в ответах.\n• Дневная лента собирает воду, еду, добавки, кофеин, сон и тренировки."
     },
     workout: {
         title: "🏋️ Таймер, Щадящий режим и Плечи",
-        body: "• Таймер работает без сдвигов времени и даёт мягкий сигнал в конце подхода.\n• На жимах и отжиманиях держи локти под ~45° к корпусу для защиты плечевых суставов.\n• При ресурсе ЦНС ≤ 20/100 автоматически включается щадящий режим."
+        body: "• Таймер работает без сдвигов времени и даёт мягкий сигнал в конце подхода.\n• На жимах и отжиманиях держи локти под ~45° к корпусу для защиты плечевых суставов.\n• При ресурсе ЦНС ≤ 20/100 автоматически включается щадящий режим.",
+        hideCopy: true
     },
     biometrics: {
         title: "🧬 Тест реакции",
@@ -4444,14 +4454,17 @@ window.openHelpTopic = (topicKey) => {
         </div>
     ` : "";
 
+    const footerHtml = topic.hideCopy
+        ? `<button type="button" class="btn btn-primary btn-sm mt-1" onclick="closeAppModal()">Понятно</button>`
+        : `<div class="grid-2 gap-2 mt-1">
+                <button type="button" class="btn btn-outline btn-sm" onclick="copyHelpTopicText()">📋 Копировать</button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="closeAppModal()">Понятно</button>
+            </div>`;
     window.openAppModal(topic.title, `
         <div class="flex-col gap-2">
             <div class="help-modal-text">${escapeHtml(topic.body)}</div>
             ${cmdsHtml}
-            <div class="grid-2 gap-2 mt-1">
-                <button type="button" class="btn btn-outline btn-sm" onclick="copyHelpTopicText()">📋 Копировать</button>
-                <button type="button" class="btn btn-primary btn-sm" onclick="closeAppModal()">Понятно</button>
-            </div>
+            ${footerHtml}
         </div>
     `);
     if (cmdList.length > 0) {

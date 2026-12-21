@@ -11,7 +11,7 @@ window.TankI18n = (() => {
         { code: "uk", name: "Українська", flag: "🇺🇦", dir: "ltr", locale: "uk-UA", fallback: ["en-US"], aiName: "Ukrainian (Українська мова)" },
         { code: "uk-gal", name: "Українська (Галицький)", flag: "🇺🇦", dir: "ltr", locale: "uk-UA", fallback: ["uk", "en-US"], aiName: "Western Ukrainian / Galician dialect (Галицький діалект: природна львівська говірка з помірними діалектизмами як 'файно', 'філіжанка', 'канапка', 'мешти', 'горнятко')" },
         { code: "uk-slob", name: "Українська (Слобожанський)", flag: "🇺🇦", dir: "ltr", locale: "uk-UA", fallback: ["uk", "en-US"], aiName: "Slobozhanshchyna Ukrainian (Слобожанська українська, жива харківсько-сумська говірка)" },
-        { code: "be", name: "Беларуская", flag: "⚪", dir: "ltr", locale: "be-BY", fallback: ["uk", "en-US"], aiName: "Belarusian (Беларуская мова)" },
+        { code: "be", name: "Беларуская", flag: "🇧🇾", dir: "ltr", locale: "be-BY", fallback: ["uk", "en-US"], aiName: "Belarusian (Беларуская мова)" },
         { code: "en-US", name: "English (US)", flag: "🇺🇸", dir: "ltr", locale: "en-US", fallback: [], aiName: "American English" },
         { code: "en-GB", name: "English (UK)", flag: "🇬🇧", dir: "ltr", locale: "en-GB", fallback: ["en-US"], aiName: "British English (UK spelling and idioms)" },
         { code: "en-AU", name: "English (Australia)", flag: "🇦🇺", dir: "ltr", locale: "en-AU", fallback: ["en-GB", "en-US"], aiName: "Australian English (Aussie slang where appropriate)" },
@@ -52,9 +52,9 @@ window.TankI18n = (() => {
             nav_dashboard: "🎛 Главная",
             nav_dossier: "🗃 Досье",
             nav_nutrition: "🍗 БЖУ",
-            nav_photographer: "📷 Разбор еды",
+            nav_photographer: "📷 Фото еды",
             nav_water: "💧 Вода",
-            nav_sleep: "🛌 Сон и ЦНС",
+            nav_sleep: "🛌 ЦНС и сон",
             nav_workout: "🏋️ Тренировки",
             nav_biometrics: "🧬 Реакция",
             nav_pharma: "💊 Добавки",
@@ -114,9 +114,9 @@ window.TankI18n = (() => {
             wiz_next: "Далее →",
             wiz_skip: "Пропустить",
             wiz_finish: "✅ Завершить настройку",
-            water_tracker_title: "💧 Трекер Воды (Глотки)",
-            water_daily_goal_label: "Суточная цель:",
-            water_reminder_toggle: "🔔 Оффлайн-пиналка по глоткам (звук капли воды)"
+            water_tracker_title: "💧 Трекер воды (мл)",
+            water_daily_goal_label: "Цель:",
+            water_reminder_toggle: "🔔 Напоминания о воде (мл)"
         },
         uk: {
             app_title: "Розрахунок v4.2",
@@ -130,9 +130,9 @@ window.TankI18n = (() => {
             nav_dashboard: "🎛 Головна",
             nav_dossier: "🗃 Досьє",
             nav_nutrition: "🍗 БЖВ",
-            nav_photographer: "📷 Розбір їжі",
+            nav_photographer: "📷 Фото їжі",
             nav_water: "💧 Вода",
-            nav_sleep: "🛌 Сон & ЦНС",
+            nav_sleep: "🛌 ЦНС і сон",
             nav_workout: "🏋️ Тренування",
             nav_biometrics: "🧬 Біометрія",
             nav_pharma: "☕ Фарма",
@@ -192,9 +192,9 @@ window.TankI18n = (() => {
             wiz_next: "Далі →",
             wiz_skip: "Пропустити",
             wiz_finish: "✅ Завершити",
-            water_tracker_title: "💧 Трекер Води (Ковтки)",
-            water_daily_goal_label: "Добова ціль:",
-            water_reminder_toggle: "🔔 Оффлайн-нагадувач по ковтках (звук краплі води)"
+            water_tracker_title: "💧 Трекер води (мл)",
+            water_daily_goal_label: "Ціль:",
+            water_reminder_toggle: "🔔 Нагадування про воду (мл)"
         },
         "uk-gal": {
             lock_hide_btn: "🔒 Сховатисі",
@@ -284,9 +284,9 @@ window.TankI18n = (() => {
             wiz_next: "Далей →",
             wiz_skip: "Прапусціць",
             wiz_finish: "✅ Завяршыць",
-            water_tracker_title: "💧 Трэкер Вады (Глыткі)",
-            water_daily_goal_label: "Сутачная мэта:",
-            water_reminder_toggle: "🔔 Афлайн-піналка па глытках (гук кроплі вады)"
+            water_tracker_title: "💧 Трэкер вады (мл)",
+            water_daily_goal_label: "Мэта:",
+            water_reminder_toggle: "🔔 Напаміны пра ваду (мл)"
         },
         "en-US": {
             app_title: "Diary",
@@ -362,9 +362,9 @@ window.TankI18n = (() => {
             wiz_next: "Next →",
             wiz_skip: "Skip",
             wiz_finish: "✅ Finish Setup",
-            water_tracker_title: "💧 Water Tracker (Sips)",
-            water_daily_goal_label: "Daily target:",
-            water_reminder_toggle: "🔔 Offline sip reminders (water drop chime)"
+            water_tracker_title: "💧 Water Tracker (ml)",
+            water_daily_goal_label: "Daily goal:",
+            water_reminder_toggle: "🔔 Offline reminders (ml)"
         },
         "en-GB": {
             app_title: "Diary",

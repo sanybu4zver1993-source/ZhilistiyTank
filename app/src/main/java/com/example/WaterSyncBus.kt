@@ -170,7 +170,6 @@ object WaterSyncBus {
         val safeToday = todayMl.coerceAtLeast(0)
         val remaining = (safeNorm - safeToday).coerceAtLeast(0)
         val pct = ((safeToday * 100.0) / safeNorm).roundToInt().coerceIn(0, 999)
-        val sipsLeft = if (remaining > 0) mlToSips(remaining, sipMl) else 0
         val isCut = goal == "cut"
 
         val baseDelaySec: Long = when {
@@ -183,12 +182,11 @@ object WaterSyncBus {
         }
 
         if (remaining == 0) {
-            val recSips = 2
-            val recMl = recSips * sipMl
+            val recMl = 100
             return WaterSipPrompt(
-                title = "💧 Саня, ебани 2 глотка по жажде",
-                body = "Норма закрыта ($pct%)! Без перелива — просто $recSips ${sipWordRu(recSips)}, если сухо во рту.",
-                recommendedSips = recSips,
+                title = "💧 Цель по воде закрыта ($pct%)",
+                body = "Норма выполнена ($safeToday / $safeNorm мл). Дальше — по жажде (+$recMl мл при необходимости).",
+                recommendedSips = mlToSips(recMl, sipMl),
                 recommendedMl = recMl,
                 nextDelaySec = baseDelaySec
             )
@@ -202,44 +200,37 @@ object WaterSyncBus {
         val slotsLeft = (remainingWakingMin.toDouble() / intervalMin.toDouble()).coerceAtLeast(1.0)
         val neededMlPerSlot = (remaining.toDouble() / slotsLeft).roundToInt()
 
-        val unitMl = sipMl.coerceIn(15, 40).toDouble()
-        val pacedSips = (neededMlPerSlot.toDouble() / unitMl).roundToInt()
-
         return when {
             hourOfDay >= 21 -> {
-                val recSips = 3
-                val recMl = recSips * sipMl
+                val recMl = remaining.coerceAtMost(100)
                 WaterSipPrompt(
-                    title = "💧 Саня, ебани сейчас $recSips ${sipWordRu(recSips)}",
-                    body = "Саня, ебани там нахуй $recSips ${sipWordRu(recSips)} на ночь (до 12 глотков не надо, чтобы спать спокойно). Прогресс: $pct%.",
-                    recommendedSips = recSips,
+                    title = "💧 Выпей $recMl мл воды",
+                    body = "Вечерний режим — $recMl мл, чтобы не мешать сну. Выпито: $safeToday/$safeNorm мл ($pct%).",
+                    recommendedSips = mlToSips(recMl, sipMl),
                     recommendedMl = recMl,
                     nextDelaySec = baseDelaySec
                 )
             }
             hourOfDay in 6..10 && safeToday < 450 -> {
-                val recSips = pacedSips.coerceIn(6, 9)
-                val recMl = recSips * sipMl
+                val recMl = ((neededMlPerSlot.coerceIn(150, 250) + 24) / 25) * 25
                 WaterSipPrompt(
-                    title = "💧 Саня, ебани сейчас $recSips ${sipWordRu(recSips)}",
-                    body = "Саня, ебани там нахуй 3–12 глотков воды с утра, ебать (рекомендую $recSips ${sipWordRu(recSips)}). Прогресс: $pct%, осталось ~$sipsLeft ${sipWordRu(sipsLeft)}.",
-                    recommendedSips = recSips,
+                    title = "💧 Выпей $recMl мл воды",
+                    body = "Утренний старт: +$recMl мл. Прогресс: $pct%, осталось $remaining мл.",
+                    recommendedSips = mlToSips(recMl, sipMl),
                     recommendedMl = recMl,
                     nextDelaySec = baseDelaySec
                 )
             }
             else -> {
-                val recSips = if (remaining < 150) {
-                    mlToSips(remaining, sipMl).coerceIn(2, 5)
+                val recMl = if (remaining < 150) {
+                    remaining
                 } else {
-                    // Cap single resting bolus at ~250 ml (10 sips) to stay well within gastric emptying and avoid AVP-suppressed diuresis
-                    pacedSips.coerceIn(4, 10)
+                    (((neededMlPerSlot.coerceIn(100, 250) + 24) / 25) * 25).coerceAtMost(remaining)
                 }
-                val recMl = recSips * sipMl
                 WaterSipPrompt(
-                    title = "💧 Саня, ебани сейчас $recSips ${sipWordRu(recSips)}",
-                    body = "Саня, ебани там нахуй $recSips ${sipWordRu(recSips)} (от 3 до 12 глотков, ебать) — жми ✅ чтобы зачлось! Прогресс: $pct%, осталось ~$sipsLeft ${sipWordRu(sipsLeft)}.",
-                    recommendedSips = recSips,
+                    title = "💧 Выпей $recMl мл воды",
+                    body = "Пора выпить $recMl мл — жми ✅ чтобы зачлось! Прогресс: $pct%, осталось $remaining мл.",
+                    recommendedSips = mlToSips(recMl, sipMl),
                     recommendedMl = recMl,
                     nextDelaySec = baseDelaySec
                 )
@@ -615,7 +606,7 @@ object WaterSyncBus {
             )
             computeQuietHoursAwareTriggerMillis(prompt.nextDelaySec)
         }
-        dispatchAlarmAt(ctx, WATER_NOTIF_ID, triggerAt, "💧 Саня, ебани сейчас 6 глотков", "Саня, ебани там нахуй от 3 до 12 глотков воды, ебать — жми ✅!")
+        dispatchAlarmAt(ctx, WATER_NOTIF_ID, triggerAt, "💧 Выпей 150 мл воды", "Пора выпить 150 мл воды — жми ✅!")
     }
 
     fun dispatchAlarmAt(ctx: Context, alarmId: Int, triggerAt: Long, title: String, body: String): Boolean {

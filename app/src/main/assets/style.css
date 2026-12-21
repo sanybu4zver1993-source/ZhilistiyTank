@@ -1038,6 +1038,8 @@ textarea {
     font-size: 10px;
     line-height: 1.25;
     color: var(--text-muted);
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 
 .gallery-kind-badge {
@@ -1095,14 +1097,33 @@ textarea {
     width: 100%;
     max-width: 100%;
     height: auto;
-    max-height: 75vh;
+    max-height: 220px;
     border-radius: 10px;
-    object-fit: contain;
+    object-fit: cover;
     display: block;
     margin-top: 8px;
     border: 1px solid rgba(244, 114, 182, 0.45);
     cursor: pointer;
     background: #0d1117;
+}
+
+.compact-icon-btn {
+    width: 48px !important;
+    min-width: 48px;
+    height: 48px;
+    min-height: 48px;
+    padding: 0 !important;
+    flex-shrink: 0;
+    font-size: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#cnsChartStatsLine {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    line-height: 1.35;
 }
 
 .preset-chip-row {
@@ -1756,9 +1777,9 @@ details > summary::-webkit-details-marker {
 
 .supp-compact-name {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    white-space: normal;
 }
 
 .supp-compact-sub {

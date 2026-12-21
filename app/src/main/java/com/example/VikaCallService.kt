@@ -478,6 +478,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
 
     @Volatile
     private var activeLlmLabel: String = ""
+    private var activeSlotMode: String = "auto"
     @Volatile
     private var preloadedGreetingGen: Int = 0
     @Volatile
@@ -862,6 +863,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         val clipId = intent.getStringExtra(EXTRA_CLIP_ID)?.trim().orEmpty()
         val isRedial = intent.getBooleanExtra(EXTRA_IS_REDIAL, false)
         val slotMode = VikaCallManager.normalizeSlotMode(intent.getStringExtra(EXTRA_SLOT_MODE))
+        activeSlotMode = slotMode
         val prepared = prepareIncomingState(this, scenario, explicitPhrase, clipId, isRedial)
 
         val notif = buildActiveServiceNotification(
@@ -912,6 +914,16 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             "offline_clip" -> false
             "ai" -> prepared.clipId.isEmpty()
             else -> currentConfig.ttsOnlineAiEnabled && prepared.clipId.isEmpty() && currentConfig.voiceOutputMode != "offline_only"
+        }
+        if (slotMode == "offline_clip" && prepared.clipId.isEmpty()) {
+            val hasScenarioClip = VikaCallManager.listClips(this).any { it.category == prepared.scenario }
+            if (!hasScenarioClip) {
+                val scLabel = VikaCallManager.scenarioLabelRu(prepared.scenario)
+                _uiState.value = _uiState.value.copy(
+                    voiceEngineLabel = "🗣️ Android TTS (резерв)",
+                    voiceStatusHint = "⚠️ Нет .ogg клипов для «$scLabel» — озвучка через Android TTS"
+                )
+            }
         }
         if (shouldUseAiGreeting) {
             val greetGen = ++preloadedGreetingGen
@@ -1231,9 +1243,10 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     }
                     else -> {
                         greetingDeliveredInCall = true
+                        val forceOfflineTts = activeSlotMode == "offline_clip"
                         speakViaCascade(
                             text = st.phraseText,
-                            allowGeminiTts = currentConfig.voiceOutputMode == "gemini_first",
+                            allowGeminiTts = !forceOfflineTts && currentConfig.voiceOutputMode == "gemini_first",
                             autoListenAfter = true
                         )
                     }

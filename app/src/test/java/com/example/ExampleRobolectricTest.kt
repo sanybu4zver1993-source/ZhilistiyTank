@@ -1606,6 +1606,7 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertTrue(workoutPhrases.any { it.contains("перерыв", ignoreCase = true) && it.contains("Мориарти", ignoreCase = true) })
 
       val nowMs = 1_765_400_000_000L
+      VikaCallManager.saveConfig(context, VikaCallManager.CallConfig(redialOnDeclineMinutes = 5))
       val redialAt = VikaCallManager.scheduleFiveMinuteRedial(context, "tease", "Алло!", "", nowMs)
       assertEquals(nowMs + 5 * 60_000L, redialAt)
       VikaCallManager.cancelRedial(context)
@@ -3605,8 +3606,9 @@ class ExampleRobolectricTest {
       val idMatches = Regex("""\bid\s*=\s*["']([^"']+)["']""").findAll(html).map { it.groupValues[1] }.toList()
       val duplicateIds = idMatches.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
       org.junit.Assert.assertTrue("Duplicate DOM ids found in index.html: $duplicateIds", duplicateIds.isEmpty())
-      org.junit.Assert.assertTrue(html.contains("id=\"rewardGalleryDeckStatus\""))
+      org.junit.Assert.assertTrue(html.contains("id=\"rewardGalleryCard\""))
       org.junit.Assert.assertTrue(html.contains("AES-256 · 0 облака"))
+      org.junit.Assert.assertFalse("Duplicate rewardGalleryDeckStatus line was removed in Part 6", html.contains("id=\"rewardGalleryDeckStatus\""))
 
       val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
       listOf(
@@ -4598,7 +4600,8 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertTrue("Inbox message should still be recorded", inbox.contains("Текст только в инбокс"))
       CoachScheduler.testForceNotificationsDisabled = false
 
-      // 4. VikaCallManager.rescheduleOnBoot restores future redial with phrase/clip
+      // 4. VikaCallManager.rescheduleOnBoot restores future redial with phrase/clip (when explicitly enabled)
+      VikaCallManager.saveConfig(context, VikaCallManager.CallConfig(redialOnDeclineMinutes = 5))
       val triggerRedialAt = VikaCallManager.scheduleFiveMinuteRedial(context, "morning", "Не спи, пора на турник!", "clip_9", System.currentTimeMillis() + 10_000L)
       org.junit.Assert.assertTrue(triggerRedialAt > System.currentTimeMillis())
       shadowAlarm.scheduledAlarms.clear()
@@ -4784,41 +4787,41 @@ class ExampleRobolectricTest {
       assertEquals(3, WaterSyncBus.mlToSips(75))
       assertEquals(6, WaterSyncBus.mlToSips(150))
 
-      // 3. Sip prompt copy uses sips ("глотк"), adapts by hour & cutting goal
+      // 3. Reminder copy uses milliliters ("мл"), adapts by hour & cutting goal
       val morningPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 0, normMl = 2650, goal = "cut", hourOfDay = 9)
-      org.junit.Assert.assertTrue(morningPrompt.title.contains("глотк"))
-      assertEquals(8, morningPrompt.recommendedSips)
+      org.junit.Assert.assertTrue(morningPrompt.title.contains("мл"))
+      assertEquals(225, morningPrompt.recommendedMl)
 
       val dayCutPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 1300, normMl = 2650, goal = "cut", hourOfDay = 14)
-      org.junit.Assert.assertTrue(dayCutPrompt.title.contains("Саня, ебани сейчас 6 глотков"))
-      org.junit.Assert.assertTrue(dayCutPrompt.body.contains("глотк"))
-      org.junit.Assert.assertFalse("Notification body should not show (~150 мл) clutter", dayCutPrompt.body.contains("150 мл"))
+      org.junit.Assert.assertTrue(dayCutPrompt.title.contains("150 мл"))
+      org.junit.Assert.assertTrue(dayCutPrompt.body.contains("150 мл"))
+      org.junit.Assert.assertFalse("Notification body should no longer mention sips", dayCutPrompt.body.contains("глотк"))
       assertEquals(6, dayCutPrompt.recommendedSips)
       assertEquals(150, dayCutPrompt.recommendedMl)
       assertEquals(50L * 60L, dayCutPrompt.nextDelaySec)
 
       val dayCutLagPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 600, normMl = 2650, goal = "cut", hourOfDay = 14)
-      // Dynamic pacing: 2050 ml left / 9.0 slots (14:00..21:30 @ 50 min) ≈ 228 ml -> 9 sips
-      assertEquals(9, dayCutLagPrompt.recommendedSips)
+      // Dynamic pacing: 2050 ml left / 9.0 slots (14:00..21:30 @ 50 min) ≈ 228 ml -> rounded up to 250 ml
+      assertEquals(250, dayCutLagPrompt.recommendedMl)
       assertEquals(50L * 60L, dayCutLagPrompt.nextDelaySec)
 
       val dayCutHeavyLagPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 400, normMl = 2650, goal = "cut", hourOfDay = 17)
-      // Dynamic pacing exceeds 250 ml/slot, capped at 10 sips to respect gastric emptying / AVP
-      assertEquals(10, dayCutHeavyLagPrompt.recommendedSips)
+      // Dynamic pacing exceeds 250 ml/slot, capped at 250 ml to respect gastric emptying / AVP
+      assertEquals(250, dayCutHeavyLagPrompt.recommendedMl)
 
       val dayCutAheadPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 2200, normMl = 2650, goal = "cut", hourOfDay = 15)
-      assertEquals(4, dayCutAheadPrompt.recommendedSips)
+      assertEquals(100, dayCutAheadPrompt.recommendedMl)
 
       val dayCutHalfHourPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 1300, normMl = 2650, goal = "cut", hourOfDay = 14, minuteOfDay = 30)
-      org.junit.Assert.assertTrue(dayCutHalfHourPrompt.recommendedSips in 6..7)
+      org.junit.Assert.assertTrue(dayCutHalfHourPrompt.recommendedMl in 150..175)
 
       val nightPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 2100, normMl = 2650, goal = "cut", hourOfDay = 21)
-      assertEquals(3, nightPrompt.recommendedSips)
+      assertEquals(100, nightPrompt.recommendedMl)
       assertEquals(90L * 60L, nightPrompt.nextDelaySec)
 
       val donePrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 2700, normMl = 2650, goal = "cut", hourOfDay = 16)
-      org.junit.Assert.assertTrue(donePrompt.body.contains("Норма закрыта"))
-      assertEquals(2, donePrompt.recommendedSips)
+      org.junit.Assert.assertTrue(donePrompt.body.contains("Норма выполнена"))
+      assertEquals(100, donePrompt.recommendedMl)
       org.junit.Assert.assertTrue(donePrompt.nextDelaySec >= 180L * 60L)
 
       // 4. Configure profile & dispatch offline notification with custom sound channel + 2 sip actions
@@ -5589,7 +5592,7 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertFalse(html.contains("少量多次"))
       org.junit.Assert.assertFalse(appJs.contains("少量多次"))
       org.junit.Assert.assertFalse(html.contains("Фотограф"))
-      org.junit.Assert.assertTrue(html.contains("id=\"waterScienceHint\""))
+      org.junit.Assert.assertFalse(html.contains("id=\"waterScienceHint\""))
       org.junit.Assert.assertTrue(html.contains("openHelpTopic('photo_food')"))
       org.junit.Assert.assertTrue(html.contains("openHelpTopic('photo_chat')"))
       org.junit.Assert.assertTrue(html.contains("openHelpTopic('chat')"))
@@ -5599,8 +5602,8 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertTrue(html.contains("<textarea id=\"photoFollowUpInput\""))
       org.junit.Assert.assertTrue(html.contains("id=\"btnVoicePhotoFollowUp\""))
       org.junit.Assert.assertTrue(html.contains("clearPhotoSessionChatUI()"))
-      org.junit.Assert.assertTrue(html.contains("min-height:320px; max-height:64vh;"))
-      org.junit.Assert.assertTrue(html.contains("id=\"unifiedPhotoChatModal\""))
+      org.junit.Assert.assertTrue(html.contains("id=\"photoSessionInlineCard\""))
+      org.junit.Assert.assertFalse(html.contains("id=\"unifiedPhotoChatModal\""))
       org.junit.Assert.assertTrue(aiJs.contains("window.clearPhotoSessionChatUI"))
       org.junit.Assert.assertTrue(foodJs.contains("window.startVoicePhotoFollowUp"))
       listOf(
@@ -6116,13 +6119,13 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(appJs.contains("collagen_fish"))
     org.junit.Assert.assertTrue(appJs.contains("collagen_beef"))
 
-    // 3. index.html contains unified chat, BJU button, full model name pills, and removes dead/broken buttons
+    // 3. index.html contains inline photo chat, BJU button, removes duplicate model pills & dead/broken buttons
     val indexHtml = context.assets.open("index.html").bufferedReader().use { it.readText() }
-    org.junit.Assert.assertTrue(indexHtml.contains("id=\"unifiedPhotoChatModal\""))
+    org.junit.Assert.assertTrue(indexHtml.contains("id=\"photoSessionInlineCard\""))
     org.junit.Assert.assertTrue(indexHtml.contains("id=\"btnSavePhotoFoodTop\""))
-    org.junit.Assert.assertTrue(indexHtml.contains("id=\"aiPoolModelFullName\""))
-    org.junit.Assert.assertTrue(indexHtml.contains("id=\"trainerModelFullName\""))
-    org.junit.Assert.assertTrue(indexHtml.contains("id=\"visionModelFullName\""))
+    org.junit.Assert.assertFalse(indexHtml.contains("id=\"aiPoolModelFullName\""))
+    org.junit.Assert.assertFalse(indexHtml.contains("id=\"trainerModelFullName\""))
+    org.junit.Assert.assertFalse(indexHtml.contains("id=\"visionModelFullName\""))
     org.junit.Assert.assertFalse(indexHtml.contains("openAutoStartUI()"))
     org.junit.Assert.assertFalse(indexHtml.contains("Проверить APK"))
     org.junit.Assert.assertFalse(indexHtml.contains("Расчёт"))
@@ -6158,9 +6161,9 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(appJs.contains("shortwave_radiation,direct_radiation,cloud_cover"))
     org.junit.Assert.assertTrue(appJs.contains("uv_index_max,shortwave_radiation_sum"))
     org.junit.Assert.assertTrue(appJs.contains("window.refreshWeather(false);"))
-    org.junit.Assert.assertTrue(appJs.contains("жёлт. SPF 30"))
-    org.junit.Assert.assertTrue(appJs.contains("оранж. 30–50"))
-    org.junit.Assert.assertTrue(appJs.contains("красн. SPF 50+"))
+    org.junit.Assert.assertTrue(appJs.contains("(жёлтый): SPF 30"))
+    org.junit.Assert.assertTrue(appJs.contains("(оранжевый): SPF 30–50"))
+    org.junit.Assert.assertTrue(appJs.contains("SPF 50+"))
     org.junit.Assert.assertFalse(appJs.contains("Белова"))
     org.junit.Assert.assertFalse(appJs.contains("Александров"))
 
@@ -6577,6 +6580,72 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(appJs.contains("""if (val === "__custom__")"""))
     org.junit.Assert.assertFalse(cyberJs.contains("""if (!confirm("Очистить чат разборов еды"""))
     org.junit.Assert.assertTrue(cyberJs.contains("window.confirmClearPhotoSessionChatUI = () =>"))
+  }
+
+  @Test
+  fun part6FullAuditFixes_workCleanly() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+    val i18nJs = context.assets.open("i18n.js").bufferedReader().use { it.readText() }
+    val css = context.assets.open("style.css").bufferedReader().use { it.readText() }
+
+    val idMatches = Regex("""\bid\s*=\s*["']([^"']+)["']""").findAll(html).map { it.groupValues[1] }.toList()
+    val duplicateIds = idMatches.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate DOM ids found in index.html: $duplicateIds", duplicateIds.isEmpty())
+
+    val openDetails = Regex("""<details\b""").findAll(html).count()
+    val closeDetails = Regex("""</details>""").findAll(html).count()
+    assertEquals("Unbalanced <details> tags in index.html", openDetails, closeDetails)
+
+    // 1. Dashboard: no quickSuppsList, airAlert & meteo & activity collapsed
+    org.junit.Assert.assertFalse(html.contains("id=\"quickSuppsList\""))
+    org.junit.Assert.assertTrue(html.contains("<details id=\"airAlertCard\""))
+    org.junit.Assert.assertTrue(html.contains("<details id=\"meteoSpaceCard\""))
+    org.junit.Assert.assertTrue(html.contains("<details id=\"activity14dCard\""))
+
+    // 2. Water: pure ml, no sips UI
+    org.junit.Assert.assertFalse(html.contains("id=\"waterSipsSummary\""))
+    org.junit.Assert.assertFalse(html.contains("id=\"waterNormSipsLabel\""))
+    org.junit.Assert.assertFalse(html.contains("id=\"waterScienceHint\""))
+    org.junit.Assert.assertFalse(html.contains("глотков"))
+
+    // 3. Inline photo chat & compact icon buttons
+    org.junit.Assert.assertTrue(html.contains("id=\"photoSessionInlineCard\""))
+    org.junit.Assert.assertFalse(html.contains("id=\"unifiedPhotoChatModal\""))
+    org.junit.Assert.assertTrue(css.contains(".compact-icon-btn"))
+
+    // 4. Macro/collagen prompt rule & lean ref mass
+    org.junit.Assert.assertTrue(appJs.contains("collagenNote"))
+    org.junit.Assert.assertTrue(aiJs.contains("125–150 г белка"))
+
+    // 5. Sleep & CNS: Spearman removed, hourlyStats collapsed
+    org.junit.Assert.assertFalse(html.contains("id=\"cnsInsightsList\""))
+    org.junit.Assert.assertTrue(html.contains("<details id=\"hourlyStatsDetails\""))
+    org.junit.Assert.assertTrue(html.contains("Восстановление ЦНС"))
+
+    // 6. Stop timer disabled by default and toggled in JS
+    org.junit.Assert.assertTrue(html.contains("id=\"btnStopIsoTimer\" class=\"btn btn-danger btn-sm\" disabled"))
+    org.junit.Assert.assertTrue(cnsJs.contains("stopBtn.disabled = false"))
+    org.junit.Assert.assertTrue(cnsJs.contains("stopBtn.disabled = true"))
+
+    // 7. Reward photo capped & supplement names wrap
+    org.junit.Assert.assertTrue(css.contains("max-height: 220px;"))
+    org.junit.Assert.assertTrue(css.contains("overflow-wrap: anywhere;"))
+
+    // 8. Settings: NextDNS eye toggle, Belarusian flag, 3-role test, devTools hidden, redial default 0, supps scenario
+    org.junit.Assert.assertTrue(html.contains("id=\"btnToggleNextDnsVis\""))
+    org.junit.Assert.assertTrue(aiJs.contains("window.toggleNextDnsVisibilityUI"))
+    org.junit.Assert.assertTrue(aiJs.contains("window.testSingleRoleUI"))
+    org.junit.Assert.assertTrue(i18nJs.contains("🇧🇾"))
+    org.junit.Assert.assertTrue(html.contains("<div id=\"devToolsSection\" style=\"display:none;\">"))
+    org.junit.Assert.assertTrue(html.contains("id=\"btnShiftMorningSlots\""))
+    org.junit.Assert.assertTrue(aiJs.contains("window.shiftMorningVikaSlotsUI"))
+    assertEquals(0, VikaCallManager.CallConfig().redialOnDeclineMinutes)
+    assertEquals("supps", VikaCallManager.normalizeScenario("vitamins"))
+    org.junit.Assert.assertTrue(VikaCallManager.scenarioLabelRu("supps").contains("БАДы"))
   }
 }
 

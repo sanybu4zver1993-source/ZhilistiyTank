@@ -953,6 +953,10 @@ window.handleVersionTap = () => {
         return;
     }
 
+    const devSec = document.getElementById("devToolsSection");
+    if (devSec) devSec.style.display = "block";
+    showToast("🛠 Режим разработчика открыт");
+
     window.openAppModal("🛡 Дополнительные коды (Слот 0)", `
         <div class="flex-col gap-2">
             <p class="text-xs text-muted">Опционально задай второй (фейковый) профиль и PIN экстренного крипто-шреддинга. Пустые поля отключают соответствующий код (при сохранении Слот 1 переинициализируется шумом, если поле пустое).</p>

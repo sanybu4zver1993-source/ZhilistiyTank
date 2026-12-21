@@ -114,7 +114,7 @@ object VikaCallManager {
         val stealthCallerName: Boolean = false,
         val callerLabel: String = DEFAULT_CALLER_LABEL,
         val stealthLabel: String = "Входящий таймер",
-        val redialOnDeclineMinutes: Int = 5,
+        val redialOnDeclineMinutes: Int = 0,
         val ringTimeoutSeconds: Int = 35,
         val preferVoiceClips: Boolean = false,
         val ttsOnlineAiEnabled: Boolean = true,
@@ -191,7 +191,7 @@ object VikaCallManager {
                     stealthCallerName = obj.optBoolean("stealthCallerName", false),
                     callerLabel = normalizedCaller,
                     stealthLabel = obj.optString("stealthLabel", "Входящий таймер").trim().take(48).ifEmpty { "Входящий таймер" },
-                    redialOnDeclineMinutes = obj.optInt("redialOnDeclineMinutes", 5).coerceIn(0, 60),
+                    redialOnDeclineMinutes = obj.optInt("redialOnDeclineMinutes", 0).coerceIn(0, 60),
                     ringTimeoutSeconds = obj.optInt("ringTimeoutSeconds", 35).coerceIn(15, 90),
                     preferVoiceClips = obj.optBoolean("preferVoiceClips", false),
                     ttsOnlineAiEnabled = obj.optBoolean("ttsOnlineAiEnabled", true),
@@ -269,6 +269,7 @@ object VikaCallManager {
             "morning", "wake", "breakfast" -> "morning"
             "workout", "jeff", "train", "gym" -> "workout"
             "freq", "phase", "phaseengine", "frequency", "frequencies", "genus", "flow", "sws" -> "freq"
+            "supps", "supp", "vitamins", "vitamin", "bads", "bad", "collagen" -> "supps"
             "tease", "spicy", "flirt", "reward" -> "tease"
             "care", "evening", "sleep", "meditation" -> "care"
             else -> "general"
@@ -279,6 +280,7 @@ object VikaCallManager {
         "morning" -> "☀️ Утро / Микулин"
         "workout" -> "🦴 Джефф / Треня"
         "freq" -> "🎧 Частоты PhaseEngine"
+        "supps" -> "💊 Витамины / БАДы"
         "tease" -> "😈 Дерзкий пинок"
         "care" -> "🌬️ Вечер / ЦНС"
         else -> "💬 Общий"
@@ -790,6 +792,7 @@ object VikaCallManager {
         return when {
             low.contains("utro") || low.contains("podem") || low.contains("mikulin") || low.contains("morning") -> "morning"
             low.contains("freq") || low.contains("phase") || low.contains("genus") || low.contains("sws") || low.contains("titan") -> "freq"
+            low.contains("supp") || low.contains("vitamin") || low.contains("bads") || low.contains("omega") || low.contains("magn") -> "supps"
             low.contains("trenya") || low.contains("prised") || low.contains("girobol") ||
                 low.contains("kovrik") || low.contains("moriarti") || low.contains("kollagen") || low.contains("jeff") -> "workout"
             low.contains("sbros") || low.contains("naezd") || low.contains("pinki") || low.contains("pohvala") || low.contains("tease") -> "tease"
@@ -973,6 +976,10 @@ object VikaCallManager {
         "freq" to listOf(
             "Саня, ёбаный в рот, время врубить PhaseEngine под свой час! Не крути вслепую — держи режим, минуты и громкость строго по паспорту, сейчас скажу точно!",
             "Алло, мой кибер-физик! Пора проверить частоты в PhaseEngine — ставь режим строго под текущий час и не выкручивай громкость как ебанутый!"
+        ),
+        "supps" to listOf(
+            "Саня, приём! Пора закинуть витамины и БАДы — D3, K2 и Омега-3 строго с жирной едой, не на пустой желудок! А коллаген с витамином C — отдельно натощак. Отметь приём в дневнике!",
+            "Мега Пупсик, проверка аптечки! Не забудь свои дневные добавки, магний и дозу воды к ним. Отметь сколько принял в разделе «Добавки», чтобы я не гоняла тебя за пропуски!"
         ),
         "general" to listOf(
             "Саня, на связи Вика! Оторвись нахуй от экрана на минуту: вода, осанка, заряд и план на день. Отметь статус в приложении, не хуйня какая-то!",
