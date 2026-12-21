@@ -61,9 +61,11 @@ function stripThinkingBlocks(rawText) {
     const trimmedStart = s.trimStart();
     const looksLikeJson = trimmedStart.startsWith("{") || trimmedStart.startsWith("[") || s.includes("```");
     if (!looksLikeJson) {
-        const wordTailRx = /\s*(?:~>|->|=>|→)\s*\d{1,4}\s*words?\b.*$/is;
+        const wordTailRx = /\s*(?:~>|->|=>|→)\s*\d{1,4}\s*w(?:o(?:r(?:ds?)?)?)?(?:\.{1,3}|…)?\b.*$/is;
+        const wordNoteRx = /\s*(?:\(\s*\d{1,4}\s*words?\s*\)|\[?\bword\s*count\s*[:=]\s*\d+\b\]?)/gi;
         const hadWordTail = wordTailRx.test(s);
-        s = s.replace(wordTailRx, "").replace(/\s*(?:\(\s*\d{1,4}\s*words?\s*\)|\[?\bword\s*count\s*[:=]\s*\d+\b\]?)/gi, "");
+        const hadWordNote = wordNoteRx.test(s);
+        s = s.replace(wordTailRx, "").replace(wordNoteRx, "");
         const inlineNumRx = /(?<!\d)\((\d{1,3})\)(?![\d:])/g;
         const nums = [];
         let m;
@@ -86,14 +88,41 @@ function stripThinkingBlocks(rawText) {
                 }
             }
         }
-        if (hadWordTail || hasInlineCount) {
-            s = s.replace(/(?<!\d)\((\d{1,3})\)(?![\d:])/g, "").replace(/\s+([.,!?;:])/g, "$1");
+        let hasAttachedPair = false;
+        if (!hasInlineCount && hasCyr && nums.length >= 2 && /[А-Яа-яЁёІіЇїЄє.,!?]\(\d{2,3}\)/.test(s)) {
+            for (let i = 1; i < nums.length; i++) {
+                const diff = nums[i] - nums[i - 1];
+                if (diff >= 1 && diff <= 2) {
+                    hasAttachedPair = true;
+                    break;
+                }
+            }
+        }
+        if (hadWordTail || hadWordNote || hasInlineCount || hasAttachedPair) {
+            s = s.replace(/(?<!\d)\((\d{1,3})\)(?![\d:])/g, " ")
+                .replace(/\s+([.,!?;:])/g, "$1")
+                .replace(/([А-Яа-яЁёІіЇїЄєA-Za-z0-9])\s+([.,!?;:])/g, "$1$2");
         }
         if (hasCyr) {
             s = s.replace(/(?:\s*\((?:wait,|let'?s)\s+[^)]{0,200}\))?\s*(?:let'?s\s+write\s+a\s+simpler|write\s+a\s+simpler\s+russian\s+text|count\s+precisely\.?|keep\s+it\s+clean\s+json\s+string).*$/is, "");
         }
     }
     return s.replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function isHeavyModelForVoiceCall(modelId) {
+    const m = String(modelId || "").toLowerCase().trim();
+    return /ultra-550b|550b|405b|1t-a52b|mistral-large|reasoning|kimi-k3|step-5-preview|super-vl-120b|gpt-oss-120b/i.test(m);
+}
+
+function pluralRu(n, one, few, many) {
+    const abs = Math.abs(Math.trunc(Number(n) || 0));
+    const mod100 = abs % 100;
+    const mod10 = abs % 10;
+    if (mod100 >= 11 && mod100 <= 14) return many;
+    if (mod10 === 1) return one;
+    if (mod10 >= 2 && mod10 <= 4) return few;
+    return many;
 }
 
 function isBlacklistedModelForRole(modelId, role = "trainer_chat", provider = "") {
@@ -160,7 +189,7 @@ const PROVIDER_ROLE_CASCADES = {
     mistral: {
         trainer_chat: ["mistral-large-latest", "mistral-small-latest"],
         auto_push: ["mistral-small-latest", "mistral-large-latest"],
-        voice_call: ["mistral-small-latest", "mistral-large-latest"],
+        voice_call: ["mistral-small-latest"],
         vision: ["pixtral-large-latest"]
     },
     github: {
@@ -989,9 +1018,27 @@ window.AIRouter = {
         ];
     },
 
+    poolHealth: {},
+
+    markPoolHealth(profileId, status, label = "") {
+        if (!profileId) return;
+        const st = Number(status);
+        let code = label;
+        if (!code) {
+            if (st === 200) code = "OK";
+            else if (st === 429 || st === 402) code = "429";
+            else if (st === 0) code = "Timeout";
+            else code = st > 0 ? `Err ${st}` : "Err";
+        }
+        this.poolHealth[profileId] = { code, status: st, ts: Date.now() };
+    },
+
     markModelCooldown(key, model, status, errText) {
         const pair = `${key}|${model}`;
         const low = String(errText || "").toLowerCase();
+        if (String(key || "").startsWith("pool_")) {
+            this.markPoolHealth(String(key).slice(5), status);
+        }
         if (status === 429) {
             const isDaily = /per[\s_]*day|limit:\s*0|daily/i.test(low);
             this.sessionCooldowns[pair] = Date.now() + (isDaily ? 15 * 60 * 1000 : 60 * 1000);
@@ -1265,7 +1312,12 @@ window.AIRouter = {
             .filter(p => p && p.enabled !== false && p.id && p.modelId)
             .filter(p => p.provider !== "cerebras" && p.provider !== "sambanova")
             .filter(p => !((hasImages || targetRole === "vision") && p.provider === "groq"))
-            .filter(p => !Array.isArray(p.roles) || p.roles.length === 0 || p.roles.includes(targetRole) || (targetRole === "voice_call" && p.roles.includes("trainer_chat")))
+            .filter(p => {
+                if (targetRole === "voice_call" && isHeavyModelForVoiceCall(p.modelId)) return false;
+                if (!Array.isArray(p.roles) || p.roles.length === 0) return targetRole !== "voice_call" || !isHeavyModelForVoiceCall(p.modelId);
+                if (p.roles.includes(targetRole)) return true;
+                return false;
+            })
             .filter(p => p.hasKey || p.apiKey || p.allowLoopback || p.provider === "termux_local" || isAnonymousPoolProfile(p))
             .filter(p => !hasImages || p.supportsVision || p.provider === "google" || /vision|vl|4\.6v|gemma-4|gemini|pixtral|gpt-4o|gpt-4\.1|nemotron|minimax/i.test(p.modelId || ""))
             .sort((a, b) => (Number(a.priority) || 10) - (Number(b.priority) || 10));
@@ -1320,12 +1372,12 @@ window.AIRouter = {
 
             const rawCascade = (PROVIDER_ROLE_CASCADES[prof.provider]?.[targetRole] || []);
             const modelQueue = [];
-            if (!isBlacklistedModelForRole(prof.modelId, targetRole, prof.provider)) {
+            if (!isBlacklistedModelForRole(prof.modelId, targetRole, prof.provider) && !(targetRole === "voice_call" && isHeavyModelForVoiceCall(prof.modelId))) {
                 modelQueue.push(prof.modelId);
             }
             if (!isGoogle) {
                 rawCascade.forEach(m => {
-                    if (m && !modelQueue.includes(m) && !isBlacklistedModelForRole(m, targetRole, prof.provider)) {
+                    if (m && !modelQueue.includes(m) && !isBlacklistedModelForRole(m, targetRole, prof.provider) && !(targetRole === "voice_call" && isHeavyModelForVoiceCall(m))) {
                         modelQueue.push(m);
                     }
                 });
@@ -1404,6 +1456,7 @@ window.AIRouter = {
                         trace.push(`${prof.label || prof.provider}/${candidateModel}:EMPTY`);
                         continue;
                     }
+                    this.markPoolHealth(prof.id, 200, "OK");
                     return {
                         ok: true,
                         text: cleanText,
@@ -3108,11 +3161,12 @@ function recordDailyTrainerEntry(sender, text, badge = null, appliedActions = nu
         ? String(extraMeta.time)
         : new Date(now).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
     const isUser = sender === "Ты" || sender === "Вы";
+    const cleanEntryText = isUser ? String(text || "") : stripThinkingBlocks(String(text || ""));
     const entry = {
         id: nativeId || ("ch_" + now.toString(36) + "_" + Math.random().toString(36).slice(2, 5)),
         role: isUser ? "user" : "model",
         sender: String(sender || "Тренер"),
-        text: String(text || ""),
+        text: cleanEntryText,
         badge: badge ? String(badge) : "",
         appliedActions: Array.isArray(appliedActions) ? appliedActions.slice(0, 12) : [],
         day: nowDay,
@@ -3149,8 +3203,8 @@ window.drainNativeCoachMessages = (renderToDom = true) => {
     let added = 0;
     items.forEach(item => {
         if (!item) return;
-        const title = String(item.title || "").trim();
-        const body = String(item.body || "").trim();
+        const title = stripThinkingBlocks(String(item.title || "").trim());
+        const body = stripThinkingBlocks(String(item.body || "").trim());
         const fullText = [title, body].filter(Boolean).join("\n").trim();
         if (!fullText) return;
         const photoId = item.photoId ? String(item.photoId).trim() : "";
@@ -3480,13 +3534,17 @@ window.restoreTodayChatsFromState = () => {
         const tmDisplay = (item.day && today && item.day !== today)
             ? `${item.day.slice(5)} ${item.time || ""}`.trim()
             : item.time;
-        appendChatMessage(item.sender, item.text, item.badge, item.appliedActions, tmDisplay, false, item.photoId ? { photoId: item.photoId } : null);
+        const displayText = item.role === "user" ? String(item.text || "") : stripThinkingBlocks(String(item.text || ""));
+        if (item.role !== "user" && displayText !== item.text) {
+            item.text = displayText;
+        }
+        appendChatMessage(item.sender, displayText, item.badge, item.appliedActions, tmDisplay, false, item.photoId ? { photoId: item.photoId } : null);
     });
 
     list.slice(-6).forEach(item => {
         chatContextTurns.push({
             role: item.role === "user" ? "user" : "model",
-            parts: [{ text: String(item.text || "") }]
+            parts: [{ text: item.role === "user" ? String(item.text || "") : stripThinkingBlocks(String(item.text || "")) }]
         });
     });
 };
@@ -5051,7 +5109,7 @@ const AI_POOL_PRESETS = {
     mistral_free: { label: "Mistral Small 3.1 (Free)", provider: "mistral", url: "https://api.mistral.ai/v1/chat/completions", model: "mistral-small-latest", roles: ["trainer_chat", "auto_push", "voice_call"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
     mistral_vision: { label: "Mistral Pixtral Large", provider: "mistral", url: "https://api.mistral.ai/v1/chat/completions", model: "pixtral-large-latest", roles: ["vision", "trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: true },
     github_models: { label: "GitHub Models GPT-4.1", provider: "github", url: "https://models.github.ai/inference/chat/completions", model: "openai/gpt-4.1", roles: ["trainer_chat", "vision", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: true },
-    requesty_free: { label: "Requesty Zero-Price Free", provider: "requesty", url: "https://router.requesty.ai/v1/chat/completions", model: "nvidia/nemotron-3-ultra-550b-a55b", roles: ["trainer_chat", "auto_push", "voice_call"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
+    requesty_free: { label: "Requesty Zero-Price Free", provider: "requesty", url: "https://router.requesty.ai/v1/chat/completions", model: "nvidia/nemotron-3-ultra-550b-a55b", roles: ["trainer_chat", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
     nvidia_nim: { label: "NVIDIA GLM-5.3 Flash", provider: "nvidia", url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "z-ai/glm-5.3-flash", roles: ["trainer_chat", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
     nvidia_call: { label: "NVIDIA Nemotron Lightning 30B", provider: "nvidia", url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "nvidia/nemotron-3.5-lightning-30b-a3b", roles: ["voice_call", "auto_push", "trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
     nvidia_vision: { label: "NVIDIA Step-5 Preview VL", provider: "nvidia", url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "stepfun-ai/step-5-preview", roles: ["vision", "trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: true },
@@ -5086,7 +5144,8 @@ window.renderAiPoolUI = () => {
         box.innerHTML = `<div class="text-xs text-muted">Пул пуст — нажми любой пресет выше (Groq, OpenRouter, Mistral, GitHub Models, Requesty, NVIDIA NIM, Cloudflare, Z.AI, Cohere, OVHcloud, Termux 127.0.0.1), вставь ключ и жми «💾 Сохранить в пул».</div>`;
         return;
     }
-    box.innerHTML = pool.map(p => {
+    const healthMap = window.AIRouter?.poolHealth || {};
+    box.innerHTML = pool.map((p, idx) => {
         const safeId = escapeHtml(p.id || "");
         const isLegacyRemoved = p.provider === "cerebras" || p.provider === "sambanova";
         const stColor = isLegacyRemoved ? "text-warning" : (p.enabled ? "text-success" : "text-muted");
@@ -5101,19 +5160,35 @@ window.renderAiPoolUI = () => {
             rolesArr.includes("vision") ? "📷" : "",
             rolesArr.includes("voice_call") ? "📞" : ""
         ].filter(Boolean).join(" ");
-        const legacyTag = isLegacyRemoved ? " · устар. провайдер (пропускается)" : "";
+        const h = healthMap[p.id];
+        const healthBadge = isLegacyRemoved
+            ? `<span class="badge-pill" style="border-color:var(--warning); color:var(--warning); font-size:10px;">устар.</span>`
+            : h
+                ? (h.code === "OK"
+                    ? `<span class="badge-pill" style="border-color:rgba(16,185,129,0.65); color:#34d399; font-size:10px;">OK</span>`
+                    : `<span class="badge-pill" style="border-color:rgba(248,113,113,0.7); color:#f87171; font-size:10px;">${escapeHtml(h.code)}</span>`)
+                : `<span class="badge-pill" style="font-size:10px; opacity:0.75;">не тест.</span>`;
+        const prioVal = Number(p.priority) || 10;
+        const heavyVoiceWarn = rolesArr.includes("voice_call") && isHeavyModelForVoiceCall(p.modelId)
+            ? ` · <span class="text-warning">тяжёлая (блок для звонка)</span>`
+            : "";
         return `
             <div class="card flex-col gap-1" style="padding:8px; background:#090d12; border-color:${p.enabled && !isLegacyRemoved ? "rgba(16,185,129,0.4)" : "var(--border)"};">
                 <div class="flex justify-between align-center gap-2">
-                    <div class="text-xs font-bold ${stColor}">#${Number(p.priority) || 10} · ${escapeHtml(p.label || p.provider)} · ${rolesBadges || "💬"}</div>
-                    <div class="flex gap-1">
+                    <div class="text-xs font-bold ${stColor} flex align-center gap-1 flex-wrap" style="min-width:0;">
+                        <span>${idx + 1}. ${escapeHtml(p.label || p.provider)}</span>
+                        <span class="text-muted" style="font-weight:400;">(p:${prioVal})</span>
+                        <span>${rolesBadges || "💬"}</span>
+                        ${healthBadge}
+                    </div>
+                    <div class="flex gap-1" style="flex-shrink:0;">
                         <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px;" onclick="testAiPoolProfileUI('${safeId}')">🧪</button>
                         <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px;" onclick="toggleAiPoolProfileUI('${safeId}')">${p.enabled ? "⏸" : "▶"}</button>
                         <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px;" onclick="editAiPoolProfileUI('${safeId}')">✏️</button>
                         <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px; color:var(--danger);" onclick="deleteAiPoolProfileUI('${safeId}')">✖</button>
                     </div>
                 </div>
-                <div class="text-xs text-muted">${escapeHtml(p.provider)} · <code>${escapeHtml(p.modelId || "")}</code> · ${keyTxt}${p.thinkingDisabled ? " · no-think" : ""}${p.supportsVision ? " · Vision" : ""}${legacyTag}</div>
+                <div class="text-xs text-muted">${escapeHtml(p.provider)} · <code>${escapeHtml(p.modelId || "")}</code> · ${keyTxt}${p.thinkingDisabled ? " · no-think" : ""}${p.supportsVision ? " · Vision" : ""}${heavyVoiceWarn}</div>
             </div>
         `;
     }).join("");
@@ -5153,6 +5228,30 @@ const AI_PROVIDER_FRIENDLY_LABELS = {
     grok: "xAI Grok",
     openai_compat: "Custom OpenAI"
 };
+
+const AI_PROVIDER_KEY_PLACEHOLDERS = {
+    groq: "gsk_...",
+    openrouter: "sk-or-v1-...",
+    nvidia: "nvapi-...",
+    cloudflare: "Workers AI Token (cfut_...)",
+    mistral: "Mistral API Key",
+    github: "github_pat_... или ghp_...",
+    requesty: "rqsty-... / Requesty Key",
+    zai: "Z.AI API Key",
+    cohere: "Cohere Trial/Prod Key",
+    ovhcloud: "Ключ не нужен (анонимно)",
+    termux_local: "Ключ не нужен (127.0.0.1)",
+    google: "AIzaSy...",
+    grok: "xai-...",
+    custom: "Вставь API Key",
+    openai_compat: "Вставь API Key"
+};
+
+function updateReserveKeyPlaceholder(inputId, provider) {
+    const el = document.getElementById(inputId);
+    if (!el) return;
+    el.placeholder = AI_PROVIDER_KEY_PLACEHOLDERS[String(provider || "custom").toLowerCase()] || "Вставь API Key";
+}
 
 function formatCascadeModelLabel(modelId, provider, rolePreset) {
     const id = String(modelId || "");
@@ -5310,10 +5409,11 @@ window.refreshAiPoolCascadeOptions = (opts = {}) => {
             setC("aiPoolRoleVision", false);
             setC("aiPoolRoleVoice", true);
         } else if (rolePreset === "all") {
+            const allowVoiceForModel = !isHeavyModelForVoiceCall(chosenModel);
             setC("aiPoolRoleTrainer", true);
             setC("aiPoolRolePush", true);
             setC("aiPoolRoleVision", hasVisionSupport);
-            setC("aiPoolRoleVoice", true);
+            setC("aiPoolRoleVoice", allowVoiceForModel);
         } else {
             setC("aiPoolRoleTrainer", true);
             setC("aiPoolRolePush", true);
@@ -5321,15 +5421,18 @@ window.refreshAiPoolCascadeOptions = (opts = {}) => {
             setC("aiPoolRoleVoice", false);
         }
     }
+    updateReserveKeyPlaceholder("aiPoolKeyInput", provider);
 
     if (hintBox) {
         const chosenModel = (modInput?.value || modSel.value || "").trim();
         if (provider === "groq" && rolePreset === "vision") {
             hintBox.innerHTML = `<span class="text-danger font-bold">🚫 Groq исключён из фото еды — для Vision выбери NVIDIA NIM, OpenRouter, Mistral, Z.AI или Cloudflare.</span>`;
+        } else if (rolePreset === "all" && isHeavyModelForVoiceCall(chosenModel)) {
+            hintBox.innerHTML = `<span class="text-warning font-bold">⚡ Тяжёлая модель (${escapeHtml(chosenModel)}) исключена из авто-звонка (оставлена для чата/пушей).</span>`;
         } else if (rolePreset === "voice_call" && (provider === "nvidia" || provider === "cloudflare")) {
             hintBox.innerHTML = `<span class="text-success font-bold">📞 Спец-режим звонка: выбран быстрый голосовой флагман ${escapeHtml(chosenModel)}.</span>`;
         } else if (rolePreset === "voice_call") {
-            hintBox.innerHTML = `<span class="text-primary">📞 Для звонящего Тренера лучше всего работают 2 спец-модели: NVIDIA (Nemotron Lightning 30B) и Cloudflare (PhoneLLM α2).</span>`;
+            hintBox.innerHTML = `<span class="text-primary">📞 Для звонящего Тренера лучше всего работают 2 спец-модели: NVIDIA (Nemotron Lightning 30B) и Cloudflare (Llama 3.3 70B FP8).</span>`;
         } else if (provider === "ovhcloud" || provider === "termux_local") {
             hintBox.innerHTML = `<span class="text-success font-bold">🟢 ${provider === "ovhcloud" ? "OVHcloud" : "Termux 127.0.0.1"} работает без API-ключа — сразу жми «Сохранить в пул»!</span>`;
         } else if (provider === "cloudflare") {
@@ -5405,6 +5508,7 @@ window.onReserveProviderChanged = (role, provider) => {
     if (models.length > 0 && modEl) {
         modEl.value = models[0];
     }
+    updateReserveKeyPlaceholder(isVision ? "visionCustomKey" : "trainerCustomKey", provider);
     window.syncApiKeysFromInputs(true);
     if (models.length > 0) {
         showToast(`⚡ ${AI_PROVIDER_FRIENDLY_LABELS[provider] || provider}: ${models[0]}`);
@@ -5463,6 +5567,7 @@ window.refreshReserveCascadeUI = (role) => {
             if (modEl) modEl.value = models[0];
         }
     }
+    updateReserveKeyPlaceholder(isVision ? "visionCustomKey" : "trainerCustomKey", provSel.value);
 };
 
 window.applyAiPoolPresetUI = (presetKey) => {
@@ -5676,6 +5781,10 @@ window.testAiPoolProfileUI = (profileId) => {
         delete window[cbName];
         try {
             const r = JSON.parse(resStr || "{}");
+            if (window.AIRouter && window.AIRouter.markPoolHealth) {
+                window.AIRouter.markPoolHealth(profileId, r.ok ? 200 : Number(r.status || 0), r.ok ? "OK" : "");
+            }
+            if (window.renderAiPoolUI) window.renderAiPoolUI();
             showToast(r.ok
                 ? `✅ ${r.label || "Пул"} ОК (${r.ms || 0}мс · ${r.via || "net"})`
                 : `❌ ${r.label || "Пул"}: HTTP ${r.status || 0} ${r.error || ""}`);
@@ -6577,7 +6686,13 @@ window.loadCoachPushSettingsUI = () => {
     if (enCb) enCb.checked = Boolean(cp.enabled);
     if (aiCb) aiCb.checked = cp.aiEnabled !== false;
     if (lsCb) lsCb.checked = Boolean(cp.lockscreenVisible);
-    if (modeSel) modeSel.value = scheduleMode;
+    if (modeSel) {
+        const fullOpt = modeSel.querySelector('option[value="full_day"]');
+        const sparseOpt = modeSel.querySelector('option[value="sparse_3h"]');
+        if (fullOpt) fullOpt.textContent = "Полный день (9 пушей: 09–23)";
+        if (sparseOpt) sparseOpt.textContent = "Экономный (5 пушей: 09–21)";
+        modeSel.value = scheduleMode;
+    }
     window.updateCoachPushStatusText(Boolean(cp.enabled), cp.aiEnabled !== false, null, scheduleMode);
 };
 
@@ -7592,7 +7707,14 @@ window.captureRewardPhotoUI = async (useCamera = false) => {
     showToast(useCamera ? "📷 Открываю камеру..." : "🖼 Выбери фото из галереи...");
     const res = await callGalleryNativeAsync(fnName, [photoId, 1024], 120000);
     if (!res.ok) {
-        if (!res.cancelled && !res.locked) showToast("❌ " + (res.error || "Не удалось сохранить фото"));
+        if (!res.cancelled && !res.locked) {
+            const errMsg = String(res.error || "Не удалось сохранить фото");
+            if (errMsg.length > 50 && window.openAppModal) {
+                window.openAppModal("❌ Ошибка загрузки фото", `<div class="text-sm" style="line-height:1.45; white-space:pre-wrap; word-break:break-word;">${escapeHtml(errMsg)}</div>`);
+            } else {
+                showToast("❌ " + errMsg);
+            }
+        }
         return;
     }
 
@@ -7632,7 +7754,14 @@ window.captureRewardVideoUI = async () => {
     showToast("🎬 Выбери видео до 64 МБ...");
     const res = await callGalleryNativeAsync("pickRewardVideoAndStoreAsync", [mediaId], 120000);
     if (!res.ok) {
-        if (!res.cancelled && !res.locked) showToast("❌ " + (res.error || "Не удалось сохранить видео"));
+        if (!res.cancelled && !res.locked) {
+            const errMsg = String(res.error || "Не удалось сохранить видео");
+            if (errMsg.length > 50 && window.openAppModal) {
+                window.openAppModal("❌ Ошибка загрузки видео", `<div class="text-sm" style="line-height:1.45; white-space:pre-wrap; word-break:break-word;">${escapeHtml(errMsg)}</div>`);
+            } else {
+                showToast("❌ " + errMsg);
+            }
+        }
         return;
     }
 
@@ -8495,6 +8624,15 @@ function readVikaScheduleSlotsFromDom() {
     });
 }
 
+function updateVikaSlotsSummaryBadge() {
+    const countBadge = document.getElementById("vikaSlotsCountBadge");
+    if (!countBadge) return;
+    const rows = Array.from(document.querySelectorAll("#vikaScheduleSlotsBox .vika-slot-row"));
+    const total = rows.length;
+    const enabledCount = rows.filter(r => Boolean(r.querySelector(".vika-slot-enabled")?.checked)).length;
+    countBadge.innerText = `${enabledCount} вкл. · ${total} / 10`;
+}
+
 function renderVikaScheduleSlots(slots) {
     const box = document.getElementById("vikaScheduleSlotsBox");
     if (!box) return;
@@ -8503,10 +8641,6 @@ function renderVikaScheduleSlots(slots) {
         { hour: 15, minute: 0, scenario: "workout", enabled: true, mode: "auto" },
         { hour: 21, minute: 0, scenario: "care", enabled: false, mode: "auto" }
     ]).slice(0, 10);
-    const countBadge = document.getElementById("vikaSlotsCountBadge");
-    if (countBadge) {
-        countBadge.innerText = `${list.length} / 10`;
-    }
     const canDelete = list.length > 1;
     box.innerHTML = list.map((s, idx) => {
         const hh = String(Math.max(0, Math.min(23, Number(s.hour) || 0))).padStart(2, "0");
@@ -8514,37 +8648,66 @@ function renderVikaScheduleSlots(slots) {
         const sc = String(s.scenario || "general");
         const md = (s.mode === "ai" || s.mode === "offline_clip") ? s.mode : "auto";
         return `
-            <div class="flex align-center gap-1 vika-slot-row" data-slot-idx="${idx}" style="flex-wrap:wrap;">
-                <input type="checkbox" class="checkbox vika-slot-enabled" style="width:18px;height:18px;flex-shrink:0;" aria-label="Включить слот ${hh}:${mm}" ${s.enabled ? "checked" : ""}>
-                <input type="time" class="vika-slot-time" style="min-height:48px;" value="${hh}:${mm}">
-                <select class="vika-slot-scenario" style="flex:1; min-width:100px; min-height:48px;">
-                    <option value="morning" ${sc === "morning" ? "selected" : ""}>☀️ Утро</option>
-                    <option value="workout" ${sc === "workout" ? "selected" : ""}>💪 Треня</option>
-                    <option value="freq" ${sc === "freq" ? "selected" : ""}>🎧 Частоты</option>
-                    <option value="tease" ${sc === "tease" ? "selected" : ""}>😈 Подкол</option>
-                    <option value="care" ${sc === "care" ? "selected" : ""}>❤️ Забота</option>
-                    <option value="general" ${sc === "general" ? "selected" : ""}>📲 Общий</option>
-                </select>
-                <select class="vika-slot-mode" style="min-width:94px; min-height:48px;" aria-label="Режим звонка для слота ${hh}:${mm}">
-                    <option value="auto" ${md === "auto" ? "selected" : ""}>⚡ Авто</option>
-                    <option value="ai" ${md === "ai" ? "selected" : ""}>🧠 ИИ</option>
-                    <option value="offline_clip" ${md === "offline_clip" ? "selected" : ""}>🎵 Оффлайн</option>
-                </select>
-                <button type="button" class="btn btn-outline btn-sm vika-slot-del" style="width:auto; min-width:48px; min-height:48px;" title="Удалить слот" ${canDelete ? "" : "disabled"} onclick="removeVikaCallSlotUI(${idx})">✖</button>
+            <div class="vika-slot-row vika-slot-card" data-slot-idx="${idx}">
+                <div class="vika-slot-top">
+                    <label class="vika-slot-check-wrap" title="Включить слот ${hh}:${mm}">
+                        <input type="checkbox" class="checkbox vika-slot-enabled" style="width:20px;height:20px;flex-shrink:0;" aria-label="Включить слот ${hh}:${mm}" ${s.enabled ? "checked" : ""} onchange="updateVikaSlotsSummaryBadge()">
+                    </label>
+                    <input type="time" class="vika-slot-time" value="${hh}:${mm}" aria-label="Время слота ${idx + 1}">
+                    <select class="vika-slot-mode" aria-label="Режим звонка для слота ${hh}:${mm}">
+                        <option value="auto" ${md === "auto" ? "selected" : ""}>⚡ Авто</option>
+                        <option value="ai" ${md === "ai" ? "selected" : ""}>🧠 ИИ</option>
+                        <option value="offline_clip" ${md === "offline_clip" ? "selected" : ""}>🎵 Оффлайн</option>
+                    </select>
+                    <button type="button" class="btn btn-outline btn-sm vika-slot-del" title="Удалить слот" ${canDelete ? "" : "disabled"} onclick="removeVikaCallSlotUI(${idx})">✖</button>
+                </div>
+                <div class="vika-slot-bottom">
+                    <select class="vika-slot-scenario" aria-label="Сценарий слота ${hh}:${mm}">
+                        <option value="morning" ${sc === "morning" ? "selected" : ""}>☀️ Утро и вода</option>
+                        <option value="workout" ${sc === "workout" ? "selected" : ""}>💪 Тренировка</option>
+                        <option value="freq" ${sc === "freq" ? "selected" : ""}>🎧 Частоты PhaseEngine</option>
+                        <option value="tease" ${sc === "tease" ? "selected" : ""}>😈 Подкол и заряд</option>
+                        <option value="care" ${sc === "care" ? "selected" : ""}>❤️ Забота и сон</option>
+                        <option value="general" ${sc === "general" ? "selected" : ""}>📲 Общий вызов</option>
+                    </select>
+                </div>
             </div>
         `;
     }).join("");
+    updateVikaSlotsSummaryBadge();
 }
+
+window.updateVikaSlotsSummaryBadge = updateVikaSlotsSummaryBadge;
 
 window.addVikaCallSlotUI = () => {
     const current = readVikaScheduleSlotsFromDom();
     if (current.length >= 10) {
         return showToast("⚠️ Достигнут максимум: 10 слотов звонков");
     }
-    const nextSlot = { hour: 12, minute: 0, scenario: "freq", enabled: true, mode: "auto" };
-    current.push(nextSlot);
+    const usedHours = new Set(current.map(s => Number(s.hour)));
+    const preferred = [
+        { hour: 12, scenario: "freq" },
+        { hour: 18, scenario: "workout" },
+        { hour: 20, scenario: "tease" },
+        { hour: 22, scenario: "care" },
+        { hour: 9, scenario: "morning" },
+        { hour: 15, scenario: "workout" },
+        { hour: 21, scenario: "care" },
+        { hour: 10, scenario: "general" },
+        { hour: 14, scenario: "freq" },
+        { hour: 17, scenario: "tease" },
+        { hour: 7, scenario: "morning" },
+        { hour: 23, scenario: "care" }
+    ];
+    let pick = preferred.find(p => !usedHours.has(p.hour));
+    if (!pick) {
+        const lastH = current.length > 0 ? Number(current[current.length - 1].hour) || 9 : 9;
+        pick = { hour: (lastH + 2) % 24, scenario: "general" };
+    }
+    const hh = String(pick.hour).padStart(2, "0");
+    current.push({ hour: pick.hour, minute: 0, scenario: pick.scenario, enabled: true, mode: "auto" });
     renderVikaScheduleSlots(current);
-    showToast(`➕ Добавлен слот (${current.length}/10). Нажми «💾 Сохранить настройки звонков»`);
+    showToast(`➕ Добавлен слот ${hh}:00 (${current.length}/10). Нажми «💾 Сохранить»`);
 };
 
 window.removeVikaCallSlotUI = (idx) => {
@@ -8598,15 +8761,15 @@ window.renderVikaVoiceQuotaStatus = (cfg) => {
     const geminiBadge = inCooldown
         ? `<span class="text-warning">⏸ Gemini TTS на паузе (429/лимит еще ${Math.ceil(remSec / 60)} мин · активен откат на Android TTS)</span>`
         : hasGoogle
-            ? `<span class="text-success">🟢 Gemini TTS готов (${usedToday} реплик сегодня · free-лимит проекта, автооткат на Android TTS)</span>`
+            ? `<span class="text-success">🟢 Gemini TTS готов (${usedToday} ${pluralRu(usedToday, "реплика", "реплики", "реплик")} сегодня · free-лимит проекта, автооткат на Android TTS)</span>`
             : `<span class="text-muted">⚪ Ключ Google не найден — сразу Android TTS</span>`;
 
     const whisperBadge = hasGroq && hasGoogle
-        ? `<span class="text-success">🟢 STT: Groq Whisper (8ч/день) + Gemini Transcribe (gemini-3.5 / 1) + Android STT</span>`
+        ? `<span class="text-success">🟢 STT: Groq Whisper (8ч/день) + Gemini Transcribe (gemini-3.5-transcribe / gemini-transcribe-1) + Android STT</span>`
         : hasGroq
             ? `<span class="text-success">🟢 STT: Groq Whisper (8ч/день бесплатно) + Android STT</span>`
             : hasGoogle
-                ? `<span class="text-success">🟢 STT: Gemini Transcribe (gemini-3.5 / 1) + Android STT (Groq не задан)</span>`
+                ? `<span class="text-success">🟢 STT: Gemini Transcribe (gemini-3.5-transcribe / gemini-transcribe-1) + Android STT (Groq не задан)</span>`
                 : `<span class="text-muted">📱 STT: локальный Android SpeechRecognizer (без облачных ключей)</span>`;
 
     const micBadge = micGranted
@@ -8620,6 +8783,10 @@ window.renderVikaVoiceQuotaStatus = (cfg) => {
         : accListed
             ? `<span class="text-warning">⚠️ Спец. сервис заглушен HyperOS (Сбойные сервисы) — нажми «🔓 Ограничения (⋮)» и перевключи «♿ Спец. возможности»</span>`
             : `<span class="text-muted">⚪ Спец. сервис выкл — включи «Дневник: Фоновый сервис», если HyperOS глушит микрофон</span>`;
+
+    document.querySelectorAll('button[onclick*="openRestrictedAppSettingsUI"]').forEach(btn => {
+        btn.style.display = accLive ? "none" : "";
+    });
 
     box.innerHTML = `${geminiBadge}<br>${whisperBadge}<br>${micBadge}<br>${accBadge}`;
 };
@@ -9246,7 +9413,20 @@ window.renderLastBriefingUI = () => {
     const selectedMode = document.getElementById("briefingModeSelect")?.value || "morning";
     if (saved && saved.text && (!saved.mode || saved.mode === selectedMode || !document.getElementById("briefingModeSelect"))) {
         const dtStr = saved.ts ? new Date(saved.ts).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) : "";
-        box.innerText = `[${saved.source || "Оффлайн"}${dtStr ? ` · ${dtStr}` : ""}] ${saved.text}`;
+        const live = buildBriefingTelemetryObj();
+        const ageMs = saved.ts ? (Date.now() - Number(saved.ts)) : Infinity;
+        const cnsMatch = String(saved.text).match(/ЦНС[^0-9]{0,8}(\d{1,3})\s*\/\s*100/i);
+        const waterMatch = String(saved.text).match(/вода[^0-9]{0,8}(\d{1,5})\s*(?:\/|из)\s*(\d{1,5})/i);
+        const cnsDrifted = Boolean(cnsMatch && Number(cnsMatch[1]) !== Number(live.cns));
+        const waterDrifted = Boolean(waterMatch && Number(waterMatch[1]) !== Number(live.waterMl));
+        const isStale = ageMs > 45 * 60 * 1000 || cnsDrifted || waterDrifted;
+        const staleTag = isStale
+            ? ` <span class="badge-pill" style="border-color:var(--warning); color:var(--warning); font-size:10px;">Устарел${dtStr ? ` (${dtStr})` : ""}</span>`
+            : "";
+        const liveLine = isStale
+            ? `<div class="text-xs text-primary mt-1">Актуально сейчас: <b>ЦНС ${live.cns}/100</b> · вода <b>${live.waterMl}/${live.waterNorm} мл</b> · ккал <b>${live.kcal}</b></div>`
+            : "";
+        box.innerHTML = `<div class="text-xs text-muted mb-1">[${escapeHtml(saved.source || "Оффлайн")}${dtStr ? ` · ${escapeHtml(dtStr)}` : ""}]${staleTag}</div><div>${escapeHtml(saved.text)}</div>${liveLine}`;
         box.className = "card bg-dark text-xs text-main mb-2";
     } else {
         box.innerText = composeLocalBriefingText(selectedMode);

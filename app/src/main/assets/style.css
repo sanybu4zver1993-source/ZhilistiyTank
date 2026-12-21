@@ -1391,21 +1391,80 @@ textarea {
     min-width: 0;
 }
 
-.vika-slot-time {
-    width: 88px;
-    min-width: 82px;
+.vika-slot-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    transition: border-color 0.2s, opacity 0.2s, background-color 0.2s;
+}
+
+.vika-slot-card:has(.vika-slot-enabled:checked) {
+    border-color: rgba(56, 189, 248, 0.55);
+    background: rgba(14, 116, 144, 0.14);
+}
+
+.vika-slot-card:not(:has(.vika-slot-enabled:checked)) {
+    opacity: 0.76;
+}
+
+.vika-slot-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+}
+
+.vika-slot-bottom {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+}
+
+.vika-slot-check-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 48px;
     min-height: 48px;
-    padding: 6px 4px;
-    font-size: 13px;
+    flex-shrink: 0;
+    cursor: pointer;
+    border-radius: 10px;
+}
+
+.vika-slot-time {
+    width: 96px;
+    min-width: 88px;
+    min-height: 48px;
+    padding: 6px 6px;
+    font-size: 14px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
     flex-shrink: 0;
 }
 
-.vika-slot-scenario {
+.vika-slot-mode {
     flex: 1;
     min-width: 0;
     min-height: 48px;
     padding: 6px 24px 6px 8px;
     font-size: 12.5px;
+}
+
+.vika-slot-scenario {
+    flex: 1;
+    width: 100%;
+    min-width: 0;
+    min-height: 48px;
+    padding: 6px 26px 6px 10px;
+    font-size: 13px;
 }
 
 .vika-slot-del {
@@ -1420,6 +1479,112 @@ textarea {
 
 .vika-slot-del:disabled {
     opacity: 0.35;
+}
+
+/* Часть 2: Компактные аккордеоны Настроек */
+details.settings-acc {
+    padding: 0;
+    overflow: hidden;
+}
+
+details.settings-acc > summary.settings-acc-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 52px;
+    padding: 10px 12px;
+    cursor: pointer;
+    user-select: none;
+    font-weight: 700;
+    font-size: 14px;
+    line-height: 1.25;
+}
+
+details.settings-acc[open] > summary.settings-acc-summary {
+    border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+    background: rgba(255, 255, 255, 0.025);
+}
+
+.settings-acc-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.settings-acc-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.settings-acc-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    color: var(--text-muted);
+    font-size: 13px;
+    transition: transform 0.2s ease, color 0.2s ease;
+}
+
+details[open] > summary .settings-acc-chevron {
+    transform: rotate(180deg);
+    color: var(--primary);
+}
+
+.settings-acc-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px 12px;
+}
+
+details.settings-subacc {
+    padding: 0;
+    border-radius: 10px;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    background: #0d1117;
+    overflow: hidden;
+}
+
+details.settings-subacc > summary.settings-acc-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 48px;
+    padding: 8px 10px;
+    cursor: pointer;
+    user-select: none;
+    font-weight: 700;
+    font-size: 12.5px;
+    line-height: 1.25;
+}
+
+details.settings-subacc[open] > summary.settings-acc-summary {
+    border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+    background: rgba(255, 255, 255, 0.02);
+}
+
+.settings-subacc-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px 10px;
+}
+
+.settings-action-strip {
+    padding: 10px 12px;
+}
+
+.settings-toggle-compact {
+    min-height: 48px;
+    padding: 8px 10px;
 }
 
 .grid-3 .btn-sm {
@@ -1710,19 +1875,30 @@ html, body, #app-shell, .main-content, .module {
         gap: 6px;
     }
     .vika-slot-time {
-        width: 76px;
-        min-width: 72px;
+        width: 88px;
+        min-width: 82px;
+        font-size: 13px;
+        padding: 5px 4px;
+    }
+    .vika-slot-mode {
         font-size: 12px;
-        padding: 5px 3px;
+        padding: 6px 24px 6px 6px;
     }
     .vika-slot-scenario {
-        font-size: 12px;
-        padding: 6px 26px 6px 7px;
+        font-size: 12.5px;
+        padding: 6px 26px 6px 8px;
     }
     .vika-slot-del {
         width: 48px !important;
         min-width: 48px;
         min-height: 48px;
+    }
+    details.settings-acc > summary.settings-acc-summary {
+        padding: 10px 10px;
+        font-size: 13.5px;
+    }
+    .settings-acc-body {
+        padding: 9px 10px 11px;
     }
     .btn {
         font-size: 13px;

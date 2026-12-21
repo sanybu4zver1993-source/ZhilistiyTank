@@ -133,9 +133,9 @@ class TankAccessibilityService : AccessibilityService() {
                 }
                 ctx.startActivity(intent)
                 val msg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    "Нажми ⋮ в углу → «Разрешить настройки с ограничениями»"
+                    "⋮ в углу → Разрешить настройки с ограничениями"
                 } else {
-                    "Проверь разрешения приложения в настройках"
+                    "Проверь разрешения в настройках"
                 }
                 Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
             }

@@ -3247,7 +3247,7 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertTrue(aiJs.contains("hasCustomTrainerForVision"))
       org.junit.Assert.assertTrue(aiJs.contains("isPoolVisionCapable"))
       org.junit.Assert.assertTrue(aiJs.contains("sanitizeBlackoutText"))
-      org.junit.Assert.assertTrue(aiJs.contains("gemini-3.5 / 1"))
+      org.junit.Assert.assertTrue(aiJs.contains("gemini-3.5-transcribe / gemini-transcribe-1"))
       org.junit.Assert.assertFalse(aiJs.contains("Огулов"))
 
       val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
@@ -6322,6 +6322,205 @@ class ExampleRobolectricTest {
     } finally {
       shareDir.deleteRecursively()
     }
+  }
+
+  @Test
+  fun part1AuditFixes_scrubbingPorridgeRoutingBadges_workCleanly() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    // 1.1 Hardened word-count scrubbing without stripping timestamps
+    val leakedAttached = "Вечерний режим (21:00) мин(36) и(37) ложись(38) разгружать(39) ЦНС.(40) Зацени(41) фото-бонус(42)"
+    val cleanedAttached = AiModelPolicy.stripThinkingBlocks(leakedAttached)
+    org.junit.Assert.assertTrue("Timestamp must remain: $cleanedAttached", cleanedAttached.contains("(21:00)"))
+    org.junit.Assert.assertFalse("Attached word counts must be stripped: $cleanedAttached", cleanedAttached.contains("(36)") || cleanedAttached.contains("(40)") || cleanedAttached.contains("(42)"))
+    org.junit.Assert.assertTrue("Content words must remain: $cleanedAttached", cleanedAttached.contains("разгружать") && cleanedAttached.contains("ЦНС."))
+
+    val leakedTruncatedTail = "сочный (39) фотобонус! (40) 😈🍑💦 (41) ~> 41 wo..."
+    val cleanedTail = AiModelPolicy.stripThinkingBlocks(leakedTruncatedTail)
+    org.junit.Assert.assertFalse("Truncated ~> 41 wo... must be stripped: $cleanedTail", cleanedTail.contains("(39)") || cleanedTail.contains("(41)") || cleanedTail.contains("wo"))
+    org.junit.Assert.assertTrue("Bonus text must remain: $cleanedTail", cleanedTail.contains("сочный") && cleanedTail.contains("фотобонус!"))
+
+    // 1.1 CoachScheduler scrubs leaked push body before recording & posting
+    CoachScheduler.popPendingChatMessages(context)
+    CoachScheduler.postCoachNotification(
+      ctx = context,
+      notifId = 4991,
+      title = "Отбой (23:00)",
+      body = leakedTruncatedTail,
+      lockscreenVisible = true,
+      recordToInbox = true
+    )
+    val inbox = CoachScheduler.popPendingChatMessages(context)
+    org.junit.Assert.assertTrue(inbox.length() >= 1)
+    val lastBody = inbox.getJSONObject(inbox.length() - 1).optString("body")
+    org.junit.Assert.assertFalse("Inbox push must be scrubbed: $lastBody", lastBody.contains("(39)") || lastBody.contains("41 wo"))
+
+    // Доп. 2 Heavy models excluded from voice_call
+    org.junit.Assert.assertTrue(AiModelPolicy.isHeavyModelForVoiceCall("nvidia/nemotron-3-ultra-550b-a55b"))
+    org.junit.Assert.assertTrue(AiModelPolicy.isHeavyModelForVoiceCall("mistral-large-latest"))
+    org.junit.Assert.assertFalse(AiModelPolicy.isHeavyModelForVoiceCall("nvidia/nemotron-3.5-lightning-30b-a3b"))
+    org.junit.Assert.assertFalse(AiModelPolicy.isHeavyModelForVoiceCall("mistral-small-latest"))
+    org.junit.Assert.assertFalse(
+      AiModelPolicy.getCascadeForProvider("mistral", "voice_call").contains("mistral-large-latest")
+    )
+
+    // 1.2 Expanded porridge/grain catalog & auto-cook math in food_pots.js
+    val foodJs = context.assets.open("food_pots.js").bufferedReader().use { it.readText() }
+    listOf(
+      "гречка зеленая (сухая)",
+      "гречка зеленая (вареная)",
+      "булгур сухой",
+      "булгур вареный",
+      "кукурузная крупа (сухая)",
+      "кукурузная каша (вареная)",
+      "ячневая крупа (сухая)",
+      "ячневая каша (вареная)",
+      "кускус вареный",
+      "киноа вареная",
+      "рис бурый (вареный)",
+      "фасоль вареная",
+      "нут вареный",
+      "estimateCookedPotWeight",
+      "isLikelyDryWeightCookedPot",
+      "recalcActivePotAsCooked"
+    ).forEach { token ->
+      org.junit.Assert.assertTrue("food_pots.js missing: $token", foodJs.contains(token))
+    }
+
+    // 1.5, 1.6, 1.7, 1.8, 1.9, 1.12, Доп. 1, Доп. 2 contracts in cyberpunk_ai.js / cns_biometrics.js / index.html
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(aiJs.contains("poolHealth"))
+    org.junit.Assert.assertTrue(aiJs.contains("markPoolHealth"))
+    org.junit.Assert.assertTrue(aiJs.contains("AI_PROVIDER_KEY_PLACEHOLDERS"))
+    org.junit.Assert.assertTrue(aiJs.contains("isHeavyModelForVoiceCall"))
+    org.junit.Assert.assertTrue(aiJs.contains("pluralRu"))
+    org.junit.Assert.assertTrue(aiJs.contains("gemini-3.5-transcribe / gemini-transcribe-1"))
+    org.junit.Assert.assertTrue(aiJs.contains("Устарел"))
+    org.junit.Assert.assertTrue(aiJs.contains("Актуально сейчас:"))
+    org.junit.Assert.assertTrue(aiJs.contains("openRestrictedAppSettingsUI"))
+    org.junit.Assert.assertTrue(aiJs.contains("Полный день (9 пушей: 09–23)"))
+    org.junit.Assert.assertFalse(
+      "requesty_free must not include voice_call",
+      aiJs.contains("requesty_free: { label: \"Requesty Zero-Price Free\", provider: \"requesty\", url: \"https://router.requesty.ai/v1/chat/completions\", model: \"nvidia/nemotron-3-ultra-550b-a55b\", roles: [\"trainer_chat\", \"auto_push\", \"voice_call\"]")
+    )
+
+    val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertTrue(cnsJs.contains("на ~\${daysLeft} дн."))
+    org.junit.Assert.assertTrue(cnsJs.contains("Math.max(0, Math.floor(stock / dailyDose))"))
+
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    org.junit.Assert.assertFalse(html.contains("placeholder=\"gsk_... / sk-or-... / nvapi-...\""))
+    org.junit.Assert.assertFalse(html.contains("placeholder=\"sk-or-... / nvapi-...\""))
+  }
+
+  @Test
+  fun part2SettingsAccordionsAndCallSlots_workCleanly() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val css = context.assets.open("style.css").bufferedReader().use { it.readText() }
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+
+    // Zero duplicate IDs & balanced <details> tags across index.html
+    val idMatches = Regex("""\bid\s*=\s*["']([^"']+)["']""").findAll(html).map { it.groupValues[1] }.toList()
+    val duplicateIds = idMatches.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate DOM ids found in index.html: $duplicateIds", duplicateIds.isEmpty())
+    val openDetails = Regex("""<details\b""").findAll(html).count()
+    val closeDetails = Regex("""</details>""").findAll(html).count()
+    assertEquals("Unbalanced <details> tags in index.html", openDetails, closeDetails)
+
+    // All Part 2 top-level & Vika sub-accordions present
+    listOf(
+      "settingsAccLang",
+      "settingsAccGemini",
+      "settingsAccReserve",
+      "settingsAccPool",
+      "settingsAccNetworkStyle",
+      "settingsAccCoachPush",
+      "vikaCallCard",
+      "vikaSlotsDetails",
+      "vikaVoiceCascadeDetails",
+      "vikaTestCallDetails",
+      "vikaAudioBankDetails",
+      "vikaVideoCallDetails",
+      "settingsAccPrivacy",
+      "proIntegrationsDetails",
+      "settingsAccStorageRam",
+      "settingSecurityCodesCard",
+      "vikaSlotsCountBadge",
+      "vikaScheduleSlotsBox",
+      "btnTestGeminiKey"
+    ).forEach { id ->
+      org.junit.Assert.assertTrue("Missing Part 2 id: $id", html.contains("id=\"$id\""))
+    }
+
+    // Reserve & Multi-pool are promoted out of Gemini accordion
+    val geminiStart = html.indexOf("id=\"settingsAccGemini\"")
+    val reserveStart = html.indexOf("id=\"settingsAccReserve\"")
+    val poolStart = html.indexOf("id=\"settingsAccPool\"")
+    org.junit.Assert.assertTrue(geminiStart in 1 until reserveStart)
+    org.junit.Assert.assertTrue(reserveStart < poolStart)
+    val betweenGeminiAndReserve = html.substring(geminiStart, reserveStart)
+    org.junit.Assert.assertTrue("settingsAccGemini must close before settingsAccReserve", betweenGeminiAndReserve.contains("</details>"))
+
+    // 2-row Vika call slot card & live enabled badge & smart time picker
+    org.junit.Assert.assertTrue(css.contains(".settings-acc"))
+    org.junit.Assert.assertTrue(css.contains(".settings-subacc"))
+    org.junit.Assert.assertTrue(css.contains(".vika-slot-card"))
+    org.junit.Assert.assertTrue(css.contains(".vika-slot-check-wrap"))
+    org.junit.Assert.assertTrue(css.contains(".vika-slot-mode"))
+
+    org.junit.Assert.assertTrue(aiJs.contains("function updateVikaSlotsSummaryBadge()"))
+    org.junit.Assert.assertTrue(aiJs.contains("vika-slot-row vika-slot-card"))
+    org.junit.Assert.assertTrue(aiJs.contains("vika-slot-top"))
+    org.junit.Assert.assertTrue(aiJs.contains("vika-slot-bottom"))
+    org.junit.Assert.assertTrue(aiJs.contains("вкл. · \${total} / 10"))
+    org.junit.Assert.assertTrue(aiJs.contains("usedHours.has(p.hour)"))
+
+    // IncomingCallActivity hides restricted-settings button when accessibility is already connected
+    val callSrc = java.io.File("src/main/java/com/example/IncomingCallActivity.kt").readText()
+    org.junit.Assert.assertTrue(
+      "call_fix_restricted_button must be hidden when state.accessibilityConnected is true",
+      callSrc.contains("if (!state.accessibilityConnected)") &&
+        callSrc.contains("call_fix_restricted_button")
+    )
+  }
+
+  @Test
+  fun part3AllModulesAccordionsAndPolish_workCleanly() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+
+    val idMatches = Regex("""\bid\s*=\s*["']([^"']+)["']""").findAll(html).map { it.groupValues[1] }.toList()
+    val duplicateIds = idMatches.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+    org.junit.Assert.assertTrue("Duplicate DOM ids found in index.html: $duplicateIds", duplicateIds.isEmpty())
+
+    val openDetails = Regex("""<details\b""").findAll(html).count()
+    val closeDetails = Regex("""</details>""").findAll(html).count()
+    assertEquals("Unbalanced <details> tags in index.html", openDetails, closeDetails)
+
+    listOf(
+      "blackoutInputDetails",
+      "dossierAccForm",
+      "dossierAccAvatar",
+      "rewardGalleryCard",
+      "personalDossierGalleryCard",
+      "galleryPolicyDetails",
+      "quickFoodSearchDetails",
+      "potModeDetails",
+      "manualFoodFieldsDetails",
+      "photoManualEntryCard",
+      "customTimerDetails",
+      "customExAddDetails",
+      "squatPlanTextDetails",
+      "caffeineCalcAcc"
+    ).forEach { id ->
+      org.junit.Assert.assertTrue("Missing Part 3 accordion id: $id", html.contains("<details id=\"$id\""))
+    }
+
+    org.junit.Assert.assertTrue(html.contains("OpenAI-резерв / Пул AI"))
+    org.junit.Assert.assertTrue(appJs.contains("manualFoodFieldsDetails"))
+    org.junit.Assert.assertTrue(appJs.contains("manualDet.open = true"))
   }
 }
 

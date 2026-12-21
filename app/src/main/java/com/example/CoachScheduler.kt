@@ -834,8 +834,11 @@ object CoachScheduler {
         openModule: String = "chat",
         recordToInbox: Boolean = true
     ): Boolean {
-        val safeTitle = compactNotificationTitle(title, 30)
+        val cleanTitleInput = AiModelPolicy.stripThinkingBlocks(title).ifBlank { title }
+        val cleanBodyInput = AiModelPolicy.stripThinkingBlocks(body).ifBlank { body }
+        val safeTitle = compactNotificationTitle(cleanTitleInput, 30)
         var postedToOs = false
+        val bodyToUse = cleanBodyInput
         if (canPostOsNotifications(ctx)) {
             ensureCoachChannel(ctx)
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -882,7 +885,7 @@ object CoachScheduler {
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setSubText(if (useBlackoutSound) "⚡ График света" else "Режим дня")
                 .setContentTitle(safeTitle)
-                .setContentText(body)
+                .setContentText(bodyToUse)
                 .setContentIntent(contentPi)
                 .setVisibility(visibility)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -901,14 +904,14 @@ object CoachScheduler {
                     NotificationCompat.BigPictureStyle()
                         .bigPicture(bannerBmp)
                         .setBigContentTitle(safeTitle)
-                        .setSummaryText(body.take(180))
+                        .setSummaryText(bodyToUse.take(180))
                 )
                 builder.setLargeIcon(coachAvatar ?: bigPictureBitmap)
             } else {
                 builder.setStyle(
                     NotificationCompat.BigTextStyle()
                         .setBigContentTitle(safeTitle)
-                        .bigText(body)
+                        .bigText(bodyToUse)
                 )
                 coachAvatar?.let { builder.setLargeIcon(it) }
             }
@@ -922,7 +925,7 @@ object CoachScheduler {
         }
 
         if (recordToInbox) {
-            recordSentPushToInbox(ctx, notifId, inboxSender, safeTitle, body, inboxBadge, photoId = inboxPhotoId)
+            recordSentPushToInbox(ctx, notifId, inboxSender, safeTitle, bodyToUse, inboxBadge, photoId = inboxPhotoId)
             runCatching {
                 ctx.sendBroadcast(Intent(ACTION_COACH_PUSH_POSTED).setPackage(ctx.packageName))
             }
@@ -2348,14 +2351,14 @@ object CoachScheduler {
         val notifId = if (isTestNow) 2199 else (BASE_ALARM_ID + cp.index)
         val badgeLabel = when {
             economyMode -> "🪫 Эконом блэкаута (АКБ ${deviceBattery.levelPct}%)"
-            urgentOutageSoon -> "⚡ Через ${minutesUntilOutage}м откл. · $usedModel"
+            urgentOutageSoon -> "⚡ Свет -${minutesUntilOutage}м · фон: $usedModel"
             usedModel == "offline_blackout_guard" -> "🕯 Анти-галлюцинация света · Оффлайн"
             attachedRewardId.isNotBlank() && usedModel == "offline_limit_429" -> "⚡ Лимит ИИ · ${if (rewardIsVideo) "🎬 Видео-бонус" else "🎁 Бонус-кадр"}"
             attachedRewardId.isNotBlank() && usedModel == "offline_fallback" -> "📦 Оффлайн · ${if (rewardIsVideo) "🎬 Видео-бонус" else "🎁 Бонус-кадр"}"
-            attachedRewardId.isNotBlank() -> "🤖 $usedModel · ${if (rewardIsVideo) "🎬 Видео-бонус" else "🎁 Бонус-кадр"}"
+            attachedRewardId.isNotBlank() -> "🤖 фон: $usedModel · ${if (rewardIsVideo) "🎬 Видео-бонус" else "🎁 Бонус-кадр"}"
             usedModel == "offline_limit_429" -> "⚡ Лимит ИИ · Автопилот"
             usedModel == "offline_fallback" -> "📦 Оффлайн-пуш"
-            else -> "🤖 $usedModel"
+            else -> "🤖 фон: $usedModel"
         }
         postCoachNotification(
             ctx = ctx,

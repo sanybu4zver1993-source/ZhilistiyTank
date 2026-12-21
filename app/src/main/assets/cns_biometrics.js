@@ -2281,10 +2281,10 @@ window.renderSupps = () => {
             const takenTime = isChecked && AppState.suppTakenTimes?.[key]
                 ? `<span class="text-success font-bold text-xs">✓ ${escapeHtml(AppState.suppTakenTimes[key])}</span>`
                 : "";
-            const daysLeft = Math.floor(stock / dailyDose);
+            const daysLeft = Math.max(0, Math.floor(stock / dailyDose));
             const stockClass = (stock < 10 || daysLeft < 5) ? "text-danger font-bold" : "text-muted";
             const cWords = suppContainerWords(unit);
-            const stockHtml = `<span class="${stockClass} text-xs">${cWords.nom}: ${stock} ${escapeHtml(unit)} (~${daysLeft} дн)</span>`;
+            const stockHtml = `<span class="${stockClass} text-xs">${cWords.nom}: ${stock} ${escapeHtml(unit)} (на ~${daysLeft} дн.)</span>`;
 
             let expiryHtml = "";
             if (item.expiresAt) {
@@ -2292,7 +2292,7 @@ window.renderSupps = () => {
                 if (expDays !== null && expDays < 0) {
                     expiryHtml = `<span class="supp-badge-exp">🔴 Просрочен (${escapeHtml(item.expiresAt)})</span>`;
                 } else if (expDays !== null && expDays <= 14) {
-                    expiryHtml = `<span class="supp-badge-warn">🟠 До ${escapeHtml(item.expiresAt)} (${expDays}д)</span>`;
+                    expiryHtml = `<span class="supp-badge-warn">🟠 До ${escapeHtml(item.expiresAt)} (ост. ${Math.max(0, expDays)} дн.)</span>`;
                 } else {
                     expiryHtml = `<span class="text-xs text-muted">📅 до ${escapeHtml(item.expiresAt)}</span>`;
                 }
@@ -2341,7 +2341,7 @@ window.renderSupps = () => {
                     </div>
                     <div class="supp-compact-sub">
                         <div class="supp-compact-meta">
-                            ${normBadge} ${takenTime} · <span class="${stockClass}">${stock} ${escapeHtml(unit)} (~${daysLeft}д)</span> ${expiryHtml}${lotInfo}
+                            ${normBadge} ${takenTime} · <span class="${stockClass}">${stock} ${escapeHtml(unit)} (на ~${daysLeft} дн.)</span> ${expiryHtml}${lotInfo}
                         </div>
                         <div class="supp-compact-actions">
                             <button type="button" class="supp-stepper-btn supp-stepper-minus" data-supp-step="-1" data-supp-key="${escapeHtml(key)}" ${takenCount <= 0 ? "disabled" : ""}>-1</button>

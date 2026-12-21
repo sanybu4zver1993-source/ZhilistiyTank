@@ -2708,6 +2708,8 @@ window.applyFoodPreset = (name, b, f, u, k) => {
         prevEl.style.display = "none";
         prevEl.innerHTML = "";
     }
+    const manualDet = document.getElementById("manualFoodFieldsDetails");
+    if (manualDet) manualDet.open = true;
     if (nameEl && nameEl.scrollIntoView) {
         try { nameEl.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {}
     }

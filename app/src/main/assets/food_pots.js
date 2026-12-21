@@ -3,27 +3,45 @@
 // База продуктов (КБЖУ на 100г + штучный вес + алиасы)
 window.FOOD_CATALOG_BASE = {
     // Сухие крупы и бобовые (для конструктора кастрюли по сырому весу)
-    "горох сухой": { b: 20, f: 2, u: 53, k: 290, pieceGrams: 100, dryGrain: true, aliases: ["сухой горох"] },
-    "крупа пшеничная (сухая)": { b: 11, f: 1, u: 67, k: 320, pieceGrams: 100, dryGrain: true, aliases: ["пшеничка сухая", "сухая пшеничка", "пшеничная крупа", "пшеничка"] },
-    "перловка сухая": { b: 9, f: 1, u: 73, k: 320, pieceGrams: 100, dryGrain: true, aliases: ["сухая перловка"] },
-    "гречка сухая": { b: 13, f: 3, u: 71, k: 343, pieceGrams: 100, dryGrain: true, aliases: ["сухая гречка", "гречневая крупа"] },
-    "рис сухой": { b: 7, f: 1, u: 78, k: 344, pieceGrams: 100, dryGrain: true, aliases: ["сухой рис"] },
-    "пшено (сухая крупа)": { b: 11.5, f: 3.3, u: 66.5, k: 348, pieceGrams: 100, dryGrain: true, aliases: ["пшенка сухая", "сухое пшено", "пшенка", "пшенная крупа"] },
-    "овсянка сухая": { b: 12, f: 6, u: 61, k: 350, pieceGrams: 100, dryGrain: true, aliases: ["сухая овсянка", "геркулес", "овсяные хлопья"] },
-    "манка сухая": { b: 10.3, f: 1, u: 73.3, k: 333, pieceGrams: 100, dryGrain: true, aliases: ["сухая манка", "манная крупа"] },
-    "чечевица сухая": { b: 24, f: 1.5, u: 46, k: 310, pieceGrams: 100, dryGrain: true, aliases: ["сухая чечевица"] },
+    "горох сухой": { b: 20, f: 2, u: 53, k: 290, pieceGrams: 100, dryGrain: true, cookFactor: 2.6, aliases: ["сухой горох"] },
+    "крупа пшеничная (сухая)": { b: 11, f: 1, u: 67, k: 320, pieceGrams: 100, dryGrain: true, cookFactor: 3.0, aliases: ["пшеничка сухая", "сухая пшеничка", "пшеничная крупа", "пшеничка", "артек"] },
+    "перловка сухая": { b: 9, f: 1, u: 73, k: 320, pieceGrams: 100, dryGrain: true, cookFactor: 3.0, aliases: ["сухая перловка", "перловая крупа"] },
+    "гречка сухая": { b: 13, f: 3, u: 71, k: 343, pieceGrams: 100, dryGrain: true, cookFactor: 2.9, aliases: ["сухая гречка", "гречневая крупа", "гречка ядрица"] },
+    "гречка зеленая (сухая)": { b: 12.6, f: 3.3, u: 62, k: 329, pieceGrams: 100, dryGrain: true, cookFactor: 2.9, aliases: ["зеленая гречка сухая", "сухая зеленая гречка"] },
+    "булгур сухой": { b: 12.3, f: 1.3, u: 63.4, k: 342, pieceGrams: 100, dryGrain: true, cookFactor: 2.8, aliases: ["сухой булгур"] },
+    "кукурузная крупа (сухая)": { b: 8.3, f: 1.2, u: 71.0, k: 328, pieceGrams: 100, dryGrain: true, cookFactor: 3.5, aliases: ["кукурузная крупа", "полента сухая", "мамалыга сухая"] },
+    "ячневая крупа (сухая)": { b: 10.0, f: 1.3, u: 65.4, k: 313, pieceGrams: 100, dryGrain: true, cookFactor: 3.1, aliases: ["ячка сухая", "ячневая крупа"] },
+    "кускус сухой": { b: 12.8, f: 0.6, u: 72.4, k: 376, pieceGrams: 100, dryGrain: true, cookFactor: 2.6, aliases: ["сухой кускус"] },
+    "киноа сухая": { b: 14.1, f: 6.1, u: 64.2, k: 368, pieceGrams: 100, dryGrain: true, cookFactor: 2.8, aliases: ["сухая киноа"] },
+    "рис сухой": { b: 7, f: 1, u: 78, k: 344, pieceGrams: 100, dryGrain: true, cookFactor: 2.7, aliases: ["сухой рис", "рис белый сухой"] },
+    "рис бурый (сухой)": { b: 7.5, f: 2.6, u: 72.7, k: 362, pieceGrams: 100, dryGrain: true, cookFactor: 2.8, aliases: ["бурый рис сухой", "коричневый рис сухой"] },
+    "пшено (сухая крупа)": { b: 11.5, f: 3.3, u: 66.5, k: 348, pieceGrams: 100, dryGrain: true, cookFactor: 3.0, aliases: ["пшенка сухая", "сухое пшено", "пшенка", "пшенная крупа"] },
+    "овсянка сухая": { b: 12, f: 6, u: 61, k: 350, pieceGrams: 100, dryGrain: true, cookFactor: 3.5, aliases: ["сухая овсянка", "геркулес", "овсяные хлопья"] },
+    "манка сухая": { b: 10.3, f: 1, u: 73.3, k: 333, pieceGrams: 100, dryGrain: true, cookFactor: 3.5, aliases: ["сухая манка", "манная крупа"] },
+    "чечевица сухая": { b: 24, f: 1.5, u: 46, k: 310, pieceGrams: 100, dryGrain: true, cookFactor: 2.6, aliases: ["сухая чечевица"] },
+    "фасоль сухая": { b: 21, f: 1.6, u: 47, k: 298, pieceGrams: 100, dryGrain: true, cookFactor: 2.4, aliases: ["сухая фасоль"] },
+    "нут сухой": { b: 19.3, f: 6.0, u: 44.0, k: 364, pieceGrams: 100, dryGrain: true, cookFactor: 2.3, aliases: ["сухой нут", "турецкий горох сухой"] },
 
     // Готовые варёные каши и гарниры (для быстрого ввода съеденной порции; скрыты в кастрюле)
     "каша овсяная (вареная)": { b: 3, f: 1.5, u: 15, k: 88, pieceGrams: 250, cookedOnly: true, aliases: ["каша", "овсяная каша", "овсянка", "каша на воде"] },
     "каша овсяная на молоке": { b: 3.5, f: 2.5, u: 16, k: 102, pieceGrams: 250, cookedOnly: true, aliases: ["овсянка на молоке", "молочная каша"] },
-    "гречка вареная": { b: 4, f: 1, u: 21, k: 110, pieceGrams: 200, cookedOnly: true, aliases: ["гречка", "вареная гречка", "гречка готовая", "гречневая каша"] },
-    "рис вареный": { b: 2.5, f: 0.3, u: 28, k: 130, pieceGrams: 200, cookedOnly: true, aliases: ["вареный рис", "рис", "рисовая каша"] },
-    "пшеничная каша (вареная)": { b: 3.5, f: 0.4, u: 21, k: 102, pieceGrams: 200, cookedOnly: true, aliases: ["пшеничка", "пшеничка вареная", "пшеничная каша"] },
+    "гречка вареная": { b: 4.2, f: 1.1, u: 21.3, k: 110, pieceGrams: 200, cookedOnly: true, aliases: ["гречка", "вареная гречка", "гречка готовая", "гречневая каша", "гречка жареная"] },
+    "гречка зеленая (вареная)": { b: 4.2, f: 1.0, u: 20.0, k: 105, pieceGrams: 200, cookedOnly: true, aliases: ["зеленая гречка", "гречка зеленая готовая", "вареная зеленая гречка"] },
+    "булгур вареный": { b: 3.1, f: 0.2, u: 18.6, k: 83, pieceGrams: 200, cookedOnly: true, aliases: ["булгур", "булгур готовый", "каша булгур"] },
+    "кукурузная каша (вареная)": { b: 2.3, f: 0.4, u: 17.8, k: 86, pieceGrams: 200, cookedOnly: true, aliases: ["кукурузная каша", "полента", "мамалыга", "банош"] },
+    "ячневая каша (вареная)": { b: 2.3, f: 0.3, u: 15.7, k: 76, pieceGrams: 200, cookedOnly: true, aliases: ["ячка", "ячневая каша", "ячка вареная"] },
+    "кускус вареный": { b: 3.8, f: 0.2, u: 23.2, k: 112, pieceGrams: 200, cookedOnly: true, aliases: ["кускус", "кускус готовый"] },
+    "киноа вареная": { b: 4.4, f: 1.9, u: 21.3, k: 120, pieceGrams: 200, cookedOnly: true, aliases: ["киноа", "киноа готовая"] },
+    "рис вареный": { b: 2.5, f: 0.3, u: 28, k: 130, pieceGrams: 200, cookedOnly: true, aliases: ["вареный рис", "рис", "рисовая каша", "белый рис"] },
+    "рис бурый (вареный)": { b: 2.6, f: 0.9, u: 23.0, k: 111, pieceGrams: 200, cookedOnly: true, aliases: ["бурый рис", "коричневый рис", "бурый рис готовый"] },
+    "пшеничная каша (вареная)": { b: 3.5, f: 0.4, u: 21, k: 102, pieceGrams: 200, cookedOnly: true, aliases: ["пшеничка", "пшеничка вареная", "пшеничная каша", "артек вареный"] },
     "перловка вареная": { b: 3, f: 0.4, u: 23, k: 106, pieceGrams: 200, cookedOnly: true, aliases: ["перловка", "перловая каша"] },
     "пшенная каша (вареная)": { b: 3.5, f: 1, u: 21, k: 110, pieceGrams: 200, cookedOnly: true, aliases: ["пшенка", "пшенка вареная", "пшено", "пшенная каша"] },
     "манка вареная": { b: 3, f: 2.2, u: 16, k: 98, pieceGrams: 200, cookedOnly: true, aliases: ["манка", "манная каша"] },
     "гороховая каша (вареная)": { b: 6, f: 0.8, u: 16, k: 97, pieceGrams: 200, cookedOnly: true, aliases: ["горох", "гороховая каша"] },
     "чечевица вареная": { b: 9, f: 0.5, u: 17, k: 112, pieceGrams: 200, cookedOnly: true, aliases: ["чечевица", "вареная чечевица"] },
+    "фасоль вареная": { b: 8.7, f: 0.5, u: 22.8, k: 127, pieceGrams: 200, cookedOnly: true, aliases: ["фасоль", "вареная фасоль"] },
+    "нут вареный": { b: 8.9, f: 2.6, u: 27.4, k: 164, pieceGrams: 200, cookedOnly: true, aliases: ["нут", "вареный нут"] },
     "макароны вареные": { b: 3.6, f: 0.5, u: 23, k: 112, pieceGrams: 200, cookedOnly: true, aliases: ["макароны", "спагетти", "вермишель", "паста"] },
     "картофель вареный": { b: 2, f: 0.4, u: 17, k: 82, pieceGrams: 150, aliases: ["картошка", "вареная картошка", "пюре", "картофель"] },
 
@@ -116,8 +134,22 @@ window.FOOD_CATALOG_BASE = {
 const LEGACY_POT_DRY_MAP = {
     "гречка": "гречка сухая",
     "гречка вареная": "гречка сухая",
+    "гречка зеленая (вареная)": "гречка зеленая (сухая)",
+    "булгур": "булгур сухой",
+    "булгур вареный": "булгур сухой",
+    "кукурузная каша (вареная)": "кукурузная крупа (сухая)",
+    "ячневая каша (вареная)": "ячневая крупа (сухая)",
+    "кускус": "кускус сухой",
+    "кускус вареный": "кускус сухой",
+    "киноа": "киноа сухая",
+    "киноа вареная": "киноа сухая",
+    "рис бурый (вареный)": "рис бурый (сухой)",
     "овсянка": "овсянка сухая",
     "горох": "горох сухой",
+    "фасоль": "фасоль сухая",
+    "фасоль вареная": "фасоль сухая",
+    "нут": "нут сухой",
+    "нут вареный": "нут сухой",
     "пшеничка": "крупа пшеничная (сухая)",
     "пшеничка сухая": "крупа пшеничная (сухая)",
     "пшеничка вареная": "крупа пшеничная (сухая)",
@@ -129,6 +161,57 @@ const LEGACY_POT_DRY_MAP = {
     "чечевица": "чечевица сухая",
     "рис вареный": "рис сухой",
     "макароны": "макароны вареные"
+};
+
+function estimateCookedPotWeight(usedEntries, dishType = "custom") {
+    let total = 0;
+    let hasDryGrain = false;
+    (usedEntries || []).forEach(e => {
+        const g = Math.max(0, Number(e.grams) || 0);
+        if (e.isGrain) {
+            hasDryGrain = true;
+            const info = window.FOOD_CATALOG_BASE?.[e.key];
+            const baseFactor = Number(info?.cookFactor) || 2.9;
+            const effFactor = (dishType === "milk" && baseFactor < 3.2) ? 3.2 : baseFactor;
+            total += g * effFactor;
+        } else {
+            total += g;
+        }
+    });
+    return {
+        weight: Math.round(total),
+        hasDryGrain
+    };
+}
+
+function isLikelyDryWeightCookedPot(pot) {
+    if (!pot) return false;
+    const k100 = Number(pot.k100) || 0;
+    const nm = String(pot.name || "").toLowerCase();
+    const sum = String(pot.ingredientsSummary || "").toLowerCase();
+    const looksLikePorridge = /(каша|греч|овсян|рис|пшен|перлов|булгур|кукуруз|ячн|манк|киноа|кускус|чечевиц|горох|фасоль|нут)/.test(nm + " " + sum);
+    return looksLikePorridge && k100 >= 250;
+}
+
+window.recalcActivePotAsCooked = (type) => {
+    if (!window.assertVaultUnlocked()) return;
+    const pot = AppState.activePots?.[type];
+    if (!pot || !isLikelyDryWeightCookedPot(pot)) return;
+    const factor = 3.0;
+    pot.totalWeight = Math.round((Number(pot.totalWeight) || 0) * factor);
+    pot.remainingWeight = Math.round((Number(pot.remainingWeight) || 0) * factor);
+    pot.k100 = (Number(pot.k100) || 0) / factor;
+    pot.b100 = (Number(pot.b100) || 0) / factor;
+    pot.f100 = (Number(pot.f100) || 0) / factor;
+    pot.u100 = (Number(pot.u100) || 0) / factor;
+    pot.cookedEstimateApplied = true;
+    saveUIState();
+    window.renderActivePotsQuickBar();
+    if (document.getElementById("potCalculator")?.style.display === "block" && currentPotType === type) {
+        window.renderActivePot(type);
+    }
+    window.renderQuickFoodCatalog();
+    showToast(`✅ Пересчитано как готовая каша: ${Math.round(pot.k100)} ккал/100г!`);
 };
 
 window.getPotIngredients = (forPotBuilder = false) => {
@@ -779,10 +862,13 @@ window.renderQuickFoodCatalog = () => {
         const unitHint = d.potType
             ? ` · ост. ${d.remainingWeight}г`
             : (d.pieceGrams ? ` · ${d.alwaysPieces ? "1 шт" : "порц"} ~${d.pieceGrams}г` : "");
+        const stateTag = d.dryGrain
+            ? `<span class="badge-pill" style="border-color:rgba(245,158,11,0.65); color:#f59e0b; font-size:10px;">сухая крупа</span>`
+            : (d.cookedOnly ? `<span class="badge-pill" style="border-color:rgba(16,185,129,0.5); color:#34d399; font-size:10px;">готовая</span>` : "");
         return `
             <button type="button" class="city-result-item" style="height:auto; min-height:54px; padding:9px 10px; align-items:flex-start; ${isSel ? "border-color:var(--primary); background:rgba(187,134,252,0.16);" : ""}" data-food-key="${escapeHtml(k)}">
                 <div style="flex:1; min-width:0; line-height:1.35;">
-                    <div class="text-xs font-bold" style="line-height:1.35; word-break:normal; overflow-wrap:break-word;">${escapeHtml(label)}</div>
+                    <div class="text-xs font-bold flex align-center gap-1 flex-wrap" style="line-height:1.35; word-break:normal; overflow-wrap:break-word;"><span>${escapeHtml(label)}</span>${stateTag}</div>
                     <div class="text-xs text-muted" style="line-height:1.35; margin-top:2px; word-break:normal; overflow-wrap:break-word;">${Math.round(d.k)} ккал/100г · Б${d.b.toFixed ? d.b.toFixed(1) : d.b} Ж${d.f.toFixed ? d.f.toFixed(1) : d.f} У${d.u.toFixed ? d.u.toFixed(1) : d.u}${escapeHtml(unitHint)}</div>
                 </div>
                 <span class="badge-pill" style="flex-shrink:0; align-self:center;">${isSel ? "✓" : "+"}</span>
@@ -1394,13 +1480,19 @@ window.renderActivePotsQuickBar = () => {
             return `<button type="button" class="preset-chip" data-eat-pot-type="${escapeHtml(t)}" data-eat-pot-grams="${g}">${escapeHtml(lbl)}</button>`;
         }).join("");
 
+        const dryWarn = isLikelyDryWeightCookedPot(pot);
+        const dryWarnHtml = dryWarn
+            ? `<div class="text-xs text-warning mt-1 mb-1">⚠️ Похоже на сухую крупу (${Math.round(pot.k100)} ккал/100г без воды). <button type="button" class="preset-chip" style="border-color:var(--warning); color:var(--warning);" data-recalc-pot-type="${escapeHtml(t)}">🔧 Пересчитать как варёную (÷3)</button></div>`
+            : "";
+
         return `
             <div class="pot-quick-card" style="border-color:${borderCol};">
                 <div class="flex justify-between align-center gap-1 mb-1">
                     <span class="text-xs font-bold" style="color:${borderCol};">${badgeIcon} ${escapeHtml(pot.name)}</span>
                     <span class="badge-pill">${rem} / ${tot} г</span>
                 </div>
-                <div class="text-xs text-muted mb-1">На 100г: <b>${Math.round(pot.k100 || 0)} ккал</b> · Б${(pot.b100 || 0).toFixed(1)} Ж${(pot.f100 || 0).toFixed(1)} У${(pot.u100 || 0).toFixed(1)}</div>
+                <div class="text-xs text-muted mb-1">На 100г (готовая): <b>${Math.round(pot.k100 || 0)} ккал</b> · Б${(pot.b100 || 0).toFixed(1)} Ж${(pot.f100 || 0).toFixed(1)} У${(pot.u100 || 0).toFixed(1)}</div>
+                ${dryWarnHtml}
                 <div class="flex justify-between align-center gap-1 flex-wrap">
                     <div class="preset-chip-row" style="flex:1;">${btnsHtml}</div>
                     <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px; padding:4px 10px;" data-open-pot-type="${escapeHtml(t)}">Откр.</button>
@@ -1414,6 +1506,11 @@ window.renderActivePotsQuickBar = () => {
             const eatBtn = e.target.closest("[data-eat-pot-type]");
             if (eatBtn) {
                 window.eatActivePotAmount(eatBtn.dataset.eatPotType || "", Number(eatBtn.dataset.eatPotGrams) || 0);
+                return;
+            }
+            const recalcBtn = e.target.closest("[data-recalc-pot-type]");
+            if (recalcBtn) {
+                window.recalcActivePotAsCooked(recalcBtn.dataset.recalcPotType || "");
                 return;
             }
             const openBtn = e.target.closest("[data-open-pot-type]");
@@ -1473,6 +1570,11 @@ window.renderActivePot = (type) => {
         `<button type="button" class="preset-chip" data-action="eat-pot-preset" data-pot-type="${escapeHtml(type)}" data-pot-grams="${g}">+${g}г</button>`
     ).join("");
 
+    const dryWarn = isLikelyDryWeightCookedPot(pot);
+    const dryWarnBlock = dryWarn
+        ? `<div class="card bg-dark text-xs text-warning mb-2" style="padding:8px; border-color:var(--warning);">⚠️ Похоже, кастрюля сохранена по весу <b>сухой крупы</b> (${Math.round(pot.k100)} ккал/100г). Для готовой каши нажми:<br><button type="button" class="btn btn-outline btn-sm mt-1" style="border-color:var(--warning); color:var(--warning);" onclick="recalcActivePotAsCooked('${escapeHtml(type)}')">🔧 Пересчитать как варёную (×3 вес, ÷3 ккал)</button></div>`
+        : "";
+
     container.innerHTML = `
         <h4 class="${type === "green" ? "text-success" : "text-warning"} mb-1 text-center">
             ${type === "green" ? "🟢 Зеленая (3л)" : "🌼 Белая (2л)"} — Активная!
@@ -1480,7 +1582,8 @@ window.renderActivePot = (type) => {
         <div class="card" style="border-color:${type === "green" ? "#2ecc71" : "#f1c40f"};">
             <p class="font-bold mb-1">${escapeHtml(pot.name)}</p>
             <p class="text-sm mb-1">Осталось: <span class="text-primary font-bold">${pot.remainingWeight}</span> г (из ${pot.totalWeight} г)</p>
-            <p class="text-xs text-muted mb-2">На 100г: ${Math.round(pot.k100)} ккал | Б:${pot.b100.toFixed(1)} Ж:${pot.f100.toFixed(1)} У:${pot.u100.toFixed(1)}</p>
+            <p class="text-xs text-muted mb-2">На 100г (готовая): ${Math.round(pot.k100)} ккал | Б:${pot.b100.toFixed(1)} Ж:${pot.f100.toFixed(1)} У:${pot.u100.toFixed(1)}</p>
+            ${dryWarnBlock}
             ${pot.ingredientsSummary ? `<p class="text-xs text-muted mb-2">Состав: ${escapeHtml(pot.ingredientsSummary)}</p>` : ""}
             <hr class="border-gray">
             <p class="text-xs mb-1 font-bold">Сколько грамм ты сейчас съел?</p>
@@ -1667,7 +1770,12 @@ window.updatePotLivePreview = () => {
     }
     const netEl = document.getElementById("potNetWeight");
     const netVal = parseFloat(netEl?.value);
-    const finalW = (!isNaN(netVal) && netVal >= 10) ? netVal : rawWeight;
+    const hasExplicitNet = !isNaN(netVal) && netVal >= 10;
+    const est = estimateCookedPotWeight(usedEntries, currentPotDishType);
+    const finalW = hasExplicitNet ? netVal : (est.hasDryGrain ? est.weight : rawWeight);
+    const autoCookNote = (!hasExplicitNet && est.hasDryGrain)
+        ? `<div class="text-warning mt-1">≈ Вес готовой каши не введён — авто-учёт развара (×${(est.weight / Math.max(1, rawWeight)).toFixed(1)}). Взвесь готовую кастрюлю ниже для точности!</div>`
+        : "";
     const k100 = Math.round((k / finalW) * 100);
     const b100 = ((b / finalW) * 100).toFixed(1);
     const f100 = ((f / finalW) * 100).toFixed(1);
@@ -1676,8 +1784,9 @@ window.updatePotLivePreview = () => {
     const autoMeta = detectSmartPotDishName(usedEntries, currentPotType, customName, currentPotDishType);
     box.innerHTML = `
         <div class="font-bold text-success mb-1">🍲 Блюдо: ${escapeHtml(autoMeta.name)}</div>
-        <div>Сырой вес: <b>${Math.round(rawWeight)}г</b> · Готовая база: <b>${Math.round(finalW)}г</b></div>
-        <div class="text-primary">Весь котёл: <b>${Math.round(k)} ккал</b> (Б:${Math.round(b)} Ж:${Math.round(f)} У:${Math.round(u)}) · На 100г: <b>${k100} ккал</b> (Б${b100} Ж${f100} У${u100})</div>
+        <div>Сухой/сырой вес: <b>${Math.round(rawWeight)}г</b> · Готовая каша: <b>${hasExplicitNet ? "" : (est.hasDryGrain ? "≈" : "")}${Math.round(finalW)}г</b></div>
+        <div class="text-primary">Весь котёл: <b>${Math.round(k)} ккал</b> (Б:${Math.round(b)} Ж:${Math.round(f)} У:${Math.round(u)}) · На 100г готовой: <b>${k100} ккал</b> (Б${b100} Ж${f100} У${u100})</div>
+        ${autoCookNote}
     `;
 };
 
@@ -1930,9 +2039,11 @@ window.calcPot = () => {
 
     if (rawWeight === 0) return showToast("Введи вес крупы или добавь ингредиенты (г / шт)!");
 
-    let finalWeight = rawWeight;
+    const est = estimateCookedPotWeight(usedEntries, currentPotDishType);
     const netVal = parseFloat(document.getElementById("potNetWeight").value);
-    if (!isNaN(netVal) && netVal > 0) finalWeight = netVal;
+    const hasExplicitNet = !isNaN(netVal) && netVal > 0;
+    const usedAutoCookFactor = !hasExplicitNet && est.hasDryGrain;
+    let finalWeight = hasExplicitNet ? netVal : (est.hasDryGrain ? est.weight : rawWeight);
     if (!Number.isFinite(finalWeight) || finalWeight < 10) {
         return showToast("Вес готовой кастрюли должен быть не менее 10 г!");
     }
@@ -1944,10 +2055,13 @@ window.calcPot = () => {
         batchId: "BATCH_" + Date.now().toString(36).toUpperCase(),
         potType: currentPotType,
         name: autoMeta.name,
-        ingredientsSummary: autoMeta.ingredientsSummary,
+        ingredientsSummary: usedAutoCookFactor
+            ? `${autoMeta.ingredientsSummary} [≈авто-развар]`
+            : autoMeta.ingredientsSummary,
         searchAliases: autoMeta.aliases,
         totalWeight: Math.round(finalWeight),
         remainingWeight: Math.round(finalWeight),
+        cookedEstimateApplied: usedAutoCookFactor,
         k100: (k / finalWeight) * 100,
         b100: (b / finalWeight) * 100,
         f100: (f / finalWeight) * 100,
@@ -1957,7 +2071,9 @@ window.calcPot = () => {
     AppState.activePots[currentPotType] = potData;
     window.logEvent("pot_batch_created", potData);
     saveUIState();
-    showToast(`✅ Кастрюля сварена (${potData.totalWeight} г)!`);
+    showToast(usedAutoCookFactor
+        ? `✅ Кастрюля сварена (≈${potData.totalWeight} г готовой · ${Math.round(potData.k100)} ккал/100г)!`
+        : `✅ Кастрюля сварена (${potData.totalWeight} г · ${Math.round(potData.k100)} ккал/100г)!`);
     window.renderActivePot(currentPotType);
     window.renderActivePotsQuickBar();
     window.renderQuickFoodCatalog();

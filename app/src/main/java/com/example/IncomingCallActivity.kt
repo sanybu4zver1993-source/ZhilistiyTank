@@ -922,21 +922,23 @@ internal fun IncomingCallScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        FilledTonalButton(
-                                            onClick = { TankAccessibilityService.openRestrictedSettingsAppInfoWithGuidance(ctx) },
-                                            contentPadding = PaddingValues(horizontal = 8.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(48.dp)
-                                                .testTag("call_fix_restricted_button")
-                                        ) {
-                                            Text(
-                                                "🔓 Ограничения (⋮)",
-                                                fontSize = 11.5.sp,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                        if (!state.accessibilityConnected) {
+                                            FilledTonalButton(
+                                                onClick = { TankAccessibilityService.openRestrictedSettingsAppInfoWithGuidance(ctx) },
+                                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                                    .testTag("call_fix_restricted_button")
+                                            ) {
+                                                Text(
+                                                    "🔓 Ограничения (⋮)",
+                                                    fontSize = 11.5.sp,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
                                 }

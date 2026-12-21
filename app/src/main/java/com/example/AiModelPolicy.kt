@@ -284,7 +284,8 @@ object AiModelPolicy {
             }
             "mistral" -> when (normRole) {
                 ROLE_VISION -> listOf("pixtral-large-latest")
-                ROLE_CALL, ROLE_PUSH -> listOf("mistral-small-latest", "mistral-large-latest")
+                ROLE_CALL -> listOf("mistral-small-latest")
+                ROLE_PUSH -> listOf("mistral-small-latest", "mistral-large-latest")
                 else -> listOf("mistral-large-latest", "mistral-small-latest")
             }
             "github" -> when (normRole) {
@@ -537,11 +538,20 @@ object AiModelPolicy {
             m.contains("llama-3.2-3b") || m.contains("gpt-oss-20b") || m.contains("nano-omni")
     }
 
+    fun isHeavyModelForVoiceCall(modelId: String): Boolean {
+        val m = modelId.trim().lowercase()
+        return m.contains("ultra-550b") || m.contains("550b") || m.contains("405b") ||
+            m.contains("1t-a52b") || m.contains("mistral-large") || m.contains("reasoning") ||
+            m.contains("kimi-k3") || m.contains("step-5-preview") || m.contains("super-vl-120b") ||
+            m.contains("gpt-oss-120b")
+    }
+
     private val THINK_BLOCK_REGEX = Regex("""(?is)<think>[\s\S]*?</think>""")
     private val UNCLOSED_THINK_REGEX = Regex("""(?is)<think>[\s\S]*$""")
     private val THOUGHT_BRACKET_REGEX = Regex("""(?is)\[THOUGHT\][\s\S]*?\[/THOUGHT\]""")
+    // Matches inline word counters like "(36)", "мин(36)", "ЦНС.(40)" while ignoring "(21:00)"
     private val INLINE_WORD_NUM_REGEX = Regex("""(?<!\d)\((\d{1,3})\)(?![\d:])""")
-    private val WORD_COUNT_TAIL_REGEX = Regex("""(?is)\s*(?:~>|->|=>|→)\s*\d{1,4}\s*words?\b.*$""")
+    private val WORD_COUNT_TAIL_REGEX = Regex("""(?is)\s*(?:~>|->|=>|→)\s*\d{1,4}\s*w(?:o(?:r(?:ds?)?)?)?(?:\.{1,3}|…)?\b.*$""")
     private val WORD_COUNT_NOTE_REGEX = Regex("""(?i)\s*(?:\(\s*\d{1,4}\s*words?\s*\)|\[?\bword\s*count\s*[:=]\s*\d+\b\]?)""")
     private val LEAKED_PAREN_REASONING_REGEX = Regex(
         """(?i)\s*\((?:wait,?\s+keep|let'?s\s+(?:write|keep|make|rephrase|count|check|output|return)|note:\s*keep|remember\s+to\s+keep|keep\s+it\s+(?:clean|valid|short)\s+json)[^)]{0,220}\)"""
@@ -554,20 +564,20 @@ object AiModelPolicy {
     )
     private val CYRILLIC_REGEX = Regex("""[А-Яа-яЁёІіЇїЄє]""")
     private val LEAKED_REASONING_DETECT_REGEX = Regex(
-        """(?i)(?:\bwait,\s*keep\s+it\b|\blet'?s\s+write\s+a\s+simpler\b|\bwrite\s+a\s+simpler\s+russian\b|\bclean\s+json\s+string\b|\bcount\s+precisely\b|\boutput\s+only\s+valid\s+json\b|\bdouble-?check\s+the\s+(?:count|json|characters)\b|(?:~>|->|=>|→)\s*\d+\s*words?\b|\(\d+\s*words?\)|\bword\s*count\s*[:=]\s*\d+)"""
+        """(?i)(?:\bwait,\s*keep\s+it\b|\blet'?s\s+write\s+a\s+simpler\b|\bwrite\s+a\s+simpler\s+russian\b|\bclean\s+json\s+string\b|\bcount\s+precisely\b|\boutput\s+only\s+valid\s+json\b|\bdouble-?check\s+the\s+(?:count|json|characters)\b|(?:~>|->|=>|→)\s*\d+\s*w(?:o(?:r(?:ds?)?)?)?\b|\(\d+\s*words?\)|\bword\s*count\s*[:=]\s*\d+)"""
     )
 
-    private fun hasInlineWordCounting(text: String): Boolean {
+    private fun hasInlineWordCounting(text: String, allowPair: Boolean = false): Boolean {
         val nums = INLINE_WORD_NUM_REGEX.findAll(text)
             .mapNotNull { it.groupValues[1].toIntOrNull() }
             .toList()
-        if (nums.size < 3) return false
+        if (nums.size < (if (allowPair) 2 else 3)) return false
         var consecutiveSteps = 0
         for (i in 1 until nums.size) {
             val diff = nums[i] - nums[i - 1]
             if (diff in 1..2) {
                 consecutiveSteps++
-                if (consecutiveSteps >= 2) return true
+                if (consecutiveSteps >= (if (allowPair) 1 else 2)) return true
             } else {
                 consecutiveSteps = 0
             }
@@ -577,7 +587,8 @@ object AiModelPolicy {
 
     /**
      * Strips `<think>...</think>`, `[THOUGHT]...[/THOUGHT]`, and leaked English meta-reasoning prose
-     * (including inline word-counting markers like `(39) ... (40) ~> 41 words`) cleanly before UI display or parsing.
+     * (including inline word-counting markers like `мин(36) и(37) ЦНС.(40)` or `(39) ... (40) ~> 41 words`)
+     * cleanly before UI display or parsing, while preserving timestamps like `(21:00)`.
      */
     fun stripThinkingBlocks(raw: String?): String {
         val input = raw?.trim().orEmpty()
@@ -594,12 +605,22 @@ object AiModelPolicy {
         val looksLikeJson = cleaned.trimStart().startsWith("{") || cleaned.trimStart().startsWith("[") || cleaned.contains("```")
         if (!looksLikeJson) {
             val hadWordCountTail = WORD_COUNT_TAIL_REGEX.containsMatchIn(cleaned)
+            val hadWordCountNote = WORD_COUNT_NOTE_REGEX.containsMatchIn(cleaned)
             cleaned = WORD_COUNT_TAIL_REGEX.replace(cleaned, "").trim()
             cleaned = WORD_COUNT_NOTE_REGEX.replace(cleaned, "").trim()
-            if (hadWordCountTail || hasInlineWordCounting(cleaned)) {
-                cleaned = INLINE_WORD_NUM_REGEX.replace(cleaned, "")
+            if (hadWordCountTail || hadWordCountNote || hasInlineWordCounting(cleaned, allowPair = false)) {
+                cleaned = INLINE_WORD_NUM_REGEX.replace(cleaned, " ")
                     .replace(Regex("""\s+([.,!?;:])"""), "$1")
+                    .replace(Regex("""([А-Яа-яЁёІіЇїЄєA-Za-z0-9])\s+([.,!?;:])"""), "$1$2")
                     .trim()
+            } else if (hasCyrillic && hasInlineWordCounting(cleaned, allowPair = true)) {
+                // Only strip pairs if both markers are attached directly to words/punctuation or > 10 (avoiding normal "(1)...(2)")
+                val attachedPair = Regex("""[А-Яа-яЁёІіЇїЄє.,!?]\(\d{2,3}\)""").containsMatchIn(cleaned)
+                if (attachedPair) {
+                    cleaned = INLINE_WORD_NUM_REGEX.replace(cleaned, " ")
+                        .replace(Regex("""\s+([.,!?;:])"""), "$1")
+                        .trim()
+                }
             }
             // If a leaked English self-correction tail was appended to a Russian answer, drop the tail safely
             if (hasCyrillic) {
