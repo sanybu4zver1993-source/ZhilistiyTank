@@ -623,6 +623,7 @@
                             <button type="button" id="btnPickRewardVideo" class="btn btn-outline btn-sm" style="border-color:rgba(244,114,182,0.7); color:#f472b6;" onclick="captureRewardVideoUI()">🎬 Видео</button>
                             <button type="button" id="btnSendRewardNow" class="btn btn-success btn-sm" onclick="triggerRewardNowUI()">🎁 Прислать</button>
                         </div>
+                        <div id="rewardGalleryDeckStatus" class="reward-deck-status text-xs mt-1"></div>
                         <div id="rewardGalleryGrid" class="gallery-grid"></div>
                         </div>
                     </details>
@@ -1209,9 +1210,9 @@
                             </div>
                         </div>
                         <div class="grid-3 gap-2">
-                            <button type="button" class="btn btn-outline btn-sm" onclick="adjustSquatWeek(-1)">➖ Неделя</button>
-                            <button type="button" class="btn btn-outline btn-sm" onclick="adjustSquatWeek(1)">➕ Неделя</button>
-                            <button type="button" class="btn btn-success btn-sm" onclick="logSquatWorkout()">🦵 Зачесть присед</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="adjustSquatWeek(-1)">−1 нед</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="adjustSquatWeek(1)">+1 нед</button>
+                            <button type="button" class="btn btn-success btn-sm" onclick="logSquatWorkout()">✓ Зачесть</button>
                         </div>
                         <details id="squatPlanTextDetails" class="settings-subacc">
                             <summary class="settings-acc-summary text-primary">

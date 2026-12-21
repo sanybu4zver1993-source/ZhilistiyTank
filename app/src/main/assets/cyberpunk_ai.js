@@ -835,9 +835,6 @@ window.refreshAiBadgesOnly = () => {
 
 window.updateFullModelNamePills = () => {
     const pairs = [
-        ["trainerModelSelect", "trainerModelFullName"],
-        ["visionModelSelect", "visionModelFullName"],
-        ["aiPoolModelSelect", "aiPoolModelFullName"],
         ["trainerReserveModelSelect", "trainerReserveModelFullName"],
         ["visionReserveModelSelect", "visionReserveModelFullName"]
     ];
@@ -7723,13 +7720,17 @@ window.renderRewardGalleryUI = () => {
     const visionCount = list.filter(it => it.role === "vision").length;
 
     if (deckEl) {
-        const deckSummary = totalCount > 0
-            ? `🔒 AES-256 · 0 байт в облако · В цикле: <b>${remainingCount}/${totalCount}</b> (😈 ${trainerCount} · 📸 ${visionCount})`
-            : `🔒 AES-256 · 0 байт, 0 заметок и 0 тегов в облако`;
-        const resetBtn = shownCount > 0
-            ? `<button type="button" id="btnResetRewardCycle" class="btn btn-outline reward-deck-reset-btn" onclick="resetRewardCycleUI()">🔄 Новый цикл</button>`
-            : "";
-        deckEl.innerHTML = `<span>${deckSummary}</span>${resetBtn}`;
+        if (totalCount > 0) {
+            const deckSummary = `В цикле: <b>${remainingCount}/${totalCount}</b> (😈 ${trainerCount} · 📸 ${visionCount})`;
+            const resetBtn = shownCount > 0
+                ? `<button type="button" id="btnResetRewardCycle" class="btn btn-outline reward-deck-reset-btn" onclick="resetRewardCycleUI()">🔄 Новый цикл</button>`
+                : "";
+            deckEl.innerHTML = `<span>${deckSummary}</span>${resetBtn}`;
+            deckEl.style.display = "flex";
+        } else {
+            deckEl.innerHTML = "";
+            deckEl.style.display = "none";
+        }
     }
 
     if (list.length === 0) {

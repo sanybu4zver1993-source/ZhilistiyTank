@@ -3608,7 +3608,7 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertTrue("Duplicate DOM ids found in index.html: $duplicateIds", duplicateIds.isEmpty())
       org.junit.Assert.assertTrue(html.contains("id=\"rewardGalleryCard\""))
       org.junit.Assert.assertTrue(html.contains("AES-256 · 0 облака"))
-      org.junit.Assert.assertFalse("Duplicate rewardGalleryDeckStatus line was removed in Part 6", html.contains("id=\"rewardGalleryDeckStatus\""))
+      org.junit.Assert.assertTrue(html.contains("id=\"rewardGalleryDeckStatus\""))
 
       val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
       listOf(
