@@ -1945,8 +1945,12 @@ window.onMonolithShareResult = (resStr) => {
         const where = res.target === "proton"
             ? "Proton Drive"
             : "выбранное приложение (Proton / MEGA / Хромбук / Проводник)";
-        const info = `☁️ Зашифрован ${res.fileName || "бэкап"} (${res.totalKb || 0} КБ · фото ${res.photoCount || 0}, видео ${res.videoCount || 0}, клипы ${res.clipCount || 0}) → открыт ${where}`;
-        setMonolithStatus(`<span class='text-success'>${escapeHtml(info)}</span>`);
+        if (window.AppState) {
+            AppState.lastMonolithBackupMs = Date.now();
+            if (window.markVaultDirty) window.markVaultDirty();
+        }
+        const info = `✅ Свежий бэкап сделан сегодня · ${res.fileName || "архив"} (${res.totalKb || 0} КБ · фото ${res.photoCount || 0}, видео ${res.videoCount || 0}, клипы ${res.clipCount || 0}) → ${where}`;
+        setMonolithStatus(`<span>${escapeHtml(info)}</span>`);
         showToast("✅ Подтверди загрузку в открывшемся окне!");
     } catch (_) {
         setMonolithStatus("<span class='text-danger'>❌ Ошибка подготовки отправки</span>");
@@ -1968,8 +1972,12 @@ window.onMonolithExportResult = (resStr) => {
             setMonolithStatus(`<span class='text-danger'>❌ ${escapeHtml(res.error || "Ошибка сохранения .tankmon")}</span>`);
             return showToast("❌ " + (res.error || "Ошибка сохранения .tankmon"));
         }
-        const info = `✅ Бэкап сохранён: фото ${res.photoCount || 0}, видео ${res.videoCount || 0}, клипы ${res.clipCount || 0} (${res.totalKb || 0} КБ)`;
-        setMonolithStatus(`<span class='text-success'>${escapeHtml(info)}</span>`);
+        if (window.AppState) {
+            AppState.lastMonolithBackupMs = Date.now();
+            if (window.markVaultDirty) window.markVaultDirty();
+        }
+        const info = `✅ Свежий бэкап сделан сегодня (фото ${res.photoCount || 0}, видео ${res.videoCount || 0}, клипы ${res.clipCount || 0}, ${res.totalKb || 0} КБ)`;
+        setMonolithStatus(`<span>${escapeHtml(info)}</span>`);
         showToast(info);
     } catch (_) {
         setMonolithStatus("<span class='text-danger'>❌ Ошибка ответа SAF</span>");

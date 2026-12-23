@@ -1384,44 +1384,37 @@
 
                 <!-- 10. ЕДИНЫЙ МОНОЛИТ-БЭКАП (.tankmon) -->
                 <div id="module-stegano" class="module">
-                    <h2 data-i18n="stegano_title">🧱 Единый монолит-бэкап</h2>
-                    <div class="card flex-col gap-2 mb-2" style="border-color:rgba(255,179,0,0.55);">
-                        <div class="card-head">
-                            <h3>🛡 Всё в одном файле (.tankmon)</h3>
+                    <div class="card flex-col gap-3 mb-2" style="border-color:rgba(16,185,129,0.55); background:#081512;">
+                        <div class="card-head" style="margin-bottom:0;">
+                            <h3 data-i18n="stegano_title" style="color:#34d399; font-size:18px;">💾 Монолит-бэкап</h3>
                             <button type="button" class="help-dot-btn" onclick="openHelpTopic('stegano')" aria-label="Справка по монолит-бэкапу">?</button>
                         </div>
-                        <div class="text-xs text-muted" style="line-height:1.45;">
-                            📁 Папка по умолчанию: <strong style="color:var(--primary);">Download/БЕКАП ИНФЫ ТАНКА</strong>
+                        <div id="monolithStatusBox" style="padding:12px 14px; border-radius:12px; border:1px solid rgba(16,185,129,0.4); background:rgba(16,185,129,0.12); color:#34d399; font-size:14px; font-weight:600; line-height:1.4;">
+                            ✅ Всё сохраняется одним зашифрованным файлом .tankmon
                         </div>
-                        <div id="stegoVaultUsageHint" class="text-xs text-muted">Сейф: — · Всё сохраняется одним потоковым зашифрованным файлом .tankmon</div>
+                        <input type="password" id="monolithPassInput" placeholder="Пароль для бэкапа (мин. 8 символов)" autocomplete="new-password" style="min-height:48px;">
+                        <button type="button" id="btnExportMonolith" class="btn btn-sm" style="width:100%; min-height:54px; font-size:16px; font-weight:800; border-radius:14px; background:#00e676; color:#04160b; border:none;" onclick="openMonolithSaveChoiceUI()">
+                            ☁️ Создать монолит-бэкап
+                        </button>
+                        <button type="button" id="btnImportMonolith" class="btn btn-outline btn-sm" style="width:100%; min-height:54px; font-size:16px; font-weight:700; border-radius:14px; border-color:#38bdf8; color:#38bdf8; background:rgba(56,189,248,0.06);" onclick="openMonolithRestoreChoiceUI()">
+                            ↺ Восстановить из бэкапа
+                        </button>
+                        <div class="text-xs text-muted" style="line-height:1.5;">
+                            Импорт сам распознаёт монолит <code>.tankmon</code>. Папка по умолчанию: <strong style="color:var(--primary);">Download/БЕКАП ИНФЫ ТАНКА</strong>
+                        </div>
+                        <div id="stegoVaultUsageHint" class="text-xs text-muted" style="opacity:0.85;">Сейф: —</div>
                         <details class="text-xs text-muted">
-                            <summary style="cursor:pointer; min-height:48px; display:flex; align-items:center; color:var(--warning);">✅ Что входит в монолит и правила пароля ▾</summary>
-                            <div class="text-xs text-warning" style="line-height:1.45; margin-top:4px;">
-                                В один зашифрованный архив <strong>.tankmon</strong> (AES-256-GCM, PBKDF2 600k, без привязки к телефону) автоматически попадает ВСЁ:
-                                <br>• полное Досье, анкета и все подписи под фото;
-                                <br>• все твои фотографии и откровенные фото от Вики;
-                                <br>• видео-приветствие, видео-луп и аудио-клипы звонков;
-                                <br>• все API-ключи, мульти-пул провайдеров, выбранные модели и режимы thinking;
-                                <br>• логи воды, еды, тренировок, сна, БАДов, графики света и расписание звонков.
-                                <br><br>Задай сильный пароль (мин. 8 символов) и сохрани его отдельно — на любом новом телефоне всё восстановится 1-в-1!
+                            <summary style="cursor:pointer; min-height:48px; display:flex; align-items:center; color:#94a3b8;">Прямая отправка и что входит в архив ▾</summary>
+                            <div class="flex-col gap-2 mt-1">
+                                <div class="grid-2 gap-2">
+                                    <button type="button" id="btnBackupProton" class="btn btn-outline btn-sm" style="min-height:48px; border-color:rgba(138,107,255,0.55); color:#c9b8ff;" onclick="shareMonolithBackupUI(true)">☁️ В Proton</button>
+                                    <button type="button" id="btnShareMonolith" class="btn btn-outline btn-sm" style="min-height:48px;" onclick="shareMonolithBackupUI(false)">📤 В MEGA / ПК</button>
+                                </div>
+                                <div class="text-xs text-warning" style="line-height:1.45;">
+                                    В один зашифрованный архив <strong>.tankmon</strong> (AES-256-GCM, PBKDF2 600k, без привязки к телефону) входит ВСЁ: полное Досье, анкета, подписи, все фото и видео наград, видео-приветствие/луп, клипы звонков, API-ключи, пул провайдеров, логи воды/еды/тренировок/сна/БАДов, графики света и расписание звонков.
+                                </div>
                             </div>
                         </details>
-                        <input type="password" id="monolithPassInput" placeholder="Пароль для бэкапа (мин. 8 символов)" autocomplete="new-password">
-                        <div class="grid-2 gap-2">
-                            <button type="button" id="btnExportMonolith" class="btn btn-primary btn-sm" style="min-height:56px; flex-direction:column; gap:2px;" onclick="openMonolithSaveChoiceUI()">
-                                <span>📤 Сохранить ➔</span>
-                                <span style="font-size:10px; opacity:0.9; font-weight:500;">в телефон / облако</span>
-                            </button>
-                            <button type="button" id="btnImportMonolith" class="btn btn-success btn-sm" style="min-height:56px; flex-direction:column; gap:2px;" onclick="openMonolithRestoreChoiceUI()">
-                                <span>📥 Загрузить ⬅</span>
-                                <span style="font-size:10px; opacity:0.9; font-weight:500;">с телефона в сейф</span>
-                            </button>
-                        </div>
-                        <div class="grid-2 gap-2">
-                            <button type="button" id="btnBackupProton" class="btn btn-outline btn-sm" style="min-height:48px; border-color:rgba(138,107,255,0.55); color:#c9b8ff;" onclick="shareMonolithBackupUI(true)">☁️ Бэкап в Proton ➔</button>
-                            <button type="button" id="btnShareMonolith" class="btn btn-outline btn-sm" style="min-height:48px;" onclick="shareMonolithBackupUI(false)">📤 В MEGA / ПК ➔</button>
-                        </div>
-                        <div id="monolithStatusBox" class="text-xs text-muted"></div>
                     </div>
                 </div>
 
