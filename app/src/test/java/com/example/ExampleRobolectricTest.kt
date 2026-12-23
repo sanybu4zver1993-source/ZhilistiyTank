@@ -3898,17 +3898,14 @@ class ExampleRobolectricTest {
       assertEquals(
         listOf(
           "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-          "@cf/openai/gpt-oss-20b",
-          "@cf/google/gemma-4-26b-a4b-it",
-          "@cf/zai-org/glm-4.7-flash"
+          "@cf/openai/gpt-oss-20b"
         ),
         AiModelPolicy.getCascadeForProvider("cloudflare", AiModelPolicy.ROLE_CALL)
       )
       assertEquals(
         listOf(
           "nvidia/nemotron-3.5-lightning-30b-a3b",
-          "nvidia/nemotron-3.5-bolt-e4b",
-          "minimaxai/minimax-m3.1-flash"
+          "nvidia/nemotron-3.5-bolt-e4b"
         ),
         AiModelPolicy.getCascadeForProvider("nvidia", AiModelPolicy.ROLE_CALL)
       )
@@ -5010,18 +5007,23 @@ class ExampleRobolectricTest {
 
     try {
       // 1. Cloudflare ROLE_CALL & ROLE_PUSH Neurons-saving cascade matches in Kotlin and JS
-      val expectedCf = listOf(
+      val expectedCfPush = listOf(
         "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
         "@cf/openai/gpt-oss-20b",
         "@cf/google/gemma-4-26b-a4b-it",
         "@cf/zai-org/glm-4.7-flash"
       )
-      assertEquals(expectedCf, AiModelPolicy.getCascadeForProvider("cloudflare", AiModelPolicy.ROLE_CALL))
-      assertEquals(expectedCf, AiModelPolicy.getCascadeForProvider("cloudflare", AiModelPolicy.ROLE_PUSH))
+      val expectedCfCall = listOf(
+        "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        "@cf/openai/gpt-oss-20b"
+      )
+      assertEquals(expectedCfCall, AiModelPolicy.getCascadeForProvider("cloudflare", AiModelPolicy.ROLE_CALL))
+      assertEquals(expectedCfPush, AiModelPolicy.getCascadeForProvider("cloudflare", AiModelPolicy.ROLE_PUSH))
       val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
-      val expectedCfJs = """["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/openai/gpt-oss-20b", "@cf/google/gemma-4-26b-a4b-it", "@cf/zai-org/glm-4.7-flash"]"""
-      org.junit.Assert.assertTrue(aiJs.contains("auto_push: $expectedCfJs"))
-      org.junit.Assert.assertTrue(aiJs.contains("voice_call: $expectedCfJs"))
+      val expectedCfPushJs = """["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/openai/gpt-oss-20b", "@cf/google/gemma-4-26b-a4b-it", "@cf/zai-org/glm-4.7-flash"]"""
+      val expectedCfCallJs = """["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/openai/gpt-oss-20b"]"""
+      org.junit.Assert.assertTrue(aiJs.contains("auto_push: $expectedCfPushJs"))
+      org.junit.Assert.assertTrue(aiJs.contains("voice_call: $expectedCfCallJs"))
 
       // 2. OOM response body caps: 4 MB JSON, 15 MB Gemini TTS audio
       assertEquals(4L * 1024L * 1024L, ResilientNetwork.DEFAULT_MAX_RESPONSE_BYTES)
@@ -5732,6 +5734,22 @@ class ExampleRobolectricTest {
         thinkingMode = "off"
       )
       org.junit.Assert.assertFalse("NVIDIA off mode must omit reasoning_effort", offPayload.has("reasoning_effort"))
+      org.junit.Assert.assertFalse("NVIDIA off mode must disable chat_template_kwargs.enable_thinking", offPayload.getJSONObject("chat_template_kwargs").getBoolean("enable_thinking"))
+
+      val unsortedCfg = VikaCallManager.CallConfig.fromJson(
+        org.json.JSONObject().put(
+          "scheduleSlots",
+          org.json.JSONArray()
+            .put(org.json.JSONObject().put("hour", 12).put("minute", 0).put("scenario", "freq").put("enabled", true))
+            .put(org.json.JSONObject().put("hour", 9).put("minute", 20).put("scenario", "workout").put("enabled", true))
+            .put(org.json.JSONObject().put("hour", 9).put("minute", 0).put("scenario", "morning").put("enabled", true))
+            .put(org.json.JSONObject().put("hour", 8).put("minute", 0).put("scenario", "morning").put("enabled", true))
+        )
+      )
+      assertEquals(
+        listOf("08:00", "09:00", "09:20", "12:00"),
+        unsortedCfg.scheduleSlots.map { String.format("%02d:%02d", it.hour, it.minute) }
+      )
 
       val minPayload = VikaCallManager.buildCallOpenAiPayloadJson(
         endpointUrl = "https://integrate.api.nvidia.com/v1/chat/completions",

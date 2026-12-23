@@ -207,13 +207,13 @@ const PROVIDER_ROLE_CASCADES = {
     nvidia: {
         trainer_chat: ["nvidia/nemotron-3-ultra-550b-a55b", "stepfun-ai/step-5-preview", "minimaxai/minimax-m3.1-flash", "mistralai/mistral-large-4-1t-a52b", "moonshotai/kimi-k3.1-pro", "nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3.5-bolt-e4b"],
         auto_push: ["nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3.5-bolt-e4b", "minimaxai/minimax-m3.1-flash"],
-        voice_call: ["nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3.5-bolt-e4b", "minimaxai/minimax-m3.1-flash"],
+        voice_call: ["nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3.5-bolt-e4b"],
         vision: ["stepfun-ai/step-5-preview", "nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"]
     },
     cloudflare: {
         trainer_chat: ["@cf/openai/gpt-oss-120b", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/qwen/qwen3.8-27b", "@cf/mistralai/mistral-small-3.1-24b-instruct", "@cf/google/gemma-4-26b-a4b-it", "@cf/zai-org/glm-4.7-flash", "@cf/qwen/qwen2.5-coder-32b-instruct", "@cf/openai/gpt-oss-20b"],
         auto_push: ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/openai/gpt-oss-20b", "@cf/google/gemma-4-26b-a4b-it", "@cf/zai-org/glm-4.7-flash"],
-        voice_call: ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/openai/gpt-oss-20b", "@cf/google/gemma-4-26b-a4b-it", "@cf/zai-org/glm-4.7-flash"],
+        voice_call: ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/openai/gpt-oss-20b"],
         vision: ["@cf/meta/llama-3.2-11b-vision-instruct", "@cf/google/gemma-4-26b-a4b-it"]
     },
     zai: {
@@ -5293,10 +5293,10 @@ const AI_POOL_PRESETS = {
     github_models: { label: "GitHub Models GPT-4.1", provider: "github", url: "https://models.github.ai/inference/chat/completions", model: "openai/gpt-4.1", roles: ["trainer_chat", "vision", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: true },
     requesty_free: { label: "Requesty Zero-Price Free", provider: "requesty", url: "https://router.requesty.ai/v1/chat/completions", model: "nvidia/nemotron-3-ultra-550b-a55b", roles: ["trainer_chat", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
     nvidia_nim: { label: "NVIDIA Nemotron Bolt E4B", provider: "nvidia", url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "nvidia/nemotron-3.5-bolt-e4b", roles: ["voice_call", "auto_push", "trainer_chat"], thinkingDisabled: true, allowLoopback: false, supportsVision: false },
-    nvidia_call: { label: "NVIDIA Nemotron Lightning 30B", provider: "nvidia", url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "nvidia/nemotron-3.5-lightning-30b-a3b", roles: ["voice_call", "auto_push", "trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
+    nvidia_call: { label: "NVIDIA Nemotron Lightning 30B", provider: "nvidia", url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "nvidia/nemotron-3.5-lightning-30b-a3b", roles: ["voice_call", "auto_push", "trainer_chat"], thinkingDisabled: true, allowLoopback: false, supportsVision: false },
     nvidia_vision: { label: "NVIDIA Step-5 Preview VL", provider: "nvidia", url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "stepfun-ai/step-5-preview", roles: ["vision", "trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: true },
     cloudflare: { label: "Cloudflare GPT-OSS 120B", provider: "cloudflare", url: "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1/chat/completions", model: "@cf/openai/gpt-oss-120b", roles: ["trainer_chat", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
-    cloudflare_call: { label: "CF Llama 3.3 70B", provider: "cloudflare", url: "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1/chat/completions", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", roles: ["voice_call", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
+    cloudflare_call: { label: "CF Llama 3.3 70B", provider: "cloudflare", url: "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1/chat/completions", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", roles: ["voice_call", "auto_push"], thinkingDisabled: true, allowLoopback: false, supportsVision: false },
     cloudflare_vision: { label: "CF Llama 3.2 Vision", provider: "cloudflare", url: "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1/chat/completions", model: "@cf/meta/llama-3.2-11b-vision-instruct", roles: ["vision", "trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: true },
     zai_glm47: { label: "Z.AI GLM-4.7 Flash", provider: "zai", url: "https://api.z.ai/api/paas/v4/chat/completions", model: "glm-4.7-flash", roles: ["trainer_chat", "auto_push", "voice_call"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
     zai_vision: { label: "Z.AI GLM-4.6V Vision", provider: "zai", url: "https://api.z.ai/api/paas/v4/chat/completions", model: "glm-4.6v-flash", roles: ["vision", "trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: true },
@@ -5438,6 +5438,7 @@ function updateReserveKeyPlaceholder(inputId, provider) {
 function formatCascadeModelLabel(modelId, provider, rolePreset) {
     const id = String(modelId || "");
     if (id === "nvidia/nemotron-3.5-lightning-30b-a3b") return "⭐ Nemotron 3.5 Lightning 30B (Спец. звонок)";
+    if (id === "nvidia/nemotron-3.5-bolt-e4b") return "⚡ Nemotron 3.5 Bolt E4B (Звонок)";
     if (id === "@cf/meta/llama-3.3-70b-instruct-fp8-fast") return "⭐ Llama 3.3 70B FP8 (Звонок RU)";
     if (id === "stepfun-ai/step-5-preview") return "📷 Step-5 Preview VL (Vision)";
     if (id === "nvidia/nemotron-3.5-super-vl:free") return "📷 Nemotron 3.5 Super VL :free";
@@ -8835,9 +8836,19 @@ window.openFullScreenIntentSettingsUI = () => {
     }
 };
 
+function sortVikaSlotsChronologically(slots) {
+    return (Array.isArray(slots) ? slots : [])
+        .map(s => ({
+            ...s,
+            hour: Math.max(0, Math.min(23, Number(s?.hour) || 0)),
+            minute: Math.max(0, Math.min(59, Number(s?.minute) || 0))
+        }))
+        .sort((a, b) => (a.hour * 60 + a.minute) - (b.hour * 60 + b.minute) || String(a.scenario || "").localeCompare(String(b.scenario || "")));
+}
+
 function readVikaScheduleSlotsFromDom() {
     const rows = Array.from(document.querySelectorAll("#vikaScheduleSlotsBox .vika-slot-row"));
-    return rows.map(row => {
+    const parsed = rows.map(row => {
         const enabled = Boolean(row.querySelector(".vika-slot-enabled")?.checked);
         const timeVal = String(row.querySelector(".vika-slot-time")?.value || "09:00");
         const parts = timeVal.split(":");
@@ -8850,7 +8861,12 @@ function readVikaScheduleSlotsFromDom() {
         const mode = (rawMode === "ai" || rawMode === "offline_clip") ? rawMode : "auto";
         return { hour, minute, scenario, enabled, mode };
     });
+    return sortVikaSlotsChronologically(parsed);
 }
+
+window.resortVikaScheduleSlotsUI = () => {
+    renderVikaScheduleSlots(readVikaScheduleSlotsFromDom());
+};
 
 function updateVikaSlotsSummaryBadge() {
     const countBadge = document.getElementById("vikaSlotsCountBadge");
@@ -8864,15 +8880,13 @@ function updateVikaSlotsSummaryBadge() {
 function renderVikaScheduleSlots(slots) {
     const box = document.getElementById("vikaScheduleSlotsBox");
     if (!box) return;
-    const list = (Array.isArray(slots) && slots.length > 0 ? slots : [
-        { hour: 9, minute: 0, scenario: "morning", enabled: true, mode: "auto" },
-        { hour: 15, minute: 0, scenario: "workout", enabled: true, mode: "auto" },
-        { hour: 21, minute: 0, scenario: "care", enabled: false, mode: "auto" }
-    ]).slice(0, 10).map(s => ({
-        ...s,
-        hour: Math.max(0, Math.min(23, Number(s.hour) || 0)),
-        minute: Math.max(0, Math.min(59, Number(s.minute) || 0))
-    })).sort((a, b) => (a.hour * 60 + a.minute) - (b.hour * 60 + b.minute));
+    const list = sortVikaSlotsChronologically(
+        Array.isArray(slots) && slots.length > 0 ? slots : [
+            { hour: 9, minute: 0, scenario: "morning", enabled: true, mode: "auto" },
+            { hour: 15, minute: 0, scenario: "workout", enabled: true, mode: "auto" },
+            { hour: 21, minute: 0, scenario: "care", enabled: false, mode: "auto" }
+        ]
+    ).slice(0, 10);
     const canDelete = list.length > 1;
     box.innerHTML = list.map((s, idx) => {
         const hh = String(s.hour).padStart(2, "0");
@@ -8885,7 +8899,7 @@ function renderVikaScheduleSlots(slots) {
                     <label class="vika-slot-check-wrap" title="Включить слот ${hh}:${mm}">
                         <input type="checkbox" class="checkbox vika-slot-enabled" style="width:20px;height:20px;flex-shrink:0;" aria-label="Включить слот ${hh}:${mm}" ${s.enabled ? "checked" : ""} onchange="updateVikaSlotsSummaryBadge()">
                     </label>
-                    <input type="time" class="vika-slot-time" value="${hh}:${mm}" aria-label="Время слота ${idx + 1}">
+                    <input type="time" class="vika-slot-time" value="${hh}:${mm}" aria-label="Время слота ${idx + 1}" onchange="resortVikaScheduleSlotsUI()">
                     <select class="vika-slot-mode" aria-label="Режим звонка для слота ${hh}:${mm}">
                         <option value="auto" ${md === "auto" ? "selected" : ""}>⚡ Авто</option>
                         <option value="ai" ${md === "ai" ? "selected" : ""}>🧠 ИИ</option>
@@ -9958,7 +9972,7 @@ window.applyPhaseEngineCallSlotsUI = () => {
             { hour: 20, minute: 30, scenario: "freq", enabled: true },
             { hour: 22, minute: 0, scenario: "freq", enabled: true }
         ];
-        const merged = [...baseNonFreq, ...freqPresets].slice(0, 10);
+        const merged = sortVikaSlotsChronologically([...baseNonFreq, ...freqPresets]).slice(0, 10);
         const payload = {
             enabled: true,
             callerLabel: cfg.callerLabel || "Вика-тренер 🔥",

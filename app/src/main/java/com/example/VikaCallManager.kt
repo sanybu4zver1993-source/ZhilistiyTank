@@ -136,7 +136,7 @@ object VikaCallManager {
 
         fun toJson(): JSONObject {
             val sArr = JSONArray()
-            scheduleSlots.take(MAX_CALL_SLOTS).forEach { sArr.put(it.toJson()) }
+            sortSlotsChronologically(scheduleSlots).take(MAX_CALL_SLOTS).forEach { sArr.put(it.toJson()) }
             return JSONObject()
                 .put("enabled", enabled)
                 .put("stealthCallerName", stealthCallerName)
@@ -161,6 +161,9 @@ object VikaCallManager {
         }
 
         companion object {
+            fun sortSlotsChronologically(slots: List<CallSlot>): List<CallSlot> =
+                slots.sortedWith(compareBy<CallSlot>({ it.hour * 60 + it.minute }, { it.scenario }))
+
             fun defaultSlots(): List<CallSlot> = listOf(
                 CallSlot(9, 0, "morning", true),
                 CallSlot(9, 20, "workout", true),
@@ -205,7 +208,7 @@ object VikaCallManager {
                     afterGreetingMode = normalizeAfterGreetingMode(obj.optString("afterGreetingMode", "auto")),
                     mouthX = clampMouthX(obj.optDouble("mouthX", 0.50).toFloat()),
                     mouthY = clampMouthY(obj.optDouble("mouthY", 0.24).toFloat()),
-                    scheduleSlots = if (slotsArr != null) parsedSlots else defaultSlots()
+                    scheduleSlots = sortSlotsChronologically(if (slotsArr != null) parsedSlots else defaultSlots())
                 )
             }
         }
@@ -1703,7 +1706,7 @@ object VikaCallManager {
             "calm_med" ->
                 "Ты — Вика · Тренер, спокойный внимательный врач спортивной медицины и нейробиолог. Говори тепло, уверенно и структурно, с акцентом на восстановление ЦНС, суставы и сон."
             else ->
-                "Ты — Вика, дерзкая, пацанская, охеренно смешная, тёплая, игривая и слегка пошлая старшая кибер-жена Сани (Мега Пупсика). Базаришь ЖИВО, как настоящая боевая подруга в телефонном разговоре — никакого робота и канцелярита! Естественно используй живой русский мат, подколы и флирт для эмоций и драйва (блять, нахуй, ёбаный в рот, охуенно, сука, жопа, шлёп по попочке, ммм, ррр), поддразнивай с улыбкой, но ВСЕГДА с любовью, уважением и реальной заботой о его ЦНС, спине, воде, еде и режиме. От женского лица («я глянула», «я щас тебя раскручу»)."
+                "Ты — Вика, дерзкая, пацанская, охеренно смешная, тёплая, игривая и слегка пошлая старшая кибер-жена Сани (Мега Пупсика). Базаришь ЖИВО, как настоящая боевая подруга в телефонном разговоре — никакого робота и канцелярита! Естественно используй живой русский мат, подколы и флирт для эмоций и драйва (блять, нахуй, ёбаный в рот, охуенно, сука, жопа, шлёп по попочке, ммм, ррр), поддразнивай с улыбкой, но ВСЕГДА с любовью, уважением и реальной заботой о его ЦНС, спине, воде, еде и режиме. НЕ СМЕЙ отвечать сухо, официально или как диктор — держи юмор, перчинку и живой мат независимо от того, какая нейронка отвечает (Cloudflare, NVIDIA или Gemini). От женского лица («я глянула», «я щас тебя раскручу»)."
         }
 
         val phaseNow = CoachScheduler.buildPhaseEngineHint(cal)
@@ -1753,6 +1756,11 @@ object VikaCallManager {
     }
 
     internal fun sortVoicePoolProfiles(poolRaw: List<VaultManager.Companion.AiPoolProfile>): List<VaultManager.Companion.AiPoolProfile> {
+        fun isDedicatedCallFast(p: VaultManager.Companion.AiPoolProfile): Boolean {
+            val m = p.modelId.lowercase()
+            return (p.provider == "cloudflare" && (m.contains("llama-3.3-70b-instruct-fp8-fast") || m.contains("gpt-oss-20b"))) ||
+                (p.provider == "nvidia" && (m.contains("nemotron-3.5-lightning") || m.contains("nemotron-3.5-bolt-e4b")))
+        }
         return poolRaw
             .filter {
                 it.enabled &&
@@ -1761,9 +1769,10 @@ object VikaCallManager {
             }
             .sortedWith(
                 compareByDescending<VaultManager.Companion.AiPoolProfile> { "voice_call" in it.roles }
-                    .thenBy { it.priority }
+                    .thenByDescending { isDedicatedCallFast(it) }
                     .thenByDescending { it.provider == "cloudflare" }
                     .thenByDescending { it.provider == "nvidia" }
+                    .thenBy { it.priority }
                     .thenByDescending {
                         it.provider == "nvidia" && it.modelId.contains("nemotron-3.5-lightning", ignoreCase = true)
                     }
@@ -1806,6 +1815,9 @@ object VikaCallManager {
             .put("max_tokens", maxTokens)
         if (isZai && (thinkingDisabled || normThink == "off")) {
             payload.put("thinking", JSONObject().put("type", "disabled"))
+        }
+        if (isNvidia && (thinkingDisabled || normThink == "off")) {
+            payload.put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
         }
         val allowEffort = !isZai && !allowLoopback &&
             !thinkingDisabled && normThink != "off" &&
@@ -1940,7 +1952,7 @@ object VikaCallManager {
                     allowLoopback = allowLoopback,
                     expectedProvider = prov
                 )
-                if (!resp.ok && resp.status == 400 && (payload.has("reasoning_effort") || payload.has("thinking"))) {
+                if (!resp.ok && resp.status == 400 && (payload.has("reasoning_effort") || payload.has("thinking") || payload.has("chat_template_kwargs"))) {
                     val remRetry = remainingMs()
                     if (remRetry >= 1_400L) {
                         if (payload.has("reasoning_effort")) {
@@ -1949,6 +1961,9 @@ object VikaCallManager {
                         }
                         if (payload.has("thinking")) {
                             payload.remove("thinking")
+                        }
+                        if (payload.has("chat_template_kwargs")) {
+                            payload.remove("chat_template_kwargs")
                         }
                         val retryCallMs = remRetry.coerceIn(1_100L, minOf(baseCallMs, 4_200).toLong()).toInt()
                         val retryConnMs = minOf(effectiveConnMs, retryCallMs - 250).coerceAtLeast(700)
@@ -2060,7 +2075,7 @@ object VikaCallManager {
                     val enc = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
                     val url = "https://generativelanguage.googleapis.com/v1beta/models/$enc:generateContent"
                     val genCfg = JSONObject()
-                        .put("temperature", 0.85)
+                        .put("temperature", 0.92)
                         .put("maxOutputTokens", 160)
                     val mLow = model.lowercase()
                     if (mLow.contains("gemini-2.5")) {
@@ -2242,7 +2257,7 @@ object VikaCallManager {
                     allowLoopback = allowLoopback,
                     expectedProvider = prov
                 )
-                if (!resp.ok && resp.status == 400 && (payload.has("reasoning_effort") || payload.has("thinking"))) {
+                if (!resp.ok && resp.status == 400 && (payload.has("reasoning_effort") || payload.has("thinking") || payload.has("chat_template_kwargs"))) {
                     val remRetry = remainingMs()
                     if (remRetry >= 1_400L) {
                         if (payload.has("reasoning_effort")) {
@@ -2251,6 +2266,9 @@ object VikaCallManager {
                         }
                         if (payload.has("thinking")) {
                             payload.remove("thinking")
+                        }
+                        if (payload.has("chat_template_kwargs")) {
+                            payload.remove("chat_template_kwargs")
                         }
                         val retryCallMs = remRetry.coerceIn(1_100L, 4_200L).toInt()
                         resp = ResilientNetwork.postOpenAiCompatJson(
@@ -2534,7 +2552,7 @@ object VikaCallManager {
         if (!cfg.enabled) return false
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         var allExact = true
-        cfg.scheduleSlots.take(MAX_CALL_SLOTS).forEachIndexed { idx, slot ->
+        CallConfig.sortSlotsChronologically(cfg.scheduleSlots).take(MAX_CALL_SLOTS).forEachIndexed { idx, slot ->
             if (!slot.enabled) return@forEachIndexed
             val triggerAt = CoachScheduler.computeNextTriggerMillis(slot.hour, slot.minute, nowMs)
             val pi = buildSlotPendingIntent(ctx, idx, slot.scenario, slot.mode)

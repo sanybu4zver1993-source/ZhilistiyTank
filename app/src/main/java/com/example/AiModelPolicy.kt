@@ -193,7 +193,11 @@ object AiModelPolicy {
                 )
             }
             "nvidia" -> when (normRole) {
-                ROLE_CALL, ROLE_PUSH -> listOf(
+                ROLE_CALL -> listOf(
+                    "nvidia/nemotron-3.5-lightning-30b-a3b",
+                    "nvidia/nemotron-3.5-bolt-e4b"
+                )
+                ROLE_PUSH -> listOf(
                     "nvidia/nemotron-3.5-lightning-30b-a3b",
                     "nvidia/nemotron-3.5-bolt-e4b",
                     "minimaxai/minimax-m3.1-flash"
@@ -214,7 +218,11 @@ object AiModelPolicy {
                 )
             }
             "cloudflare" -> when (normRole) {
-                ROLE_CALL, ROLE_PUSH -> listOf(
+                ROLE_CALL -> listOf(
+                    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                    "@cf/openai/gpt-oss-20b"
+                )
+                ROLE_PUSH -> listOf(
                     "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
                     "@cf/openai/gpt-oss-20b",
                     "@cf/google/gemma-4-26b-a4b-it",
