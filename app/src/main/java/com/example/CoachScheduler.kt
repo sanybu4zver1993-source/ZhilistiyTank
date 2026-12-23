@@ -908,14 +908,14 @@ object CoachScheduler {
             val coachAvatar = loadCircularCoachAvatar(ctx)
             if (bigPictureBitmap != null) {
                 val bannerBmp = buildUncroppedNotificationBanner(bigPictureBitmap, isVideo = bigPictureIsVideo)
-                builder.setStyle(
-                    NotificationCompat.BigPictureStyle()
-                        .bigPicture(bannerBmp)
-                        .bigLargeIcon(null as Bitmap?)
-                        .setBigContentTitle(safeTitle)
-                        .setSummaryText(bodyToUse.take(180))
-                )
-                builder.setLargeIcon(coachAvatar ?: bigPictureBitmap)
+                val expandedViews = android.widget.RemoteViews(ctx.packageName, R.layout.notification_reward_expanded).apply {
+                    setTextViewText(R.id.reward_notif_title, safeTitle)
+                    setTextViewText(R.id.reward_notif_body, bodyToUse.take(180))
+                    setImageViewBitmap(R.id.reward_notif_image, bannerBmp)
+                }
+                builder.setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                builder.setCustomBigContentView(expandedViews)
+                builder.setLargeIcon(coachAvatar ?: bannerBmp)
             } else {
                 builder.setStyle(
                     NotificationCompat.BigTextStyle()
@@ -945,35 +945,25 @@ object CoachScheduler {
     internal fun buildUncroppedNotificationBanner(src: Bitmap, isVideo: Boolean = false): Bitmap {
         val srcW = src.width.coerceAtLeast(1)
         val srcH = src.height.coerceAtLeast(1)
-        val srcRatio = srcW.toFloat() / srcH.toFloat()
-        // Full-bleed messenger-style preview (zero blurry sidebars / no tiny picture-in-picture):
-        // Portrait & square photos use taller 4:3 (1280x960) to maximize Android BigPicture height;
-        // landscape shots keep 16:9 (1280x720).
-        val targetW = 1280
-        val targetH = if (srcRatio < 1.33f) 960 else 720
-        val targetRatio = targetW.toFloat() / targetH.toFloat()
+        // Preserve 100% of the source image with ZERO cropping and ZERO blurry sidebars.
+        // Scale down only to maxSide=720px (matches Redmi 13C width & stays well under Android's notification IPC limit).
+        val maxSide = 720f
+        val scale = minOf(1f, maxSide / maxOf(srcW, srcH).toFloat())
+        val targetW = (srcW * scale).toInt().coerceAtLeast(1)
+        val targetH = (srcH * scale).toInt().coerceAtLeast(1)
 
         val out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(out)
-
-        val cropRect = if (srcRatio > targetRatio) {
-            val cropW = (srcH * targetRatio).toInt().coerceIn(1, srcW)
-            val left = (srcW - cropW) / 2
-            android.graphics.Rect(left, 0, left + cropW, srcH)
-        } else {
-            val cropH = (srcW / targetRatio).toInt().coerceIn(1, srcH)
-            // Upper-biased crop keeps heads/faces and main subject cleanly framed
-            val top = ((srcH - cropH) * 0.14f).toInt().coerceIn(0, (srcH - cropH).coerceAtLeast(0))
-            android.graphics.Rect(0, top, srcW, top + cropH)
-        }
         canvas.drawBitmap(
             src,
-            cropRect,
+            null,
             android.graphics.Rect(0, 0, targetW, targetH),
             android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
         )
 
         if (isVideo) {
+            val minDim = minOf(targetW, targetH).toFloat()
+            val radius = (minDim * 0.13f).coerceIn(22f, 52f)
             val cx = targetW / 2f
             val cy = targetH / 2f
             val badgeBg = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -983,14 +973,14 @@ object CoachScheduler {
             val badgeRing = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                 color = android.graphics.Color.argb(235, 244, 114, 182)
                 style = android.graphics.Paint.Style.STROKE
-                strokeWidth = 6f
+                strokeWidth = (radius * 0.10f).coerceAtLeast(3f)
             }
-            canvas.drawCircle(cx, cy, 66f, badgeBg)
-            canvas.drawCircle(cx, cy, 66f, badgeRing)
+            canvas.drawCircle(cx, cy, radius, badgeBg)
+            canvas.drawCircle(cx, cy, radius, badgeRing)
             val tri = android.graphics.Path().apply {
-                moveTo(cx - 20f, cy - 32f)
-                lineTo(cx + 34f, cy)
-                lineTo(cx - 20f, cy + 32f)
+                moveTo(cx - radius * 0.30f, cy - radius * 0.46f)
+                lineTo(cx + radius * 0.50f, cy)
+                lineTo(cx - radius * 0.30f, cy + radius * 0.46f)
                 close()
             }
             val triPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -999,18 +989,26 @@ object CoachScheduler {
             }
             canvas.drawPath(tri, triPaint)
 
+            val pillW = (minDim * 0.34f).coerceIn(90f, 150f)
+            val pillH = (pillW * 0.28f).coerceIn(26f, 38f)
+            val margin = (minDim * 0.03f).coerceAtLeast(8f)
             val pillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                 color = android.graphics.Color.argb(215, 15, 20, 30)
             }
-            val pillRect = android.graphics.RectF(targetW - 196f, targetH - 68f, targetW - 24f, targetH - 22f)
-            canvas.drawRoundRect(pillRect, 22f, 22f, pillPaint)
+            val pillRect = android.graphics.RectF(
+                (targetW - pillW - margin).coerceAtLeast(margin),
+                (targetH - pillH - margin).coerceAtLeast(margin),
+                (targetW - margin).coerceAtLeast(pillW),
+                (targetH - margin).coerceAtLeast(pillH)
+            )
+            canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, pillPaint)
             val txtPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                 color = android.graphics.Color.rgb(244, 114, 182)
-                textSize = 26f
+                textSize = (pillH * 0.56f).coerceIn(13f, 22f)
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
                 textAlign = android.graphics.Paint.Align.CENTER
             }
-            canvas.drawText("▶ ВИДЕО", pillRect.centerX(), pillRect.centerY() + 9f, txtPaint)
+            canvas.drawText("▶ ВИДЕО", pillRect.centerX(), pillRect.centerY() + txtPaint.textSize * 0.35f, txtPaint)
         }
         return out
     }

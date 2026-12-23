@@ -46,37 +46,17 @@ class RewardViewerActivity : Activity() {
 
         val density = resources.displayMetrics.density
         val padH = (16 * density).toInt()
-        val padTop = (28 * density).toInt()
-        val padBot = (20 * density).toInt()
+        val basePadTop = (12 * density).toInt()
+        val basePadBot = (12 * density).toInt()
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(9, 13, 18))
-            setPadding(padH, padTop, padH, padBot)
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
         }
-
-        val headerRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, (10 * density).toInt())
-        }
-        val titleView = TextView(this).apply {
-            text = titleText.ifBlank {
-                if (rewardIsVideo) "🎬 Видео-бонус от Вики" else "🎁 Бонус от Вики"
-            }
-            setTextColor(Color.rgb(244, 114, 182))
-            textSize = 18f
-            setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        headerRow.addView(titleView)
-        root.addView(headerRow)
 
         val mediaFrame = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
             )
             setBackgroundColor(Color.BLACK)
         }
@@ -90,6 +70,7 @@ class RewardViewerActivity : Activity() {
         }
         val imageView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = true
             visibility = View.GONE
             contentDescription = "Бонус-фото от Вики"
             layoutParams = FrameLayout.LayoutParams(
@@ -112,21 +93,54 @@ class RewardViewerActivity : Activity() {
         mediaFrame.addView(spinner)
         root.addView(mediaFrame)
 
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.argb(175, 9, 13, 18))
+            setPadding(padH, basePadTop, padH, (10 * density).toInt())
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            )
+        }
+        val titleView = TextView(this).apply {
+            text = titleText.ifBlank {
+                if (rewardIsVideo) "🎬 Видео-бонус от Вики" else "🎁 Бонус от Вики"
+            }
+            setTextColor(Color.rgb(244, 114, 182))
+            textSize = 17f
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        headerRow.addView(titleView)
+        root.addView(headerRow)
+
+        val bottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.argb(175, 9, 13, 18))
+            setPadding(padH, (8 * density).toInt(), padH, basePadBot)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            )
+        }
+
         if (bodyText.isNotBlank()) {
             val captionView = TextView(this).apply {
                 text = bodyText
                 setTextColor(Color.rgb(220, 226, 235))
                 textSize = 13f
                 maxLines = 4
-                setPadding(0, (10 * density).toInt(), 0, (6 * density).toInt())
+                setPadding(0, 0, 0, (8 * density).toInt())
             }
-            root.addView(captionView)
+            bottomBar.addView(captionView)
         }
 
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, (8 * density).toInt(), 0, 0)
         }
         val minBtnH = (48 * density).toInt()
         val openAppBtn = Button(this).apply {
@@ -155,7 +169,24 @@ class RewardViewerActivity : Activity() {
         }
         btnRow.addView(openAppBtn)
         btnRow.addView(closeBtn)
-        root.addView(btnRow)
+        bottomBar.addView(btnRow)
+        root.addView(bottomBar)
+
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            headerRow.setPadding(padH, bars.top + basePadTop, padH, (10 * density).toInt())
+            bottomBar.setPadding(padH, (8 * density).toInt(), padH, bars.bottom + basePadBot)
+            insets
+        }
+
+        // Tap anywhere on the photo to hide/show top & bottom overlays for 100% pure full-screen view
+        var chromeVisible = true
+        imageView.setOnClickListener {
+            chromeVisible = !chromeVisible
+            val vis = if (chromeVisible) View.VISIBLE else View.GONE
+            headerRow.visibility = vis
+            bottomBar.visibility = vis
+        }
 
         setContentView(root)
 
