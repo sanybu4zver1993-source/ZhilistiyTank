@@ -911,6 +911,7 @@ object CoachScheduler {
                 builder.setStyle(
                     NotificationCompat.BigPictureStyle()
                         .bigPicture(bannerBmp)
+                        .bigLargeIcon(null as Bitmap?)
                         .setBigContentTitle(safeTitle)
                         .setSummaryText(bodyToUse.take(180))
                 )
@@ -942,54 +943,33 @@ object CoachScheduler {
     }
 
     internal fun buildUncroppedNotificationBanner(src: Bitmap, isVideo: Boolean = false): Bitmap {
-        val targetW = 1280
-        val targetH = 720
         val srcW = src.width.coerceAtLeast(1)
         val srcH = src.height.coerceAtLeast(1)
+        val srcRatio = srcW.toFloat() / srcH.toFloat()
+        // Full-bleed messenger-style preview (zero blurry sidebars / no tiny picture-in-picture):
+        // Portrait & square photos use taller 4:3 (1280x960) to maximize Android BigPicture height;
+        // landscape shots keep 16:9 (1280x720).
+        val targetW = 1280
+        val targetH = if (srcRatio < 1.33f) 960 else 720
+        val targetRatio = targetW.toFloat() / targetH.toFloat()
+
         val out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(out)
 
-        // Softened ambient backdrop derived from the same image so portrait/square shots never get cropped or look harsh
-        val bgCropRatio = targetW.toFloat() / targetH.toFloat()
-        val srcRatio = srcW.toFloat() / srcH.toFloat()
-        val cropRect = if (srcRatio > bgCropRatio) {
-            val cropW = (srcH * bgCropRatio).toInt().coerceIn(1, srcW)
+        val cropRect = if (srcRatio > targetRatio) {
+            val cropW = (srcH * targetRatio).toInt().coerceIn(1, srcW)
             val left = (srcW - cropW) / 2
             android.graphics.Rect(left, 0, left + cropW, srcH)
         } else {
-            val cropH = (srcW / bgCropRatio).toInt().coerceIn(1, srcH)
-            val top = (srcH - cropH) / 2
+            val cropH = (srcW / targetRatio).toInt().coerceIn(1, srcH)
+            // Upper-biased crop keeps heads/faces and main subject cleanly framed
+            val top = ((srcH - cropH) * 0.14f).toInt().coerceIn(0, (srcH - cropH).coerceAtLeast(0))
             android.graphics.Rect(0, top, srcW, top + cropH)
         }
-        val tinyBg = Bitmap.createBitmap(48, 27, Bitmap.Config.ARGB_8888)
-        android.graphics.Canvas(tinyBg).drawBitmap(
+        canvas.drawBitmap(
             src,
             cropRect,
-            android.graphics.Rect(0, 0, 48, 27),
-            android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
-        )
-        canvas.drawBitmap(
-            tinyBg,
-            null,
             android.graphics.Rect(0, 0, targetW, targetH),
-            android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
-        )
-        tinyBg.recycle()
-        canvas.drawColor(android.graphics.Color.argb(145, 9, 13, 18))
-
-        // Fit 100% of the source photo/frame cleanly inside 1280x720 with zero cropping
-        val pad = 12f
-        val availW = targetW - pad * 2f
-        val availH = targetH - pad * 2f
-        val scale = minOf(availW / srcW.toFloat(), availH / srcH.toFloat())
-        val drawW = srcW * scale
-        val drawH = srcH * scale
-        val left = (targetW - drawW) / 2f
-        val top = (targetH - drawH) / 2f
-        canvas.drawBitmap(
-            src,
-            null,
-            android.graphics.RectF(left, top, left + drawW, top + drawH),
             android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
         )
 

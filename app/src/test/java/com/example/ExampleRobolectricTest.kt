@@ -5895,17 +5895,23 @@ class ExampleRobolectricTest {
   fun audit_rewardVideos_uncroppedBanner_and_captionOnlyAi() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     try {
-      // 1. Uncropped 16:9 banner from portrait source (photo & video poster)
+      // 1. Full-bleed messenger-style banner: 4:3 (1280x960) for portrait, 16:9 (1280x720) for landscape
       val portrait = android.graphics.Bitmap.createBitmap(400, 800, android.graphics.Bitmap.Config.ARGB_8888)
       val photoBanner = CoachScheduler.buildUncroppedNotificationBanner(portrait, isVideo = false)
       assertEquals(1280, photoBanner.width)
-      assertEquals(720, photoBanner.height)
+      assertEquals(960, photoBanner.height)
       val videoBanner = CoachScheduler.buildUncroppedNotificationBanner(portrait, isVideo = true)
       assertEquals(1280, videoBanner.width)
-      assertEquals(720, videoBanner.height)
+      assertEquals(960, videoBanner.height)
+      val landscape = android.graphics.Bitmap.createBitmap(1600, 900, android.graphics.Bitmap.Config.ARGB_8888)
+      val landBanner = CoachScheduler.buildUncroppedNotificationBanner(landscape, isVideo = false)
+      assertEquals(1280, landBanner.width)
+      assertEquals(720, landBanner.height)
       portrait.recycle()
       photoBanner.recycle()
       videoBanner.recycle()
+      landscape.recycle()
+      landBanner.recycle()
 
       // 2. Caption-only AI hint respects toggle and mediaType (0 bytes of media)
       val photoMeta = CoachScheduler.RewardPhotoMeta(
