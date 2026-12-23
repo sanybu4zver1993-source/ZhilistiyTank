@@ -70,6 +70,22 @@ object VikaCallManager {
     )
     const val GEMINI_TTS_COOLDOWN_MINUTES = 20L
 
+    @Volatile
+    private var lastWinningCallProvider: String = ""
+
+    @Volatile
+    private var lastWinningCallModel: String = ""
+
+    @Volatile
+    private var lastWinningGeminiTtsModel: String = ""
+
+    private fun recordWinningCallModel(provider: String, model: String) {
+        if (provider.isNotBlank() && model.isNotBlank()) {
+            lastWinningCallProvider = provider.trim().lowercase()
+            lastWinningCallModel = model.trim()
+        }
+    }
+
     fun normalizeSlotMode(raw: String?): String {
         val clean = raw?.trim()?.lowercase().orEmpty()
         return when (clean) {
@@ -1404,7 +1420,13 @@ object VikaCallManager {
             return GeminiTtsResult(ok = false, reason = "no_google_key", switchedToFallback = true)
         }
 
-        val modelCascade = buildGeminiTtsModelCascade(ttsModelMode)
+        val baseCascade = buildGeminiTtsModelCascade(ttsModelMode)
+        val stickyTts = lastWinningGeminiTtsModel
+        val modelCascade = if (stickyTts.isNotBlank() && stickyTts in baseCascade) {
+            listOf(stickyTts) + baseCascade.filter { it != stickyTts }
+        } else {
+            baseCascade
+        }
         var saw429 = false
         var lastStatus = 0
         for (ttsModel in modelCascade) {
@@ -1479,6 +1501,7 @@ object VikaCallManager {
                 val outFile = File(ctx.cacheDir, "vika_gemini_tts_${nowMs}.wav")
                 writePcm16MonoToWavFile(pcmBytes, 24_000, outFile)
                 recordGeminiTtsSuccess(ctx, nowMs)
+                lastWinningGeminiTtsModel = ttsModel
                 return GeminiTtsResult(ok = true, wavFile = outFile, reason = ttsModel, statusCode = 200)
             }
         }
@@ -1984,6 +2007,7 @@ object VikaCallManager {
                     val vocalOut = prepareGemini38VocalText(rawOut, scenario = scenario, persona = pushCfg.style)
                     val clean = stripVocalTagsForDisplay(cleanSpeechTextForVoice(vocalOut))
                     if (clean.length >= 4) {
+                        recordWinningCallModel(prov, candModel)
                         return DialogueAiResult(
                             ok = true,
                             text = clean,
@@ -2003,51 +2027,8 @@ object VikaCallManager {
             return null
         }
 
-        for (entry in voicePool) {
-            if (remainingMs() < 1_200L) break
-            if (entry.provider == "google") continue
-            if (entry.endpointUrl.isBlank() || entry.modelId.isBlank()) continue
-            val isLoop = entry.allowLoopback && (
-                entry.endpointUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
-                    entry.endpointUrl.startsWith("https://127.0.0.1", ignoreCase = true)
-                )
-            val isAnonOvh = entry.endpointUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
-            if (!isLoop && !isAnonOvh && entry.apiKey.isBlank()) continue
-
-            executeOpenAiVoiceEntry(
-                endpointUrl = entry.endpointUrl,
-                bearerKey = entry.apiKey,
-                primaryModel = entry.modelId,
-                providerTag = entry.provider,
-                label = entry.label.ifBlank { entry.provider },
-                allowLoopback = isLoop,
-                thinkingDisabled = entry.thinkingDisabled,
-                thinkingMode = entry.thinkingMode
-            )?.let { return it }
-        }
-
-        // Custom Trainer endpoint fallback (supports loopback & keyless OVHcloud)
-        if (remainingMs() >= 1_200L) {
-            val customUrl = pushCfg.trainerCustomUrl
-            val customKey = VaultManager.getNativeSecret("trainerCustomKey").ifBlank { pushCfg.trainerCustomKey }
-            val isLoopCustom = customUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
-                customUrl.startsWith("https://127.0.0.1", ignoreCase = true)
-            val isAnonOvhCustom = customUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
-            if (customUrl.isNotBlank() && pushCfg.trainerCustomModel.isNotBlank() && (isLoopCustom || isAnonOvhCustom || customKey.isNotBlank())) {
-                executeOpenAiVoiceEntry(
-                    endpointUrl = customUrl,
-                    bearerKey = customKey,
-                    primaryModel = pushCfg.trainerCustomModel,
-                    providerTag = AiModelPolicy.resolveProviderFromUrlOrTag(customUrl),
-                    label = "Custom",
-                    allowLoopback = isLoopCustom,
-                    thinkingDisabled = false
-                )?.let { return it }
-            }
-        }
-
-        // Google Gemini text fallback
-        if (remainingMs() >= 1_200L) {
+        fun tryGoogleDialogueFallback(): DialogueAiResult? {
+            if (remainingMs() < 1_200L) return null
             val googleKeys = findGoogleKeysForTts(ctx)
             val contents = JSONArray()
             history.takeLast(4).forEach { t ->
@@ -2062,7 +2043,13 @@ object VikaCallManager {
                     .put("role", "user")
                     .put("parts", JSONArray().put(JSONObject().put("text", "$cloudSystemPrompt\n\nСаня сказал: $userUtterance")))
             )
-            val callCascade = AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL)
+            val baseCallCascade = AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL)
+            val stickyModel = if (lastWinningCallProvider == "google") lastWinningCallModel else ""
+            val callCascade = if (stickyModel.isNotBlank() && stickyModel in baseCallCascade) {
+                listOf(stickyModel) + baseCallCascade.filter { it != stickyModel }
+            } else {
+                baseCallCascade
+            }
             for (gKey in googleKeys) {
                 if (remainingMs() < 1_200L) break
                 for (model in callCascade.take(2)) {
@@ -2111,6 +2098,7 @@ object VikaCallManager {
                         val vocalOut = prepareGemini38VocalText(rawOut, scenario = scenario, persona = pushCfg.style)
                         val clean = stripVocalTagsForDisplay(cleanSpeechTextForVoice(vocalOut))
                         if (clean.length >= 4) {
+                            recordWinningCallModel("google", model)
                             return DialogueAiResult(
                                 ok = true,
                                 text = clean,
@@ -2128,6 +2116,65 @@ object VikaCallManager {
                     }
                 }
             }
+            return null
+        }
+
+        val stickyProv = lastWinningCallProvider
+        if (stickyProv == "google") {
+            tryGoogleDialogueFallback()?.let { return it }
+        }
+
+        val orderedPool = if (stickyProv.isNotBlank() && stickyProv != "google") {
+            voicePool.sortedByDescending { it.provider == stickyProv }
+        } else {
+            voicePool
+        }
+
+        for (entry in orderedPool) {
+            if (remainingMs() < 1_200L) break
+            if (entry.provider == "google") continue
+            if (entry.endpointUrl.isBlank() || entry.modelId.isBlank()) continue
+            val isLoop = entry.allowLoopback && (
+                entry.endpointUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
+                    entry.endpointUrl.startsWith("https://127.0.0.1", ignoreCase = true)
+                )
+            val isAnonOvh = entry.endpointUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
+            if (!isLoop && !isAnonOvh && entry.apiKey.isBlank()) continue
+
+            executeOpenAiVoiceEntry(
+                endpointUrl = entry.endpointUrl,
+                bearerKey = entry.apiKey,
+                primaryModel = entry.modelId,
+                providerTag = entry.provider,
+                label = entry.label.ifBlank { entry.provider },
+                allowLoopback = isLoop,
+                thinkingDisabled = entry.thinkingDisabled,
+                thinkingMode = entry.thinkingMode
+            )?.let { return it }
+        }
+
+        // Custom Trainer endpoint fallback (supports loopback & keyless OVHcloud)
+        if (remainingMs() >= 1_200L) {
+            val customUrl = pushCfg.trainerCustomUrl
+            val customKey = VaultManager.getNativeSecret("trainerCustomKey").ifBlank { pushCfg.trainerCustomKey }
+            val isLoopCustom = customUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
+                customUrl.startsWith("https://127.0.0.1", ignoreCase = true)
+            val isAnonOvhCustom = customUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
+            if (customUrl.isNotBlank() && pushCfg.trainerCustomModel.isNotBlank() && (isLoopCustom || isAnonOvhCustom || customKey.isNotBlank())) {
+                executeOpenAiVoiceEntry(
+                    endpointUrl = customUrl,
+                    bearerKey = customKey,
+                    primaryModel = pushCfg.trainerCustomModel,
+                    providerTag = AiModelPolicy.resolveProviderFromUrlOrTag(customUrl),
+                    label = "Custom",
+                    allowLoopback = isLoopCustom,
+                    thinkingDisabled = false
+                )?.let { return it }
+            }
+        }
+
+        if (stickyProv != "google") {
+            tryGoogleDialogueFallback()?.let { return it }
         }
 
         return DialogueAiResult(
@@ -2288,6 +2335,7 @@ object VikaCallManager {
                     val vocalOut = prepareGemini38VocalText(rawOut, scenario = scenario, persona = pushCfg.style)
                     val clean = stripVocalTagsForDisplay(cleanSpeechTextForVoice(vocalOut))
                     if (clean.length >= 12) {
+                        recordWinningCallModel(prov, candModel)
                         return DialogueAiResult(
                             ok = true,
                             text = clean.take(280),
@@ -2407,6 +2455,7 @@ object VikaCallManager {
                         val vocalOut = prepareGemini38VocalText(rawOut, scenario = scenario, persona = pushCfg.style)
                         val clean = stripVocalTagsForDisplay(cleanSpeechTextForVoice(vocalOut))
                         if (clean.length >= 12) {
+                            recordWinningCallModel("google", model)
                             return DialogueAiResult(
                                 ok = true,
                                 text = clean.take(280),
@@ -2865,6 +2914,9 @@ object VikaCallManager {
         runCatching { clipsDir(ctx).deleteRecursively() }
         runCatching { videoLoopDir(ctx).deleteRecursively() }
         runCatching { videoGreetingDir(ctx).deleteRecursively() }
+        lastWinningCallProvider = ""
+        lastWinningCallModel = ""
+        lastWinningGeminiTtsModel = ""
         SystemPrefsMigrator.clearWithLegacy(ctx, PREFS, LEGACY_PREFS)
     }
 }
