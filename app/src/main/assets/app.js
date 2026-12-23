@@ -4511,7 +4511,7 @@ window.autoGrowDailyComment = (el) => {
 
 window.verifyDomContract = () => {
     const requiredIds = [
-        "loginOverlay", "vaultSetupContainer", "calcModeContainer", "calcDisplay", "stealthLangSelect",
+        "loginOverlay", "vaultSetupContainer", "calcModeContainer", "calcDisplay",
         "batteryStatus", "airAlertStatus", "weatherStatus",
         "module-dashboard", "module-dossier", "module-nutrition", "module-photographer",
         "module-water", "module-sleep", "module-workout", "module-biometrics",

@@ -905,7 +905,7 @@ window.TankI18n = (() => {
         document.documentElement.dir = meta.dir || "ltr";
         document.body.dir = meta.dir || "ltr";
 
-        ["stealthLangSelect", "settingsLangSelect", "wizLangSelect"].forEach(id => {
+        ["settingsLangSelect", "wizLangSelect"].forEach(id => {
             const sel = document.getElementById(id);
             if (sel) {
                 if (sel.options.length !== LANGUAGES.length) {
