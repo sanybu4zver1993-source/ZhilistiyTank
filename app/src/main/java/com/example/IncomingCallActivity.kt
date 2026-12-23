@@ -549,26 +549,44 @@ internal fun IncomingCallScreen(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                if (isActive) {
-                    Spacer(modifier = Modifier.height(5.dp))
+                val llmBadge = state.activeLlmLabel.ifBlank { "Оффлайн" }
+                val llmLower = llmBadge.lowercase()
+                val llmBorder = when {
+                    llmLower.contains("nvidia") -> Color(0xFF76B900)
+                    llmLower.contains("cloudflare") -> Color(0xFFF38020)
+                    llmLower.contains("gemini") -> neonCyan
+                    llmLower.contains("оффлайн") -> Color(0xFF475569)
+                    else -> Color(0xFF38BDF8)
+                }
+                val llmTextColor = when {
+                    llmLower.contains("nvidia") -> Color(0xFFB5F248)
+                    llmLower.contains("cloudflare") -> Color(0xFFFFB266)
+                    llmLower.contains("gemini") -> neonCyan
+                    llmLower.contains("оффлайн") -> Color(0xFF94A3B8)
+                    else -> Color(0xFFE0F2FE)
+                }
+                Spacer(modifier = Modifier.height(5.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF101926),
+                    border = BorderStroke(1.dp, llmBorder.copy(alpha = 0.7f)),
+                    modifier = Modifier.testTag("call_pipeline_status_badge")
+                ) {
                     val sttBadge = state.activeSttLabel.ifBlank { "🎤 готов" }
-                    val llmBadge = state.activeLlmLabel.ifBlank { "Оффлайн" }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFF111A2B),
-                        border = BorderStroke(1.dp, Color(0xFF23324D)),
-                        modifier = Modifier.testTag("call_pipeline_status_badge")
-                    ) {
-                        Text(
-                            text = "$sttBadge · 🧠 $llmBadge · ${state.voiceEngineLabel}",
-                            color = Color(0xFF9DB4CC),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
+                    val labelLine = if (isActive) {
+                        "🧠 Ответ: $llmBadge  ·  $sttBadge"
+                    } else {
+                        "🧠 Готовит ответ: $llmBadge"
                     }
+                    Text(
+                        text = labelLine,
+                        color = llmTextColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
                 }
             }
 

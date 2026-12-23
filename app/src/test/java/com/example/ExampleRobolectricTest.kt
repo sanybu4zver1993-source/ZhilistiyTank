@@ -1140,7 +1140,7 @@ class ExampleRobolectricTest {
       "dailyUserCommentInput", "dailySkipDoneToggle", "btnSaveDailyComment",
       "btnPreviewCoachSound", "btnPreviewBlackoutSound",
       "rewardGalleryCard", "rewardPhotoRoleSelect", "rewardDelaySelect",
-      "rewardUploadTagChips", "rewardPhotoNoteInput", "btnCaptureRewardCamera",
+      "rewardPhotoNoteInput", "btnCaptureRewardCamera",
       "btnPickRewardGallery", "btnSendRewardNow", "rewardGalleryGrid"
     ).forEach { id ->
       org.junit.Assert.assertTrue("Missing DOM id=$id", counts.containsKey(id))
@@ -2086,7 +2086,7 @@ class ExampleRobolectricTest {
 
     // VikaCallManager Part G cascades & <think> voice sanitizer
     assertEquals(
-      listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"),
+      listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"),
       VikaCallManager.GEMINI_TTS_CASCADE
     )
     assertEquals(
@@ -3090,7 +3090,7 @@ class ExampleRobolectricTest {
     // 1. $0 Verified model cascades for ROLE_TTS & ROLE_CALL
     assertEquals("gemini-3.8-flash-lite-tts", VikaCallManager.GEMINI_TTS_MODEL)
     assertEquals(
-      listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"),
+      listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"),
       AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_TTS)
     )
     assertEquals(
@@ -3364,7 +3364,7 @@ class ExampleRobolectricTest {
       val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
       org.junit.Assert.assertTrue(aiJs.contains("nvidia/nemotron-3.5-lightning-30b-a3b"))
       org.junit.Assert.assertTrue(aiJs.contains("stepfun-ai/step-5-preview"))
-      org.junit.Assert.assertTrue(aiJs.contains("z-ai/glm-5.3-flash"))
+      org.junit.Assert.assertTrue(aiJs.contains("nvidia/nemotron-3.5-bolt-e4b"))
       org.junit.Assert.assertTrue(aiJs.contains("@cf/meta/llama-3.3-70b-instruct-fp8-fast"))
       org.junit.Assert.assertTrue(aiJs.contains("pixtral-large-latest"))
       org.junit.Assert.assertTrue(aiJs.contains("PHASE_ENGINE_PROTOCOLS"))
@@ -3899,17 +3899,16 @@ class ExampleRobolectricTest {
         listOf(
           "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
           "@cf/openai/gpt-oss-20b",
-          "@cf/meta/llama-3.2-3b-instruct",
-          "@cf/google/gemma-4-26b-a4b-it"
+          "@cf/google/gemma-4-26b-a4b-it",
+          "@cf/zai-org/glm-4.7-flash"
         ),
         AiModelPolicy.getCascadeForProvider("cloudflare", AiModelPolicy.ROLE_CALL)
       )
       assertEquals(
         listOf(
           "nvidia/nemotron-3.5-lightning-30b-a3b",
-          "z-ai/glm-5.3-flash",
-          "minimaxai/minimax-m3.1-flash",
-          "google/gemma-3-12b-it"
+          "nvidia/nemotron-3.5-bolt-e4b",
+          "minimaxai/minimax-m3.1-flash"
         ),
         AiModelPolicy.getCascadeForProvider("nvidia", AiModelPolicy.ROLE_CALL)
       )
@@ -4787,15 +4786,15 @@ class ExampleRobolectricTest {
       assertEquals(3, WaterSyncBus.mlToSips(75))
       assertEquals(6, WaterSyncBus.mlToSips(150))
 
-      // 3. Reminder copy uses milliliters ("мл"), adapts by hour & cutting goal
+      // 3. Reminder copy uses sips ("глотк"), adapts by hour & cutting goal
       val morningPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 0, normMl = 2650, goal = "cut", hourOfDay = 9)
-      org.junit.Assert.assertTrue(morningPrompt.title.contains("мл"))
+      org.junit.Assert.assertTrue(morningPrompt.title.contains("глот"))
       assertEquals(225, morningPrompt.recommendedMl)
 
       val dayCutPrompt = WaterSyncBus.buildSipReminderCopy(todayMl = 1300, normMl = 2650, goal = "cut", hourOfDay = 14)
-      org.junit.Assert.assertTrue(dayCutPrompt.title.contains("150 мл"))
-      org.junit.Assert.assertTrue(dayCutPrompt.body.contains("150 мл"))
-      org.junit.Assert.assertFalse("Notification body should no longer mention sips", dayCutPrompt.body.contains("глотк"))
+      org.junit.Assert.assertTrue(dayCutPrompt.title.contains("6 глот"))
+      org.junit.Assert.assertTrue(dayCutPrompt.body.contains("6 глот"))
+      org.junit.Assert.assertFalse("Notification body should use sips instead of ml", dayCutPrompt.body.contains("150 мл"))
       assertEquals(6, dayCutPrompt.recommendedSips)
       assertEquals(150, dayCutPrompt.recommendedMl)
       assertEquals(50L * 60L, dayCutPrompt.nextDelaySec)
@@ -4958,10 +4957,10 @@ class ExampleRobolectricTest {
         AiModelPolicy.isBlacklistedModelForRole("@cf/daily-phone/llm-mini-alpha-2", AiModelPolicy.ROLE_CHAT, "cloudflare")
       )
 
-      // 3. NVIDIA NIM nemotron-3.5-lightning-30b-a3b strictly ranks #1 ahead of Cloudflare on equal priority
+      // 3. Cloudflare ranks #1, NVIDIA NIM ranks #2 on equal priority per user call order
       val ordered = VikaCallManager.sortVoicePoolProfiles(parsedPool)
-      assertEquals("nv_1", ordered.first().id)
-      assertEquals("nvidia/nemotron-3.5-lightning-30b-a3b", ordered.first().modelId)
+      assertEquals("cloudflare", ordered.first().provider)
+      org.junit.Assert.assertTrue(ordered.any { it.id == "nv_1" && it.modelId == "nvidia/nemotron-3.5-lightning-30b-a3b" })
 
       // 4. Clean TTS text strips leftover instruction prefixes and stage directions
       val dirty = "Прочитай живым, игривым, уверенным русским голосом без лишних пауз: Привет, (смеётся) *пауза* **Саня**!"
@@ -5014,13 +5013,13 @@ class ExampleRobolectricTest {
       val expectedCf = listOf(
         "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
         "@cf/openai/gpt-oss-20b",
-        "@cf/meta/llama-3.2-3b-instruct",
-        "@cf/google/gemma-4-26b-a4b-it"
+        "@cf/google/gemma-4-26b-a4b-it",
+        "@cf/zai-org/glm-4.7-flash"
       )
       assertEquals(expectedCf, AiModelPolicy.getCascadeForProvider("cloudflare", AiModelPolicy.ROLE_CALL))
       assertEquals(expectedCf, AiModelPolicy.getCascadeForProvider("cloudflare", AiModelPolicy.ROLE_PUSH))
       val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
-      val expectedCfJs = """["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/openai/gpt-oss-20b", "@cf/meta/llama-3.2-3b-instruct", "@cf/google/gemma-4-26b-a4b-it"]"""
+      val expectedCfJs = """["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/openai/gpt-oss-20b", "@cf/google/gemma-4-26b-a4b-it", "@cf/zai-org/glm-4.7-flash"]"""
       org.junit.Assert.assertTrue(aiJs.contains("auto_push: $expectedCfJs"))
       org.junit.Assert.assertTrue(aiJs.contains("voice_call: $expectedCfJs"))
 
@@ -5777,15 +5776,15 @@ class ExampleRobolectricTest {
     val defaultCfg = VikaCallManager.CallConfig.fromJson(org.json.JSONObject())
     assertEquals("expressive", defaultCfg.geminiTtsModelMode)
     assertEquals(
-      listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"),
+      listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"),
       VikaCallManager.buildGeminiTtsModelCascade("expressive")
     )
     assertEquals(
-      listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"),
+      listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"),
       VikaCallManager.buildGeminiTtsModelCascade("auto")
     )
     assertEquals(
-      listOf("gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"),
+      listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"),
       VikaCallManager.buildGeminiTtsModelCascade("lite")
     )
     val liteCfg = VikaCallManager.CallConfig.fromJson(
@@ -5908,7 +5907,7 @@ class ExampleRobolectricTest {
       )
       assertEquals("фото «Вечернее фото в спортивном топе»", CoachScheduler.buildRewardCaptionForAi(photoMeta, true))
       assertEquals("", CoachScheduler.buildRewardCaptionForAi(photoMeta, false))
-      assertEquals("видео «Бонус-видео с поцелуем»", CoachScheduler.buildRewardCaptionForAi(videoMeta, true))
+      assertEquals("видео (12с) «Бонус-видео с поцелуем»", CoachScheduler.buildRewardCaptionForAi(videoMeta, true))
       assertEquals("", CoachScheduler.buildRewardCaptionForAi(videoMeta, false))
 
       val offlineVid = CoachScheduler.buildOfflineRewardMessage(videoMeta, "зачёт", CoachScheduler.PushConfig(style = "cheeky_wife"))
@@ -6606,11 +6605,11 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(html.contains("<details id=\"meteoSpaceCard\""))
     org.junit.Assert.assertTrue(html.contains("<details id=\"activity14dCard\""))
 
-    // 2. Water: pure ml, no sips UI
+    // 2. Water: concise quick sip buttons (+5/+10 глотков), no verbose sip spoiler
     org.junit.Assert.assertFalse(html.contains("id=\"waterSipsSummary\""))
     org.junit.Assert.assertFalse(html.contains("id=\"waterNormSipsLabel\""))
     org.junit.Assert.assertFalse(html.contains("id=\"waterScienceHint\""))
-    org.junit.Assert.assertFalse(html.contains("глотков"))
+    org.junit.Assert.assertTrue(html.contains("+5 глотков") && html.contains("+10 глотков"))
 
     // 3. Inline photo chat & compact icon buttons
     org.junit.Assert.assertTrue(html.contains("id=\"photoSessionInlineCard\""))
@@ -6685,6 +6684,98 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertFalse(cnsJs.contains("min-height:30px"))
     org.junit.Assert.assertTrue(cnsJs.contains("min-width:48px; min-height:48px"))
     org.junit.Assert.assertTrue(potsJs.contains("data-action=\"remove-row\""))
+  }
+
+  @Test
+  fun `freqAndWorkoutCallIsolation_fastModelBadges_andRewardVideoDeepLinks`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    VikaCallManager.clearAll(context)
+    try {
+      // 1. Short call model badges show exact provider + lightweight model
+      assertEquals(
+        "NVIDIA · nemotron-3.5-lightning",
+        VikaCallManager.formatShortCallModelBadge("nvidia", "NVIDIA NIM", "nvidia/nemotron-3.5-lightning-30b-a3b")
+      )
+      assertEquals(
+        "Cloudflare · llama-3.2-3b",
+        VikaCallManager.formatShortCallModelBadge("cloudflare", "Cloudflare", "@cf/meta/llama-3.2-3b-instruct")
+      )
+      assertEquals(
+        "Gemini · gemini-3.5-flash-lite",
+        VikaCallManager.formatShortCallModelBadge("google", "Gemini", "gemini-3.5-flash-lite")
+      )
+
+      // 2. Fast low-latency models include bolt-e4b, flash-lite, nemotron-lightning, gpt-oss-20b
+      org.junit.Assert.assertTrue(AiModelPolicy.isFastLowLatencyModel("nvidia/nemotron-3.5-bolt-e4b"))
+      org.junit.Assert.assertTrue(AiModelPolicy.isFastLowLatencyModel("gemini-3.5-flash-lite"))
+      org.junit.Assert.assertTrue(AiModelPolicy.isFastLowLatencyModel("@cf/openai/gpt-oss-20b"))
+
+      // 3. Topical clip isolation: freq call must NOT leak workout clip when no freq clip exists
+      val wkClip = VikaCallManager.addClipBytesForTestOrInternal(
+        ctx = context,
+        displayName = "workout_mat.ogg",
+        bytes = ByteArray(64) { 0x4F },
+        category = "workout",
+        ext = "ogg"
+      )
+      org.junit.Assert.assertNotNull(wkClip)
+      org.junit.Assert.assertNull(VikaCallManager.pickNextClip(context, "freq"))
+      assertEquals(wkClip!!.id, VikaCallManager.pickNextClip(context, "workout")?.id)
+
+      // 4. Workout prompt injects weekday task & gear; freq prompt stays strictly on PhaseEngine
+      val pushCfg = CoachScheduler.PushConfig(
+        dossierSummary = "Дома турник и гиря",
+        workoutPlanSummary = "Пн: спина и пресс\nВт: ноги"
+      )
+      val mondayCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Europe/Kyiv")).apply {
+        set(2026, java.util.Calendar.DECEMBER, 21, 18, 0, 0) // Monday
+      }
+      val wkPhrase = VikaCallManager.buildWorkoutCallPhrase(context, mondayCal.timeInMillis)
+      org.junit.Assert.assertTrue(wkPhrase.contains("Пн") || wkPhrase.contains("трениров") || wkPhrase.contains("размин"))
+
+      val freqPrompt = VikaCallManager.buildVoiceCallSystemPrompt(
+        ctx = context,
+        pushCfg = pushCfg,
+        scenario = "freq",
+        isGreetingLine = true,
+        nowMillis = mondayCal.timeInMillis
+      )
+      org.junit.Assert.assertTrue(freqPrompt.contains("PhaseEngine"))
+      org.junit.Assert.assertFalse(freqPrompt.contains("Дома турник и гиря"))
+
+      // 5. Video reward caption includes duration in seconds
+      val vidCaption = CoachScheduler.buildRewardCaptionForAi(
+        CoachScheduler.RewardPhotoMeta(
+          id = "rw_vid_1",
+          role = "trainer",
+          tags = emptyList(),
+          note = "Сюрприз вечерний",
+          mediaType = "video",
+          durationMs = 14_000L
+        ),
+        sendCaption = true
+      )
+      org.junit.Assert.assertTrue(vidCaption.contains("видео (14с)"))
+      org.junit.Assert.assertTrue(vidCaption.contains("Сюрприз вечерний"))
+
+      // 6. Web assets: CSP media-src, isolated unlock deep-link consumer, native video detection
+      val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+      val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+      val stegoJs = context.assets.open("security_stego.js").bufferedReader().use { it.readText() }
+      val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(html.contains("media-src 'self' https://appassets.androidplatform.net data: blob:;"))
+      org.junit.Assert.assertTrue(appJs.contains("window.consumePendingDeepLinksAfterUnlock"))
+      org.junit.Assert.assertTrue(appJs.contains("attempt < 6"))
+      org.junit.Assert.assertTrue(stegoJs.contains("window.consumePendingDeepLinksAfterUnlock()"))
+      org.junit.Assert.assertTrue(aiJs.contains("AndroidBridge.hasEncryptedVideo(photoId)"))
+      org.junit.Assert.assertTrue(aiJs.contains("chat-reward-video-badge"))
+      org.junit.Assert.assertTrue(aiJs.contains("reward-poster-play-overlay"))
+      org.junit.Assert.assertFalse("Useless bonus tag chips must be removed from UI", html.contains("id=\"rewardUploadTagChips\""))
+      org.junit.Assert.assertTrue("Water buttons should use sips", html.contains("+5 глотков") && html.contains("+10 глотков"))
+      org.junit.Assert.assertTrue("Food header should be concise", html.contains("<h2>Еда</h2>"))
+    } finally {
+      VikaCallManager.clearAll(context)
+    }
   }
 }
 

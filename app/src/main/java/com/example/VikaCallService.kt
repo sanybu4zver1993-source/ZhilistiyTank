@@ -972,7 +972,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                             phraseText = finalLine,
                             transcriptTurns = nextTurns,
                             activeLlmLabel = llmLabel,
-                            voiceEngineLabel = if (aiRes.fellBackToOffline) "🔒 Оффлайн" else "🧠 $llmLabel",
+                            voiceEngineLabel = if (aiRes.fellBackToOffline) "🔒 Оффлайн" else cur.voiceEngineLabel,
                             voiceStatusHint = if (aiRes.fellBackToOffline) {
                                 if (aiRes.errorReason.isNotBlank()) "🔒 ${aiRes.errorReason} -> оффлайн-фраза" else "🔒 Оффлайн-фраза готова"
                             } else {
@@ -1019,7 +1019,8 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                                     runCatching { prev.delete() }
                                 }
                                 _uiState.value = _uiState.value.copy(
-                                    voiceEngineLabel = "🧠 $ttsBadge",
+                                    activeLlmLabel = llmLabel,
+                                    voiceEngineLabel = "🔊 $ttsBadge",
                                     voiceStatusHint = "⚡ Голос готов · $llmLabel"
                                 )
                             } else {
@@ -1239,7 +1240,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                             voiceStatusHint = "🧠 Вика на связи, жду живую фразу от модели..."
                         )
                         mainHandler.removeCallbacks(greetingWaitTimeoutRunnable)
-                        mainHandler.postDelayed(greetingWaitTimeoutRunnable, 5_500L)
+                        mainHandler.postDelayed(greetingWaitTimeoutRunnable, 6_500L)
                     }
                     else -> {
                         greetingDeliveredInCall = true
@@ -1396,10 +1397,11 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     private fun handleLogWater250() {
         val st = _uiState.value
         val newTotal = WaterSyncBus.enqueueFromSource(applicationContext, 250, "vika_call", slot = 0)
+        val sips = WaterSyncBus.mlToSips(250)
         val msg = if (newTotal > 0) {
-            "💧 +250 мл записано (всего за сегодня: $newTotal мл)"
+            "💧 +$sips ${WaterSyncBus.sipWordRu(sips)} записано (всего: $newTotal мл)"
         } else {
-            "💧 +250 мл (выбери Основной слот для синхронизации)"
+            "💧 +$sips ${WaterSyncBus.sipWordRu(sips)} (выбери Основной слот)"
         }
         _uiState.value = st.copy(voiceStatusHint = msg)
     }
@@ -2213,7 +2215,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     clipTitle = "",
                     transcriptTurns = cur.transcriptTurns + replyTurn,
                     activeLlmLabel = aiRes.providerLabel,
-                    voiceEngineLabel = if (aiRes.fellBackToOffline) "🔒 Оффлайн" else "🧠 ${aiRes.providerLabel}",
+                    voiceEngineLabel = if (aiRes.fellBackToOffline) "🔒 Оффлайн" else cur.voiceEngineLabel,
                     voiceStatusHint = if (aiRes.fellBackToOffline) {
                         if (aiRes.errorReason.isNotBlank()) "🔒 ${aiRes.errorReason} -> оффлайн-ответ" else "🔒 Нет сети/лимита AI -> оффлайн-ответ"
                     } else {

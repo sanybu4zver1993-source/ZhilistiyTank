@@ -71,7 +71,7 @@
 
         <service
             android:name=".WaterTileService"
-            android:label="Счётчик +250 мл"
+            android:label="Вода +10 гл."
             android:icon="@drawable/ic_water_tile"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
             android:exported="true">
@@ -90,6 +90,15 @@
             android:screenOrientation="portrait"
             android:label="@string/vika_call_activity_label"
             android:theme="@style/Theme.MyApplication" />
+
+        <activity
+            android:name=".RewardViewerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:label="Бонус"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
 
         <service
             android:name=".VikaCallService"

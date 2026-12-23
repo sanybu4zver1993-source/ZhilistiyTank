@@ -842,13 +842,21 @@ object CoachScheduler {
         if (canPostOsNotifications(ctx)) {
             ensureCoachChannel(ctx)
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val launchIntent = Intent(ctx, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                if (openModule.isNotBlank()) {
-                    putExtra("open_module", openModule)
+            val launchIntent = if (openRewardId.isNotBlank()) {
+                Intent(ctx, RewardViewerActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    data = android.net.Uri.parse("veinytank://reward/$openRewardId")
+                    putExtra(RewardViewerActivity.EXTRA_REWARD_ID, openRewardId)
+                    putExtra(RewardViewerActivity.EXTRA_REWARD_TITLE, safeTitle)
+                    putExtra(RewardViewerActivity.EXTRA_REWARD_BODY, bodyToUse)
+                    putExtra(RewardViewerActivity.EXTRA_REWARD_IS_VIDEO, bigPictureIsVideo)
                 }
-                if (openRewardId.isNotBlank()) {
-                    putExtra("open_reward_id", openRewardId)
+            } else {
+                Intent(ctx, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    if (openModule.isNotBlank()) {
+                        putExtra("open_module", openModule)
+                    }
                 }
             }
             val contentPi = PendingIntent.getActivity(
@@ -1352,7 +1360,13 @@ object CoachScheduler {
     }
 
     internal fun buildRewardCaptionForAi(photo: RewardPhotoMeta, sendCaption: Boolean): String {
-        val mediaWord = if (photo.mediaType == "video") "видео" else "фото"
+        val isVid = photo.mediaType == "video"
+        val durSec = if (isVid && photo.durationMs > 0L) (photo.durationMs / 1000L).coerceAtLeast(1L) else 0L
+        val mediaWord = when {
+            isVid && durSec > 0L -> "видео (${durSec}с)"
+            isVid -> "видео"
+            else -> "фото"
+        }
         if (!sendCaption) return ""
         val cleanNote = photo.note
             .replace(Regex("[\\r\\n\\t]+"), " ")
@@ -2338,7 +2352,7 @@ object CoachScheduler {
         val rewardBitmap = finalReward?.let {
             VaultGalleryManager.loadDecryptedPhotoBitmap(ctx, it.id, thumbOnly = false)
         }
-        val attachedRewardId = if (rewardBitmap != null) {
+        val attachedRewardId = if (finalReward != null && (rewardBitmap != null || rewardIsVideo)) {
             markRewardPhotoShown(ctx, finalReward.id, nowMillis)
             finalReward.id
         } else ""

@@ -875,6 +875,11 @@ window.onVaultUnlockResult = (resStr) => {
             } catch (hydrateErr) {
                 showToast("⚠️ Ошибка отрисовки: " + (hydrateErr?.message || hydrateErr));
             }
+            try {
+                if (window.consumePendingDeepLinksAfterUnlock) {
+                    window.consumePendingDeepLinksAfterUnlock();
+                }
+            } catch (_) {}
             // Note: When Panic transitions cleanly to openedDecoy=true, NEVER flash a shredder toast!
             return;
         }

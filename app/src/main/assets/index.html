@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://appassets.androidplatform.net; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https://appassets.androidplatform.net data:; connect-src 'self' https://generativelanguage.googleapis.com https://aiplatform.googleapis.com https://api.alerts.in.ua https://siren.pp.ua https://ubilling.net.ua https://api.open-meteo.com https://geocoding-api.open-meteo.com https://services.swpc.noaa.gov; object-src 'none'; base-uri 'self'; form-action 'none';">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://appassets.androidplatform.net; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https://appassets.androidplatform.net data:; media-src 'self' https://appassets.androidplatform.net data: blob:; connect-src 'self' https://generativelanguage.googleapis.com https://aiplatform.googleapis.com https://api.alerts.in.ua https://siren.pp.ua https://ubilling.net.ua https://api.open-meteo.com https://geocoding-api.open-meteo.com https://services.swpc.noaa.gov; object-src 'none'; base-uri 'self'; form-action 'none';">
     <title>Дневник</title>
     <link rel="stylesheet" href="style.css">
     <script>
@@ -593,23 +593,22 @@
                         <div class="settings-acc-body">
                         <div class="grid-2 gap-2">
                             <div class="input-group">
-                                <label>Режим бонус-кадра</label>
+                                <label>Кому бонус</label>
                                 <select id="rewardPhotoRoleSelect">
-                                    <option value="trainer">😈 Вика · Тренер</option>
-                                    <option value="vision">📸 Вика · После еды</option>
+                                    <option value="trainer">😈 Тренер</option>
+                                    <option value="vision">📸 Еда</option>
                                 </select>
                             </div>
                             <div class="input-group">
-                                <label>Задержка после зачёта</label>
+                                <label>Задержка</label>
                                 <select id="rewardDelaySelect" onchange="onRewardDelayChanged(this.value)">
-                                    <option value="15">⚡ Через 15 сек (тест)</option>
-                                    <option value="90">⏳ Через 1.5 мин</option>
-                                    <option value="150" selected>🔥 Через 2.5 мин</option>
-                                    <option value="300">⏱ Через 5 мин</option>
+                                    <option value="15">15 сек</option>
+                                    <option value="90">1.5 мин</option>
+                                    <option value="150" selected>2.5 мин</option>
+                                    <option value="300">5 мин</option>
                                 </select>
                             </div>
                         </div>
-                        <div id="rewardUploadTagChips" class="flex flex-wrap gap-1"></div>
                         <div class="input-group">
                             <label>Название / подпись (для ИИ, без отправки самого фото/видео)</label>
                             <input type="text" id="rewardPhotoNoteInput" maxlength="200" placeholder="Напр: в спортивном топе / жаркое видео в кружевном">
@@ -842,7 +841,7 @@
                     <div class="chat-topbar">
                         <div class="chat-topbar-left">
                             <img id="visionHeaderAvatarImg" class="avatar-header-thumb" src="avatars/avatar_photographer.jpg" alt="Аватар Vision" onclick="openAvatarPickerModal('vision')" title="Сменить аватар сервиса еды">
-                            <h2>📷 Вика · Еда</h2>
+                            <h2>Еда</h2>
                         </div>
                         <div class="chat-topbar-right">
                             <span id="visionModelBadge" class="badge-pill">Модель не выбрана</span>
@@ -951,8 +950,8 @@
                         </div>
 
                         <div class="grid-2 gap-2">
-                            <button type="button" class="btn btn-success btn-sm" id="btnSavePhotoFoodTop" onclick="savePhotographerFood()">✅ Записать в БЖУ</button>
-                            <button type="button" class="btn btn-outline btn-sm" id="btnDiscussPhotoWithTrainer" onclick="discussLastPhotoWithTrainer()">💬 К Тренеру</button>
+                            <button type="button" class="btn btn-success btn-sm" id="btnSavePhotoFoodTop" style="white-space:nowrap;" onclick="savePhotographerFood()">✅ В БЖУ</button>
+                            <button type="button" class="btn btn-outline btn-sm" id="btnDiscussPhotoWithTrainer" style="white-space:nowrap;" onclick="discussLastPhotoWithTrainer()">💬 К Тренеру</button>
                         </div>
                     </div>
 
@@ -990,8 +989,8 @@
                         </div>
 
                         <div class="grid-2 gap-2">
-                            <button type="button" class="btn btn-outline btn-sm" style="border-color:var(--water); color:var(--water);" onclick="addWater(250)">+250 мл</button>
-                            <button type="button" class="btn btn-outline btn-sm" style="border-color:var(--water); color:var(--water);" onclick="addWater(500)">+500 мл</button>
+                            <button type="button" class="btn btn-outline btn-sm" style="border-color:var(--water); color:var(--water);" onclick="addWater(125)">+5 глотков</button>
+                            <button type="button" class="btn btn-outline btn-sm" style="border-color:var(--water); color:var(--water);" onclick="addWater(250)">+10 глотков</button>
                         </div>
 
                         <div class="card bg-dark flex-col gap-2 text-left mt-1" style="padding:10px; border-color:rgba(52,152,219,0.4);">

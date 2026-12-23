@@ -133,6 +133,65 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var lastSensitiveClipHash: String = ""
 
+    private fun deepLinkPrefs() = getSharedPreferences("tank_pending_deeplink", Context.MODE_PRIVATE)
+
+    private fun savePendingDeepLink(mod: String? = null, rewardId: String? = null) {
+        val now = System.currentTimeMillis()
+        val ed = deepLinkPrefs().edit()
+        if (mod != null) {
+            pendingOpenModule = mod
+            if (mod.isNotBlank()) ed.putString("mod", mod).putLong("mod_ts", now)
+            else ed.remove("mod").remove("mod_ts")
+        }
+        if (rewardId != null) {
+            pendingOpenRewardId = rewardId
+            if (rewardId.isNotBlank()) ed.putString("rw", rewardId).putLong("rw_ts", now)
+            else ed.remove("rw").remove("rw_ts")
+        }
+        ed.apply()
+    }
+
+    internal fun clearPendingDeepLinks(clearModule: Boolean = true, clearReward: Boolean = true) {
+        savePendingDeepLink(
+            mod = if (clearModule) "" else null,
+            rewardId = if (clearReward) "" else null
+        )
+    }
+
+    private fun restorePendingDeepLinks(savedInstanceState: Bundle?) {
+        val ttlMs = 10L * 60L * 1000L
+        val now = System.currentTimeMillis()
+        val prefs = deepLinkPrefs()
+        if (pendingOpenModule.isBlank()) {
+            val fromBundle = savedInstanceState?.getString("pending_open_module")?.trim().orEmpty()
+            val modTs = prefs.getLong("mod_ts", 0L)
+            val fromPrefs = if (modTs > 0L && (now - modTs) <= ttlMs) prefs.getString("mod", "").orEmpty().trim() else ""
+            val picked = fromBundle.ifBlank { fromPrefs }
+            if (picked.isNotBlank()) pendingOpenModule = picked
+            else if (modTs > 0L && (now - modTs) > ttlMs) prefs.edit().remove("mod").remove("mod_ts").apply()
+        }
+        if (pendingOpenRewardId.isBlank()) {
+            val fromBundle = savedInstanceState?.getString("pending_open_reward_id")?.trim().orEmpty()
+            val rwTs = prefs.getLong("rw_ts", 0L)
+            val fromPrefs = if (rwTs > 0L && (now - rwTs) <= ttlMs) prefs.getString("rw", "").orEmpty().trim() else ""
+            val picked = fromBundle.ifBlank { fromPrefs }
+            if (picked.isNotBlank()) pendingOpenRewardId = picked
+            else if (rwTs > 0L && (now - rwTs) > ttlMs) prefs.edit().remove("rw").remove("rw_ts").apply()
+        }
+    }
+
+    internal fun clearPendingDeepLinksAfterUnlockJson(resJson: String) {
+        val obj = runCatching { JSONObject(resJson) }.getOrNull() ?: return
+        val status = obj.optString("status", "")
+        if (status == "WIPED") {
+            clearPendingDeepLinks(clearModule = true, clearReward = true)
+            return
+        }
+        if (status == "OK" && obj.optInt("slot", -1) != 0) {
+            clearPendingDeepLinks(clearModule = false, clearReward = true)
+        }
+    }
+
     private lateinit var filePickerLauncher: ActivityResultLauncher<String>
     private lateinit var foodPhotoPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>
     private lateinit var foodCameraLauncher: ActivityResultLauncher<Uri>
@@ -232,6 +291,7 @@ class MainActivity : ComponentActivity() {
             VaultGalleryManager.wipeRewardPlayCache(applicationContext)
             cleanupBackupShareDir(applicationContext, deleteAll = false)
         }
+        restorePendingDeepLinks(savedInstanceState)
         setFlagSecureInternal(false)
         updateStealthTaskDescription(VaultManager.hasActiveSession())
 
@@ -874,6 +934,12 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (pendingOpenModule.isNotBlank()) outState.putString("pending_open_module", pendingOpenModule)
+        if (pendingOpenRewardId.isNotBlank()) outState.putString("pending_open_reward_id", pendingOpenRewardId)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -883,9 +949,12 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(incoming: Intent?) {
         if (incoming == null) return
         val deepMod = incoming.getStringExtra("open_module")?.trim().orEmpty()
-        val deepReward = incoming.getStringExtra("open_reward_id")?.trim().orEmpty()
+        var deepReward = incoming.getStringExtra("open_reward_id")?.trim().orEmpty()
+        if (deepReward.isBlank() && incoming.data?.scheme == "veinytank" && incoming.data?.host == "reward") {
+            deepReward = incoming.data?.lastPathSegment?.trim().orEmpty()
+        }
         if (deepReward.isNotBlank()) {
-            pendingOpenRewardId = deepReward
+            savePendingDeepLink(rewardId = deepReward)
             incoming.removeExtra("open_reward_id")
             val quotedRw = JSONObject.quote(deepReward)
             mainHandler.post {
@@ -896,7 +965,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (deepMod.isNotBlank()) {
-            pendingOpenModule = deepMod
+            savePendingDeepLink(mod = deepMod)
             incoming.removeExtra("open_module")
             val quoted = JSONObject.quote(deepMod)
             mainHandler.post {
@@ -930,14 +999,16 @@ class MainActivity : ComponentActivity() {
     }
 
     fun consumePendingOpenModuleInternal(): String {
+        restorePendingDeepLinks(null)
         val mod = pendingOpenModule
-        pendingOpenModule = ""
+        savePendingDeepLink(mod = "")
         return mod
     }
 
     fun consumePendingOpenRewardIdInternal(): String {
+        restorePendingDeepLinks(null)
         val rw = pendingOpenRewardId
-        pendingOpenRewardId = ""
+        savePendingDeepLink(rewardId = "")
         return rw
     }
 
@@ -1340,7 +1411,7 @@ class MainActivity : ComponentActivity() {
                 val mc = android.widget.MediaController(this)
                 mc.setAnchorView(vv)
                 vv.setMediaController(mc)
-                vv.setVideoURI(Uri.fromFile(tmpFile))
+                vv.setVideoPath(tmpFile.absolutePath)
                 vv.setOnPreparedListener { mp ->
                     mp.isLooping = true
                     vv.start()
@@ -2252,6 +2323,7 @@ class WebAppInterface(
                 invokeJsCallback(callbackName, JSONObject().put("status", "DENIED").put("stale", true).toString())
                 return@execute
             }
+            activity.clearPendingDeepLinksAfterUnlockJson(res)
             activity.syncWindowPrivacyForSession()
             invokeJsCallback(callbackName, res)
         }
@@ -2284,6 +2356,7 @@ class WebAppInterface(
                 invokeJsCallback(callbackName, JSONObject().put("status", "DENIED").put("stale", true).toString())
                 return@execute
             }
+            activity.clearPendingDeepLinksAfterUnlockJson(res)
             activity.syncWindowPrivacyForSession()
             invokeJsCallback(callbackName, res)
         }
@@ -2808,6 +2881,14 @@ class WebAppInterface(
 
     @JavascriptInterface
     fun consumePendingOpenRewardId(): String = activity.consumePendingOpenRewardIdInternal()
+
+    @JavascriptInterface
+    fun hasEncryptedVideo(mediaId: String): Boolean {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
+        val clean = mediaId.trim()
+        if (clean.isEmpty()) return false
+        return VaultGalleryManager.hasEncryptedVideo(context, clean)
+    }
 
     @JavascriptInterface
     fun pickRewardVideoAndStoreAsync(mediaId: String, callbackName: String) {

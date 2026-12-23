@@ -1426,16 +1426,9 @@ window.hydrateAllUI = () => {
     window.refreshGeomagnetic(false);
     if (window.maybeOpenOnboardingWizard) window.maybeOpenOnboardingWizard(false);
 
-    try {
-        const pendingMod = window.AndroidBridge?.consumePendingOpenModule?.();
-        if (pendingMod && String(pendingMod).trim() && window.showModule) {
-            window.showModule(String(pendingMod).trim());
-        }
-        const pendingRw = window.AndroidBridge?.consumePendingOpenRewardId?.();
-        if (pendingRw && String(pendingRw).trim() && window.onNativeOpenReward) {
-            setTimeout(() => window.onNativeOpenReward(String(pendingRw).trim()), 180);
-        }
-    } catch (_) {}
+    if (window.consumePendingDeepLinksAfterUnlock) {
+        window.consumePendingDeepLinksAfterUnlock();
+    }
 
     if (!alertPollInterval) {
         alertPollInterval = setInterval(() => {
@@ -1455,6 +1448,22 @@ window.hydrateAllUI = () => {
     }
 };
 
+window.consumePendingDeepLinksAfterUnlock = () => {
+    try {
+        const pendingMod = window.AndroidBridge?.consumePendingOpenModule?.();
+        if (pendingMod && String(pendingMod).trim() && window.showModule) {
+            window.showModule(String(pendingMod).trim());
+        }
+    } catch (_) {}
+    try {
+        const pendingRw = window.AndroidBridge?.consumePendingOpenRewardId?.();
+        const cleanRw = String(pendingRw || "").trim();
+        if (cleanRw && VaultSession.unlocked && VaultSession.slot === 0 && window.onNativeOpenReward) {
+            setTimeout(() => window.onNativeOpenReward(cleanRw, 0), 160);
+        }
+    } catch (_) {}
+};
+
 window.onNativeDeepLinkModule = (mod) => {
     const clean = String(mod || "").trim();
     if (!clean) return;
@@ -1463,11 +1472,16 @@ window.onNativeDeepLinkModule = (mod) => {
     }
 };
 
-window.onNativeOpenReward = (rewardId) => {
+window.onNativeOpenReward = (rewardId, attempt = 0) => {
     const clean = String(rewardId || "").trim();
     if (!clean) return;
-    if (VaultSession.unlocked && VaultSession.slot === 0 && window.openRewardViewerModal) {
+    if (!VaultSession.unlocked || VaultSession.slot !== 0) return;
+    if (typeof window.openRewardViewerModal === "function") {
         window.openRewardViewerModal(clean);
+        return;
+    }
+    if (attempt < 6) {
+        setTimeout(() => window.onNativeOpenReward(clean, attempt + 1), 150);
     }
 };
 

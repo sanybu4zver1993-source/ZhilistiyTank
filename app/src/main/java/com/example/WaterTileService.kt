@@ -18,10 +18,12 @@ class WaterTileService : TileService() {
 
     private fun refreshTileUi(totalMl: Int) {
         val tile = qsTile ?: return
+        val totalSips = WaterSyncBus.mlToSips(totalMl)
+        val addSips = WaterSyncBus.mlToSips(250)
         tile.state = if (totalMl > 0) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        tile.label = if (totalMl > 0) "Вода: $totalMl мл" else "Вода +250"
+        tile.label = if (totalMl > 0) "Вода: $totalSips гл." else "Вода +$addSips гл."
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = "+250 мл"
+            tile.subtitle = "+$addSips ${WaterSyncBus.sipWordRu(addSips)}"
         }
         tile.updateTile()
     }

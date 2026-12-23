@@ -163,7 +163,7 @@ object AiModelPolicy {
         val normRole = role.trim().lowercase()
         val list = when (prov) {
             "google" -> when (normRole) {
-                ROLE_TTS -> listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts")
+                ROLE_TTS -> listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts")
                 ROLE_STT -> listOf("gemini-3.5-transcribe", "gemini-transcribe-1")
                 ROLE_CALL -> listOf(
                     "gemini-3.5-flash",
@@ -195,32 +195,30 @@ object AiModelPolicy {
             "nvidia" -> when (normRole) {
                 ROLE_CALL, ROLE_PUSH -> listOf(
                     "nvidia/nemotron-3.5-lightning-30b-a3b",
-                    "z-ai/glm-5.3-flash",
-                    "minimaxai/minimax-m3.1-flash",
-                    "google/gemma-3-12b-it"
+                    "nvidia/nemotron-3.5-bolt-e4b",
+                    "minimaxai/minimax-m3.1-flash"
                 )
                 ROLE_VISION -> listOf(
                     "stepfun-ai/step-5-preview",
                     "nvidia/nemotron-3.5-super-vl-120b-a12b",
-                    "z-ai/glm-5.3-flash",
                     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
                 )
                 else -> listOf(
                     "nvidia/nemotron-3-ultra-550b-a55b",
-                    "z-ai/glm-5.3-flash",
                     "stepfun-ai/step-5-preview",
                     "minimaxai/minimax-m3.1-flash",
                     "mistralai/mistral-large-4-1t-a52b",
                     "moonshotai/kimi-k3.1-pro",
-                    "nvidia/nemotron-3.5-lightning-30b-a3b"
+                    "nvidia/nemotron-3.5-lightning-30b-a3b",
+                    "nvidia/nemotron-3.5-bolt-e4b"
                 )
             }
             "cloudflare" -> when (normRole) {
                 ROLE_CALL, ROLE_PUSH -> listOf(
                     "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
                     "@cf/openai/gpt-oss-20b",
-                    "@cf/meta/llama-3.2-3b-instruct",
-                    "@cf/google/gemma-4-26b-a4b-it"
+                    "@cf/google/gemma-4-26b-a4b-it",
+                    "@cf/zai-org/glm-4.7-flash"
                 )
                 ROLE_VISION -> listOf(
                     "@cf/meta/llama-3.2-11b-vision-instruct",
@@ -534,8 +532,9 @@ object AiModelPolicy {
 
     fun isFastLowLatencyModel(modelId: String): Boolean {
         val m = modelId.trim().lowercase()
-        return m.contains("lightning") || m.contains("granite-4.0-h-micro") ||
-            m.contains("llama-3.2-3b") || m.contains("gpt-oss-20b") || m.contains("nano-omni")
+        return m.contains("lightning") || m.contains("bolt-e4b") || m.contains("granite-4.0-h-micro") ||
+            m.contains("llama-3.2-3b") || m.contains("gpt-oss-20b") || m.contains("nano-omni") ||
+            m.contains("gemma-3-12b") || m.contains("flash-lite")
     }
 
     fun isHeavyModelForVoiceCall(modelId: String): Boolean {

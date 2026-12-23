@@ -205,15 +205,15 @@ const PROVIDER_ROLE_CASCADES = {
         vision: ["google/gemma-4-31b-it", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"]
     },
     nvidia: {
-        trainer_chat: ["nvidia/nemotron-3-ultra-550b-a55b", "z-ai/glm-5.3-flash", "stepfun-ai/step-5-preview", "minimaxai/minimax-m3.1-flash", "mistralai/mistral-large-4-1t-a52b", "moonshotai/kimi-k3.1-pro", "nvidia/nemotron-3.5-lightning-30b-a3b"],
-        auto_push: ["nvidia/nemotron-3.5-lightning-30b-a3b", "z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash", "google/gemma-3-12b-it"],
-        voice_call: ["nvidia/nemotron-3.5-lightning-30b-a3b", "z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash", "google/gemma-3-12b-it"],
-        vision: ["stepfun-ai/step-5-preview", "nvidia/nemotron-3.5-super-vl-120b-a12b", "z-ai/glm-5.3-flash", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"]
+        trainer_chat: ["nvidia/nemotron-3-ultra-550b-a55b", "stepfun-ai/step-5-preview", "minimaxai/minimax-m3.1-flash", "mistralai/mistral-large-4-1t-a52b", "moonshotai/kimi-k3.1-pro", "nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3.5-bolt-e4b"],
+        auto_push: ["nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3.5-bolt-e4b", "minimaxai/minimax-m3.1-flash"],
+        voice_call: ["nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3.5-bolt-e4b", "minimaxai/minimax-m3.1-flash"],
+        vision: ["stepfun-ai/step-5-preview", "nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"]
     },
     cloudflare: {
         trainer_chat: ["@cf/openai/gpt-oss-120b", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/qwen/qwen3.8-27b", "@cf/mistralai/mistral-small-3.1-24b-instruct", "@cf/google/gemma-4-26b-a4b-it", "@cf/zai-org/glm-4.7-flash", "@cf/qwen/qwen2.5-coder-32b-instruct", "@cf/openai/gpt-oss-20b"],
-        auto_push: ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/openai/gpt-oss-20b", "@cf/meta/llama-3.2-3b-instruct", "@cf/google/gemma-4-26b-a4b-it"],
-        voice_call: ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/openai/gpt-oss-20b", "@cf/meta/llama-3.2-3b-instruct", "@cf/google/gemma-4-26b-a4b-it"],
+        auto_push: ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/openai/gpt-oss-20b", "@cf/google/gemma-4-26b-a4b-it", "@cf/zai-org/glm-4.7-flash"],
+        voice_call: ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/openai/gpt-oss-20b", "@cf/google/gemma-4-26b-a4b-it", "@cf/zai-org/glm-4.7-flash"],
         vision: ["@cf/meta/llama-3.2-11b-vision-instruct", "@cf/google/gemma-4-26b-a4b-it"]
     },
     zai: {
@@ -4346,7 +4346,15 @@ function appendChatMessage(sender, text, badge = null, appliedActions = null, ti
     let bubbleInner = `<strong class="text-sm ${colorClass}">${escapeHtml(sender)}</strong>${timeTag}<br><span style="white-space:pre-wrap;">${escapeHtml(text)}</span>`;
     if (photoId) {
         const safePid = escapeHtml(photoId);
-        bubbleInner += `<div><img class="chat-reward-photo" data-chat-photo-id="${safePid}" src="${GALLERY_TRANSPARENT_SVG}" alt="Бонус-фото"></div>`;
+        const rwItem = (AppState.coachRewardGallery || []).find(it => it && it.id === photoId);
+        let isVidChat = rwItem?.mediaType === "video";
+        if (!isVidChat && window.AndroidBridge?.hasEncryptedVideo) {
+            try { isVidChat = Boolean(window.AndroidBridge.hasEncryptedVideo(photoId)); } catch (_) {}
+        }
+        const vidBadge = isVidChat
+            ? `<span class="chat-reward-video-badge">▶️ 🎬 ВИДЕО · Нажми открыть</span>`
+            : "";
+        bubbleInner += `<div class="chat-reward-media-wrap" data-chat-wrap-id="${safePid}"><img class="chat-reward-photo" data-chat-photo-id="${safePid}" src="${GALLERY_TRANSPARENT_SVG}" alt="${isVidChat ? "Видео-бонус" : "Бонус-фото"}">${vidBadge}</div>`;
     }
     if (Array.isArray(appliedActions) && appliedActions.length > 0) {
         bubbleInner += `<div class="mt-1 p-2 card bg-dark text-xs text-success" style="padding:6px 8px;">✅ <b>Записано в статистику:</b><br>${appliedActions.map(a => "• " + escapeHtml(a)).join("<br>")}</div>`;
@@ -4381,10 +4389,16 @@ function appendChatMessage(sender, text, badge = null, appliedActions = null, ti
         copyBtn.onclick = () => window.copyPlainTextToClipboard(text);
     }
     if (photoId) {
+        const chatWrap = bubble.querySelector(".chat-reward-media-wrap");
         const chatImg = bubble.querySelector(".chat-reward-photo");
+        const openHandler = () => {
+            if (window.openRewardViewerModal) window.openRewardViewerModal(photoId);
+        };
+        if (chatWrap) chatWrap.onclick = openHandler;
         if (chatImg) {
-            chatImg.onclick = () => {
-                if (window.openRewardViewerModal) window.openRewardViewerModal(photoId);
+            chatImg.onclick = (ev) => {
+                if (ev && ev.stopPropagation) ev.stopPropagation();
+                openHandler();
             };
             hydrateChatPhotoElement(chatImg, photoId);
         }
@@ -5257,7 +5271,7 @@ const CUSTOM_PROVIDER_PRESETS = {
     mistral_vision: { url: "https://api.mistral.ai/v1/chat/completions", model: "pixtral-large-latest", label: "Mistral Pixtral Large Vision" },
     github: { url: "https://models.github.ai/inference/chat/completions", model: "openai/gpt-4.1", label: "GitHub Models (PAT)" },
     requesty: { url: "https://router.requesty.ai/v1/chat/completions", model: "nvidia/nemotron-3-ultra-550b-a55b", label: "Requesty Free ($0)" },
-    nvidia: { url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "z-ai/glm-5.3-flash", label: "NVIDIA NIM GLM-5.3 Flash" },
+    nvidia: { url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "nvidia/nemotron-3.5-lightning-30b-a3b", label: "NVIDIA NIM Nemotron Lightning 30B" },
     nvidia_vision: { url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "stepfun-ai/step-5-preview", label: "NVIDIA Step-5 Preview VL" },
     zai: { url: "https://api.z.ai/api/paas/v4/chat/completions", model: "glm-4.7-flash", label: "Z.AI GLM-4.7 Flash (Free)" },
     zai_vision: { url: "https://api.z.ai/api/paas/v4/chat/completions", model: "glm-4.6v-flash", label: "Z.AI GLM-4.6V Free" },
@@ -5278,7 +5292,7 @@ const AI_POOL_PRESETS = {
     mistral_vision: { label: "Mistral Pixtral Large", provider: "mistral", url: "https://api.mistral.ai/v1/chat/completions", model: "pixtral-large-latest", roles: ["vision", "trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: true },
     github_models: { label: "GitHub Models GPT-4.1", provider: "github", url: "https://models.github.ai/inference/chat/completions", model: "openai/gpt-4.1", roles: ["trainer_chat", "vision", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: true },
     requesty_free: { label: "Requesty Zero-Price Free", provider: "requesty", url: "https://router.requesty.ai/v1/chat/completions", model: "nvidia/nemotron-3-ultra-550b-a55b", roles: ["trainer_chat", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
-    nvidia_nim: { label: "NVIDIA GLM-5.3 Flash", provider: "nvidia", url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "z-ai/glm-5.3-flash", roles: ["trainer_chat", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
+    nvidia_nim: { label: "NVIDIA Nemotron Bolt E4B", provider: "nvidia", url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "nvidia/nemotron-3.5-bolt-e4b", roles: ["voice_call", "auto_push", "trainer_chat"], thinkingDisabled: true, allowLoopback: false, supportsVision: false },
     nvidia_call: { label: "NVIDIA Nemotron Lightning 30B", provider: "nvidia", url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "nvidia/nemotron-3.5-lightning-30b-a3b", roles: ["voice_call", "auto_push", "trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
     nvidia_vision: { label: "NVIDIA Step-5 Preview VL", provider: "nvidia", url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "stepfun-ai/step-5-preview", roles: ["vision", "trainer_chat"], thinkingDisabled: false, allowLoopback: false, supportsVision: true },
     cloudflare: { label: "Cloudflare GPT-OSS 120B", provider: "cloudflare", url: "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1/chat/completions", model: "@cf/openai/gpt-oss-120b", roles: ["trainer_chat", "auto_push"], thinkingDisabled: false, allowLoopback: false, supportsVision: false },
@@ -7781,35 +7795,15 @@ window.verifyGalleryIntegrityUI = async () => {
 };
 
 // --- Reward Photo Gallery (18+ Encrypted Local Motivation for Vika & Photographer, Zero Cloud Censorship) ---
-const REWARD_UPLOAD_TAGS = [
-    { key: "sport", label: "🏋️ В спорте/топе" },
-    { key: "casual", label: "👕 Домашняя" },
-    { key: "bra", label: "👙 Лифчик" },
-    { key: "panties", label: "🩲 Трусики" },
-    { key: "topless", label: "🍑 Попка/без верха" },
-    { key: "tease", label: "😈 Горячая" }
-];
-let selectedRewardUploadTags = ["sport", "tease"];
+const REWARD_UPLOAD_TAGS = [];
+let selectedRewardUploadTags = [];
 
 window.renderRewardUploadTagsUI = () => {
     const box = document.getElementById("rewardUploadTagChips");
-    if (!box) return;
-    box.innerHTML = REWARD_UPLOAD_TAGS.map(t => {
-        const active = selectedRewardUploadTags.includes(t.key);
-        const cls = active ? "btn btn-primary btn-sm" : "btn btn-outline btn-sm";
-        return `<button type="button" class="${cls}" style="width:auto; min-height:48px; padding:4px 12px; font-size:11px;" onclick="toggleRewardUploadTag('${t.key}')">${active ? "✓ " : ""}${escapeHtml(t.label)}</button>`;
-    }).join("");
+    if (box) box.innerHTML = "";
 };
 
-window.toggleRewardUploadTag = (tagKey) => {
-    const idx = selectedRewardUploadTags.indexOf(tagKey);
-    if (idx >= 0) {
-        selectedRewardUploadTags.splice(idx, 1);
-    } else {
-        selectedRewardUploadTags.push(tagKey);
-    }
-    window.renderRewardUploadTagsUI();
-};
+window.toggleRewardUploadTag = () => {};
 
 window.onRewardDelayChanged = (val) => {
     if (!window.assertVaultUnlocked()) return;
@@ -8035,7 +8029,10 @@ window.openRewardViewerModal = async (photoId) => {
     if (!window.assertVaultUnlocked() || !isMainVaultSlot0()) return;
     const item = (AppState.coachRewardGallery || []).find(it => it && it.id === photoId);
     const safeId = escapeHtml(photoId);
-    const isVid = item?.mediaType === "video";
+    let isVid = item?.mediaType === "video";
+    if (!isVid && window.AndroidBridge?.hasEncryptedVideo) {
+        try { isVid = Boolean(window.AndroidBridge.hasEncryptedVideo(photoId)); } catch (_) {}
+    }
     const roleTitle = isVid
         ? (item?.role === "vision" ? "🎬 Видео-бонус (Еда)" : "🎬 Видео-бонус от Вики")
         : (item?.role === "vision" ? "📸 Бонус от Вики (Еда)" : "😈 Бонус от Вики");
@@ -8045,13 +8042,20 @@ window.openRewardViewerModal = async (photoId) => {
     const durStr = isVid && Number(item?.durationMs) > 0 ? `<div>• <b>Длительность:</b> ${Math.round(Number(item.durationMs) / 1000)} сек</div>` : "";
     const noteHtml = item?.note ? `<div>• <b>Название / подпись:</b> ${escapeHtml(item.note)}</div>` : "";
     const initialSrc = galleryThumbCache.map[photoId] || GALLERY_TRANSPARENT_SVG;
+    const posterClickAttr = isVid ? ` onclick="playRewardVideoUI('${safeId}')" title="Нажми, чтобы запустить видео"` : "";
+    const posterOverlayHtml = isVid
+        ? `<button type="button" class="reward-poster-play-overlay" onclick="playRewardVideoUI('${safeId}')" aria-label="Воспроизвести видео">▶️</button>`
+        : "";
     const playBtnHtml = isVid
         ? `<button type="button" id="btnPlayRewardVideo" class="btn btn-primary" onclick="playRewardVideoUI('${safeId}')">▶️ Смотреть видео целиком (со звуком)</button>`
         : "";
 
     window.openAppModal(roleTitle, `
         <div class="flex-col gap-2">
-            <img id="rewardFullViewerImg" src="${initialSrc}" alt="Бонус-кадр" style="width:100%;max-height:420px;object-fit:contain;border-radius:10px;background:#090d12;border:1px solid var(--border);">
+            <div class="reward-poster-wrap">
+                <img id="rewardFullViewerImg" src="${initialSrc}" alt="${isVid ? "Обложка видео-бонуса" : "Бонус-кадр"}"${posterClickAttr} style="width:100%;max-height:420px;object-fit:contain;border-radius:10px;background:#090d12;border:1px solid var(--border);${isVid ? "cursor:pointer;" : ""}">
+                ${posterOverlayHtml}
+            </div>
             ${playBtnHtml}
             <div id="rewardFullStatus" class="text-xs text-primary">⏳ Расшифровываю ${isVid ? "обложку" : "оригинал"} из локального контейнера...</div>
             <div class="card bg-dark flex-col gap-1 text-xs" style="padding:8px;">

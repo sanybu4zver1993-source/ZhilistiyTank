@@ -689,7 +689,7 @@ body.chat-immersive-mode #module-photographer.active {
     display: flex;
     align-items: center;
     gap: 8px;
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     min-width: 0;
 }
 
@@ -697,32 +697,34 @@ body.chat-immersive-mode #module-photographer.active {
     margin: 0;
     font-size: 16px;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 .chat-topbar-right {
     display: flex;
     align-items: center;
     gap: 6px;
-    flex-shrink: 0;
-    max-width: 62%;
+    flex: 1 1 auto;
+    justify-content: flex-end;
+    min-width: 0;
 }
 
 .chat-topbar-right .badge-pill {
-    max-width: 138px;
+    max-width: 152px;
     flex-shrink: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .chat-tools-drawer {
     flex-shrink: 0;
-    max-height: 42vh;
+    max-height: 40vh;
     overflow-y: auto;
 }
 
 .chat-fullscreen-card {
     flex: 1 1 0%;
-    min-height: 0;
+    min-height: 185px;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -731,7 +733,7 @@ body.chat-immersive-mode #module-photographer.active {
 
 .chat-history-scroll {
     flex: 1 1 0%;
-    min-height: 0;
+    min-height: 96px;
     overflow-y: auto;
     background: #0d1117;
     padding: 10px;
@@ -743,9 +745,16 @@ body.chat-immersive-mode #module-photographer.active {
 }
 
 .chat-result-scroll {
-    flex-shrink: 0;
-    max-height: 36vh;
+    flex-shrink: 1;
+    max-height: 28vh;
     overflow-y: auto;
+}
+
+#photoAiComment {
+    white-space: normal;
+    overflow-wrap: break-word;
+    word-break: normal;
+    line-height: 1.42;
 }
 
 .macro-mini-fill {
@@ -1231,6 +1240,53 @@ body.chat-immersive-mode #module-photographer.active {
     border: 1px solid rgba(244, 114, 182, 0.45);
     cursor: pointer;
     background: #0d1117;
+}
+
+.chat-reward-media-wrap {
+    position: relative;
+    display: block;
+    cursor: pointer;
+}
+
+.chat-reward-video-badge {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: rgba(9, 13, 18, 0.86);
+    border: 1px solid rgba(244, 114, 182, 0.72);
+    color: #f9a8d4;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+    pointer-events: none;
+}
+
+.reward-poster-wrap {
+    position: relative;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.reward-poster-play-overlay {
+    position: absolute;
+    width: 64px;
+    height: 64px;
+    min-width: 48px;
+    min-height: 48px;
+    border-radius: 999px;
+    border: 2px solid rgba(244, 114, 182, 0.9);
+    background: rgba(9, 13, 18, 0.78);
+    color: #fff;
+    font-size: 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
 }
 
 .compact-icon-btn {

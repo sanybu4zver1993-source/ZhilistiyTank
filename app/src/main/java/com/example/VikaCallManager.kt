@@ -60,8 +60,7 @@ object VikaCallManager {
     const val GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
     val GEMINI_TTS_CASCADE = listOf(
         "gemini-3.8-flash-lite-tts",
-        "gemini-3.8-flash-tts",
-        "gemini-2.5-flash-preview-tts"
+        "gemini-3.8-flash-tts"
     )
     const val GROQ_WHISPER_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
     const val GROQ_WHISPER_MODEL = "whisper-large-v3-turbo"
@@ -351,8 +350,8 @@ object VikaCallManager {
 
     fun buildGeminiTtsModelCascade(mode: String? = "expressive"): List<String> = when (normalizeGeminiTtsModelMode(mode)) {
         "auto" -> GEMINI_TTS_CASCADE
-        "lite" -> listOf("gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts")
-        else -> listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts")
+        "lite" -> listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts")
+        else -> listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts")
     }
 
     fun formatGeminiTtsBadgeLabel(modelId: String?, voiceName: String): String {
@@ -944,7 +943,12 @@ object VikaCallManager {
         val lastId = avoidClipId.ifBlank { sp.getString(KEY_LAST_CLIP_ID, "") ?: "" }
 
         val exactPool = all.filter { it.category == norm }
-        val fallbackPool = exactPool.ifEmpty { all.filter { it.category == "general" } }.ifEmpty { all }
+        // Topical scenarios must NEVER leak unrelated clips (e.g. a workout/mat clip during a PhaseEngine frequency call).
+        val fallbackPool = when (norm) {
+            "freq", "workout", "supps", "morning", "care" -> exactPool
+            else -> exactPool.ifEmpty { all.filter { it.category == "general" } }.ifEmpty { all }
+        }
+        if (fallbackPool.isEmpty()) return null
         val nonRepeat = if (fallbackPool.size > 1) fallbackPool.filter { it.id != lastId } else fallbackPool
         val pool = nonRepeat.ifEmpty { fallbackPool }
         val idx = (abs(System.currentTimeMillis().toInt() + pool.size * 7)) % pool.size
@@ -1007,11 +1011,30 @@ object VikaCallManager {
         }
     }
 
+    fun buildWorkoutCallPhrase(ctx: Context, nowMillis: Long = System.currentTimeMillis()): String {
+        val pushCfg = runCatching { CoachScheduler.loadConfig(ctx) }.getOrNull()
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val dayLabel = CoachScheduler.dayAbbrev(dow)
+        val todayTask = CoachScheduler.stripPrivateBlocks(
+            CoachScheduler.weekdayWorkoutTask(dow, pushCfg?.workoutPlanSummary.orEmpty()),
+            allowRawPrivate = false
+        ).trim().take(220)
+        val gearHint = pushCfg?.let {
+            CoachScheduler.stripPrivateBlocks(CoachScheduler.extractDossierGearHint(it), allowRawPrivate = false).trim().take(120)
+        }.orEmpty()
+        val gearPart = if (gearHint.isNotBlank()) " Инвентарь по твоему досье: $gearHint." else ""
+        return "Саня, тигр, сегодня $dayLabel — время закрыть тренировку по плану! Задача дня: $todayTask.$gearPart Работай чисто, без рывков, локти под сорок пять и береги плечи!"
+    }
+
     @Synchronized
     fun buildOfflinePhrase(ctx: Context, scenario: String, forceNext: Boolean = false): String {
         val norm = normalizeScenario(scenario)
         if (norm == "freq") {
             return buildPhaseEngineCallPhrase()
+        }
+        if (norm == "workout" && !forceNext) {
+            return buildWorkoutCallPhrase(ctx)
         }
         val bank = PHRASE_BANK[norm] ?: PHRASE_BANK.getValue("general")
         val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
@@ -1201,6 +1224,29 @@ object VikaCallManager {
         return if (shortBase.isNotEmpty()) "$shortBase ($m)" else m
     }
 
+    internal fun formatShortCallModelBadge(providerTag: String, label: String, modelId: String): String {
+        val prov = providerTag.trim().lowercase()
+        val shortProv = when {
+            prov.contains("nvidia") || label.contains("nvidia", ignoreCase = true) || label.contains("nim", ignoreCase = true) -> "NVIDIA"
+            prov.contains("cloudflare") || label.contains("cloudflare", ignoreCase = true) || label.contains("cf ", ignoreCase = true) -> "Cloudflare"
+            prov.contains("google") || label.contains("google", ignoreCase = true) || modelId.contains("gemini", ignoreCase = true) -> "Gemini"
+            prov.contains("groq") -> "Groq"
+            prov.contains("openrouter") -> "OpenRouter"
+            prov.contains("zai") -> "Z.AI"
+            prov.contains("mistral") -> "Mistral"
+            else -> label.trim().ifBlank { providerTag.trim().ifBlank { "AI" } }.take(14)
+        }
+        val shortModel = modelId.trim()
+            .substringAfterLast('/')
+            .removePrefix("@cf/")
+            .removeSuffix(":free")
+            .removeSuffix("-instruct-fp8-fast")
+            .removeSuffix("-instruct")
+            .removeSuffix("-30b-a3b")
+            .take(24)
+        return if (shortModel.isNotEmpty()) "$shortProv · $shortModel" else shortProv
+    }
+
     private val GEMINI_38_VOCAL_TAGS = listOf(
         "laugh", "chuckle", "giggle", "sigh", "gasp", "breath", "short pause"
     )
@@ -1375,9 +1421,9 @@ object VikaCallManager {
                     urlString = url,
                     jsonBody = payload.toString(),
                     headers = mapOf("x-goog-api-key" to key),
-                    connectTimeoutMs = 3_500,
-                    readTimeoutMs = 9_500,
-                    callTimeoutMs = 10_500,
+                    connectTimeoutMs = 2_500,
+                    readTimeoutMs = 6_500,
+                    callTimeoutMs = 7_500,
                     expectedProvider = "google",
                     maxResponseBytes = ResilientNetwork.MAX_TTS_RESPONSE_BYTES
                 )
@@ -1395,9 +1441,9 @@ object VikaCallManager {
                         urlString = url,
                         jsonBody = plainPayload.toString(),
                         headers = mapOf("x-goog-api-key" to key),
-                        connectTimeoutMs = 3_500,
-                        readTimeoutMs = 9_500,
-                        callTimeoutMs = 10_500,
+                        connectTimeoutMs = 2_500,
+                        readTimeoutMs = 6_500,
+                        callTimeoutMs = 7_500,
                         expectedProvider = "google",
                         maxResponseBytes = ResilientNetwork.MAX_TTS_RESPONSE_BYTES
                     )
@@ -1569,16 +1615,20 @@ object VikaCallManager {
             u.contains("частот") || u.contains("phase") || u.contains("фейз") || u.contains("genus") || u.contains("flow") ||
                 u.contains("врата") || u.contains("титан") || u.contains("эпифиз") || u.contains("эфир") || u.contains("sws") ->
                 buildPhaseEngineCallPhrase()
-            u.contains("микулин") || u.contains("зарядк") || u.contains("суглоб") || u.contains("джеф") || u.contains("пресс") ->
-                "Красавчик, тигр! Раз суглобы и Джефф в деле — не забудь 10 минут перерыв перед прессом и 20 минут до Мориарти!"
+            u.contains("сделал") && (u.contains("микулин") || u.contains("джеф") || u.contains("суглоб")) ->
+                "Красавчик, зачёт по Микулину и Джеффу! После десяти минут паузы добивай пресс, потом дыхание с Мориарти, коллаген и вода."
+            u.contains("трен") || u.contains("микулин") || u.contains("зарядк") || u.contains("суглоб") || u.contains("джеф") || u.contains("пресс") ->
+                buildWorkoutCallPhrase(ctx)
             u.contains("сделал") || u.contains("готово") || u.contains("выполнил") || u.contains("понял") || u.contains("ок") ->
                 "Зачёт, мой Мега Пупсик! Выпей 150–200 мл воды и выпрями спину, я всё запомнила!"
             u.contains("вод") || u.contains("пил") ->
                 "Умница, гидратация на базе! Держи темп по воде и следи за белком."
             u.contains("свет") || u.contains("блекаут") || u.contains("темно") ->
                 "Поняла про свет! Если темно — экономь батарею телефона, проверяй график и не гаси ЦНС лишним экраном."
+            normalizeScenario(scenario) == "freq" ->
+                buildPhaseEngineCallPhrase()
             else ->
-                "Перехожу на оффлайн-фразы, солнышко: " + buildOfflinePhrase(ctx, scenario, forceNext = true)
+                buildOfflinePhrase(ctx, scenario, forceNext = true)
         }
     }
 
@@ -1659,7 +1709,12 @@ object VikaCallManager {
         val phaseNow = CoachScheduler.buildPhaseEngineHint(cal)
         val normScenario = normalizeScenario(scenario)
         val freqFocusBlock = if (normScenario == "freq") {
-            "ГЛАВНАЯ ТЕМА ЭТОГО ЗВОНКА — ЧАСТОТЫ PhaseEngine СЕЙЧАС ($hhmm): $phaseNow. СРАЗУ заходи как живая дерзкая жена с юмором, русским матом и текущим временем $hhmm — в духе «Саня, ебать, уже $hhmm, сейчас слушаем частоты!». Чётко назови: 1) точный режим, 2) ЧТО именно эти частоты сделают с мозгом/ЦНС/мышцами (уберут сонный туман, дадут фокус, снимут тревогу, утянут в глубокий сон), 3) на сколько минут включать (чётко 15, 20, 30, 45 или 60 минут по паспорту), 4) громкость из 15. Никакой сухой лекции — говори живо, смешно, с лёгким смешком <chuckle>!"
+            "ГЛАВНАЯ ТЕМА ЭТОГО ЗВОНКА — ЧАСТОТЫ PhaseEngine СЕЙЧАС ($hhmm): $phaseNow. ЗАПРЕЩЕНО уходить в тему тренировок, ковриков или утренней зарядки! СРАЗУ заходи живо, дерзко, с юмором и временем $hhmm. Чётко назови: 1) точный режим PhaseEngine для этого времени, 2) ЧТО именно эти частоты сделают с мозгом/ЦНС, 3) на сколько минут включать (15, 20, 30, 45 или 60 минут по паспорту), 4) громкость из 15. Не путай утренние, дневные и вечерние режимы!"
+        } else {
+            ""
+        }
+        val workoutFocusBlock = if (normScenario == "workout") {
+            "ГЛАВНАЯ ТЕМА ЭТОГО ЗВОНКА — ТРЕНИРОВКА СЕГОДНЯ (${CoachScheduler.dayAbbrev(dow)}): $todayTask.${if (gearHint.isNotBlank()) " Реальный инвентарь из досье: $gearHint." else ""}${if (customExSafe.isNotBlank()) " Свои упражнения Сани: $customExSafe." else ""} Говори именно про сегодняшнюю задачу дня (${CoachScheduler.dayAbbrev(dow)}), без чужих выдуманных снарядов!"
         } else {
             ""
         }
@@ -1681,15 +1736,16 @@ object VikaCallManager {
             personaBlock,
             "Формат: ГОЛОСОВОЙ ЗВОНОК В РЕАЛЬНОМ ВРЕМЕНИ (озвучка TTS). $lengthRule",
             freqFocusBlock,
+            workoutFocusBlock,
             "ЖЁСТКИЙ ФАКТ О ПОЛЬЗОВАТЕЛЕ: пользователь — Саня (Мега Пупсик), МУЖЧИНА-атлет. ВСЕГДА обращайся к нему в мужском роде («ты сделал», «красавчик», «мой тигр»). НИКОГДА не называй его бабулей, женщиной или выдуманным именем. НЕ выдумывай снаряды (штангу, гантели и т.д.), которых нет в списке «Снаряды» или «Досье» ниже.",
             vocalTagRule,
             "Сейчас: $hhmm ($todayIso, ${CoachScheduler.dayAbbrev(dow)}). Сценарий: ${scenarioLabelRu(scenario)}.",
-            "План на сегодня: $todayTask.${if (gearHint.isNotBlank()) " Снаряды: $gearHint." else " Снаряды: строго только собственный вес/то, что есть в Досье."}${if (customExSafe.isNotBlank()) " Свои упражнения: $customExSafe." else ""}",
+            if (normScenario != "freq") "План на сегодня: $todayTask.${if (gearHint.isNotBlank()) " Снаряды: $gearHint." else " Снаряды: строго только собственный вес/то, что есть в Досье."}${if (customExSafe.isNotBlank()) " Свои упражнения: $customExSafe." else ""}" else "",
             userCommentLine,
             liveLine,
             boGuard,
             batLine,
-            if (dossierSafe.isNotBlank()) "Досье: $dossierSafe" else "",
+            if (normScenario != "freq" && dossierSafe.isNotBlank()) "Досье: $dossierSafe" else "",
             if (normScenario != "freq") "Утро по порядку (если спрашивает): вода + 120 ударов Микулина -> Джефф суглобы 5-10м + сколиоз -> 10м пауза -> Джефф пресс 10м -> 20м пауза -> дыхание и медитация с Мориарти -> коллаген + Вит C -> душ 20м -> через ~30м завтрак. На жимах/отжиманиях локти под ~45°, береги плечи. НЕ употребляй слова «Бутейко» и «Огулов»." else "",
             "Различай: внутреннее состояние тела — «энергия тела / ресурс ЦНС», а «батарея / АКБ» — ТОЛЬКО про заряд телефона.",
             "PhaseEngine сейчас: $phaseNow. (Паспорт: Утро GENUS 06-11 15-30м 7-9/15; День Flow 11-16 20-45м 6-8/15; Врата Gateway 16-19 15-25м 4-6/15; Эпифиз Gamma PAC 19-21 15-30м 5-7/15 только учёба; Эфир Plasma 20-22 15-20м 3-5/15; Ночь SWS 22-04 30-60м 3-5/15; Титан Legacy 20-40м 6-8/15; Титан Athlete сразу после трени 10-20м 5-7/15 — всегда называй режим, минуты и громкость из 15)."
@@ -1706,10 +1762,14 @@ object VikaCallManager {
             .sortedWith(
                 compareByDescending<VaultManager.Companion.AiPoolProfile> { "voice_call" in it.roles }
                     .thenBy { it.priority }
+                    .thenByDescending { it.provider == "cloudflare" }
+                    .thenByDescending { it.provider == "nvidia" }
                     .thenByDescending {
                         it.provider == "nvidia" && it.modelId.contains("nemotron-3.5-lightning", ignoreCase = true)
                     }
-                    .thenByDescending { it.provider == "nvidia" }
+                    .thenByDescending {
+                        (it.provider == "cloudflare" || it.provider == "nvidia") && AiModelPolicy.isFastLowLatencyModel(it.modelId)
+                    }
             )
     }
 
@@ -1765,7 +1825,7 @@ object VikaCallManager {
         scenario: String,
         history: List<DialogueTurn>,
         userUtterance: String,
-        totalBudgetMs: Long = 14_000L
+        totalBudgetMs: Long = 20_000L
     ): DialogueAiResult {
         val hardDeadlineElapsed = SystemClock.elapsedRealtime() + totalBudgetMs.coerceIn(1_500L, 25_000L)
         fun remainingMs(): Long = hardDeadlineElapsed - SystemClock.elapsedRealtime()
@@ -1844,15 +1904,20 @@ object VikaCallManager {
             } else {
                 msgs
             }
-            val isNim = prov == "nvidia"
-            val baseReadMs = if (isNim) 8_000 else 8_500
-            val baseCallMs = if (isNim) 8_000 else 9_500
-            for (candModel in candidates) {
+            val isNimOrCf = prov == "nvidia" || prov == "cloudflare"
+            val distinctVoiceProviders = voicePool.map { it.provider }.filter { it != "google" }.distinct().size
+            val perProvLimit = if (distinctVoiceProviders >= 2) 1 else 2
+            val candidatesCapped = candidates.take(perProvLimit)
+            for (candModel in candidatesCapped) {
                 val rem = remainingMs()
-                if (rem < 1_200L) break
-                val effectiveCallMs = rem.coerceIn(1_200L, baseCallMs.toLong()).toInt()
-                val effectiveReadMs = rem.coerceIn(1_000L, baseReadMs.toLong()).toInt()
-                val effectiveConnMs = minOf(if (allowLoopback) 1_800 else 3_500, effectiveCallMs - 300).coerceAtLeast(800)
+                if (rem < 1_100L) break
+                val baseReadMs = if (isNimOrCf) 5_500 else 5_500
+                val baseCallMs = 6_000
+                val effectiveCallMs = rem.coerceIn(1_100L, baseCallMs.toLong()).toInt()
+                val effectiveReadMs = rem.coerceIn(900L, baseReadMs.toLong()).toInt()
+                val effectiveConnMs = minOf(if (allowLoopback) 1_500 else 2_400, effectiveCallMs - 250).coerceAtLeast(700)
+                val effectiveThinkMode = if (thinkingMode == "auto" && isNimOrCf) "off" else thinkingMode
+                val effectiveThinkDisabled = thinkingDisabled || effectiveThinkMode == "off"
 
                 val payload = buildCallOpenAiPayloadJson(
                     endpointUrl = endpointUrl,
@@ -1860,10 +1925,10 @@ object VikaCallManager {
                     modelId = candModel,
                     messages = finalMsgs,
                     temperature = 0.92,
-                    maxTokens = 190,
+                    maxTokens = 160,
                     allowLoopback = allowLoopback,
-                    thinkingDisabled = thinkingDisabled,
-                    thinkingMode = thinkingMode
+                    thinkingDisabled = effectiveThinkDisabled,
+                    thinkingMode = effectiveThinkMode
                 )
                 var resp = ResilientNetwork.postOpenAiCompatJson(
                     endpointUrl = endpointUrl,
@@ -1877,7 +1942,7 @@ object VikaCallManager {
                 )
                 if (!resp.ok && resp.status == 400 && (payload.has("reasoning_effort") || payload.has("thinking"))) {
                     val remRetry = remainingMs()
-                    if (remRetry >= 1_500L) {
+                    if (remRetry >= 1_400L) {
                         if (payload.has("reasoning_effort")) {
                             AiModelPolicy.markReasoningEffortUnsupported(endpointUrl, candModel)
                             payload.remove("reasoning_effort")
@@ -1885,12 +1950,13 @@ object VikaCallManager {
                         if (payload.has("thinking")) {
                             payload.remove("thinking")
                         }
-                        val retryCallMs = remRetry.coerceIn(1_200L, baseCallMs.toLong()).toInt()
+                        val retryCallMs = remRetry.coerceIn(1_100L, minOf(baseCallMs, 4_200).toLong()).toInt()
+                        val retryConnMs = minOf(effectiveConnMs, retryCallMs - 250).coerceAtLeast(700)
                         resp = ResilientNetwork.postOpenAiCompatJson(
                             endpointUrl = endpointUrl,
                             bearerKey = bearerKey,
                             jsonBody = payload.toString(),
-                            connectTimeoutMs = minOf(effectiveConnMs, retryCallMs - 300).coerceAtLeast(800),
+                            connectTimeoutMs = retryConnMs,
                             readTimeoutMs = retryCallMs,
                             callTimeoutMs = retryCallMs,
                             allowLoopback = allowLoopback,
@@ -1906,7 +1972,7 @@ object VikaCallManager {
                         return DialogueAiResult(
                             ok = true,
                             text = clean,
-                            providerLabel = formatProviderModelLabel(label, candModel),
+                            providerLabel = formatShortCallModelBadge(prov, label, candModel),
                             fellBackToOffline = false,
                             ttsText = vocalOut.ifBlank { clean }
                         )
@@ -1984,18 +2050,27 @@ object VikaCallManager {
             val callCascade = AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL)
             for (gKey in googleKeys) {
                 if (remainingMs() < 1_200L) break
-                for (model in callCascade.take(3)) {
+                for (model in callCascade.take(2)) {
                     val rem = remainingMs()
-                    if (rem < 1_200L) break
-                    val callMs = rem.coerceIn(1_200L, 8_500L).toInt()
-                    val readMs = rem.coerceIn(1_000L, 7_500L).toInt()
-                    val connMs = minOf(3_000, callMs - 300).coerceAtLeast(800)
+                    if (rem < 1_100L) break
+                    val callMs = rem.coerceIn(1_100L, 6_000L).toInt()
+                    val readMs = rem.coerceIn(900L, 5_500L).toInt()
+                    val connMs = minOf(2_200, callMs - 250).coerceAtLeast(700)
 
                     val enc = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
                     val url = "https://generativelanguage.googleapis.com/v1beta/models/$enc:generateContent"
+                    val genCfg = JSONObject()
+                        .put("temperature", 0.85)
+                        .put("maxOutputTokens", 160)
+                    val mLow = model.lowercase()
+                    if (mLow.contains("gemini-2.5")) {
+                        genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                    } else if (mLow.contains("gemini-3") || mLow.contains("gemini-4")) {
+                        genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+                    }
                     val payload = JSONObject()
                         .put("contents", contents)
-                        .put("generationConfig", JSONObject().put("temperature", 0.85).put("maxOutputTokens", 180))
+                        .put("generationConfig", genCfg)
                     val resp = ResilientNetwork.postJson(
                         urlString = url,
                         jsonBody = payload.toString(),
@@ -2024,7 +2099,7 @@ object VikaCallManager {
                             return DialogueAiResult(
                                 ok = true,
                                 text = clean,
-                                providerLabel = model,
+                                providerLabel = formatShortCallModelBadge("google", "Gemini", model),
                                 fellBackToOffline = false,
                                 ttsText = vocalOut.ifBlank { clean }
                             )
@@ -2053,19 +2128,32 @@ object VikaCallManager {
         ctx: Context,
         scenario: String,
         fallbackPhrase: String,
-        totalBudgetMs: Long = 11_500L
+        totalBudgetMs: Long = 18_000L
     ): String = tryGenerateAiCallResult(ctx, scenario, fallbackPhrase, totalBudgetMs).text
 
     fun tryGenerateAiCallResult(
         ctx: Context,
         scenario: String,
         fallbackPhrase: String,
-        totalBudgetMs: Long = 11_500L,
+        totalBudgetMs: Long = 18_000L,
         forceAiOverride: Boolean = false
     ): DialogueAiResult {
-        val hardDeadlineElapsed = SystemClock.elapsedRealtime() + totalBudgetMs.coerceIn(1_500L, 20_000L)
+        val hardDeadlineElapsed = SystemClock.elapsedRealtime() + totalBudgetMs.coerceIn(1_500L, 22_000L)
         fun remainingMs(): Long = hardDeadlineElapsed - SystemClock.elapsedRealtime()
-        fun offlineFallback() = DialogueAiResult(ok = false, text = fallbackPhrase, providerLabel = "Оффлайн", fellBackToOffline = true)
+        var lastErrorReason = ""
+        fun formatRespErr(resp: ResilientNetwork.HttpResponse, tag: String): String = when {
+            resp.status == 429 -> "лимит 429 ($tag)"
+            resp.status == 401 || resp.status == 403 -> "ключ ${resp.status} ($tag)"
+            resp.status > 0 -> "HTTP ${resp.status} ($tag)"
+            else -> resp.error.take(36).ifBlank { "таймаут ($tag)" }
+        }
+        fun offlineFallback() = DialogueAiResult(
+            ok = false,
+            text = fallbackPhrase,
+            providerLabel = "Оффлайн",
+            fellBackToOffline = true,
+            errorReason = lastErrorReason
+        )
 
         val callCfg = loadConfig(ctx)
         if (!forceAiOverride && !callCfg.ttsOnlineAiEnabled) return offlineFallback()
@@ -2118,15 +2206,20 @@ object VikaCallManager {
             } else {
                 msgs
             }
-            val isNim = prov == "nvidia"
-            val baseReadMs = if (isNim) 8_000 else 7_500
-            val baseCallMs = if (isNim) 8_000 else 8_000
-            for (candModel in candidates) {
+            val isNimOrCf = prov == "nvidia" || prov == "cloudflare"
+            val distinctGreetProviders = selectOrderedVoicePool(pushCfg).map { it.provider }.filter { it != "google" }.distinct().size
+            val perProvLimit = if (distinctGreetProviders >= 2) 1 else 2
+            val candidatesCapped = candidates.take(perProvLimit)
+            for (candModel in candidatesCapped) {
                 val rem = remainingMs()
-                if (rem < 1_200L) break
-                val effectiveCallMs = rem.coerceIn(1_200L, baseCallMs.toLong()).toInt()
-                val effectiveReadMs = rem.coerceIn(1_000L, baseReadMs.toLong()).toInt()
-                val effectiveConnMs = minOf(if (allowLoopback) 2_000 else 3_500, effectiveCallMs - 300).coerceAtLeast(800)
+                if (rem < 1_100L) break
+                val baseReadMs = 5_500
+                val baseCallMs = 6_000
+                val effectiveCallMs = rem.coerceIn(1_100L, baseCallMs.toLong()).toInt()
+                val effectiveReadMs = rem.coerceIn(900L, baseReadMs.toLong()).toInt()
+                val effectiveConnMs = minOf(if (allowLoopback) 1_500 else 2_400, effectiveCallMs - 250).coerceAtLeast(700)
+                val effectiveThinkMode = if (thinkingMode == "auto" && isNimOrCf) "off" else thinkingMode
+                val effectiveThinkDisabled = thinkingDisabled || effectiveThinkMode == "off"
 
                 val payload = buildCallOpenAiPayloadJson(
                     endpointUrl = endpointUrl,
@@ -2134,10 +2227,10 @@ object VikaCallManager {
                     modelId = candModel,
                     messages = finalMsgs,
                     temperature = 0.95,
-                    maxTokens = 160,
+                    maxTokens = 150,
                     allowLoopback = allowLoopback,
-                    thinkingDisabled = thinkingDisabled,
-                    thinkingMode = thinkingMode
+                    thinkingDisabled = effectiveThinkDisabled,
+                    thinkingMode = effectiveThinkMode
                 )
                 var resp = ResilientNetwork.postOpenAiCompatJson(
                     endpointUrl = endpointUrl,
@@ -2151,7 +2244,7 @@ object VikaCallManager {
                 )
                 if (!resp.ok && resp.status == 400 && (payload.has("reasoning_effort") || payload.has("thinking"))) {
                     val remRetry = remainingMs()
-                    if (remRetry >= 1_500L) {
+                    if (remRetry >= 1_400L) {
                         if (payload.has("reasoning_effort")) {
                             AiModelPolicy.markReasoningEffortUnsupported(endpointUrl, candModel)
                             payload.remove("reasoning_effort")
@@ -2159,12 +2252,12 @@ object VikaCallManager {
                         if (payload.has("thinking")) {
                             payload.remove("thinking")
                         }
-                        val retryCallMs = remRetry.coerceIn(1_200L, baseCallMs.toLong()).toInt()
+                        val retryCallMs = remRetry.coerceIn(1_100L, 4_200L).toInt()
                         resp = ResilientNetwork.postOpenAiCompatJson(
                             endpointUrl = endpointUrl,
                             bearerKey = bearerKey,
                             jsonBody = payload.toString(),
-                            connectTimeoutMs = minOf(effectiveConnMs, retryCallMs - 300).coerceAtLeast(800),
+                            connectTimeoutMs = minOf(effectiveConnMs, retryCallMs - 250).coerceAtLeast(700),
                             readTimeoutMs = retryCallMs,
                             callTimeoutMs = retryCallMs,
                             allowLoopback = allowLoopback,
@@ -2180,13 +2273,17 @@ object VikaCallManager {
                         return DialogueAiResult(
                             ok = true,
                             text = clean.take(280),
-                            providerLabel = formatProviderModelLabel(label, candModel),
+                            providerLabel = formatShortCallModelBadge(prov, label, candModel),
                             fellBackToOffline = false,
                             ttsText = vocalOut.take(360).ifBlank { clean.take(280) }
                         )
                     }
-                } else if (resp.status == 401 || resp.status == 403) {
-                    break
+                    lastErrorReason = "пустой ответ ($label)"
+                } else {
+                    lastErrorReason = formatRespErr(resp, label)
+                    if (resp.status == 401 || resp.status == 403) {
+                        break
+                    }
                 }
             }
             return null
@@ -2239,15 +2336,24 @@ object VikaCallManager {
             val callCascade = AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL)
             for (gKey in googleKeys) {
                 if (remainingMs() < 1_200L) break
-                for (model in callCascade.take(3)) {
+                for (model in callCascade.take(2)) {
                     val rem = remainingMs()
-                    if (rem < 1_200L) break
-                    val callMs = rem.coerceIn(1_200L, 8_500L).toInt()
-                    val readMs = rem.coerceIn(1_000L, 7_500L).toInt()
-                    val connMs = minOf(3_000, callMs - 300).coerceAtLeast(800)
+                    if (rem < 1_100L) break
+                    val callMs = rem.coerceIn(1_100L, 6_000L).toInt()
+                    val readMs = rem.coerceIn(900L, 5_500L).toInt()
+                    val connMs = minOf(2_200, callMs - 250).coerceAtLeast(700)
 
                     val enc = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
                     val url = "https://generativelanguage.googleapis.com/v1beta/models/$enc:generateContent"
+                    val genCfg = JSONObject()
+                        .put("temperature", 0.9)
+                        .put("maxOutputTokens", 160)
+                    val mLow = model.lowercase()
+                    if (mLow.contains("gemini-2.5")) {
+                        genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                    } else if (mLow.contains("gemini-3") || mLow.contains("gemini-4")) {
+                        genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+                    }
                     val payload = JSONObject()
                         .put(
                             "contents",
@@ -2257,7 +2363,7 @@ object VikaCallManager {
                                     .put("parts", JSONArray().put(JSONObject().put("text", cloudPrompt)))
                             )
                         )
-                        .put("generationConfig", JSONObject().put("temperature", 0.9).put("maxOutputTokens", 180))
+                        .put("generationConfig", genCfg)
                     val resp = ResilientNetwork.postJson(
                         urlString = url,
                         jsonBody = payload.toString(),
@@ -2286,13 +2392,17 @@ object VikaCallManager {
                             return DialogueAiResult(
                                 ok = true,
                                 text = clean.take(280),
-                                providerLabel = formatProviderModelLabel("Google AI", model),
+                                providerLabel = formatShortCallModelBadge("google", "Gemini", model),
                                 fellBackToOffline = false,
                                 ttsText = vocalOut.take(360).ifBlank { clean.take(280) }
                             )
                         }
-                    } else if (resp.status == 401 || resp.status == 403 || resp.status == 429) {
-                        break
+                        lastErrorReason = "пустой ответ ($model)"
+                    } else {
+                        lastErrorReason = formatRespErr(resp, "Gemini")
+                        if (resp.status == 401 || resp.status == 403 || resp.status == 429) {
+                            break
+                        }
                     }
                 }
             }

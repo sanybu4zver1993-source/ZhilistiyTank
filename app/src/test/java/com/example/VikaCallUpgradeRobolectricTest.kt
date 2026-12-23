@@ -103,7 +103,7 @@ class VikaCallUpgradeRobolectricTest {
             1
         )
         assertEquals(250, WaterSyncBus.getDisplayTotalMl(ctx))
-        assertTrue(VikaCallService.uiState.value.voiceStatusHint.contains("+250"))
+        assertTrue(VikaCallService.uiState.value.voiceStatusHint.contains("+10 глотков"))
 
         // Transient AudioFocus loss (notification chime / STT startup) must NOT show sticky interception error
         service.handleAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
