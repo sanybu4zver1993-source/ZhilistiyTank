@@ -1227,7 +1227,7 @@ window.onVaultSaveAck = (resStr) => {
         } else if (res.status === "OVERFLOW") {
             lastSyncedVaultJson = null;
             restoreWaterAckBatch();
-            showToast("⚠️ Сейф превысил 2 МБ! Экспортируй .tank бэкап и почисти старые логи.");
+            showToast("⚠️ Сейф превысил 2 МБ! Экспортируй .tankmon бэкап и почисти старые логи.");
         } else if (res.status === "ERROR") {
             lastSyncedVaultJson = null;
             restoreWaterAckBatch();
@@ -1249,7 +1249,7 @@ window.onVaultSaveAck = (resStr) => {
             if (window.updateVaultUsageUI) window.updateVaultUsageUI(res);
             if (Number(res.usagePct) >= 75 && !vaultOverflowWarned) {
                 vaultOverflowWarned = true;
-                showToast(`⚠️ Сейф заполнен на ${res.usagePct}%. Рекомендуется .tank бэкап.`);
+                showToast(`⚠️ Сейф заполнен на ${res.usagePct}%. Рекомендуется .tankmon бэкап.`);
             }
         }
     } catch (_) {
@@ -4538,8 +4538,8 @@ window.verifyDomContract = () => {
         "aiPoolCloudflareAccountId", "btnTogglePotConstructor",
         "vikaLiveDialogueToggle", "vikaAutoListenToggle", "vikaSttModeSelect",
         "vikaVoiceOutputModeSelect", "vikaGeminiVoiceSelect", "vikaVoiceQuotaStatusBox",
-        "apkIntegrityStatusBox", "setupRealPinConfirm", "btnPreInitRestoreTank",
-        "btnWizRestoreTank", "btnWizRestoreTankgal", "settingSecurityCodesCard",
+        "apkIntegrityStatusBox", "setupRealPinConfirm",
+        "settingSecurityCodesCard",
         "secCodesRealPinInput", "secCodesDecoyInput", "secCodesPanicInput", "secCodesSosInput",
         "btnSaveSecurityCodes", "secCodeTestInput", "btnTestSecurityCode",
         "ramAuditCard", "ramAuditStatusBox", "ramAuditPressureBadge", "btnRefreshRamAudit", "btnTrimRamNow",
@@ -4571,8 +4571,7 @@ window.verifyDomContract = () => {
         "resetVikaGeminiCooldownUI", "requestVikaMicPermUI",
         "refreshApkIntegrityUI", "pinApkSignatureBaselineUI",
         "clearCalcKeyRing", "loadSecurityCodesSettingsUI", "saveSecurityCodesFromSettingsUI",
-        "testSecurityCodeFromSettingsUI", "startPreInitTankRestoreUI",
-        "restoreTankFromWizardUI", "restoreTankgalFromWizardUI",
+        "testSecurityCodeFromSettingsUI",
         "refreshRamAuditUI", "runRamCleanupUI", "onNativeLowMemoryTrim",
         "launchNativePvtUI", "run4GbStressTestUI",
         "onVikaSpeechStateChanged", "stopVikaSpeechUI", "toggleSpeakTextCascadeUI",

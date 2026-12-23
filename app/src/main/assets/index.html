@@ -83,14 +83,14 @@
         <div class="stealth-lang-bar">
             <select id="stealthLangSelect" class="stealth-lang-select" onchange="onLanguageChanged(this.value, true)" aria-label="Language"></select>
         </div>
-        <!-- Simplified Single-PIN First-Run Setup + Pre-Init .tank Restore -->
+        <!-- Simplified Single-PIN First-Run Setup -->
         <div id="vaultSetupContainer" style="display:none; flex-direction:column; width:100%; max-width:340px;" class="card gap-2">
             <h2 class="text-primary text-center mb-1" data-i18n="vault_setup_title">🔐 Создание Крипто-Сейфа</h2>
             <p class="text-xs text-muted text-center mb-1" data-i18n="vault_setup_desc">
                 AES-256-GCM + TrustZone TEE. Задай PIN или формулу для калькулятора (от 4 символов, например: 4815 или 35+17).
             </p>
             <div id="keystoreRecoveryBanner" class="card bg-dark text-xs text-warning" style="display:none; padding:8px; border-color:var(--warning); line-height:1.4;">
-                ⚠️ Системный ключ хранилища сброшен или недоступен. Восстанови данные из <code>.tank</code> бэкапа (или создай новый сейф).
+                ⚠️ Системный ключ хранилища сброшен или недоступен. Восстанови данные из <code>.tankmon</code> бэкапа (или создай новый сейф).
             </div>
             <div class="input-group">
                 <label data-i18n="vault_pin_label">PIN-код доступа</label>
@@ -101,8 +101,6 @@
                 <input type="text" id="setupRealPinConfirm" placeholder="Повтори код ещё раз" autocomplete="off">
             </div>
             <button id="btnInitVault" class="btn btn-success mt-1" data-i18n="vault_create_btn" onclick="completeVaultSetup()">Создать и войти</button>
-            <button id="btnPreInitRestoreTank" type="button" class="btn btn-outline btn-sm" onclick="startPreInitTankRestoreUI()">📂 Восстановить из .tank</button>
-            <input type="file" id="preInitTankFileInput" accept=".tank,application/octet-stream" style="display:none;" onchange="handlePreInitTankFileSelected(event)">
         </div>
 
         <!-- Everyday Stealth Calculator -->
@@ -166,19 +164,11 @@
                 <span class="wizard-pill" data-wiz-pill="4">4</span>
             </div>
 
-            <!-- Step 1: Language & Backup Restore -->
+            <!-- Step 1: Language -->
             <div id="wizStepPane1" class="wiz-step-pane flex-col gap-2">
                 <div class="font-bold text-primary" data-i18n="wiz_step_1_title">1/4 · Выбери язык и диалект</div>
                 <p class="text-xs text-muted" style="margin:0;" data-i18n="wiz_step_1_desc">Интерфейс, даты и ответы Вики · Тренера (включая разбор еды) сразу подстроятся под выбранный язык.</p>
                 <select id="wizLangSelect" onchange="onLanguageChanged(this.value, false)"></select>
-                <div id="wizBackupRestoreBox" class="card bg-dark flex-col gap-1 mt-1" style="padding:8px; border-color:rgba(3,218,198,0.28);">
-                    <div class="text-xs font-bold text-primary">📦 Есть старый бэкап?</div>
-                    <p class="text-xs text-muted" style="margin:0; line-height:1.35;">Восстанови старый бэкап (<code>.tank</code> / <code>.tankgal</code>) или монолит <code>.tankmon</code> в Настройках.</p>
-                    <div class="grid-2 gap-1 mt-1">
-                        <button type="button" id="btnWizRestoreTank" class="btn btn-outline btn-sm" onclick="restoreTankFromWizardUI()">💾 .tank база</button>
-                        <button type="button" id="btnWizRestoreTankgal" class="btn btn-outline btn-sm" onclick="restoreTankgalFromWizardUI()">🖼 .tankgal фото</button>
-                    </div>
-                </div>
             </div>
 
             <!-- Step 2: City & Timezone -->

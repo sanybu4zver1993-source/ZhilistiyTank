@@ -2646,14 +2646,20 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue("Duplicate DOM IDs in index.html: $dups", dups.isEmpty())
 
     listOf(
-      "setupRealPinConfirm", "btnPreInitRestoreTank", "keystoreRecoveryBanner",
-      "btnWizRestoreTank", "btnWizRestoreTankgal",
+      "setupRealPinConfirm", "keystoreRecoveryBanner",
       "settingSecurityCodesCard", "secCodesRealPinInput", "secCodesDecoyInput",
       "secCodesPanicInput", "secCodesSosInput", "btnSaveSecurityCodes",
       "secCodeTestInput", "btnTestSecurityCode"
     ).forEach { id ->
       org.junit.Assert.assertTrue("Missing Part V DOM id: $id", html.contains("id=\"$id\""))
     }
+    listOf(
+      "btnPreInitRestoreTank", "preInitTankFileInput",
+      "wizBackupRestoreBox", "btnWizRestoreTank", "btnWizRestoreTankgal"
+    ).forEach { id ->
+      org.junit.Assert.assertFalse("Obsolete backup DOM id should be removed: $id", html.contains("id=\"$id\""))
+    }
+    org.junit.Assert.assertTrue("Recovery banner should reference .tankmon", html.contains("<code>.tankmon</code>"))
 
     val secJs = context.assets.open("security_stego.js").bufferedReader().use { it.readText() }
     org.junit.Assert.assertTrue(secJs.contains("calcKeyRing"))
