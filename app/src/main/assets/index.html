@@ -158,20 +158,12 @@
                 <span class="wizard-pill active" data-wiz-pill="1">1</span>
                 <span class="wizard-pill" data-wiz-pill="2">2</span>
                 <span class="wizard-pill" data-wiz-pill="3">3</span>
-                <span class="wizard-pill" data-wiz-pill="4">4</span>
             </div>
 
-            <!-- Step 1: Language -->
+            <!-- Step 1: City & Timezone -->
             <div id="wizStepPane1" class="wiz-step-pane flex-col gap-2">
-                <div class="font-bold text-primary" data-i18n="wiz_step_1_title">1/4 · Выбери язык и диалект</div>
-                <p class="text-xs text-muted" style="margin:0;" data-i18n="wiz_step_1_desc">Интерфейс, даты и ответы Вики · Тренера (включая разбор еды) сразу подстроятся под выбранный язык.</p>
-                <select id="wizLangSelect" onchange="onLanguageChanged(this.value, false)"></select>
-            </div>
-
-            <!-- Step 2: City & Timezone -->
-            <div id="wizStepPane2" class="wiz-step-pane flex-col gap-2" style="display:none;">
-                <div class="font-bold text-primary" data-i18n="wiz_step_2_title">2/4 · Город и часовой пояс</div>
-                <p class="text-xs text-muted" style="margin:0;" data-i18n="wiz_step_2_desc">Для точной погоды, местного времени и украинского радара тревог (для мира — чистая телеметрия погоды).</p>
+                <div class="font-bold text-primary" data-i18n="wiz_step_1_title">1/3 · Город и часовой пояс</div>
+                <p class="text-xs text-muted" style="margin:0;" data-i18n="wiz_step_1_desc">Для точной погоды, местного времени и украинского радара тревог (для мира — чистая телеметрия погоды).</p>
                 <div class="flex gap-1">
                     <input type="text" id="wizCitySearchInput" style="flex:1;" data-i18n-placeholder="city_search_ph" placeholder="Поиск города..." onkeydown="if(event.key==='Enter'){event.preventDefault();searchCitiesUI('wiz');}">
                     <button type="button" class="btn btn-primary btn-sm" style="width:auto;" data-i18n="btn_search_city" onclick="searchCitiesUI('wiz')">🔍 Найти</button>
@@ -180,10 +172,10 @@
                 <div id="wizActiveCityBadge" class="text-xs text-success"></div>
             </div>
 
-            <!-- Step 3: Dossier & Goals -->
-            <div id="wizStepPane3" class="wiz-step-pane flex-col gap-2" style="display:none;">
-                <div class="font-bold text-primary" data-i18n="wiz_step_3_title">3/4 · Базовые параметры и цель</div>
-                <p class="text-xs text-muted" style="margin:0;" data-i18n="wiz_step_3_desc">Используются локально для расчёта нормы воды, КБЖУ и рекомендаций ЦНС.</p>
+            <!-- Step 2: Dossier & Goals -->
+            <div id="wizStepPane2" class="wiz-step-pane flex-col gap-2" style="display:none;">
+                <div class="font-bold text-primary" data-i18n="wiz_step_2_title">2/3 · Базовые параметры и цель</div>
+                <p class="text-xs text-muted" style="margin:0;" data-i18n="wiz_step_2_desc">Используются локально для расчёта нормы воды, КБЖУ и рекомендаций ЦНС.</p>
                 <div class="grid-2 gap-2">
                     <div class="input-group">
                         <label>Рост (см)</label>
@@ -211,10 +203,10 @@
                 </div>
             </div>
 
-            <!-- Step 4: Privacy & Autonomous Coach -->
-            <div id="wizStepPane4" class="wiz-step-pane flex-col gap-2" style="display:none;">
-                <div class="font-bold text-primary" data-i18n="wiz_step_4_title">4/4 · Приватность и автономка</div>
-                <p class="text-xs text-muted" style="margin:0;" data-i18n="wiz_step_4_desc">Ключи хранятся только в твоём крипто-сейфе. Настрой фильтры приватности перед стартом.</p>
+            <!-- Step 3: Privacy & Autonomous Coach -->
+            <div id="wizStepPane3" class="wiz-step-pane flex-col gap-2" style="display:none;">
+                <div class="font-bold text-primary" data-i18n="wiz_step_3_title">3/3 · Приватность и автономка</div>
+                <p class="text-xs text-muted" style="margin:0;" data-i18n="wiz_step_3_desc">Ключи хранятся только в твоём крипто-сейфе. Настрой фильтры приватности перед стартом.</p>
                 <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:48px;">
                     <input type="checkbox" id="wizHidePrivateCheck" class="checkbox" style="width:18px;height:18px;flex-shrink:0;">
                     <span>🕵️ Скрывать досье и диагнозы от ИИ</span>

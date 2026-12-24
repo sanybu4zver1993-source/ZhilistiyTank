@@ -4197,9 +4197,9 @@ window.exportMedicalReportTxt = () => {
 let onboardingCurrentStep = 1;
 
 window.wizGoToStep = (step) => {
-    const s = Math.max(1, Math.min(4, Number(step) || 1));
+    const s = Math.max(1, Math.min(3, Number(step) || 1));
     onboardingCurrentStep = s;
-    for (let i = 1; i <= 4; i++) {
+    for (let i = 1; i <= 3; i++) {
         const pane = document.getElementById(`wizStepPane${i}`);
         if (pane) pane.style.display = i === s ? "flex" : "none";
         const pill = document.querySelector(`[data-wiz-pill="${i}"]`);
@@ -4212,12 +4212,12 @@ window.wizGoToStep = (step) => {
     const nextBtn = document.getElementById("wizNextBtn");
     const finBtn = document.getElementById("wizFinishBtn");
     if (prevBtn) prevBtn.style.display = s > 1 ? "block" : "none";
-    if (nextBtn) nextBtn.style.display = s < 4 ? "block" : "none";
-    if (finBtn) finBtn.style.display = s === 4 ? "block" : "none";
+    if (nextBtn) nextBtn.style.display = s < 3 ? "block" : "none";
+    if (finBtn) finBtn.style.display = s === 3 ? "block" : "none";
 };
 
 window.wizNextStep = () => {
-    if (onboardingCurrentStep === 3 && AppState.dossier) {
+    if (onboardingCurrentStep === 2 && AppState.dossier) {
         const hEl = document.getElementById("wizHeightInput");
         const wEl = document.getElementById("wizWeightInput");
         const gEl = document.getElementById("wizGoalSelect");

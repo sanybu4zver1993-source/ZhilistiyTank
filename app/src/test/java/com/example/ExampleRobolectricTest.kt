@@ -4712,6 +4712,9 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertTrue("Selector $sel must enforce 48px min-height", block.contains("48px"))
     }
 
+    org.junit.Assert.assertFalse("stealthLangSelect must not appear on lockscreen/setup", indexHtml.contains("stealthLangSelect"))
+    org.junit.Assert.assertFalse("wizLangSelect must not appear in onboarding wizard", indexHtml.contains("wizLangSelect"))
+    org.junit.Assert.assertTrue("settingsLangSelect must exist inside settings", indexHtml.contains("id=\"settingsLangSelect\""))
     // 3. i18n.js RU/UK/BE 100% key parity + no "ru" fallback for uk dialects + pending pre-unlock override
     val i18nJs = context.assets.open("i18n.js").bufferedReader().use { it.readText() }
     org.junit.Assert.assertTrue(i18nJs.contains("vt_lang_pending_override"))
