@@ -965,6 +965,12 @@
                         </div>
                         <p class="font-bold text-xl" style="margin:0;"><span id="waterLevel">0</span> / <span id="waterNormDisplay">3000</span> мл</p>
                         <p id="waterRemainingSummary" class="text-xs text-success font-bold" style="margin:0;">Осталось: 3000 мл</p>
+                        <div id="vikaWaterQuipBox" class="card bg-dark text-xs text-main" role="button" tabindex="0" onclick="rotateVikaWaterQuipUI('water', true)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();rotateVikaWaterQuipUI('water', true);}" style="padding:10px; min-height:48px; display:flex; align-items:center; justify-content:center; text-align:center; border-color:rgba(52,152,219,0.45); line-height:1.4; cursor:pointer;"></div>
+                        <div class="grid-3 gap-1" style="display:grid; grid-template-columns:repeat(3,1fr); gap:6px;">
+                            <button type="button" class="btn btn-outline btn-sm" style="min-height:48px; padding:4px 6px; font-size:11px;" onclick="rotateVikaWaterQuipUI('water', true)">💧 Вода</button>
+                            <button type="button" class="btn btn-outline btn-sm" style="min-height:48px; padding:4px 6px; font-size:11px;" onclick="rotateVikaWaterQuipUI('posture', true)">🦴 Осанка</button>
+                            <button type="button" class="btn btn-outline btn-sm" style="min-height:48px; padding:4px 6px; font-size:11px;" onclick="rotateVikaWaterQuipUI('break', true)">👀 Экран</button>
+                        </div>
 
                         <div class="flex gap-2 mt-1">
                             <input type="number" id="customWaterInput" placeholder="Объём (мл)" min="1" max="5000" style="flex:1; min-width:0;">

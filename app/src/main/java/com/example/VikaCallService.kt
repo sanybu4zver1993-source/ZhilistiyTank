@@ -2300,6 +2300,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun speakViaDeviceTts(clean: String, autoListenAfter: Boolean) {
+        val ttsReadyText = VikaCallManager.forTts(clean)
         shouldAutoListenAfterSpeech = autoListenAfter
         lastVikaSpokenText = clean
         _uiState.value = _uiState.value.copy(
@@ -2314,14 +2315,14 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             return
         }
         if (tts == null) {
-            pendingTtsSpeech = clean
+            pendingTtsSpeech = ttsReadyText
             tts = TextToSpeech(applicationContext, this)
             return
         }
         if (ttsReady) {
-            enqueueTtsUtterance(clean)
+            enqueueTtsUtterance(ttsReadyText)
         } else {
-            pendingTtsSpeech = clean
+            pendingTtsSpeech = ttsReadyText
         }
     }
 

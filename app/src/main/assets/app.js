@@ -1829,6 +1829,8 @@ window.wipeRuntimeSensitiveDom = () => {
     lastAirQualityBadgeClass = "";
     lastAirQualityDetailHtml = "";
     lastAirQualitySnapshot = null;
+    if (window.resetVikaQuipRotation) window.resetVikaQuipRotation();
+    if (window.clearSabProgramRuntime) window.clearSabProgramRuntime();
     window.lastBlackoutSnapshot = null;
     lastSyncedVaultJson = null;
     pendingVaultSaves = [];
@@ -1896,7 +1898,7 @@ window.wipeRuntimeSensitiveDom = () => {
         "alertsTokenStatusHint",
         "smartFoodPreview", "quickFoodResults", "quickFoodUnitChips", "quickFoodCalcPreview", "activePotsQuickBar",
         "customExercisesList", "customTimerStatus", "pvtSeriesBadge",
-        "pvtBaselineInfo", "airAlertDetail", "meteoDetailBox", "geomagDetailBox", "airQualityDetailBox", "smartComfortDetailBox", "heatmapGrid",
+        "pvtBaselineInfo", "airAlertDetail", "meteoDetailBox", "geomagDetailBox", "airQualityDetailBox", "smartComfortDetailBox", "vikaWaterQuipBox", "heatmapGrid",
         "foodKcalTargetHint", "bTarget", "fTarget", "uTarget", "progress30dSummary",
         "cnsChartStatsLine", "vaultStorageText", "coachPushStatusText", "chatPhotoAttachBar",
         "suppsDailySummaryBar", "dossierGalleryGrid", "galleryIntegrityStatus", "rewardGalleryGrid", "dailyDoneChips",
@@ -2012,6 +2014,9 @@ window.showModule = (id) => {
     }
     if (id === "nutrition" && window.renderQuickFoodCatalog) {
         window.renderQuickFoodCatalog();
+    }
+    if (id === "water" && window.rotateVikaWaterQuipUI) {
+        window.rotateVikaWaterQuipUI("water", false);
     }
     if (id === "workout") {
         if (window.renderSabProgramUI) window.renderSabProgramUI();
@@ -2321,6 +2326,93 @@ window.testWaterSipPingUI = () => {
     }
 };
 
+const VIKA_WATER_QUIPS = [
+    "Саня, ебани 10 глотков, нахуй, только не обрыгайся!",
+    "Тормозни, тигр, залей в бак 10 глотков — не сохни как таранка!",
+    "Мега Пупсик, хуярь воды, мозги на сухую скрипят!",
+    "10 глотков, бля, и погнали дальше — креатин сам себя не промоет!",
+    "Пей, Саня, пей — почки тебе потом спасибо скажут, а я в щёчку чмокну!",
+    "Завязывай тупить в экран, 10 глотков воды живо!",
+    "В организме засуха, нахуй! Опрокинь полстакана прямо щас!",
+    "Котёнок, водичка сама себя не выпьет — делай 10 хороших глотков!",
+    "Не пизди, что не хочется — 10 глотков по-братски, потом жми дальше!",
+    "Глотай, сладкий, это всего лишь вода — не сдохнешь, зато башка прояснится!",
+    "Слей паузу в горло: 10 глотков, и плечи выпрями, не сутулься!",
+    "Саня, бак пустеет! Долей воды, а то кровь как кисель станет!"
+];
+
+const VIKA_POSTURE_QUIPS = [
+    "Распрями горб, тигр! Плечи вниз от ушей, макушку вверх — не сиди знаком вопроса!",
+    "Эй, красавчик, лопатки слегка сведи, хватит спину в бублик сворачивать!",
+    "Мега Пупсик, выпрямись нахуй! Твой позвоночник не для позы креветки рождён!"
+];
+
+const VIKA_SCREEN_BREAK_QUIPS = [
+    "Оторвись от кода на пару минут! Посмотри вдаль, моргни и сделай 10 глотков воды!",
+    "Глаза не казённые, бля — вынырни из экрана на 2 минуты, разомни шею и залей воды!",
+    "Пауза, танк! Встань, расправь плечи, попей воды — баги без тебя не убегут!"
+];
+
+const VIKA_CREATINE_WATER_QUIPS = [
+    "Поел или бахнул креатин? Долей 10 глотков воды, нахуй — мышцам и почкам нужен нормальный поток!",
+    "Креатин воду любит как я тебя — не жадничай, опрокинь полстакана сверху!"
+];
+
+const _vikaQuipLastIdx = Object.create(null);
+
+function pickNonRepeatingQuip(pool, key) {
+    if (!Array.isArray(pool) || pool.length === 0) return "";
+    if (pool.length === 1) return pool[0];
+    const prev = Object.prototype.hasOwnProperty.call(_vikaQuipLastIdx, key) ? _vikaQuipLastIdx[key] : -1;
+    let idx = Math.floor(Math.random() * pool.length);
+    if (idx === prev) {
+        idx = (prev + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
+    }
+    _vikaQuipLastIdx[key] = idx;
+    return pool[idx];
+}
+
+window.VIKA_WATER_QUIPS = VIKA_WATER_QUIPS;
+window.VIKA_POSTURE_QUIPS = VIKA_POSTURE_QUIPS;
+window.VIKA_SCREEN_BREAK_QUIPS = VIKA_SCREEN_BREAK_QUIPS;
+window.VIKA_CREATINE_WATER_QUIPS = VIKA_CREATINE_WATER_QUIPS;
+
+window.resetVikaQuipRotation = () => {
+    Object.keys(_vikaQuipLastIdx).forEach(k => delete _vikaQuipLastIdx[k]);
+};
+
+window.getRandomVikaWaterQuip = (includeCreatine = false) => {
+    const pool = includeCreatine ? VIKA_WATER_QUIPS.concat(VIKA_CREATINE_WATER_QUIPS) : VIKA_WATER_QUIPS;
+    return pickNonRepeatingQuip(pool, includeCreatine ? "water_creatine" : "water");
+};
+
+window.getRandomVikaPostureQuip = () => pickNonRepeatingQuip(VIKA_POSTURE_QUIPS, "posture");
+window.getRandomVikaScreenBreakQuip = () => pickNonRepeatingQuip(VIKA_SCREEN_BREAK_QUIPS, "break");
+window.getRandomVikaCreatineWaterQuip = () => pickNonRepeatingQuip(VIKA_CREATINE_WATER_QUIPS, "creatine");
+
+window.rotateVikaWaterQuipUI = (kind = "water", forceToast = false) => {
+    if (!VaultSession.unlocked) return "";
+    let text = "";
+    let prefix = "💧 ";
+    if (kind === "posture") {
+        text = window.getRandomVikaPostureQuip();
+        prefix = "🦴 ";
+    } else if (kind === "break") {
+        text = window.getRandomVikaScreenBreakQuip();
+        prefix = "👀 ";
+    } else if (kind === "creatine") {
+        text = window.getRandomVikaCreatineWaterQuip();
+        prefix = "🧪 ";
+    } else {
+        text = window.getRandomVikaWaterQuip(false);
+        prefix = "💦 ";
+    }
+    const box = document.getElementById("vikaWaterQuipBox");
+    if (box) box.innerText = `${prefix}${text}`;
+    if (forceToast && text) showToast(`${prefix}${text}`);
+    return text;
+};
+
 window.addWater = (ml) => {
     if (!window.assertVaultUnlocked()) return;
     window.checkDailyReset();
@@ -2329,6 +2421,8 @@ window.addWater = (ml) => {
     window.logEvent("water", { ml });
     window.syncWaterFromNative(true);
     window.syncWaterHydrationToNative();
+    const quip = window.rotateVikaWaterQuipUI("water", false);
+    if (quip) showToast(`+${ml} мл · ${quip}`);
     saveUIState();
 };
 
@@ -2339,7 +2433,6 @@ window.addCustomWater = () => {
     if (raw > 0) {
         window.addWater(raw);
         input.value = "";
-        showToast(`💧 +${raw} мл`);
     } else {
         showToast("Укажи объём в мл");
     }
@@ -2423,6 +2516,10 @@ window.syncWaterFromNative = (pushOnly = false) => {
     }
     if (window.hydrateWaterHydrationUI) window.hydrateWaterHydrationUI();
     if (window.renderTodayWaterLog) window.renderTodayWaterLog();
+    const qBox = document.getElementById("vikaWaterQuipBox");
+    if (VaultSession.unlocked && qBox && !qBox.innerText.trim() && window.rotateVikaWaterQuipUI) {
+        window.rotateVikaWaterQuipUI("water", false);
+    }
 };
 
 function bindTimelineDelDelegation(el) {
@@ -3776,12 +3873,42 @@ window.refreshEnvironmentTelemetry = (manual = false) => {
     window.refreshAirQuality(manual);
 };
 
+function pickAllowedFields(obj, keys) {
+    if (!obj || typeof obj !== "object") return null;
+    const out = {};
+    keys.forEach(k => {
+        if (Object.prototype.hasOwnProperty.call(obj, k)) {
+            const v = obj[k];
+            if (v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+                out[k] = v;
+            }
+        }
+    });
+    return out;
+}
+
 window.getEnvironmentSnapshot = () => ({
-    home_environment: "Закрытый домашний контур (учитывай уличную t°, ощущается/точку росы, влажность, ветер, давление 748–765 мм рт. ст., воздух EAQI/PM2.5/CO и график света)",
-    weather: lastWeatherSnapshot,
-    geomagnetic: lastGeomagSnapshot,
-    air_quality: lastAirQualitySnapshot,
-    blackout: window.lastBlackoutSnapshot || null
+    home_environment: "Закрытый домашний контур (учитывай уличную t°, ощущается/точку росы, влажность, ветер, давление 748–765 мм рт. ст., фоновую модель воздуха ~11 км и график света)",
+    weather: pickAllowedFields(lastWeatherSnapshot, [
+        "city", "tempC", "apparentTempC", "dewPointC", "condition",
+        "windMs", "windGustsMs", "windDir", "humidityPct",
+        "pressureMmHg", "pressureStatus", "pressureLabel", "pressureNormRange",
+        "pressureHpa", "pressureDelta3hMm", "uvIndex", "uvLevel", "uvStatus",
+        "uvMaxToday", "uvPeakHour", "shortwaveWm2", "directWm2",
+        "cloudCoverPct", "solarSumMj", "spfAdvice", "updatedAt"
+    ]),
+    geomagnetic: pickAllowedFields(lastGeomagSnapshot, [
+        "kp", "kpNow", "status", "label", "risk", "source", "updatedAt"
+    ]),
+    air_quality: pickAllowedFields(lastAirQualitySnapshot, [
+        "city", "europeanAqi", "status", "risk", "pm25", "pm10",
+        "carbonMonoxide", "nitrogenDioxide", "ozone", "dust",
+        "modelNote", "updatedAt", "isStale"
+    ]),
+    blackout: pickAllowedFields(window.lastBlackoutSnapshot, [
+        "status", "badgeText", "minutesUntilChange", "nextChangeTime",
+        "queueLabel", "aiSummary", "updatedAt"
+    ])
 });
 
 window.refreshWeather = (manual = false) => {
@@ -4112,7 +4239,7 @@ function renderSmartComfortDetail() {
         riskFactors.push(`пыль PM2.5 ${aq.pm25}`);
     }
     if (aq && Number.isFinite(Number(aq.carbonMonoxide)) && Number(aq.carbonMonoxide) >= 600) {
-        riskFactors.push(`CO ${aq.carbonMonoxide} мкг/м³ (проветривай аккуратно!)`);
+        riskFactors.push(`CO по модели ${aq.carbonMonoxide} мкг/м³ (ориентир фона, выхлоп рядом не видит)`);
     }
     const riskHtml = riskFactors.length
         ? `<span class="text-warning">⚠️ Риск для головы/сосудов:</span> ${escapeHtml(riskFactors.join(" · "))}`
@@ -4201,22 +4328,20 @@ window.onAirQualityLoaded = (wrapperStr) => {
 
         const badgeText = eaqi !== null ? `🌫 Воздух ${eaqi}` : "🌫 Воздух: —";
         const badgeClass = eaqi !== null ? info.cls : "text-muted";
-        const ventHint = (eaqi !== null && eaqi <= 40) && (co === null || co < 500)
-            ? "Можно проветривать спокойно."
-            : (eaqi !== null && eaqi >= 61) || (co !== null && co >= 600)
-                ? "Лучше закрыть окна (смог/генераторы) и включать влажную уборку."
-                : "Проветривай короткими сессиями по 5–10 мин.";
-        const coNote = co !== null ? ` · CO: <b>${co}</b> мкг/м³${co >= 600 ? " ⚠️" : ""}` : "";
+        const updatedHm = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        const modelTimeRaw = typeof cur.time === "string" && cur.time.length >= 16 ? cur.time.slice(11, 16) : updatedHm;
+        const modelNote = `Фон по городу, расчётная модель (~11 км). Выхлоп рядом не определяет. Данные от ${modelTimeRaw}`;
+        const coNote = co !== null ? ` · CO: <b>${escapeHtml(String(co))}</b> мкг/м³` : "";
         const gasParts = [];
         if (no2 !== null) gasParts.push(`NO₂: ${no2}`);
         if (o3 !== null) gasParts.push(`O₃: ${o3}`);
         if (dust !== null) gasParts.push(`пыль: ${dust}`);
-        const updatedHm = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        const staleFlag = lastAirQualityFetchMs > 0 && (Date.now() - lastAirQualityFetchMs) > 2 * 60 * 60 * 1000;
         const detailHtml = `
-            <div>🌫 Воздух (EAQI): <span class="${info.cls}"><b>${eaqi !== null ? eaqi : "—"}</b> (${escapeHtml(info.label)})</span></div>
-            <div class="text-xs text-muted mt-1">PM2.5: <b>${pm25 !== null ? pm25 : "—"}</b> · PM10: <b>${pm10 !== null ? pm10 : "—"}</b> мкг/м³${coNote}</div>
+            <div>🌫 Воздух (EAQI): <span class="${info.cls}"><b>${eaqi !== null ? escapeHtml(String(eaqi)) : "—"}</b> (${escapeHtml(info.label)})</span></div>
+            <div class="text-xs text-muted mt-1">PM2.5: <b>${pm25 !== null ? escapeHtml(String(pm25)) : "—"}</b> · PM10: <b>${pm10 !== null ? escapeHtml(String(pm10)) : "—"}</b> мкг/м³${coNote}</div>
             ${gasParts.length ? `<div class="text-xs text-muted mt-1">${escapeHtml(gasParts.join(" · "))} мкг/м³</div>` : ""}
-            <div class="text-xs mt-1" style="line-height:1.35;">🪟 ${escapeHtml(ventHint)} <span class="text-muted">(обновл. ${escapeHtml(updatedHm)})</span></div>
+            <div class="text-xs mt-1 text-muted" style="line-height:1.35;">ℹ️ ${escapeHtml(modelNote)}${staleFlag ? " · ⚠️ устарело" : ""}</div>
         `;
 
         lastAirQualityFetchMs = Date.now();
@@ -4235,8 +4360,9 @@ window.onAirQualityLoaded = (wrapperStr) => {
             nitrogenDioxide: no2,
             ozone: o3,
             dust: dust,
-            ventAdvice: ventHint,
-            updatedAt: updatedHm
+            modelNote: modelNote,
+            isStale: false,
+            updatedAt: modelTimeRaw
         };
 
         const badge = document.getElementById("airQualityBadge");
@@ -4895,7 +5021,7 @@ window.verifyDomContract = () => {
         "dashMoodChips", "cnsMoodChips", "hidePrivateDossierFromAi",
         "photoPreviewImg", "photoResultCard", "photoManualNoteInput", "dossierFullText",
         "trainerModelSelect", "visionModelSelect", "appVersionBadge",
-        "settingFlagSecure", "settingStealthFacade", "settingBgAutoLock", "meteoDetailBox", "solarDetailBox", "uvStatusBadge", "geomagDetailBox", "kpStatusBadge", "airQualityBadge", "airQualityDetailBox", "smartComfortDetailBox",
+        "settingFlagSecure", "settingStealthFacade", "settingBgAutoLock", "meteoDetailBox", "solarDetailBox", "uvStatusBadge", "geomagDetailBox", "kpStatusBadge", "airQualityBadge", "airQualityDetailBox", "smartComfortDetailBox", "vikaWaterQuipBox",
         "calcExprSub", "keyRingRamBadge",
         "visionStyleSelect", "trainerStyleSelect", "settingsAiStyleSelect", "settingsLangSelect",
         "squatPlanTextarea", "weeklyWorkoutTextarea", "coachPushEnabledToggle",

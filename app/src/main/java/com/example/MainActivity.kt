@@ -73,6 +73,7 @@ import androidx.webkit.WebViewAssetLoader
 import com.example.ui.theme.MyApplicationTheme
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -709,22 +710,14 @@ class MainActivity : ComponentActivity() {
             val safeId = exId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(48)
             if (safeId.isBlank()) return@registerForActivityResult
             imageExecutor.execute {
+                var tmpFile: File? = null
                 val ok = runCatching {
-                    val mime = contentResolver.getType(uri).orEmpty().lowercase()
-                    val ext = when {
-                        mime.contains("webp") -> "webp"
-                        mime.contains("gif") -> "gif"
-                        mime.contains("png") -> "png"
-                        mime.contains("mp4") -> "mp4"
-                        mime.contains("webm") -> "webm"
-                        else -> "jpg"
-                    }
                     val dir = File(noBackupFilesDir, "ex_media").apply { mkdirs() }
-                    dir.listFiles()?.filter { it.name.startsWith("${safeId}.") }?.forEach { it.delete() }
-                    val dest = File(dir, "$safeId.$ext")
+                    val temp = File(dir, "$safeId.tmp")
+                    tmpFile = temp
                     val maxBytes = 12L * 1024L * 1024L
                     contentResolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(dest).use { output ->
+                        FileOutputStream(temp).use { output ->
                             val buf = ByteArray(16 * 1024)
                             var total = 0L
                             while (true) {
@@ -734,10 +727,37 @@ class MainActivity : ComponentActivity() {
                                 if (total > maxBytes) throw IllegalStateException("Файл слишком большой (макс 12 МБ)")
                                 output.write(buf, 0, r)
                             }
+                            output.fd.sync()
                         }
                     } ?: return@runCatching false
-                    true
+
+                    val header = ByteArray(64)
+                    val headerLen = temp.inputStream().use { it.read(header) }
+                    if (headerLen < 8) return@runCatching false
+                    val headAscii = String(header, 0, headerLen, Charsets.ISO_8859_1).trimStart().lowercase()
+                    if (headAscii.startsWith("<svg") || headAscii.startsWith("<?xml") ||
+                        headAscii.startsWith("<!doctype") || headAscii.startsWith("<html") ||
+                        headAscii.contains("<svg")
+                    ) {
+                        return@runCatching false
+                    }
+
+                    val ext = detectSafeExerciseMediaExt(header, headerLen) ?: return@runCatching false
+                    if (ext == "webp" || ext == "gif" || ext == "png" || ext == "jpg") {
+                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(temp.absolutePath, opts)
+                        if (opts.outWidth <= 0 || opts.outHeight <= 0 || opts.outWidth > 4096 || opts.outHeight > 4096) {
+                            return@runCatching false
+                        }
+                    }
+
+                    dir.listFiles()?.filter { it.isFile && it.name.startsWith("${safeId}.") && it != temp }?.forEach { it.delete() }
+                    val dest = File(dir, "$safeId.$ext")
+                    temp.renameTo(dest)
                 }.getOrDefault(false)
+                if (!ok) {
+                    runCatching { tmpFile?.delete() }
+                }
                 if (ok) {
                     val quoted = JSONObject.quote(safeId)
                     mainHandler.post {
@@ -908,7 +928,19 @@ class MainActivity : ComponentActivity() {
                                     view: WebView,
                                     request: WebResourceRequest
                                 ): WebResourceResponse? {
-                                    return assetLoader.shouldInterceptRequest(request.url)
+                                    val url = request.url ?: return WebResourceResponse(
+                                        "text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0))
+                                    )
+                                    val scheme = url.scheme.orEmpty().lowercase()
+                                    if (scheme == "data" || scheme == "blob") {
+                                        return null
+                                    }
+                                    if (scheme == "https" && url.host == "appassets.androidplatform.net") {
+                                        return assetLoader.shouldInterceptRequest(url)
+                                    }
+                                    return WebResourceResponse(
+                                        "text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0))
+                                    )
                                 }
 
                                 override fun shouldOverrideUrlLoading(
@@ -1343,6 +1375,36 @@ class MainActivity : ComponentActivity() {
 
     fun launchVikaGreetingVideoPicker(callbackName: String) {
         launchVikaVideoSlotPicker(VikaCallManager.SLOT_VIDEO_GREETING, callbackName)
+    }
+
+    internal fun detectSafeExerciseMediaExt(header: ByteArray, len: Int): String? {
+        if (len >= 12 &&
+            header[0] == 'R'.code.toByte() && header[1] == 'I'.code.toByte() &&
+            header[2] == 'F'.code.toByte() && header[3] == 'F'.code.toByte() &&
+            header[8] == 'W'.code.toByte() && header[9] == 'E'.code.toByte() &&
+            header[10] == 'B'.code.toByte() && header[11] == 'P'.code.toByte()
+        ) return "webp"
+        if (len >= 6 &&
+            header[0] == 'G'.code.toByte() && header[1] == 'I'.code.toByte() && header[2] == 'F'.code.toByte() &&
+            header[3] == '8'.code.toByte() && (header[4] == '7'.code.toByte() || header[4] == '9'.code.toByte()) &&
+            header[5] == 'a'.code.toByte()
+        ) return "gif"
+        if (len >= 8 &&
+            header[0] == 0x89.toByte() && header[1] == 0x50.toByte() && header[2] == 0x4E.toByte() && header[3] == 0x47.toByte() &&
+            header[4] == 0x0D.toByte() && header[5] == 0x0A.toByte() && header[6] == 0x1A.toByte() && header[7] == 0x0A.toByte()
+        ) return "png"
+        if (len >= 3 &&
+            header[0] == 0xFF.toByte() && header[1] == 0xD8.toByte() && header[2] == 0xFF.toByte()
+        ) return "jpg"
+        if (len >= 12 &&
+            header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
+            header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()
+        ) return "mp4"
+        if (len >= 4 &&
+            header[0] == 0x1A.toByte() && header[1] == 0x45.toByte() &&
+            header[2] == 0xDF.toByte() && header[3] == 0xA3.toByte()
+        ) return "webm"
+        return null
     }
 
     fun launchExerciseMediaPicker(exId: String) {

@@ -228,11 +228,21 @@
         }
     }
 
+    function deloadSets(base) {
+        return Math.max(1, Math.round(Math.max(1, Number(base) || 1) * 0.6));
+    }
+
+    function monoNow() {
+        return (typeof performance !== "undefined" && typeof performance.now === "function")
+            ? performance.now()
+            : Date.now();
+    }
+
     function getPhaseInfo(week) {
         const w = Math.max(1, Math.min(52, Number(week) || 1));
         if (w <= 2) return { code: "m1_12", label: "Месяц 1 (нед. 1–2): старт без насилия", isDeload: false };
         if (w <= 4) return { code: "m1_34", label: "Месяц 1 (нед. 3–4): закрепляем базу", isDeload: false };
-        if (w === 5) return { code: "deload5", label: "Разгрузочная неделя (−40% подходов)", isDeload: true };
+        if (w === 5) return { code: "deload5", label: `Разгрузочная неделя (−40% подходов, минимум ${deloadSets(1)})`, isDeload: true };
         if (w <= 9) return { code: "m2", label: "Месяц 2 (нед. 6–9): чистые повторы и брусья", isDeload: false };
         return { code: "m3", label: "Месяц 3+ (нед. 10–12+): рост силы и объёма", isDeload: false };
     }
@@ -782,7 +792,7 @@
         const el = document.getElementById("sabGlobalSwClock");
         const btn = document.getElementById("sabGlobalSwBtn");
         const totalSec = workoutSwRunning
-            ? (workoutSwElapsedMs + (Date.now() - workoutSwStartMs)) / 1000
+            ? (workoutSwElapsedMs + (monoNow() - workoutSwStartMs)) / 1000
             : workoutSwElapsedMs / 1000;
         if (el) el.textContent = formatClock(totalSec);
         if (btn) {
@@ -791,17 +801,49 @@
         }
     }
 
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden) {
+                stopFrameAnimation();
+                if (workoutSwTickId) {
+                    clearInterval(workoutSwTickId);
+                    workoutSwTickId = null;
+                }
+                if (exSwTickId) {
+                    clearInterval(exSwTickId);
+                    exSwTickId = null;
+                }
+            } else if (window.activeModuleId === "workout") {
+                startFrameAnimationForOpenCard();
+                if (workoutSwRunning && !workoutSwTickId) {
+                    workoutSwTickId = setInterval(updateGlobalStopwatchDom, 500);
+                    updateGlobalStopwatchDom();
+                }
+                if (exSwRunningId && !exSwTickId) {
+                    const id = exSwRunningId;
+                    exSwTickId = setInterval(() => {
+                        const live = exSwElapsedSec + Math.round((monoNow() - exSwStartMs) / 1000);
+                        const c = document.getElementById(`sabExSwClock_${id}`);
+                        if (c) c.textContent = formatClock(live);
+                        const cp = document.getElementById(`sabExSwCopy_${id}`);
+                        if (cp) cp.textContent = `Вписать ${live} с`;
+                    }, 500);
+                }
+            }
+        });
+    }
+
     window.toggleSabGlobalStopwatch = () => {
         if (!window.assertVaultUnlocked || !window.assertVaultUnlocked()) return;
         window.haptic && window.haptic(25);
         if (!workoutSwRunning) {
             workoutSwRunning = true;
-            workoutSwStartMs = Date.now();
+            workoutSwStartMs = monoNow();
             if (workoutSwTickId) clearInterval(workoutSwTickId);
             workoutSwTickId = setInterval(updateGlobalStopwatchDom, 500);
             updateGlobalStopwatchDom();
         } else {
-            workoutSwElapsedMs += Date.now() - workoutSwStartMs;
+            workoutSwElapsedMs += Math.max(0, monoNow() - workoutSwStartMs);
             workoutSwRunning = false;
             if (workoutSwTickId) {
                 clearInterval(workoutSwTickId);
@@ -840,15 +882,15 @@
     window.toggleSabExStopwatch = (exId) => {
         const isSameRunning = exSwRunningId === exId;
         if (isSameRunning) {
-            exSwElapsedSec += Math.round((Date.now() - exSwStartMs) / 1000);
+            exSwElapsedSec += Math.max(0, Math.round((monoNow() - exSwStartMs) / 1000));
             stopExStopwatch();
         } else {
             stopExStopwatch();
             exSwRunningId = exId;
-            exSwStartMs = Date.now();
+            exSwStartMs = monoNow();
             exSwElapsedSec = 0;
             exSwTickId = setInterval(() => {
-                const live = exSwElapsedSec + Math.round((Date.now() - exSwStartMs) / 1000);
+                const live = exSwElapsedSec + Math.max(0, Math.round((monoNow() - exSwStartMs) / 1000));
                 const c = document.getElementById(`sabExSwClock_${exId}`);
                 if (c) c.textContent = formatClock(live);
                 const cp = document.getElementById(`sabExSwCopy_${exId}`);
@@ -865,7 +907,7 @@
 
     window.copySabExSwToFact = (exId) => {
         const live = exSwRunningId === exId
-            ? exSwElapsedSec + Math.round((Date.now() - exSwStartMs) / 1000)
+            ? exSwElapsedSec + Math.max(0, Math.round((monoNow() - exSwStartMs) / 1000))
             : exSwElapsedSec;
         const factBox = document.getElementById(`sabFactForm_${exId}`);
         if (factBox) factBox.style.display = "flex";
@@ -963,6 +1005,16 @@
         box.style.display = box.style.display === "none" ? "flex" : "none";
     };
 
+    window.sabClearShoulderBlock = () => {
+        if (!window.assertVaultUnlocked || !window.assertVaultUnlocked()) return;
+        const st = ensureState();
+        st.shoulderPainBlocked = false;
+        st.shoulderPainScore = 0;
+        window.saveUIState && window.saveUIState();
+        window.renderSabProgramUI();
+        window.showToast && window.showToast("✅ Ограничение снято (боль ≤ 2/10). Двигайся аккуратно!");
+    };
+
     window.sabSaveCustomFact = (dayKey, exId) => {
         const fact = (document.getElementById(`sabFactText_${exId}`)?.value || "").trim().slice(0, 80);
         const painRaw = document.getElementById(`sabFactPain_${exId}`)?.value;
@@ -972,9 +1024,14 @@
             window.showToast && window.showToast("Напиши, сколько реально сделал!");
             return;
         }
+        if (pain > 2) {
+            const st = ensureState();
+            st.shoulderPainBlocked = true;
+            st.shoulderPainScore = pain;
+        }
         markExerciseStatus(dayKey, exId, "partial", { fact, pain, note });
         if (pain > 2) {
-            window.showToast && window.showToast("🩹 Боль в плече > 2! Убираем брусья и полный хват, береги связки!");
+            window.showToast && window.showToast("🩹 Боль в плече > 2! Прогрессия заблокирована (+1 нед на паузе), убираем брусья и полный хват!");
         } else {
             window.showToast && window.showToast("≈ Свой факт записан!");
         }
@@ -1010,6 +1067,11 @@
     };
 
     window.sabAdjustProgramWeek = (delta) => {
+        const st = ensureState();
+        if (delta > 0 && st && st.shoulderPainBlocked) {
+            window.showToast && window.showToast("🩹 Повышение недели заблокировано из-за боли в плече > 2/10! Сначала сними блок.");
+            return;
+        }
         if (window.adjustSquatWeek) {
             window.adjustSquatWeek(delta);
         } else if (window.AppState && AppState.workoutPlan) {
@@ -1106,6 +1168,14 @@
         const lastSess = st.sessionLogs.length ? st.sessionLogs[st.sessionLogs.length - 1] : null;
         const lastSessTxt = lastSess ? `Последняя: ${formatClock(lastSess.durationSec)} (${lastSess.date})` : "Пока нет замеров";
 
+        const shoulderBlockedBanner = st.shoulderPainBlocked ? `
+            <div class="card bg-dark text-danger flex-col gap-1" style="padding:8px; border-color:var(--danger); line-height:1.35;">
+                <div class="font-bold">🩹 Боль в плече (${Number(st.shoulderPainScore || 3)}/10): повышение недели заблокировано</div>
+                <div class="text-xs">Брусья/широкий хват на паузе. Делай только упор (замри и держи) или тягу к животу без боли.</div>
+                <button type="button" class="btn btn-outline btn-xs sab-touch-btn mt-1" onclick="sabClearShoulderBlock()">Снять блок (боль ≤ 2)</button>
+            </div>
+        ` : "";
+
         const topBarHtml = `
             <div class="card flex-col gap-2 mb-2" style="border-color:rgba(56,189,248,0.45);">
                 <div class="flex justify-between align-center gap-2" style="flex-wrap:wrap;">
@@ -1114,10 +1184,11 @@
                     </div>
                     <span class="badge-pill text-xs">${escapeHtml(ph.isDeload ? "Разгрузка −40%" : ph.label.split(":")[0])}</span>
                 </div>
+                ${shoulderBlockedBanner}
                 <div class="sab-sw-bar">
                     <div>
                         <div class="text-xs text-muted">Общий секундомер</div>
-                        <div id="sabGlobalSwClock" class="sab-sw-clock">${formatClock(workoutSwRunning ? (workoutSwElapsedMs + (Date.now() - workoutSwStartMs)) / 1000 : workoutSwElapsedMs / 1000)}</div>
+                        <div id="sabGlobalSwClock" class="sab-sw-clock">${formatClock(workoutSwRunning ? (workoutSwElapsedMs + (monoNow() - workoutSwStartMs)) / 1000 : workoutSwElapsedMs / 1000)}</div>
                     </div>
                     <button type="button" id="sabGlobalSwBtn" class="btn ${workoutSwRunning ? "btn-danger" : "btn-success"} btn-sm sab-touch-btn" onclick="toggleSabGlobalStopwatch()">
                         ${workoutSwRunning ? "⏹ Стоп (сохранить)" : "▶ Начать тренировку"}
@@ -1126,7 +1197,7 @@
                 <div class="text-xs text-muted">${escapeHtml(lastSessTxt)} · Отдых между подходами строго по самочувствию, без пищалок.</div>
                 <div class="grid-2 gap-1">
                     <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabAdjustProgramWeek(-1)">−1 нед</button>
-                    <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabAdjustProgramWeek(1)">+1 нед</button>
+                    <button type="button" class="btn btn-outline btn-xs sab-touch-btn" ${st.shoulderPainBlocked ? "disabled" : ""} onclick="sabAdjustProgramWeek(1)">${st.shoulderPainBlocked ? "🔒 +1 нед (плечо)" : "+1 нед"}</button>
                     <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabShiftCyclePlusOne()">Сдвинуть +1 день</button>
                     <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabToggleSplitMode()">${split === "four_day" ? "🔁 Через день" : "📅 4 дня в неделю"}</button>
                 </div>
@@ -1149,7 +1220,7 @@
                     if (exOpen) {
                         const timedHtml = ex.timedSec > 0 ? `
                             <div class="sab-ex-sw">
-                                <span id="sabExSwClock_${escapeHtml(ex.id)}" class="sab-ex-sw-clock">${formatClock(exSwRunningId === ex.id ? exSwElapsedSec + Math.round((Date.now() - exSwStartMs) / 1000) : 0)}</span>
+                                <span id="sabExSwClock_${escapeHtml(ex.id)}" class="sab-ex-sw-clock">${formatClock(exSwRunningId === ex.id ? exSwElapsedSec + Math.round((monoNow() - exSwStartMs) / 1000) : 0)}</span>
                                 <button type="button" id="sabExSwBtn_${escapeHtml(ex.id)}" class="btn btn-outline btn-xs sab-touch-btn" onclick="toggleSabExStopwatch('${escapeHtml(ex.id)}')">${exSwRunningId === ex.id ? "⏹ Стоп" : "▶ Старт"}</button>
                                 <button type="button" id="sabExSwCopy_${escapeHtml(ex.id)}" class="btn btn-primary btn-xs sab-touch-btn" onclick="copySabExSwToFact('${escapeHtml(ex.id)}')">Вписать сек</button>
                             </div>

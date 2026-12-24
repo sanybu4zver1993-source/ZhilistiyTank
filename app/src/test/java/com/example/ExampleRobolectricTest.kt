@@ -6960,7 +6960,7 @@ class ExampleRobolectricTest {
 
     // 5. Core UX features + 2-phase chair SVGs
     org.junit.Assert.assertTrue(sabJs.contains("sabGlobalSwClock"))
-    org.junit.Assert.assertTrue(sabJs.contains("Разгрузочная неделя (−40% подходов)"))
+    org.junit.Assert.assertTrue(sabJs.contains("Разгрузочная неделя (−40% подходов"))
     org.junit.Assert.assertTrue(sabJs.contains("1→2→3→4"))
     org.junit.Assert.assertTrue(sabJs.contains("4→3→2→1"))
     org.junit.Assert.assertTrue(sabJs.contains("Выполнил полностью"))
@@ -6978,7 +6978,161 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(html.contains("id=\"smartComfortDetailBox\""))
     org.junit.Assert.assertTrue(html.contains("https://air-quality-api.open-meteo.com"))
     org.junit.Assert.assertTrue(appJs.contains("fetchAirQualityAsyncWithTz"))
-    org.junit.Assert.assertTrue(appJs.contains("air_quality: lastAirQualitySnapshot"))
+    org.junit.Assert.assertTrue(appJs.contains("air_quality: pickAllowedFields(lastAirQualitySnapshot,"))
+  }
+
+  @Test
+  fun vikaWaterQuips_unlockedOnly_neutralNotifications_andAirQualityCityCoords() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+
+    // 1. All 12 lively water quips exist + non-repeating picker + lockscreen wipe
+    val expectedQuips = listOf(
+      "Саня, ебани 10 глотков, нахуй, только не обрыгайся!",
+      "Тормозни, тигр, залей в бак 10 глотков — не сохни как таранка!",
+      "Мега Пупсик, хуярь воды, мозги на сухую скрипят!",
+      "10 глотков, бля, и погнали дальше — креатин сам себя не промоет!",
+      "Пей, Саня, пей — почки тебе потом спасибо скажут, а я в щёчку чмокну!",
+      "Завязывай тупить в экран, 10 глотков воды живо!",
+      "В организме засуха, нахуй! Опрокинь полстакана прямо щас!",
+      "Котёнок, водичка сама себя не выпьет — делай 10 хороших глотков!",
+      "Не пизди, что не хочется — 10 глотков по-братски, потом жми дальше!",
+      "Глотай, сладкий, это всего лишь вода — не сдохнешь, зато башка прояснится!",
+      "Слей паузу в горло: 10 глотков, и плечи выпрями, не сутулься!",
+      "Саня, бак пустеет! Долей воды, а то кровь как кисель станет!"
+    )
+    expectedQuips.forEach { q ->
+      org.junit.Assert.assertTrue("Missing quip in app.js: $q", appJs.contains(q))
+    }
+    org.junit.Assert.assertTrue(html.contains("id=\"vikaWaterQuipBox\""))
+    org.junit.Assert.assertTrue(appJs.contains("function pickNonRepeatingQuip("))
+    org.junit.Assert.assertTrue(appJs.contains("window.resetVikaQuipRotation()"))
+    org.junit.Assert.assertTrue(appJs.contains("\"vikaWaterQuipBox\""))
+
+    // 2. System/lockscreen water notifications stay strictly neutral (no profanity / no personal name)
+    val prompts = listOf(
+      WaterSyncBus.buildSipReminderCopy(todayMl = 0, normMl = 3000, goal = "cut", hourOfDay = 9),
+      WaterSyncBus.buildSipReminderCopy(todayMl = 800, normMl = 3000, goal = "cut", hourOfDay = 14),
+      WaterSyncBus.buildSipReminderCopy(todayMl = 2500, normMl = 3000, goal = "cut", hourOfDay = 21),
+      WaterSyncBus.buildSipReminderCopy(todayMl = 3100, normMl = 3000, goal = "cut", hourOfDay = 18)
+    )
+    val forbiddenInNotif = listOf("нахуй", "хуярь", "бля", "пизди", "Саня", "Мега Пупсик", "обрыг")
+    prompts.forEach { p ->
+      val combined = "${p.title} ${p.body}"
+      forbiddenInNotif.forEach { bad ->
+        org.junit.Assert.assertFalse("Unsafe text leaked into system notification: $bad", combined.contains(bad, ignoreCase = true))
+      }
+    }
+
+    // 3. Air quality call uses saved city coordinates (not GPS) and native bridge routed via ResilientNetwork
+    org.junit.Assert.assertTrue(appJs.contains("fetchAirQualityAsyncWithTz(city.coords[0], city.coords[1]"))
+  }
+
+  @Test
+  fun seniorAudit_forTts_mediaMagicBytes_markerLeaks_andHonestAirQuality() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    val sabJs = context.assets.open("sab_program.js").bufferedReader().use { it.readText() }
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+
+    // 1. VikaCallManager.forTts() expands abbreviations, strips markers/Markdown/emoji/Latin, trims cleanly
+    val marker = "SECRET_MARKER_XYZ_918273"
+    val ttsSample = VikaCallManager.forTts(
+      "**SAB** готов! [PRIVATE]${marker}[/PRIVATE] PM2.5 норм, PM10 тихо, EAQI 22, CO низкий, NO₂ и O₃ чисто. " +
+        "SPF не нужен, Kp спокойный, PVT тест ок, TTS работает (шум debugInfo). 😈🔥"
+    )
+    org.junit.Assert.assertFalse("PRIVATE marker leaked into TTS output", ttsSample.contains(marker))
+    org.junit.Assert.assertTrue(ttsSample.contains("САБ"))
+    org.junit.Assert.assertTrue(ttsSample.contains("пэ эм два и пять"))
+    org.junit.Assert.assertTrue(ttsSample.contains("пэ эм десять"))
+    org.junit.Assert.assertTrue(ttsSample.contains("индекс воздуха"))
+    org.junit.Assert.assertTrue(ttsSample.contains("угарный газ"))
+    org.junit.Assert.assertTrue(ttsSample.contains("диоксид азота"))
+    org.junit.Assert.assertTrue(ttsSample.contains("озон"))
+    org.junit.Assert.assertTrue(ttsSample.contains("спф"))
+    org.junit.Assert.assertTrue(ttsSample.contains("ка пэ"))
+    org.junit.Assert.assertTrue(ttsSample.contains("тест реакции"))
+    org.junit.Assert.assertTrue(ttsSample.contains("голос"))
+    org.junit.Assert.assertFalse(ttsSample.contains("debugInfo"))
+    org.junit.Assert.assertFalse(ttsSample.contains("😈"))
+    org.junit.Assert.assertFalse(ttsSample.contains("**"))
+
+    // Long text trims on sentence boundary and blank falls back safely
+    val longTts = VikaCallManager.forTts(
+      "Первое короткое предложение про дыхание и воду. " +
+        "Второе длинное предложение про тренировку на турнике и плавный темп повторений. " +
+        "Третье завершающее предложение.",
+      maxChars = 90
+    )
+    org.junit.Assert.assertTrue(longTts.length <= 90)
+    org.junit.Assert.assertTrue(longTts.endsWith("."))
+    org.junit.Assert.assertEquals(
+      "Саня, я на связи. Продолжаем по плану.",
+      VikaCallManager.forTts("[PRIVATE]${marker}[/PRIVATE]   ***  😈  (foo)")
+    )
+
+    // 2. MainActivity magic-byte validator accepts real headers and rejects SVG/XML/HTML/garbage
+    val act = MainActivity()
+    val webp = "RIFF\u0000\u0000\u0000\u0000WEBP".toByteArray(Charsets.ISO_8859_1)
+    val gif89 = "GIF89a\u0001\u0000".toByteArray(Charsets.ISO_8859_1)
+    val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+    val jpg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0, 0, 0, 0)
+    val mp4 = byteArrayOf(0, 0, 0, 0x18, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(), 'i'.code.toByte(), 's'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte())
+    val webm = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte(), 0x01, 0x00, 0x00, 0x00)
+    val svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".toByteArray(Charsets.UTF_8)
+    val xml = "<?xml version=\"1.0\"?><svg/>".toByteArray(Charsets.UTF_8)
+    val html = "<!doctype html><html><script>alert(1)</script></html>".toByteArray(Charsets.UTF_8)
+    val fake = "GIF8xNOTREAL".toByteArray(Charsets.ISO_8859_1)
+
+    assertEquals("webp", act.detectSafeExerciseMediaExt(webp, webp.size))
+    assertEquals("gif", act.detectSafeExerciseMediaExt(gif89, gif89.size))
+    assertEquals("png", act.detectSafeExerciseMediaExt(png, png.size))
+    assertEquals("jpg", act.detectSafeExerciseMediaExt(jpg, jpg.size))
+    assertEquals("mp4", act.detectSafeExerciseMediaExt(mp4, mp4.size))
+    assertEquals("webm", act.detectSafeExerciseMediaExt(webm, webm.size))
+    org.junit.Assert.assertNull(act.detectSafeExerciseMediaExt(svg, svg.size))
+    org.junit.Assert.assertNull(act.detectSafeExerciseMediaExt(xml, xml.size))
+    org.junit.Assert.assertNull(act.detectSafeExerciseMediaExt(html, html.size))
+    org.junit.Assert.assertNull(act.detectSafeExerciseMediaExt(fake, fake.size))
+
+    // 3. Strict environment whitelist + honest Open-Meteo caption (no categorical "safe to ventilate" promise)
+    org.junit.Assert.assertTrue(appJs.contains("function pickAllowedFields("))
+    org.junit.Assert.assertTrue(appJs.contains("weather: pickAllowedFields(lastWeatherSnapshot,"))
+    org.junit.Assert.assertTrue(appJs.contains("geomagnetic: pickAllowedFields(lastGeomagSnapshot,"))
+    org.junit.Assert.assertTrue(appJs.contains("air_quality: pickAllowedFields(lastAirQualitySnapshot,"))
+    org.junit.Assert.assertTrue(appJs.contains("blackout: pickAllowedFields(window.lastBlackoutSnapshot,"))
+    org.junit.Assert.assertTrue(appJs.contains("Фон по городу, расчётная модель (~11 км). Выхлоп рядом не определяет"))
+    org.junit.Assert.assertFalse(appJs.contains("Можно проветривать спокойно"))
+    org.junit.Assert.assertTrue(aiJs.contains("~11 км"))
+
+    // 4. Stopwatches monotonic + visibilitychange cleanup + deloadSets >= 1 + real shoulderPainBlocked gate
+    org.junit.Assert.assertTrue(sabJs.contains("function deloadSets(base)"))
+    org.junit.Assert.assertTrue(sabJs.contains("Math.max(1, Math.round("))
+    org.junit.Assert.assertTrue(sabJs.contains("function monoNow()"))
+    org.junit.Assert.assertTrue(sabJs.contains("performance.now()"))
+    org.junit.Assert.assertTrue(sabJs.contains("visibilitychange"))
+    org.junit.Assert.assertTrue(sabJs.contains("shoulderPainBlocked"))
+    org.junit.Assert.assertTrue(sabJs.contains("sabClearShoulderBlock"))
+
+    // 5. Marker leak test: neutral water notifications never contain private markers or profanity
+    val notif = WaterSyncBus.buildSipReminderCopy(todayMl = 1200, normMl = 3000, goal = "cut", hourOfDay = 15)
+    org.junit.Assert.assertFalse("${notif.title} ${notif.body}".contains(marker))
+    org.junit.Assert.assertFalse("${notif.title} ${notif.body}".contains("neverSendToCloudAi"))
+
+    // 6. Double-tap UUID idempotency check in WaterSyncBus
+    WaterSyncBus.clearAll(context)
+    val q1 = WaterSyncBus.enqueueFromSource(context, 100, "test_a", slot = 0)
+    val q2 = WaterSyncBus.enqueueFromSource(context, 100, "test_b", slot = 0)
+    assertEquals(100, q1)
+    assertEquals(200, q2)
+    val drained = org.json.JSONArray(WaterSyncBus.peekPendingJson(context, slot = 0))
+    assertEquals(2, drained.length())
+    val ids = (0 until drained.length()).map { drained.getJSONObject(it).getString("id") }
+    assertEquals(2, ids.toSet().size)
+    WaterSyncBus.ackEventsAndSyncDisplay(context, org.json.JSONArray(ids).toString(), 200, slot = 0)
+    assertEquals(0, org.json.JSONArray(WaterSyncBus.peekPendingJson(context, slot = 0)).length())
+    WaterSyncBus.clearAll(context)
   }
 }
 
