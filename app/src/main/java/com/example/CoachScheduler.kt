@@ -2519,9 +2519,9 @@ object CoachScheduler {
     fun buildPhaseEngineHint(cal: Calendar = Calendar.getInstance()): String {
         val minsOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
         return when {
-            minsOfDay in (6 * 60)..(11 * 60 + 14) ->
+            minsOfDay in (6 * 60)..(10 * 60 + 59) ->
                 "Утро (GENUS) · 15–30м · громк. 7–9/15 (после душа и завтрака, снять сонный туман 40 Гц + 13.5 Гц SMR)"
-            minsOfDay in (11 * 60 + 15)..(15 * 60 + 59) ->
+            minsOfDay in (11 * 60)..(15 * 60 + 59) ->
                 "День (Flow) · 20–45м · громк. 6–8/15 (поток 10.2 Гц Alpha -> 14 Гц SMR; сразу после трени — Титан Athlete 10–20м, 5–7/15)"
             minsOfDay in (16 * 60)..(18 * 60 + 59) ->
                 "Врата (Gateway) · 15–25м · громк. 4–6/15 (парасимпатика ~7 Гц; при мышечной боли/усталости — Титан Legacy 20–40м, 6–8/15)"

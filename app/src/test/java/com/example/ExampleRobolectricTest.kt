@@ -3335,11 +3335,20 @@ class ExampleRobolectricTest {
     CoachScheduler.clearAll(context)
 
     try {
-      // 1. VikaCallManager supports 10 slots and "freq" PhaseEngine scenario
-      assertEquals(10, VikaCallManager.MAX_CALL_SLOTS)
+      // 1. VikaCallManager supports 16 slots and all 8 PhaseEngine freq_* scenarios
+      assertEquals(16, VikaCallManager.MAX_CALL_SLOTS)
       assertEquals("freq", VikaCallManager.normalizeScenario("freq"))
       assertEquals("freq", VikaCallManager.normalizeScenario("PhaseEngine"))
       assertEquals("freq", VikaCallManager.normalizeScenario("GENUS"))
+      assertEquals("freq_titan_athlete", VikaCallManager.normalizeScenario("freq_titan_athlete"))
+      assertEquals("freq_titan_legacy", VikaCallManager.normalizeScenario("freq_titan_legacy"))
+      assertEquals("freq_epiphysis", VikaCallManager.normalizeScenario("freq_epiphysis"))
+      org.junit.Assert.assertTrue(VikaCallManager.isFreqScenario("freq_titan_athlete"))
+      org.junit.Assert.assertTrue(VikaCallManager.isFreqScenario("freq_titan_legacy"))
+      org.junit.Assert.assertTrue(VikaCallManager.isFreqScenario("freq_epiphysis"))
+      org.junit.Assert.assertTrue(VikaCallManager.buildPhaseEngineCallPhrase(scenario = "freq_titan_athlete").contains("Титан Атлет"))
+      org.junit.Assert.assertTrue(VikaCallManager.buildPhaseEngineCallPhrase(scenario = "freq_titan_legacy").contains("Титан Легаси"))
+      org.junit.Assert.assertTrue(VikaCallManager.buildPhaseEngineCallPhrase(scenario = "freq_epiphysis").contains("Эпифиз Гамма"))
       org.junit.Assert.assertTrue(VikaCallManager.scenarioLabelRu("freq").contains("PhaseEngine"))
 
       val morningCal = java.util.Calendar.getInstance().apply { set(2026, java.util.Calendar.DECEMBER, 14, 10, 30, 0) }
@@ -3362,6 +3371,13 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertTrue(CoachScheduler.buildPhaseEngineHint(studyCal).contains("Gamma PAC"))
       org.junit.Assert.assertTrue(CoachScheduler.buildPhaseEngineHint(plasmaCal).contains("Plasma"))
       org.junit.Assert.assertTrue(CoachScheduler.buildPhaseEngineHint(nightCal).contains("SWS"))
+
+      val beforeFlowCal = java.util.Calendar.getInstance().apply { set(2026, java.util.Calendar.DECEMBER, 14, 10, 59, 0) }
+      val atFlowStartCal = java.util.Calendar.getInstance().apply { set(2026, java.util.Calendar.DECEMBER, 14, 11, 0, 0) }
+      org.junit.Assert.assertTrue(CoachScheduler.buildPhaseEngineHint(beforeFlowCal).contains("GENUS"))
+      org.junit.Assert.assertTrue(CoachScheduler.buildPhaseEngineHint(atFlowStartCal).contains("Flow"))
+      org.junit.Assert.assertTrue(VikaCallManager.buildPhaseEngineCallPhrase(beforeFlowCal.timeInMillis).contains("Дженус"))
+      org.junit.Assert.assertTrue(VikaCallManager.buildPhaseEngineCallPhrase(atFlowStartCal.timeInMillis).contains("День Флоу"))
 
       val freqReply = VikaCallManager.buildContextualOfflineReply(context, "freq", "Какую частоту включить в PhaseEngine?")
       org.junit.Assert.assertTrue(freqReply.contains("PhaseEngine"))
@@ -5897,7 +5913,11 @@ class ExampleRobolectricTest {
       isGreetingLine = true
     )
     org.junit.Assert.assertTrue(freqPrompt.contains("2–3 коротких разговорных предложения"))
-    org.junit.Assert.assertTrue(freqPrompt.contains("15, 20, 30, 45 или 60 минут"))
+    org.junit.Assert.assertTrue(freqPrompt.contains("на сколько минут включать"))
+    org.junit.Assert.assertTrue(freqPrompt.contains("громкость из 15"))
+    org.junit.Assert.assertTrue(freqPrompt.contains("Эпифиз Gamma PAC"))
+    org.junit.Assert.assertTrue(freqPrompt.contains("Титан Athlete"))
+    org.junit.Assert.assertTrue(freqPrompt.contains("Титан Legacy"))
   }
 
   @Test
@@ -6508,7 +6528,7 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(aiJs.contains("vika-slot-row vika-slot-card"))
     org.junit.Assert.assertTrue(aiJs.contains("vika-slot-top"))
     org.junit.Assert.assertTrue(aiJs.contains("vika-slot-bottom"))
-    org.junit.Assert.assertTrue(aiJs.contains("вкл. · \${total} / 10"))
+    org.junit.Assert.assertTrue(aiJs.contains("вкл. · \${total} / 16"))
     org.junit.Assert.assertTrue(aiJs.contains("usedHours.has(p.hour)"))
 
     // IncomingCallActivity hides restricted-settings button when accessibility is already connected

@@ -2382,6 +2382,22 @@ window.buildWeeklyFeaturePack = (opts = {}) => {
         current_local_date: today,
         current_local_time: currentTime,
         current_weekday: weekday,
+        phase_engine_now: (() => {
+            try {
+                const rec = window.getPhaseEngineRecommendationNow ? window.getPhaseEngineRecommendationNow() : null;
+                return rec ? {
+                    id: rec.id,
+                    name: rec.name,
+                    window: rec.windowText,
+                    duration: rec.duration,
+                    volume: rec.volume,
+                    effect: rec.effect,
+                    situational_alternatives: "После тренировки/стресса: Титан Athlete / Recovery (10–20 мин, 5–7/15). При усталости/боли: Титан Legacy (20–40 мин, 6–8/15)."
+                } : null;
+            } catch (_) {
+                return null;
+            }
+        })(),
         first_recorded_date: firstRecordedDate,
         total_tracked_days: activeDays.length,
         span_days: spanDays,
@@ -4159,7 +4175,7 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
   1) 09:00 Подъём: встать, открыть шторы, выпить тёплой воды -> обычная зарядка + 120 ударов Микулина.
   2) 09:20 Блок с Джефом: ~5–10 мин суглобы поправлять с Джефом + ~10 мин против сколиоза с Джефом -> **10 мин перерыв** -> ~10 мин пресс с Джефом.
   3) **20 мин перерыв** после пресса с Джефом -> дыхание и медитация (**Мориарти**) -> сразу выпить **коллаген натощак + Вит C** -> **душ 20 мин** -> завтрак через **~30 мин** после коллагена (~10:20).
-- PHASEENGINE (АКУСТИЧЕСКИЕ ПРОТОКОЛЫ, ВСЕГДА НАЗЫВАЙ РЕЖИМ + ДЛИТЕЛЬНОСТЬ + ГРОМКОСТЬ ИЗ 15):
+- PHASEENGINE (АКУСТИЧЕСКИЕ ПРОТОКОЛЫ, ВСЕГДА СВЕРЯЙ \`current_local_time\` И ГОТОВОЕ ПОЛЕ \`phase_engine_now\` — НЕ ПУТАЙ РЕЖИМЫ! ВСЕГДА НАЗЫВАЙ РЕЖИМ + ДЛИТЕЛЬНОСТЬ + ГРОМКОСТЬ ИЗ 15):
   1) **Утро (GENUS)** [SUPPORTED]: 06:00–11:00 (для Сани лучше ~10:20 после завтрака и душа, не в мокром душе и не вместо Мориарти!) | 15–30 мин | громк. 7–9/15 (45–60%) | 40 Гц ASSR + 13.5 Гц SMR (убрать сонный туман без стимуляторов).
   2) **День (Flow)** [LIMITED EVIDENCE]: 11:00–16:00 (~11:30–15:30 на кодинг/дела) | 20–45 мин | громк. 6–8/15 (40–55%) | 10.2 Гц Upper-Alpha + 1/f джиттер -> 14 Гц SMR.
   3) **Врата (Gateway)** [EXPERIMENTAL]: 16:00–19:00 (~16:30–18:45 после трени/работы) | 15–25 мин | громк. 4–6/15 (25–40%) | ~7 Гц тета/альфа + 0.1 Гц огибающая (парасимпатика).
@@ -8874,7 +8890,12 @@ function updateVikaSlotsSummaryBadge() {
     const rows = Array.from(document.querySelectorAll("#vikaScheduleSlotsBox .vika-slot-row"));
     const total = rows.length;
     const enabledCount = rows.filter(r => Boolean(r.querySelector(".vika-slot-enabled")?.checked)).length;
-    countBadge.innerText = `${enabledCount} вкл. · ${total} / 10`;
+    countBadge.innerText = `${enabledCount} вкл. · ${total} / 16`;
+}
+
+function isVikaFreqScenario(sc) {
+    const clean = String(sc || "");
+    return clean === "freq" || clean.startsWith("freq_");
 }
 
 function renderVikaScheduleSlots(slots) {
@@ -8886,7 +8907,7 @@ function renderVikaScheduleSlots(slots) {
             { hour: 15, minute: 0, scenario: "workout", enabled: true, mode: "auto" },
             { hour: 21, minute: 0, scenario: "care", enabled: false, mode: "auto" }
         ]
-    ).slice(0, 10);
+    ).slice(0, 16);
     const canDelete = list.length > 1;
     box.innerHTML = list.map((s, idx) => {
         const hh = String(s.hour).padStart(2, "0");
@@ -8911,7 +8932,15 @@ function renderVikaScheduleSlots(slots) {
                     <select class="vika-slot-scenario" aria-label="Сценарий слота ${hh}:${mm}">
                         <option value="morning" ${sc === "morning" ? "selected" : ""}>☀️ Утро и вода</option>
                         <option value="workout" ${sc === "workout" ? "selected" : ""}>💪 Тренировка</option>
-                        <option value="freq" ${sc === "freq" ? "selected" : ""}>🎧 Частоты PhaseEngine</option>
+                        <option value="freq" ${sc === "freq" ? "selected" : ""}>🎧 Частоты PhaseEngine (по часам)</option>
+                        <option value="freq_genus" ${sc === "freq_genus" ? "selected" : ""}>☀️ GENUS (Утро 06–11)</option>
+                        <option value="freq_flow" ${sc === "freq_flow" ? "selected" : ""}>⚡ Flow (День 11–16)</option>
+                        <option value="freq_titan_athlete" ${sc === "freq_titan_athlete" ? "selected" : ""}>🏋️ Титан Athlete (после трени)</option>
+                        <option value="freq_gateway" ${sc === "freq_gateway" ? "selected" : ""}>🌌 Врата Gateway (16–19)</option>
+                        <option value="freq_titan_legacy" ${sc === "freq_titan_legacy" ? "selected" : ""}>🗿 Титан Legacy (усталость/боль)</option>
+                        <option value="freq_epiphysis" ${sc === "freq_epiphysis" ? "selected" : ""}>🔺 Эпифиз Gamma (19–21 учёба)</option>
+                        <option value="freq_ether" ${sc === "freq_ether" ? "selected" : ""}>⚡ Эфир Plasma (20–22)</option>
+                        <option value="freq_sws" ${sc === "freq_sws" ? "selected" : ""}>🌙 Ночь SWS (22–04)</option>
                         <option value="supps" ${sc === "supps" ? "selected" : ""}>💊 Витамины / БАДы</option>
                         <option value="tease" ${sc === "tease" ? "selected" : ""}>😈 Подкол и заряд</option>
                         <option value="care" ${sc === "care" ? "selected" : ""}>❤️ Забота и сон</option>
@@ -8943,7 +8972,7 @@ window.shiftMorningVikaSlotsUI = () => {
         { hour: tCollagen.hour, minute: tCollagen.minute, scenario: "general", enabled: true, mode: "auto" },
         { hour: tSupps.hour, minute: tSupps.minute, scenario: "supps", enabled: true, mode: "auto" },
         ...keepEvening
-    ].slice(0, 10);
+    ].slice(0, 16);
     renderVikaScheduleSlots(updated);
     if (window.saveVikaCallConfigUI) window.saveVikaCallConfigUI(true);
     const fmt = (t) => `${String(t.hour).padStart(2, "0")}:${String(t.minute).padStart(2, "0")}`;
@@ -8952,8 +8981,8 @@ window.shiftMorningVikaSlotsUI = () => {
 
 window.addVikaCallSlotUI = () => {
     const current = readVikaScheduleSlotsFromDom();
-    if (current.length >= 10) {
-        return showToast("⚠️ Достигнут максимум: 10 слотов звонков");
+    if (current.length >= 16) {
+        return showToast("⚠️ Достигнут максимум: 16 слотов звонков");
     }
     const usedHours = new Set(current.map(s => Number(s.hour)));
     const preferred = [
@@ -8979,7 +9008,7 @@ window.addVikaCallSlotUI = () => {
     const hh = String(pick.hour).padStart(2, "0");
     current.push({ hour: pick.hour, minute: 0, scenario: pick.scenario, enabled: true, mode: "auto" });
     renderVikaScheduleSlots(current);
-    showToast(`➕ Добавлен слот ${hh}:00 (${current.length}/10). Нажми «💾 Сохранить»`);
+    showToast(`➕ Добавлен слот ${hh}:00 (${current.length}/16). Нажми «💾 Сохранить»`);
 };
 
 window.removeVikaCallSlotUI = (idx) => {
@@ -9912,8 +9941,8 @@ window.PHASE_ENGINE_PROTOCOLS = [
 window.getPhaseEngineRecommendationNow = (dateObj = new Date()) => {
     const mins = dateObj.getHours() * 60 + dateObj.getMinutes();
     let id = "sws";
-    if (mins >= 6 * 60 && mins <= 11 * 60 + 14) id = "genus";
-    else if (mins >= 11 * 60 + 15 && mins <= 15 * 60 + 59) id = "flow";
+    if (mins >= 6 * 60 && mins <= 10 * 60 + 59) id = "genus";
+    else if (mins >= 11 * 60 && mins <= 15 * 60 + 59) id = "flow";
     else if (mins >= 16 * 60 && mins <= 18 * 60 + 59) id = "gateway";
     else if (mins >= 19 * 60 && mins <= 20 * 60 + 29) id = "epiphysis";
     else if (mins >= 20 * 60 + 30 && mins <= 21 * 60 + 59) id = "ether";
@@ -9964,15 +9993,18 @@ window.applyPhaseEngineCallSlotsUI = () => {
         const cfg = JSON.parse(window.AndroidBridge.getVikaCallConfigJson() || "{}");
         if (!cfg.ok || cfg.locked) return showToast("⚠️ Разблокируй Основной слот сейфа");
         const existing = Array.isArray(cfg.scheduleSlots) ? cfg.scheduleSlots : [];
-        const baseNonFreq = existing.filter(s => String(s?.scenario || "") !== "freq");
+        const baseNonFreq = existing.filter(s => !isVikaFreqScenario(s?.scenario));
         const freqPresets = [
-            { hour: 10, minute: 25, scenario: "freq", enabled: true },
-            { hour: 12, minute: 0, scenario: "freq", enabled: true },
-            { hour: 16, minute: 45, scenario: "freq", enabled: true },
-            { hour: 20, minute: 30, scenario: "freq", enabled: true },
-            { hour: 22, minute: 0, scenario: "freq", enabled: true }
+            { hour: 10, minute: 25, scenario: "freq_genus", enabled: true, mode: "ai" },
+            { hour: 12, minute: 0, scenario: "freq_flow", enabled: true, mode: "ai" },
+            { hour: 15, minute: 40, scenario: "freq_titan_athlete", enabled: true, mode: "ai" },
+            { hour: 16, minute: 45, scenario: "freq_gateway", enabled: true, mode: "ai" },
+            { hour: 18, minute: 15, scenario: "freq_titan_legacy", enabled: true, mode: "ai" },
+            { hour: 19, minute: 15, scenario: "freq_epiphysis", enabled: true, mode: "ai" },
+            { hour: 20, minute: 30, scenario: "freq_ether", enabled: true, mode: "ai" },
+            { hour: 22, minute: 0, scenario: "freq_sws", enabled: true, mode: "ai" }
         ];
-        const merged = sortVikaSlotsChronologically([...baseNonFreq, ...freqPresets]).slice(0, 10);
+        const merged = sortVikaSlotsChronologically([...baseNonFreq, ...freqPresets]).slice(0, 16);
         const payload = {
             enabled: true,
             callerLabel: cfg.callerLabel || "Вика-тренер 🔥",
@@ -9991,7 +10023,7 @@ window.applyPhaseEngineCallSlotsUI = () => {
         const saved = JSON.parse(window.AndroidBridge.saveVikaCallConfig(JSON.stringify(payload)) || "{}");
         if (saved.ok) {
             if (window.loadVikaCallUI) window.loadVikaCallUI();
-            showToast("🎧 Добавлены 5 звонков PhaseEngine (10:25, 12:00, 16:45, 20:30, 22:00)!");
+            showToast("🎧 Добавлены все 8 звонков PhaseEngine (включая Эпифиз и оба Титана)!");
         }
     } catch (e) {
         showToast("❌ " + (e?.message || e));

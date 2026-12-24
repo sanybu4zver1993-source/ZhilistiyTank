@@ -1219,7 +1219,7 @@
                             </div>
                         </div>
                         <div id="phaseEngineNowBox" class="card bg-dark flex-col gap-1" style="padding:8px; border-color:rgba(0,229,255,0.3);"></div>
-                        <button type="button" class="btn btn-success btn-sm" onclick="triggerPhaseEngineComboUI()">🎧 Частотный звонок (5 слотов + тест)</button>
+                        <button type="button" class="btn btn-success btn-sm" onclick="triggerPhaseEngineComboUI()">🎧 Частотный звонок (8 слотов + тест)</button>
                         <details>
                             <summary class="text-xs font-bold text-primary" style="cursor:pointer; min-height:48px; display:flex; align-items:center;">📖 Открыть все 8 протоколов ▾</summary>
                             <div id="phaseEnginePassportList" class="flex-col gap-2 mt-2"></div>
@@ -1902,7 +1902,7 @@
                                 <summary class="settings-acc-summary text-primary">
                                     <span class="settings-acc-title">⏰ Слоты звонков</span>
                                     <span class="settings-acc-right">
-                                        <span id="vikaSlotsCountBadge" class="badge-pill text-xs">3 / 10</span>
+                                        <span id="vikaSlotsCountBadge" class="badge-pill text-xs">3 / 16</span>
                                         <span class="settings-acc-chevron" aria-hidden="true">▾</span>
                                     </span>
                                 </summary>
@@ -1977,7 +1977,15 @@
                                         <select id="vikaScenarioSelect">
                                             <option value="morning">☀️ Утро</option>
                                             <option value="workout">💪 Тренировка</option>
-                                            <option value="freq">🎧 Частоты PhaseEngine</option>
+                                            <option value="freq">🎧 Частоты PhaseEngine (по часам)</option>
+                                            <option value="freq_genus">☀️ GENUS (Утро 06–11)</option>
+                                            <option value="freq_flow">⚡ Flow (День 11–16)</option>
+                                            <option value="freq_titan_athlete">🏋️ Титан Athlete (после трени)</option>
+                                            <option value="freq_gateway">🌌 Врата Gateway (16–19)</option>
+                                            <option value="freq_titan_legacy">🗿 Титан Legacy (усталость/боль)</option>
+                                            <option value="freq_epiphysis">🔺 Эпифиз Gamma (19–21 учёба)</option>
+                                            <option value="freq_ether">⚡ Эфир Plasma (20–22)</option>
+                                            <option value="freq_sws">🌙 Ночь SWS (22–04)</option>
                                             <option value="supps">💊 Витамины / БАДы</option>
                                             <option value="tease">😈 Подкол</option>
                                             <option value="care">❤️ Забота и вода</option>
