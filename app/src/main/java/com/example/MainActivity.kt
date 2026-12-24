@@ -3703,6 +3703,360 @@ class WebAppInterface(
         callOpenAiCompatAsync(endpointUrl, keyOrRole, probeBody, 15_000L, callbackName)
     }
 
+    private fun resolveSecretOrPoolProfile(keyOrToken: String): String {
+        val raw = keyOrToken.trim()
+        if (raw.startsWith("__POOL_PROFILE__:")) {
+            val profId = raw.removePrefix("__POOL_PROFILE__:").trim()
+            if (profId.isNotEmpty() && VaultManager.hasActiveSession()) {
+                return VaultManager.getAiPoolProfileById(profId)?.apiKey.orEmpty().trim()
+            }
+            return ""
+        }
+        return resolveGeminiSecret(raw)
+    }
+
+    private fun extractGeminiReplyPreview(rawBody: String): String {
+        if (rawBody.isBlank()) return ""
+        return runCatching {
+            val root = JSONObject(rawBody)
+            val parts = root.optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+            val sb = StringBuilder()
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    val p = parts.optJSONObject(i) ?: continue
+                    if (p.optBoolean("thought", false)) continue
+                    val t = p.optString("text", "")
+                    if (t.isNotBlank()) sb.append(t)
+                }
+            }
+            AiModelPolicy.stripThinkingBlocks(sb.toString())
+        }.getOrDefault("")
+    }
+
+    private fun defaultChatEndpointForProvider(providerTag: String): String = when (providerTag.trim().lowercase()) {
+        "groq" -> "https://api.groq.com/openai/v1/chat/completions"
+        "openrouter" -> "https://openrouter.ai/api/v1/chat/completions"
+        "nvidia" -> "https://integrate.api.nvidia.com/v1/chat/completions"
+        "mistral" -> "https://api.mistral.ai/v1/chat/completions"
+        "github" -> "https://models.github.ai/inference/chat/completions"
+        "requesty" -> "https://router.requesty.ai/v1/chat/completions"
+        "zai" -> "https://api.z.ai/api/paas/v4/chat/completions"
+        "cohere" -> "https://api.cohere.ai/compatibility/v1/chat/completions"
+        "ovhcloud" -> "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions"
+        "termux_local" -> "http://127.0.0.1:11434/v1/chat/completions"
+        "grok" -> "https://api.x.ai/v1/chat/completions"
+        else -> ""
+    }
+
+    @JavascriptInterface
+    fun fetchProviderModelsAsync(
+        providerTag: String,
+        endpointUrl: String,
+        keyOrToken: String,
+        role: String,
+        callbackName: String
+    ) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).put("error", "Сейф заблокирован").toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
+        networkExecutor.execute {
+            val prov = AiModelPolicy.resolveProviderFromUrlOrTag(endpointUrl, providerTag)
+            val cleanUrl = endpointUrl.trim().ifBlank { defaultChatEndpointForProvider(prov) }
+            val cleanKey = resolveSecretOrPoolProfile(keyOrToken)
+            val normRole = role.trim().lowercase().ifEmpty { AiModelPolicy.ROLE_CHAT }
+            val isLoop = prov == "termux_local" ||
+                cleanUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
+                cleanUrl.startsWith("https://127.0.0.1", ignoreCase = true)
+            val isKeyless = isLoop || prov == "ovhcloud"
+
+            val fallbackList = AiModelPolicy.getCascadeForProvider(prov, normRole)
+            val fallbackDetails = JSONArray().apply {
+                fallbackList.forEach { mId ->
+                    val (tier, pLabel) = AiModelPolicy.inferModelPricing(prov, mId, null, cleanUrl)
+                    put(
+                        AiModelPolicy.DiscoveredModelInfo(
+                            id = mId,
+                            displayName = mId,
+                            pricingTier = tier,
+                            pricingLabel = pLabel,
+                            supportsVision = normRole == AiModelPolicy.ROLE_VISION,
+                            contextLength = 0
+                        ).toJson()
+                    )
+                }
+            }
+
+            if (!isKeyless && cleanKey.isBlank()) {
+                invokeJsCallback(
+                    callbackName,
+                    JSONObject()
+                        .put("ok", false)
+                        .put("provider", prov)
+                        .put("error", "Сначала вставь API ключ для ${prov.uppercase()}")
+                        .put("fallbackModels", JSONArray(fallbackList))
+                        .put("fallbackDetails", fallbackDetails)
+                        .put("sessionGen", capturedGen)
+                        .toString()
+                )
+                return@execute
+            }
+
+            val modelsUrl = AiModelPolicy.resolveModelsListUrl(prov, cleanUrl)
+            if (modelsUrl.isBlank()) {
+                val msg = if (prov == "cloudflare") {
+                    "Укажи Cloudflare Account ID для загрузки каталога"
+                } else {
+                    "Укажи Endpoint URL для загрузки моделей"
+                }
+                invokeJsCallback(
+                    callbackName,
+                    JSONObject()
+                        .put("ok", false)
+                        .put("fallback", true)
+                        .put("provider", prov)
+                        .put("error", msg)
+                        .put("fallbackModels", JSONArray(fallbackList))
+                        .put("fallbackDetails", fallbackDetails)
+                        .put("sessionGen", capturedGen)
+                        .toString()
+                )
+                return@execute
+            }
+
+            if (isLoop && !ResilientNetwork.isLoopbackEndpointReachable(cleanUrl, 250)) {
+                invokeJsCallback(
+                    callbackName,
+                    JSONObject()
+                        .put("ok", false)
+                        .put("fallback", true)
+                        .put("provider", prov)
+                        .put("error", "Локальный сервер Termux 127.0.0.1 не отвечает")
+                        .put("fallbackModels", JSONArray(fallbackList))
+                        .put("fallbackDetails", fallbackDetails)
+                        .put("sessionGen", capturedGen)
+                        .toString()
+                )
+                return@execute
+            }
+
+            val headers = when {
+                prov == "google" -> mapOf("x-goog-api-key" to cleanKey)
+                cleanKey.isNotBlank() -> mapOf("Authorization" to "Bearer $cleanKey")
+                else -> emptyMap()
+            }
+
+            val tStart = SystemClock.elapsedRealtime()
+            var resp = ResilientNetwork.get(
+                urlString = modelsUrl,
+                headers = headers,
+                connectTimeoutMs = if (isLoop) 3_000 else 12_000,
+                readTimeoutMs = if (isLoop) 6_000 else 18_000,
+                allowLoopback = isLoop
+            )
+            if (!resp.ok && prov == "github" && resp.status == 404) {
+                resp = ResilientNetwork.get(
+                    urlString = "https://models.github.ai/models",
+                    headers = headers,
+                    connectTimeoutMs = 12_000,
+                    readTimeoutMs = 18_000,
+                    allowLoopback = false
+                )
+            }
+            val ms = SystemClock.elapsedRealtime() - tStart
+
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@execute
+            }
+
+            if (resp.ok) {
+                val parsed = AiModelPolicy.parseProviderModelsCatalog(prov, cleanUrl, normRole, resp.body)
+                if (parsed.isNotEmpty()) {
+                    val idsArr = JSONArray()
+                    val detailsArr = JSONArray()
+                    parsed.forEach { info ->
+                        idsArr.put(info.id)
+                        detailsArr.put(info.toJson())
+                    }
+                    invokeJsCallback(
+                        callbackName,
+                        JSONObject()
+                            .put("ok", true)
+                            .put("fallback", false)
+                            .put("provider", prov)
+                            .put("status", resp.status)
+                            .put("ms", ms)
+                            .put("via", resp.resolvedVia)
+                            .put("keyTag", if (cleanKey.isNotEmpty()) VaultManager.maskSecret(cleanKey) else "без ключа")
+                            .put("models", idsArr)
+                            .put("modelDetails", detailsArr)
+                            .put("sessionGen", capturedGen)
+                            .toString()
+                    )
+                    return@execute
+                }
+            }
+
+            val errDetail = extractGeminiErrorMsg(resp.body).ifBlank { resp.error }.ifBlank { "HTTP ${resp.status}" }
+            val authFailed = resp.status == 401 || resp.status == 403
+            invokeJsCallback(
+                callbackName,
+                JSONObject()
+                    .put("ok", false)
+                    .put("fallback", !authFailed)
+                    .put("authFailed", authFailed)
+                    .put("provider", prov)
+                    .put("status", resp.status)
+                    .put("ms", ms)
+                    .put("via", resp.resolvedVia)
+                    .put("error", if (authFailed) "HTTP ${resp.status}: ключ отклонён ($errDetail)" else errDetail)
+                    .put("note", if (authFailed) "" else "Показан базовый набор ($errDetail)")
+                    .put("fallbackModels", JSONArray(fallbackList))
+                    .put("fallbackDetails", fallbackDetails)
+                    .put("sessionGen", capturedGen)
+                    .toString()
+            )
+        }
+    }
+
+    @JavascriptInterface
+    fun testSingleModelProbeAsync(
+        providerTag: String,
+        endpointUrl: String,
+        keyOrToken: String,
+        modelId: String,
+        thinkingDisabled: Boolean,
+        callbackName: String
+    ) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).put("error", "Сейф заблокирован").toString())
+            return
+        }
+        val capturedGen = VaultManager.getSessionGeneration()
+        networkExecutor.execute {
+            val prov = AiModelPolicy.resolveProviderFromUrlOrTag(endpointUrl, providerTag)
+            val cleanModel = modelId.trim()
+            val cleanUrl = endpointUrl.trim().ifBlank { defaultChatEndpointForProvider(prov) }
+            val cleanKey = resolveSecretOrPoolProfile(keyOrToken)
+            val isLoop = prov == "termux_local" ||
+                cleanUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
+                cleanUrl.startsWith("https://127.0.0.1", ignoreCase = true)
+            val isAnonymousOvh = prov == "ovhcloud" || cleanUrl.contains("kepler.ai.cloud.ovh.net", ignoreCase = true)
+
+            if (cleanModel.isEmpty()) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", "Выбери модель из списка").toString())
+                return@execute
+            }
+            if (!isLoop && !isAnonymousOvh && cleanKey.isBlank()) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("error", "Сначала вставь API ключ").toString())
+                return@execute
+            }
+
+            val (pricingTier, pricingLabel) = AiModelPolicy.inferModelPricing(prov, cleanModel, null, cleanUrl)
+            val tStart = SystemClock.elapsedRealtime()
+            val out = if (prov == "google") {
+                val res = probeGeminiKey(cleanKey, cleanModel.removePrefix("models/"))
+                val ms = SystemClock.elapsedRealtime() - tStart
+                val ok = res.optBoolean("ok", false)
+                val status = res.optInt("status", 0)
+                val (speedTier, speedLabel) = AiModelPolicy.classifyLatencyVerdict(ms, ok, status)
+                val reply = if (ok) extractGeminiReplyPreview(res.optString("body", "")) else ""
+                JSONObject()
+                    .put("ok", ok)
+                    .put("status", status)
+                    .put("ms", ms)
+                    .put("speedTier", speedTier)
+                    .put("speedLabel", speedLabel)
+                    .put("pricingTier", pricingTier)
+                    .put("pricingLabel", pricingLabel)
+                    .put("via", res.optString("resolvedVia", ""))
+                    .put("endpoint", res.optString("endpoint", "google"))
+                    .put("provider", prov)
+                    .put("model", cleanModel)
+                    .put("reply", reply.take(80))
+                    .put("error", res.optString("error", ""))
+            } else {
+                if (cleanUrl.isBlank()) {
+                    JSONObject()
+                        .put("ok", false)
+                        .put("status", 0)
+                        .put("ms", 0)
+                        .put("speedTier", "error")
+                        .put("speedLabel", "❌ Нет Endpoint URL")
+                        .put("pricingTier", pricingTier)
+                        .put("pricingLabel", pricingLabel)
+                        .put("error", "Укажи Endpoint URL")
+                } else if (isLoop && !ResilientNetwork.isLoopbackEndpointReachable(cleanUrl, 250)) {
+                    val ms = SystemClock.elapsedRealtime() - tStart
+                    JSONObject()
+                        .put("ok", false)
+                        .put("status", 0)
+                        .put("ms", ms)
+                        .put("speedTier", "net_error")
+                        .put("speedLabel", "📡 Сервер 127.0.0.1 выключен")
+                        .put("pricingTier", pricingTier)
+                        .put("pricingLabel", pricingLabel)
+                        .put("via", "loopback_preflight")
+                        .put("provider", prov)
+                        .put("model", cleanModel)
+                        .put("error", "Локальный сервер Termux 127.0.0.1 не отвечает")
+                } else {
+                    val isZai = prov == "zai"
+                    val isNim = prov == "nvidia"
+                    val probe = JSONObject()
+                        .put("model", cleanModel)
+                        .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Ответь словом: ОК")))
+                        .put("max_tokens", if (isZai && !thinkingDisabled) 2400 else 16)
+                        .put("temperature", 0)
+                    if (thinkingDisabled) {
+                        probe.put("thinking", JSONObject().put("type", "disabled"))
+                    }
+                    val resp = ResilientNetwork.postOpenAiCompatJson(
+                        endpointUrl = cleanUrl,
+                        bearerKey = cleanKey,
+                        jsonBody = probe.toString(),
+                        connectTimeoutMs = if (isLoop) 2_500 else 6_000,
+                        readTimeoutMs = if (isLoop || isNim) 10_000 else 16_000,
+                        callTimeoutMs = if (isLoop) 11_000 else if (isNim) 11_000 else 17_000,
+                        allowLoopback = isLoop,
+                        expectedProvider = prov
+                    )
+                    val ms = SystemClock.elapsedRealtime() - tStart
+                    val (speedTier, speedLabel) = AiModelPolicy.classifyLatencyVerdict(ms, resp.ok, resp.status)
+                    val reply = if (resp.ok) AiModelPolicy.extractCleanOpenAiContent(resp.body) else ""
+                    val err = if (resp.ok) "" else (extractGeminiErrorMsg(resp.body).ifBlank { resp.error }.ifBlank { "HTTP ${resp.status}" })
+                    val finalPricingTier = if (resp.status == 402) "paid" else pricingTier
+                    val finalPricingLabel = if (resp.status == 402) "💳 Платная модель (HTTP 402)" else pricingLabel
+                    JSONObject()
+                        .put("ok", resp.ok)
+                        .put("status", resp.status)
+                        .put("ms", ms)
+                        .put("speedTier", speedTier)
+                        .put("speedLabel", speedLabel)
+                        .put("pricingTier", finalPricingTier)
+                        .put("pricingLabel", finalPricingLabel)
+                        .put("via", resp.resolvedVia)
+                        .put("provider", prov)
+                        .put("model", cleanModel)
+                        .put("reply", reply.take(80))
+                        .put("error", err)
+                }
+            }
+
+            if (!isSameSession(capturedGen)) {
+                invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+                return@execute
+            }
+            out.put("sessionGen", capturedGen)
+            invokeJsCallback(callbackName, out.toString())
+        }
+    }
+
     @JavascriptInterface
     fun getAiPoolJson(): String {
         if (!requireActiveSession()) return "[]"

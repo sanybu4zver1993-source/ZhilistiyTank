@@ -5221,8 +5221,9 @@ function populateModelSelect(selectId, modelsList, currentVal) {
     sel.value = chosen;
 }
 
-const keyEditTimers = { trainer: null, vision: null };
-const lastAutoFetchedKey = { trainer: "", vision: "" };
+const keyEditTimers = { trainer: null, vision: null, pool: null, reserve_trainer: null, reserve_vision: null };
+const lastAutoFetchedKey = { trainer: "", vision: "", pool: "", reserve_trainer: "", reserve_vision: "" };
+const discoveredModelCatalogCache = { pool: {}, reserve_trainer: {}, reserve_vision: {}, gemini_trainer: {}, gemini_vision: {} };
 
 window.clearAiRuntimeState = () => {
     chatContextTurns = [];
@@ -5232,11 +5233,15 @@ window.clearAiRuntimeState = () => {
     lastPhotoPayload = null;
     lastPhotoAnalysisMeta = null;
     window.lastAiFoodPrediction = null;
-    lastAutoFetchedKey.trainer = "";
-    lastAutoFetchedKey.vision = "";
+    Object.keys(lastAutoFetchedKey).forEach(k => { lastAutoFetchedKey[k] = ""; });
+    Object.keys(discoveredModelCatalogCache).forEach(k => { discoveredModelCatalogCache[k] = {}; });
     unsupportedReasoningEffortPairs.clear();
-    if (keyEditTimers.trainer) { clearTimeout(keyEditTimers.trainer); keyEditTimers.trainer = null; }
-    if (keyEditTimers.vision) { clearTimeout(keyEditTimers.vision); keyEditTimers.vision = null; }
+    Object.keys(keyEditTimers).forEach(k => {
+        if (keyEditTimers[k]) {
+            clearTimeout(keyEditTimers[k]);
+            keyEditTimers[k] = null;
+        }
+    });
     if (window.wipeGalleryRamCache) window.wipeGalleryRamCache();
     if (window.AIRouter) {
         window.AIRouter.cache = {};
@@ -5275,7 +5280,18 @@ window.clearNativeSecretUI = (role) => {
         if (role === "alerts") { AppState.apiKeys.hasAlertsInUaToken = false; AppState.apiKeys.alertsInUaTokenMasked = ""; }
         if (cfg.maskField) { AppState.apiKeys[cfg.maskField] = false; AppState.apiKeys[cfg.maskStr] = ""; }
     }
-    if (role === "trainer" || role === "vision") lastAutoFetchedKey[role] = "";
+    if (role === "trainer" || role === "vision") {
+        lastAutoFetchedKey[role] = "";
+        const gemScope = role === "vision" ? "gemini_vision" : "gemini_trainer";
+        discoveredModelCatalogCache[gemScope] = {};
+        setProbeStatusBox(role === "vision" ? "visionModelProbeStatus" : "trainerModelProbeStatus", "", "info");
+    }
+    if (role === "trainerCustom" || role === "visionCustom") {
+        const resScope = role === "visionCustom" ? "reserve_vision" : "reserve_trainer";
+        lastAutoFetchedKey[resScope] = "";
+        discoveredModelCatalogCache[resScope] = {};
+        setProbeStatusBox(role === "visionCustom" ? "visionReserveModelProbeStatus" : "trainerReserveModelProbeStatus", "", "info");
+    }
     window.AIRouter.cache = {};
     window.AIRouter.sessionCooldowns = {};
     if (window.flushVaultNow) window.flushVaultNow(); else saveUIState();
@@ -5544,6 +5560,452 @@ function resolveAiPoolEndpointForProvider(provider) {
     return url;
 }
 
+function formatPricingShortTag(tier) {
+    if (tier === "free") return "🆓 $0";
+    if (tier === "free_tier") return "🆓 Free";
+    if (tier === "local") return "🏠 Локал";
+    if (tier === "paid") return "💳 Плат.";
+    return "";
+}
+
+function inferJsModelPricingFallback(provider, modelId, endpointUrl = "") {
+    const p = String(provider || inferProviderFromUrl(endpointUrl, "")).toLowerCase();
+    const m = String(modelId || "").toLowerCase();
+    if (p === "termux_local" || /^http:\/\/127\.0\.0\.1/i.test(endpointUrl || "")) {
+        return { pricingTier: "local", pricingLabel: "🏠 Локально (бесплатно)" };
+    }
+    if (p === "ovhcloud" || /:free\b/i.test(m) || m === "openrouter/free") {
+        return { pricingTier: "free", pricingLabel: "🆓 Бесплатно ($0)" };
+    }
+    if (p === "zai") {
+        return (m === "glm-4.7-flash" || m === "glm-4.5-flash" || m === "glm-4.6v-flash")
+            ? { pricingTier: "free_tier", pricingLabel: "🆓 Бесплатная flash-модель Z.AI" }
+            : { pricingTier: "paid", pricingLabel: "💳 Платная модель Z.AI (нужен баланс)" };
+    }
+    if (p === "groq") return { pricingTier: "free_tier", pricingLabel: "🆓 Бесплатный тир Groq (лимит RPM/TPD)" };
+    if (p === "nvidia") return { pricingTier: "free_tier", pricingLabel: "🆓 Бесплатный тир NIM (~40 RPM)" };
+    if (p === "cloudflare") return { pricingTier: "free_tier", pricingLabel: "🆓 Бесплатный пул Workers AI" };
+    if (p === "mistral") return { pricingTier: "free_tier", pricingLabel: "🆓 Experiment-тир Mistral" };
+    if (p === "github") return { pricingTier: "free_tier", pricingLabel: "🆓 Бесплатный тир GitHub Models" };
+    if (p === "cohere") return { pricingTier: "free_tier", pricingLabel: "🆓 Trial-тир Cohere" };
+    if (p === "google") {
+        return (m.includes("pro") && !m.includes("flash"))
+            ? { pricingTier: "paid", pricingLabel: "🆓/💳 Pro: строгий лимит или биллинг" }
+            : { pricingTier: "free_tier", pricingLabel: "🆓 Бесплатный тир AI Studio" };
+    }
+    if (p === "grok") return { pricingTier: "paid", pricingLabel: "💳 Платно (по кредитам xAI)" };
+    if (p === "openrouter") return { pricingTier: "paid", pricingLabel: "💳 Платно (без :free)" };
+    if (p === "requesty") return { pricingTier: "paid", pricingLabel: "💳 По тарифу Requesty" };
+    return { pricingTier: "unknown", pricingLabel: "❓ Тариф зависит от ключа" };
+}
+
+function populateDiscoveredModelsSelect(selectEl, scope, provider, rolePreset, rawModels, modelDetails, preferredModel, includeCustomOption = true) {
+    if (!selectEl) return "";
+    const cache = {};
+    if (Array.isArray(modelDetails)) {
+        modelDetails.forEach(d => {
+            if (d && d.id) cache[d.id] = d;
+        });
+    }
+    discoveredModelCatalogCache[scope] = cache;
+
+    const list = Array.isArray(rawModels) ? rawModels.filter(Boolean) : [];
+    if (list.length === 0) {
+        selectEl.innerHTML = includeCustomOption
+            ? `<option value="__custom__">✏️ Введи Model ID вручную...</option>`
+            : `<option value="">Нет доступных моделей</option>`;
+        return selectEl.value;
+    }
+
+    const chosen = preferredModel && list.includes(preferredModel) ? preferredModel : list[0];
+    selectEl.innerHTML = list.map(m => {
+        const det = cache[m];
+        const tierTag = det ? formatPricingShortTag(det.pricingTier) : formatPricingShortTag(inferJsModelPricingFallback(provider, m).pricingTier);
+        const baseLabel = formatCascadeModelLabel(m, provider, rolePreset);
+        const optText = tierTag && !baseLabel.includes(tierTag) ? `${tierTag} · ${baseLabel}` : baseLabel;
+        return `<option value="${escapeHtml(m)}" ${m === chosen ? "selected" : ""}>${escapeHtml(optText)}</option>`;
+    }).join("") + (includeCustomOption ? `<option value="__custom__">✏️ Свой Model ID вручную...</option>` : "");
+    selectEl.value = chosen;
+    return chosen;
+}
+
+function setProbeStatusBox(boxId, html, borderTone = "info") {
+    const box = document.getElementById(boxId);
+    if (!box) return;
+    if (!html) {
+        box.style.display = "none";
+        box.innerHTML = "";
+        return;
+    }
+    const colors = {
+        ok: "rgba(16, 185, 129, 0.55)",
+        warn: "rgba(245, 158, 11, 0.6)",
+        err: "rgba(248, 113, 113, 0.65)",
+        info: "rgba(56, 189, 248, 0.35)"
+    };
+    box.style.display = "block";
+    box.style.borderColor = colors[borderTone] || colors.info;
+    box.innerHTML = html;
+}
+
+window.onInlineModelSelectionChanged = (scope) => {
+    const cfg = resolveInlineScopeConfig(scope);
+    if (!cfg) return;
+    const modelId = cfg.getModel();
+    if (!modelId || modelId === "__custom__") {
+        setProbeStatusBox(cfg.statusBoxId, "", "info");
+        return;
+    }
+    const cached = discoveredModelCatalogCache[scope]?.[modelId];
+    const info = cached || inferJsModelPricingFallback(cfg.getProvider(), modelId, cfg.getEndpoint());
+    const tone = info.pricingTier === "paid" ? "warn" : "info";
+    setProbeStatusBox(
+        cfg.statusBoxId,
+        `<span>📌 <b>${escapeHtml(modelId)}</b> · Тариф: <b>${escapeHtml(info.pricingLabel || "—")}</b> · Жми <b>🧪 Тест</b> рядом для замера мс</span>`,
+        tone
+    );
+};
+
+function resolveInlineScopeConfig(scope) {
+    const k = AppState.apiKeys || {};
+    if (scope === "pool") {
+        return {
+            scope,
+            role: document.getElementById("aiPoolRolePresetSelect")?.value || "trainer_chat",
+            selectEl: document.getElementById("aiPoolModelSelect"),
+            btnTestId: "btnTestAiPoolSelected",
+            btnRefreshId: "btnRefreshAiPoolModels",
+            statusBoxId: "aiPoolModelProbeStatus",
+            getProvider: () => (document.getElementById("aiPoolProviderSelect")?.value || "groq").trim(),
+            getEndpoint: () => {
+                const prov = (document.getElementById("aiPoolProviderSelect")?.value || "groq").trim();
+                const u = (document.getElementById("aiPoolUrlInput")?.value || "").trim();
+                return u || resolveAiPoolEndpointForProvider(prov);
+            },
+            getKeyToken: () => {
+                const raw = (document.getElementById("aiPoolKeyInput")?.value || "").trim();
+                if (raw) return raw;
+                const editId = (document.getElementById("aiPoolEditId")?.value || "").trim();
+                return editId ? `__POOL_PROFILE__:${editId}` : "";
+            },
+            getModel: () => {
+                const s = (document.getElementById("aiPoolModelSelect")?.value || "").trim();
+                const m = (document.getElementById("aiPoolModelInput")?.value || "").trim();
+                return (s && s !== "__custom__" ? s : m).trim();
+            },
+            setModel: (m) => {
+                const inp = document.getElementById("aiPoolModelInput");
+                if (inp) inp.value = m || "";
+            },
+            getThinkingDisabled: () => Boolean(document.getElementById("aiPoolNoThinkingToggle")?.checked) ||
+                (document.getElementById("aiPoolThinkingSelect")?.value === "off")
+        };
+    }
+    if (scope === "reserve_trainer" || scope === "reserve_vision") {
+        const isVision = scope === "reserve_vision";
+        return {
+            scope,
+            role: isVision ? "vision" : "trainer_chat",
+            selectEl: document.getElementById(isVision ? "visionReserveModelSelect" : "trainerReserveModelSelect"),
+            btnTestId: isVision ? "btnTestVisionCustom" : "btnTestTrainerCustom",
+            btnRefreshId: isVision ? "btnRefreshVisionReserveModels" : "btnRefreshTrainerReserveModels",
+            statusBoxId: isVision ? "visionReserveModelProbeStatus" : "trainerReserveModelProbeStatus",
+            getProvider: () => (document.getElementById(isVision ? "visionReserveProviderSelect" : "trainerReserveProviderSelect")?.value || (isVision ? "nvidia" : "groq")).trim(),
+            getEndpoint: () => {
+                const prov = (document.getElementById(isVision ? "visionReserveProviderSelect" : "trainerReserveProviderSelect")?.value || "").trim();
+                const u = (document.getElementById(isVision ? "visionCustomUrl" : "trainerCustomUrl")?.value || "").trim();
+                return u || AI_PROVIDER_ENDPOINTS[prov] || "";
+            },
+            getKeyToken: () => {
+                const raw = (document.getElementById(isVision ? "visionCustomKey" : "trainerCustomKey")?.value || "").trim();
+                if (raw) return raw;
+                if (hasNativeSecretStore()) {
+                    return isVision
+                        ? (k.hasVisionCustomKey ? "__NATIVE_VISION_CUSTOM__" : "")
+                        : (k.hasTrainerCustomKey ? "__NATIVE_TRAINER_CUSTOM__" : "");
+                }
+                return ((isVision ? k.visionCustomKey : k.trainerCustomKey) || "").trim();
+            },
+            getModel: () => {
+                const s = (document.getElementById(isVision ? "visionReserveModelSelect" : "trainerReserveModelSelect")?.value || "").trim();
+                const m = (document.getElementById(isVision ? "visionCustomModel" : "trainerCustomModel")?.value || "").trim();
+                return (s && s !== "__custom__" ? s : m).trim();
+            },
+            setModel: (m) => {
+                const inp = document.getElementById(isVision ? "visionCustomModel" : "trainerCustomModel");
+                if (inp) inp.value = m || "";
+                window.syncApiKeysFromInputs(true);
+            },
+            getThinkingDisabled: () => false
+        };
+    }
+    if (scope === "gemini_trainer" || scope === "gemini_vision") {
+        const isVision = scope === "gemini_vision";
+        return {
+            scope,
+            role: isVision ? "vision" : "trainer_chat",
+            selectEl: document.getElementById(isVision ? "visionModelSelect" : "trainerModelSelect"),
+            btnTestId: isVision ? "btnTestVisionGeminiModel" : "btnTestTrainerGeminiModel",
+            btnRefreshId: isVision ? "btnRefreshVisionGeminiModels" : "btnRefreshTrainerGeminiModels",
+            statusBoxId: isVision ? "visionModelProbeStatus" : "trainerModelProbeStatus",
+            getProvider: () => "google",
+            getEndpoint: () => "",
+            getKeyToken: () => {
+                const raw = (document.getElementById(isVision ? "geminiVisionKey" : "geminiTrainerKey")?.value || "").trim();
+                if (raw) return raw;
+                if (hasNativeSecretStore()) {
+                    return isVision
+                        ? (k.hasVisionKey ? "__NATIVE_VISION__" : (k.hasTrainerKey ? "__NATIVE_TRAINER__" : ""))
+                        : (k.hasTrainerKey ? "__NATIVE_TRAINER__" : (k.hasVisionKey ? "__NATIVE_VISION__" : ""));
+                }
+                return ((isVision ? (k.visionKey || k.trainerKey) : k.trainerKey) || "").trim();
+            },
+            getModel: () => (document.getElementById(isVision ? "visionModelSelect" : "trainerModelSelect")?.value || "").trim(),
+            setModel: () => window.syncApiKeysFromInputs(true),
+            getThinkingDisabled: () => false
+        };
+    }
+    return null;
+}
+
+window.testInlineSelectedModelUI = (scope) => {
+    if (!window.assertVaultUnlocked()) return;
+    window.syncApiKeysFromInputs(true);
+    const cfg = resolveInlineScopeConfig(scope);
+    if (!cfg) return;
+    const provider = cfg.getProvider();
+    const endpointUrl = cfg.getEndpoint();
+    const keyToken = cfg.getKeyToken();
+    const modelId = cfg.getModel();
+
+    if (!modelId || modelId === "__custom__") {
+        return showToast("⚠️ Выбери или введи модель!");
+    }
+    const isKeyless = provider === "ovhcloud" || provider === "termux_local" || window.isKeylessCustomEndpoint(endpointUrl);
+    if (!keyToken && !isKeyless) {
+        return showToast("⚠️ Сначала вставь API ключ!");
+    }
+    if (!window.AndroidBridge?.testSingleModelProbeAsync) {
+        return showToast("Замер мс доступен в Android APK");
+    }
+
+    const btn = document.getElementById(cfg.btnTestId);
+    const origText = btn ? btn.innerText : "🧪 Тест";
+    if (btn) {
+        btn.disabled = true;
+        btn.innerText = "⏳";
+    }
+    setProbeStatusBox(
+        cfg.statusBoxId,
+        `<span class="text-primary">⏳ Проверяю <b>${escapeHtml(modelId)}</b> (запрос пинга, мс и доступности)...</span>`,
+        "info"
+    );
+
+    const reqGen = VaultSession.gen;
+    const cbName = "__vtInlineProbeCb_" + (++geminiCbCounter);
+    window[cbName] = (resStr) => {
+        delete window[cbName];
+        if (btn) {
+            btn.disabled = false;
+            btn.innerText = origText;
+        }
+        if (!VaultSession.unlocked || VaultSession.gen !== reqGen) return;
+        try {
+            const r = JSON.parse(resStr || "{}");
+            if (r.locked) return;
+            const ms = Number(r.ms || 0);
+            const cached = discoveredModelCatalogCache[scope]?.[modelId];
+            const pricingLabel = (cached && r.status !== 402) ? cached.pricingLabel : (r.pricingLabel || "—");
+            const speedLabel = r.speedLabel || (r.ok ? "✅ ОК" : `❌ HTTP ${r.status || 0}`);
+            if (r.ok) {
+                const isSlow = r.speedTier === "slow" || r.speedTier === "lag";
+                const tone = isSlow ? "warn" : "ok";
+                const replyTxt = String(r.reply || "ОК").trim().slice(0, 48);
+                const viaTxt = r.via ? ` · ${escapeHtml(r.via)}` : "";
+                setProbeStatusBox(
+                    cfg.statusBoxId,
+                    `<div><span class="${isSlow ? "text-warning" : "text-success"} font-bold">✅ ОК · ${ms} мс · ${escapeHtml(speedLabel)}</span></div>` +
+                        `<div class="text-muted">Модель: <b>${escapeHtml(modelId)}</b> · Тариф: <b>${escapeHtml(pricingLabel)}</b>${viaTxt} · Ответ: «${escapeHtml(replyTxt)}»</div>`,
+                    tone
+                );
+                showToast(`✅ ${modelId}: ${ms}мс · ${speedLabel}`);
+            } else {
+                const errTxt = String(r.error || `HTTP ${r.status || 0}`).slice(0, 140);
+                setProbeStatusBox(
+                    cfg.statusBoxId,
+                    `<div><span class="text-danger font-bold">❌ ${escapeHtml(speedLabel)} · ${ms} мс (HTTP ${Number(r.status || 0)})</span></div>` +
+                        `<div class="text-muted">Тариф: <b>${escapeHtml(pricingLabel)}</b> · ${escapeHtml(errTxt)}</div>`,
+                    "err"
+                );
+                showToast(`❌ ${modelId}: ${speedLabel}`);
+            }
+        } catch (_) {
+            setProbeStatusBox(cfg.statusBoxId, `<span class="text-danger">❌ Ошибка разбора результата теста</span>`, "err");
+        }
+    };
+    window.AndroidBridge.testSingleModelProbeAsync(
+        provider,
+        endpointUrl,
+        keyToken,
+        modelId,
+        Boolean(cfg.getThinkingDisabled()),
+        cbName
+    );
+};
+
+window.fetchScopeProviderModelsUI = (scope, opts = {}) => {
+    if (!window.assertVaultUnlocked()) return;
+    const cfg = resolveInlineScopeConfig(scope);
+    if (!cfg) return;
+    const provider = cfg.getProvider();
+    const endpointUrl = cfg.getEndpoint();
+    const keyToken = cfg.getKeyToken();
+    const isKeyless = provider === "ovhcloud" || provider === "termux_local" || window.isKeylessCustomEndpoint(endpointUrl);
+
+    if (!keyToken && !isKeyless) {
+        if (!opts.silent) showToast("⚠️ Сначала вставь API ключ!");
+        return;
+    }
+    if (!window.AndroidBridge?.fetchProviderModelsAsync) {
+        if (!opts.silent) showToast("Автозагрузка моделей провайдера доступна в Android APK");
+        return;
+    }
+
+    const dedupeToken = `${provider}|${endpointUrl}|${keyToken}|${cfg.role}`;
+    if (!keyToken.startsWith("__NATIVE_") && !keyToken.startsWith("__POOL_PROFILE__:")) {
+        lastAutoFetchedKey[scope] = dedupeToken;
+    }
+
+    const btn = document.getElementById(cfg.btnRefreshId);
+    if (btn) btn.disabled = true;
+    setProbeStatusBox(
+        cfg.statusBoxId,
+        `<span class="text-primary">🔄 Загружаю живой список моделей с API ${escapeHtml(AI_PROVIDER_FRIENDLY_LABELS[provider] || provider)}...</span>`,
+        "info"
+    );
+
+    const reqGen = VaultSession.gen;
+    const cbName = "__vtFetchScopeModelsCb_" + (++geminiCbCounter);
+    window[cbName] = (resStr) => {
+        delete window[cbName];
+        if (btn) btn.disabled = false;
+        if (!VaultSession.unlocked || VaultSession.gen !== reqGen) return;
+        try {
+            const res = JSON.parse(resStr || "{}");
+            if (res.locked) return;
+            const prevModel = cfg.getModel();
+            const list = Array.isArray(res.models) && res.models.length > 0
+                ? res.models
+                : (Array.isArray(res.fallbackModels) ? res.fallbackModels : []);
+            const details = Array.isArray(res.modelDetails) && res.modelDetails.length > 0
+                ? res.modelDetails
+                : (Array.isArray(res.fallbackDetails) ? res.fallbackDetails : []);
+
+            if (list.length > 0) {
+                const chosen = populateDiscoveredModelsSelect(
+                    cfg.selectEl,
+                    scope,
+                    provider,
+                    cfg.role,
+                    list,
+                    details,
+                    prevModel,
+                    scope === "pool" || scope.startsWith("reserve_")
+                );
+                if (chosen && chosen !== "__custom__") cfg.setModel(chosen);
+                if (window.updateFullModelNamePills) window.updateFullModelNamePills();
+            }
+
+            if (res.ok && !res.fallback) {
+                const chosen = cfg.getModel();
+                const det = discoveredModelCatalogCache[scope]?.[chosen];
+                const freeCnt = details.filter(d => d.pricingTier === "free" || d.pricingTier === "free_tier" || d.pricingTier === "local").length;
+                const paidCnt = details.filter(d => d.pricingTier === "paid").length;
+                const statPart = paidCnt > 0
+                    ? ` (🆓 беспл: ${freeCnt} · 💳 платн: ${paidCnt})`
+                    : "";
+                setProbeStatusBox(
+                    cfg.statusBoxId,
+                    `<div><span class="text-success font-bold">✅ Доступно по ключу: ${list.length} моделей${escapeHtml(statPart)} (${Number(res.ms || 0)} мс)</span></div>` +
+                        (det ? `<div class="text-muted">Выбрана: <b>${escapeHtml(chosen)}</b> · ${escapeHtml(det.pricingLabel)} — жми <b>🧪 Тест</b></div>` : ""),
+                    "ok"
+                );
+                if (!opts.silent) showToast(`✅ Подгружено ${list.length} моделей`);
+            } else if (res.authFailed) {
+                setProbeStatusBox(
+                    cfg.statusBoxId,
+                    `<span class="text-danger font-bold">🔑 ${escapeHtml(res.error || "Ключ отклонён")}</span>`,
+                    "err"
+                );
+                if (!opts.silent) showToast("❌ Ключ отклонён провайдером");
+            } else {
+                const noteTxt = res.note || res.error || "Показан базовый список";
+                setProbeStatusBox(
+                    cfg.statusBoxId,
+                    `<span class="text-warning">ℹ️ ${escapeHtml(noteTxt)}</span>`,
+                    "warn"
+                );
+            }
+        } catch (_) {
+            setProbeStatusBox(cfg.statusBoxId, `<span class="text-danger">❌ Ошибка разбора каталога моделей</span>`, "err");
+        }
+    };
+
+    window.AndroidBridge.fetchProviderModelsAsync(provider, endpointUrl, keyToken, cfg.role, cbName);
+};
+
+window.fetchAiPoolProviderModelsUI = (opts = {}) => window.fetchScopeProviderModelsUI("pool", opts);
+window.fetchReserveProviderModelsUI = (role, opts = {}) =>
+    window.fetchScopeProviderModelsUI(role === "vision" ? "reserve_vision" : "reserve_trainer", opts);
+
+window.onAiPoolKeyEdited = () => {
+    const key = (document.getElementById("aiPoolKeyInput")?.value || "").trim();
+    const prov = (document.getElementById("aiPoolProviderSelect")?.value || "groq").trim();
+    if (keyEditTimers.pool) {
+        clearTimeout(keyEditTimers.pool);
+        keyEditTimers.pool = null;
+    }
+    if (prov === "ovhcloud" || prov === "termux_local") {
+        keyEditTimers.pool = setTimeout(() => window.fetchScopeProviderModelsUI("pool", { silent: true }), 250);
+        return;
+    }
+    if (key.length < 12) {
+        if (key.length === 0) setProbeStatusBox("aiPoolModelProbeStatus", "", "info");
+        return;
+    }
+    const dedupe = `${prov}|${resolveAiPoolEndpointForProvider(prov)}|${key}|${document.getElementById("aiPoolRolePresetSelect")?.value || "trainer_chat"}`;
+    if (dedupe === lastAutoFetchedKey.pool) return;
+    setProbeStatusBox("aiPoolModelProbeStatus", `<span class="text-primary">🔄 Ключ вставлен — подтягиваю доступные модели...</span>`, "info");
+    keyEditTimers.pool = setTimeout(() => {
+        window.fetchScopeProviderModelsUI("pool", { silent: true });
+    }, 450);
+};
+
+window.onReserveKeyEdited = (role) => {
+    window.syncApiKeysFromInputs(true);
+    const isVision = role === "vision";
+    const scope = isVision ? "reserve_vision" : "reserve_trainer";
+    const cfg = resolveInlineScopeConfig(scope);
+    const key = (document.getElementById(isVision ? "visionCustomKey" : "trainerCustomKey")?.value || "").trim();
+    if (keyEditTimers[scope]) {
+        clearTimeout(keyEditTimers[scope]);
+        keyEditTimers[scope] = null;
+    }
+    const prov = cfg ? cfg.getProvider() : "groq";
+    if (prov === "ovhcloud" || prov === "termux_local") {
+        keyEditTimers[scope] = setTimeout(() => window.fetchScopeProviderModelsUI(scope, { silent: true }), 250);
+        return;
+    }
+    if (key.length < 12) {
+        if (cfg && key.length === 0) setProbeStatusBox(cfg.statusBoxId, "", "info");
+        return;
+    }
+    setProbeStatusBox(cfg.statusBoxId, `<span class="text-primary">🔄 Ключ вставлен — подтягиваю доступные модели...</span>`, "info");
+    keyEditTimers[scope] = setTimeout(() => {
+        window.fetchScopeProviderModelsUI(scope, { silent: true });
+    }, 450);
+};
+
 window.refreshAiPoolCascadeOptions = (opts = {}) => {
     const syncEndpoint = opts.syncEndpoint !== false;
     const autoSelectFirst = opts.autoSelectFirst !== false;
@@ -5573,20 +6035,21 @@ window.refreshAiPoolCascadeOptions = (opts = {}) => {
             document.getElementById("aiPoolAdvancedDetails").open = true;
         }
     } else {
-        const optionsHtml = models.map(m =>
-            `<option value="${escapeHtml(m)}">${escapeHtml(formatCascadeModelLabel(m, provider, rolePreset))}</option>`
-        ).join("") + `<option value="__custom__">✏️ Свой Model ID вручную...</option>`;
-        modSel.innerHTML = optionsHtml;
-
-        if (!autoSelectFirst && currentManualModel) {
-            if (models.includes(currentManualModel)) {
-                modSel.value = currentManualModel;
-            } else {
-                modSel.value = "__custom__";
-            }
-        } else {
-            modSel.value = models[0];
-            if (modInput) modInput.value = models[0];
+        const preferred = (!autoSelectFirst && currentManualModel) ? currentManualModel : models[0];
+        populateDiscoveredModelsSelect(
+            modSel,
+            "pool",
+            provider,
+            rolePreset,
+            models,
+            null,
+            models.includes(preferred) ? preferred : models[0],
+            true
+        );
+        if (!autoSelectFirst && currentManualModel && !models.includes(currentManualModel)) {
+            modSel.value = "__custom__";
+        } else if (modInput) {
+            modInput.value = modSel.value && modSel.value !== "__custom__" ? modSel.value : models[0];
         }
     }
 
@@ -5650,15 +6113,26 @@ window.refreshAiPoolCascadeOptions = (opts = {}) => {
             hintBox.innerText = `🔗 ${epShow}`;
         }
     }
+    if (window.onInlineModelSelectionChanged && modSel.value && modSel.value !== "__custom__") {
+        window.onInlineModelSelectionChanged("pool");
+    }
     if (window.updateFullModelNamePills) window.updateFullModelNamePills();
 };
 
 window.onAiPoolProviderChanged = (provider) => {
     window.refreshAiPoolCascadeOptions({ syncEndpoint: true, autoSelectFirst: true });
+    const cfg = resolveInlineScopeConfig("pool");
+    if (cfg && (cfg.getKeyToken() || provider === "ovhcloud" || provider === "termux_local")) {
+        window.fetchScopeProviderModelsUI("pool", { silent: true });
+    }
 };
 
 window.onAiPoolRoleChanged = (rolePreset) => {
     window.refreshAiPoolCascadeOptions({ syncEndpoint: true, autoSelectFirst: true });
+    const cfg = resolveInlineScopeConfig("pool");
+    if (cfg && cfg.getKeyToken()) {
+        window.fetchScopeProviderModelsUI("pool", { silent: true });
+    }
 };
 
 window.onAiPoolModelSelectChanged = (val) => {
@@ -5691,6 +6165,12 @@ window.onAiPoolCloudflareAccountChanged = (acctId) => {
     if (!clean) return;
     urlEl.value = `https://api.cloudflare.com/client/v4/accounts/${clean}/ai/v1/chat/completions`;
     window.refreshAiPoolCascadeOptions({ syncEndpoint: false, autoSelectFirst: false });
+    if (clean.length >= 16) {
+        const cfg = resolveInlineScopeConfig("pool");
+        if (cfg && cfg.getKeyToken()) {
+            window.fetchScopeProviderModelsUI("pool", { silent: true });
+        }
+    }
 };
 
 window.onReserveProviderChanged = (role, provider) => {
@@ -5702,15 +6182,13 @@ window.onReserveProviderChanged = (role, provider) => {
     const adv = document.getElementById(isVision ? "visionReserveAdvancedDetails" : "trainerReserveAdvancedDetails");
     const cascadeRole = isVision ? "vision" : "trainer_chat";
     const models = getCascadeModelsForProviderAndRole(provider, cascadeRole);
+    const scope = isVision ? "reserve_vision" : "reserve_trainer";
     if (modSel) {
         if (models.length === 0) {
             modSel.innerHTML = `<option value="__custom__">✏️ Ввести вручную...</option>`;
             if (adv) adv.open = true;
         } else {
-            modSel.innerHTML = models.map(m =>
-                `<option value="${escapeHtml(m)}">${escapeHtml(formatCascadeModelLabel(m, provider, cascadeRole))}</option>`
-            ).join("") + `<option value="__custom__">✏️ Свой Model ID...</option>`;
-            modSel.value = models[0];
+            populateDiscoveredModelsSelect(modSel, scope, provider, cascadeRole, models, null, models[0], true);
         }
     }
     if (provider !== "custom" && urlEl) {
@@ -5721,7 +6199,11 @@ window.onReserveProviderChanged = (role, provider) => {
     }
     updateReserveKeyPlaceholder(isVision ? "visionCustomKey" : "trainerCustomKey", provider);
     window.syncApiKeysFromInputs(true);
-    if (models.length > 0) {
+    if (window.onInlineModelSelectionChanged) window.onInlineModelSelectionChanged(scope);
+    const cfg = resolveInlineScopeConfig(scope);
+    if (cfg && (cfg.getKeyToken() || provider === "ovhcloud" || provider === "termux_local")) {
+        window.fetchScopeProviderModelsUI(scope, { silent: true });
+    } else if (models.length > 0) {
         showToast(`⚡ ${AI_PROVIDER_FRIENDLY_LABELS[provider] || provider}: ${models[0]}`);
     }
 };
@@ -5763,18 +6245,23 @@ window.refreshReserveCascadeUI = (role) => {
 
     const cascadeRole = isVision ? "vision" : "trainer_chat";
     const models = getCascadeModelsForProviderAndRole(provSel.value, cascadeRole);
+    const scope = isVision ? "reserve_vision" : "reserve_trainer";
     if (models.length === 0) {
         modSel.innerHTML = `<option value="__custom__">✏️ Ввести вручную...</option>`;
     } else {
-        modSel.innerHTML = models.map(m =>
-            `<option value="${escapeHtml(m)}">${escapeHtml(formatCascadeModelLabel(m, provSel.value, cascadeRole))}</option>`
-        ).join("") + `<option value="__custom__">✏️ Свой Model ID...</option>`;
-        if (currentModel && models.includes(currentModel)) {
-            modSel.value = currentModel;
-        } else if (currentModel) {
+        populateDiscoveredModelsSelect(
+            modSel,
+            scope,
+            provSel.value,
+            cascadeRole,
+            models,
+            null,
+            currentModel && models.includes(currentModel) ? currentModel : models[0],
+            true
+        );
+        if (currentModel && !models.includes(currentModel)) {
             modSel.value = "__custom__";
-        } else {
-            modSel.value = models[0];
+        } else if (!currentModel) {
             if (!currentUrl && urlEl && AI_PROVIDER_ENDPOINTS[provSel.value]) {
                 urlEl.value = AI_PROVIDER_ENDPOINTS[provSel.value];
             }
@@ -5782,6 +6269,9 @@ window.refreshReserveCascadeUI = (role) => {
         }
     }
     updateReserveKeyPlaceholder(isVision ? "visionCustomKey" : "trainerCustomKey", provSel.value);
+    if (window.onInlineModelSelectionChanged && modSel.value && modSel.value !== "__custom__") {
+        window.onInlineModelSelectionChanged(scope);
+    }
 };
 
 window.applyAiPoolPresetUI = (presetKey) => {
@@ -5838,6 +6328,9 @@ window.resetAiPoolFormUI = () => {
     if (thinkSel) thinkSel.value = "auto";
     const noThinkCb = document.getElementById("aiPoolNoThinkingToggle");
     if (noThinkCb) noThinkCb.checked = false;
+    lastAutoFetchedKey.pool = "";
+    discoveredModelCatalogCache.pool = {};
+    setProbeStatusBox("aiPoolModelProbeStatus", "", "info");
     window.refreshAiPoolCascadeOptions({ syncEndpoint: true, autoSelectFirst: true });
 };
 
@@ -5949,6 +6442,11 @@ window.editAiPoolProfileUI = (profileId) => {
     setC("aiPoolRoleVision", roles.includes("vision"));
     setC("aiPoolRoleVoice", roles.includes("voice_call"));
     window.refreshAiPoolCascadeOptions({ syncEndpoint: false, autoSelectFirst: false });
+    if (prof.hasKey || prof.provider === "ovhcloud" || prof.provider === "termux_local") {
+        window.fetchScopeProviderModelsUI("pool", { silent: true });
+    } else {
+        window.onInlineModelSelectionChanged("pool");
+    }
     const poolAnchor = document.getElementById("settingsAccPool") || document.getElementById("aiPoolProviderSelect");
     if (poolAnchor) {
         if (window.openAccordionsForElement) window.openAccordionsForElement(poolAnchor);
@@ -6192,20 +6690,23 @@ function handleModelsLoadedForRole(role, resStr) {
             if (!res.models.includes(AppState.apiKeys.visionModel)) {
                 AppState.apiKeys.visionModel = res.models[0];
             }
-            populateModelSelect("visionModelSelect", res.models, AppState.apiKeys.visionModel);
+            populateDiscoveredModelsSelect(document.getElementById("visionModelSelect"), "gemini_vision", "google", "vision", res.models, res.modelDetails || null, AppState.apiKeys.visionModel, false);
+            window.onInlineModelSelectionChanged("gemini_vision");
         } else {
             AppState.apiKeys.trainerModels = res.models;
             if (!res.models.includes(AppState.apiKeys.trainerModel)) {
                 AppState.apiKeys.trainerModel = res.models[0];
             }
-            populateModelSelect("trainerModelSelect", res.models, AppState.apiKeys.trainerModel);
+            populateDiscoveredModelsSelect(document.getElementById("trainerModelSelect"), "gemini_trainer", "google", "trainer_chat", res.models, res.modelDetails || null, AppState.apiKeys.trainerModel, false);
+            window.onInlineModelSelectionChanged("gemini_trainer");
             const hasSepVision = Boolean(AppState.apiKeys.hasVisionKey || (AppState.apiKeys.visionKey || "").trim());
             if (!hasSepVision) {
                 AppState.apiKeys.visionModels = res.models;
                 if (!res.models.includes(AppState.apiKeys.visionModel)) {
                     AppState.apiKeys.visionModel = res.models[0];
                 }
-                populateModelSelect("visionModelSelect", res.models, AppState.apiKeys.visionModel);
+                populateDiscoveredModelsSelect(document.getElementById("visionModelSelect"), "gemini_vision", "google", "vision", res.models, res.modelDetails || null, AppState.apiKeys.visionModel, false);
+                window.onInlineModelSelectionChanged("gemini_vision");
             }
         }
         if (window.flushVaultNow) window.flushVaultNow(); else saveUIState();
@@ -6214,12 +6715,14 @@ function handleModelsLoadedForRole(role, resStr) {
         if (res.fallback && res.note) {
             if (hintEl) hintEl.innerHTML = `<span class='text-warning'>ℹ️ ${escapeHtml(res.note)}</span>`;
             if (statusBox) statusBox.innerHTML = `<span class='text-warning'>ℹ️ ${escapeHtml(res.note)}</span>`;
+            setProbeStatusBox(isVision ? "visionModelProbeStatus" : "trainerModelProbeStatus", `<span class="text-warning">ℹ️ ${escapeHtml(res.note)}</span>`, "warn");
             showToast(`ℹ️ ${res.note}`);
         } else {
             const keyInfo = res.keyTag ? ` (${escapeHtml(res.keyTag)})` : "";
             const okMsg = `✅ Доступно по этому ключу${keyInfo}: ${res.models.length} моделей`;
             if (hintEl) hintEl.innerHTML = `<span class='text-success'>${okMsg}</span>`;
             if (statusBox) statusBox.innerHTML = `<span class='text-success'>${okMsg}</span>`;
+            setProbeStatusBox(isVision ? "visionModelProbeStatus" : "trainerModelProbeStatus", `<span class="text-success font-bold">${okMsg} — выбери и жми 🧪 Тест</span>`, "ok");
             showToast(`✅ Загружено моделей: ${res.models.length}`);
         }
     } catch (_) {
@@ -6559,8 +7062,12 @@ window.loadApiKeysUI = () => {
     const privCb = document.getElementById("hidePrivateDossierFromAi");
     if (privCb) privCb.checked = Boolean(AppState.privacy?.hideDossierPrivateFromAi);
 
-    populateModelSelect("trainerModelSelect", k.trainerModels, k.trainerModel || "gemini-4-hydrogen");
-    populateModelSelect("visionModelSelect", k.visionModels, k.visionModel || "gemini-4-hydrogen");
+    populateDiscoveredModelsSelect(document.getElementById("trainerModelSelect"), "gemini_trainer", "google", "trainer_chat", k.trainerModels && k.trainerModels.length ? k.trainerModels : getCascadeDefaults(), null, k.trainerModel || "gemini-4-hydrogen", false);
+    populateDiscoveredModelsSelect(document.getElementById("visionModelSelect"), "gemini_vision", "google", "vision", k.visionModels && k.visionModels.length ? k.visionModels : getCascadeDefaults(), null, k.visionModel || "gemini-4-hydrogen", false);
+    if (window.onInlineModelSelectionChanged) {
+        window.onInlineModelSelectionChanged("gemini_trainer");
+        window.onInlineModelSelectionChanged("gemini_vision");
+    }
 
     if (window.renderAiPoolUI) window.renderAiPoolUI();
     if (window.refreshReserveCascadeUI) {

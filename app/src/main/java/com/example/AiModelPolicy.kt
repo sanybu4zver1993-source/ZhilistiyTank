@@ -668,4 +668,306 @@ object AiModelPolicy {
             stripThinkingBlocks(rawText)
         }.getOrDefault("")
     }
+
+    data class DiscoveredModelInfo(
+        val id: String,
+        val displayName: String,
+        val pricingTier: String,
+        val pricingLabel: String,
+        val supportsVision: Boolean,
+        val contextLength: Int
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("id", id)
+            .put("displayName", displayName)
+            .put("pricingTier", pricingTier)
+            .put("pricingLabel", pricingLabel)
+            .put("supportsVision", supportsVision)
+            .put("contextLength", contextLength)
+    }
+
+    fun resolveModelsListUrl(providerTag: String?, endpointUrl: String?): String {
+        val cleanUrl = endpointUrl?.trim().orEmpty()
+        val prov = resolveProviderFromUrlOrTag(cleanUrl, providerTag)
+        return when (prov) {
+            "google" -> "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100"
+            "groq" -> "https://api.groq.com/openai/v1/models"
+            "openrouter" -> "https://openrouter.ai/api/v1/models"
+            "nvidia" -> "https://integrate.api.nvidia.com/v1/models"
+            "mistral" -> "https://api.mistral.ai/v1/models"
+            "github" -> "https://models.github.ai/catalog/models"
+            "requesty" -> "https://router.requesty.ai/v1/models"
+            "zai" -> "https://api.z.ai/api/paas/v4/models"
+            "cohere" -> "https://api.cohere.ai/compatibility/v1/models"
+            "ovhcloud" -> "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/models"
+            "grok" -> "https://api.x.ai/v1/models"
+            "cloudflare" -> {
+                val m = Regex("""/accounts/([a-zA-Z0-9_-]+)/ai/""").find(cleanUrl)
+                val acct = m?.groupValues?.getOrNull(1).orEmpty()
+                if (acct.isNotEmpty() && !acct.equals("ACCOUNT_ID", ignoreCase = true)) {
+                    "https://api.cloudflare.com/client/v4/accounts/$acct/ai/models/search?per_page=100"
+                } else {
+                    ""
+                }
+            }
+            "termux_local" -> {
+                val base = cleanUrl.ifBlank { "http://127.0.0.1:11434/v1/chat/completions" }
+                deriveOpenAiModelsUrl(base)
+            }
+            else -> if (cleanUrl.isNotEmpty()) deriveOpenAiModelsUrl(cleanUrl) else ""
+        }
+    }
+
+    private fun deriveOpenAiModelsUrl(endpointUrl: String): String {
+        val clean = endpointUrl.trim().substringBefore('?')
+        if (clean.isEmpty()) return ""
+        val suffixes = listOf(
+            "/chat/completions",
+            "/completions",
+            "/responses",
+            "/messages",
+            "/api/chat",
+            "/api/generate"
+        )
+        val trimmed = clean.trimEnd('/')
+        for (suf in suffixes) {
+            if (trimmed.endsWith(suf, ignoreCase = true)) {
+                return trimmed.substring(0, trimmed.length - suf.length) + "/models"
+            }
+        }
+        return if (trimmed.endsWith("/models", ignoreCase = true)) trimmed else "$trimmed/models"
+    }
+
+    private fun formatRateUsdPerMillion(perMillion: Double): String {
+        if (perMillion <= 0.0) return "$0"
+        return when {
+            perMillion < 0.01 -> String.format(java.util.Locale.US, "$%.4f", perMillion)
+            perMillion < 1.0 -> String.format(java.util.Locale.US, "$%.2f", perMillion)
+            else -> String.format(java.util.Locale.US, "$%.2f", perMillion).removeSuffix(".00")
+        }
+    }
+
+    fun inferModelPricing(
+        provider: String,
+        modelId: String,
+        item: JSONObject? = null,
+        endpointUrl: String = ""
+    ): Pair<String, String> {
+        val p = resolveProviderFromUrlOrTag(endpointUrl, provider)
+        val idLow = modelId.trim().lowercase()
+
+        if (p == "termux_local" || endpointUrl.startsWith("http://127.0.0.1", ignoreCase = true)) {
+            return "local" to "🏠 Локально (бесплатно)"
+        }
+        if (p == "ovhcloud") {
+            return "free" to "🆓 Бесплатно (анонимно)"
+        }
+        if (idLow.endsWith(":free") || idLow == "openrouter/free") {
+            return "free" to "🆓 Бесплатно ($0)"
+        }
+
+        if (item != null) {
+            val pricing = item.optJSONObject("pricing")
+            val hasPrompt = pricing != null && pricing.has("prompt")
+            val hasComp = pricing != null && pricing.has("completion")
+            val inRaw = when {
+                item.has("input_price") -> item.optDouble("input_price", Double.NaN)
+                pricing != null && pricing.has("input_price") -> pricing.optDouble("input_price", Double.NaN)
+                hasPrompt -> pricing?.optString("prompt", "NaN")?.toDoubleOrNull()
+                    ?: pricing?.optDouble("prompt", Double.NaN) ?: Double.NaN
+                else -> Double.NaN
+            }
+            val outRaw = when {
+                item.has("output_price") -> item.optDouble("output_price", Double.NaN)
+                pricing != null && pricing.has("output_price") -> pricing.optDouble("output_price", Double.NaN)
+                hasComp -> pricing?.optString("completion", "NaN")?.toDoubleOrNull()
+                    ?: pricing?.optDouble("completion", Double.NaN) ?: Double.NaN
+                else -> Double.NaN
+            }
+            if (!inRaw.isNaN() && !outRaw.isNaN()) {
+                if (inRaw == 0.0 && outRaw == 0.0) {
+                    return "free" to "🆓 Бесплатно ($0)"
+                }
+                if (inRaw > 0.0 || outRaw > 0.0) {
+                    val isPerToken = hasPrompt || (inRaw in 0.0..0.02 && outRaw in 0.0..0.05)
+                    val inPerM = if (isPerToken) inRaw * 1_000_000.0 else inRaw
+                    val outPerM = if (isPerToken) outRaw * 1_000_000.0 else outRaw
+                    return "paid" to "💳 Платно (${formatRateUsdPerMillion(inPerM)}/${formatRateUsdPerMillion(outPerM)} за 1M)"
+                }
+            }
+            val rateTier = item.optString("rate_limit_tier", "").trim()
+            if (rateTier.isNotEmpty()) {
+                return if (rateTier.equals("custom", ignoreCase = true)) {
+                    "paid" to "💳 Платный/расширенный тир ($rateTier)"
+                } else {
+                    "free_tier" to "🆓 Бесплатный тир ($rateTier)"
+                }
+            }
+        }
+
+        return when (p) {
+            "zai" -> {
+                if (idLow in setOf("glm-4.7-flash", "glm-4.5-flash", "glm-4.6v-flash")) {
+                    "free_tier" to "🆓 Бесплатная flash-модель Z.AI"
+                } else {
+                    "paid" to "💳 Платная модель Z.AI (нужен баланс)"
+                }
+            }
+            "groq" -> "free_tier" to "🆓 Бесплатный тир Groq (RPM/TPD лимит)"
+            "nvidia" -> "free_tier" to "🆓 Бесплатный тир NIM (~40 RPM / кредиты)"
+            "cloudflare" -> {
+                if (idLow in CLOUDFLARE_DEPRECATED_OR_PAID) {
+                    "paid" to "💳 Устар./платная Cloudflare"
+                } else {
+                    "free_tier" to "🆓 Бесплатный пул Workers AI (10k/день)"
+                }
+            }
+            "mistral" -> "free_tier" to "🆓 Experiment-тир Mistral (с лимитами)"
+            "github" -> "free_tier" to "🆓 Бесплатный тир GitHub Models"
+            "cohere" -> "free_tier" to "🆓 Trial-тир Cohere (с лимитами)"
+            "google" -> {
+                if (idLow.contains("pro") && !idLow.contains("flash")) {
+                    "paid" to "🆓/💳 Pro: строгий лимит или биллинг"
+                } else {
+                    "free_tier" to "🆓 Бесплатный тир AI Studio (RPM лимит)"
+                }
+            }
+            "grok" -> "paid" to "💳 Платно (по кредитам xAI)"
+            "openrouter" -> "paid" to "💳 Платно (если без :free)"
+            "requesty" -> "paid" to "💳 По тарифу Requesty"
+            else -> "unknown" to "❓ Тариф зависит от ключа"
+        }
+    }
+
+    fun parseProviderModelsCatalog(
+        providerTag: String,
+        endpointUrl: String,
+        role: String,
+        rawJson: String
+    ): List<DiscoveredModelInfo> {
+        val prov = resolveProviderFromUrlOrTag(endpointUrl, providerTag)
+        val normRole = role.trim().lowercase().ifEmpty { ROLE_CHAT }
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) return emptyList()
+
+        val items = mutableListOf<JSONObject>()
+        runCatching {
+            if (trimmed.startsWith("[")) {
+                val arr = JSONArray(trimmed)
+                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { items.add(it) }
+            } else {
+                val root = JSONObject(trimmed)
+                val arr = root.optJSONArray("data")
+                    ?: root.optJSONArray("models")
+                    ?: root.optJSONArray("result")
+                    ?: JSONArray()
+                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { items.add(it) }
+            }
+        }
+
+        val recommendedOrder = getCascadeForProvider(prov, normRole)
+        val seen = HashSet<String>()
+        val result = mutableListOf<DiscoveredModelInfo>()
+
+        for (item in items) {
+            val rawId = when {
+                item.has("id") -> item.optString("id", "").trim()
+                item.has("name") -> item.optString("name", "").trim().removePrefix("models/")
+                else -> ""
+            }
+            if (rawId.isEmpty() || !seen.add(rawId)) continue
+
+            // For Cloudflare search API, skip non-text tasks (e.g. TTS/embeddings/image-gen)
+            val cfTask = item.optJSONObject("task")?.optString("name", "")?.lowercase().orEmpty()
+            if (prov == "cloudflare" && cfTask.isNotEmpty() &&
+                !cfTask.contains("text generation") && !cfTask.contains("image-to-text") && !cfTask.contains("chat")
+            ) {
+                continue
+            }
+
+            // Skip Google non-generateContent models
+            if (prov == "google") {
+                val methods = item.optJSONArray("supportedGenerationMethods")?.toString().orEmpty()
+                if (methods.isNotEmpty() && !methods.contains("generateContent")) continue
+            }
+
+            // Skip obvious non-chat noise (embeddings, whisper, tts, imagen, veo, guard, rerank)
+            // Keep visible paid models (e.g. Z.AI non-flash or OpenRouter paid) so user sees why they're paid vs free!
+            val lowId = rawId.lowercase()
+            val isNonChatJunk = lowId.endsWith("-tts") || lowId.contains("-tts-") || lowId.contains("flash-tts") ||
+                lowId.contains("orpheus") || lowId.contains("transcribe") || lowId.contains("whisper") ||
+                BLOCKED_SUBSTRINGS.any { lowId.contains(it) } || lowId == "gemini-2.5-pro"
+            if (isNonChatJunk) continue
+
+            if (normRole == ROLE_VISION && prov == "groq") continue
+
+            val (tier, priceLabel) = inferModelPricing(prov, rawId, item, endpointUrl)
+
+            val modalities = (item.optJSONObject("architecture")?.optString("modality", "") +
+                " " + (item.optJSONArray("supported_input_modalities")?.toString() ?: "") +
+                " " + (item.optJSONObject("capabilities")?.toString() ?: "")).lowercase()
+            val looksVision = modalities.contains("image") || modalities.contains("vision") ||
+                Regex("""vision|-vl\b|vl-|pixtral|gemma-4|gemini-|gpt-4o|gpt-4\.1|step-5|glm-4\.6v|omni""").containsMatchIn(lowId)
+
+            if (normRole == ROLE_VISION && !looksVision && prov !in setOf("google", "openrouter", "requesty", "custom", "openai_compat")) {
+                if (prov == "nvidia" && isBlacklistedModelForRole(rawId, ROLE_VISION, prov)) continue
+                if (prov == "cloudflare" && !lowId.contains("vision") && !lowId.contains("gemma-4")) continue
+                if (prov == "cohere" && !lowId.contains("vision")) continue
+            }
+
+            val ctxLen = maxOf(
+                item.optInt("context_length", 0),
+                item.optInt("context_window", 0),
+                item.optInt("inputTokenLimit", 0),
+                item.optInt("max_input_tokens", 0)
+            )
+            val dispName = item.optString("displayName", "")
+                .ifBlank { item.optString("name", "") }
+                .removePrefix("models/")
+                .ifBlank { rawId }
+
+            result.add(
+                DiscoveredModelInfo(
+                    id = rawId,
+                    displayName = dispName,
+                    pricingTier = tier,
+                    pricingLabel = priceLabel,
+                    supportsVision = looksVision,
+                    contextLength = ctxLen
+                )
+            )
+        }
+
+        val tierWeight = mapOf("local" to 0, "free" to 1, "free_tier" to 2, "unknown" to 3, "paid" to 4)
+        return result.sortedWith(
+            compareBy<DiscoveredModelInfo>(
+                { info -> if (info.pricingTier == "paid") 1 else 0 },
+                { info ->
+                    val recIdx = recommendedOrder.indexOf(info.id)
+                    if (recIdx >= 0) recIdx else 1000
+                },
+                { info -> tierWeight[info.pricingTier] ?: 5 },
+                { info -> info.id.lowercase() }
+            )
+        )
+    }
+
+    fun classifyLatencyVerdict(ms: Long, ok: Boolean, status: Int): Pair<String, String> {
+        if (ok) {
+            return when {
+                ms <= 450L -> "lightning" to "⚡ Отлично (молния)"
+                ms <= 1200L -> "ok" to "✅ Нормально"
+                ms <= 3000L -> "slow" to "🟡 Медленновато (терпимо)"
+                else -> "lag" to "🐢 Долго (тормозит)"
+            }
+        }
+        return when (status) {
+            401, 403 -> "auth_error" to "🔑 Ключ не подходит / нет доступа"
+            402 -> "paid_required" to "💳 Платная модель / нужен баланс"
+            404 -> "not_found" to "🚫 Модель не найдена"
+            429 -> "rate_limit" to "⏳ Лимит запросов (429)"
+            0 -> "net_error" to "📡 Нет ответа / сеть"
+            else -> "error" to "❌ Ошибка HTTP $status"
+        }
+    }
 }

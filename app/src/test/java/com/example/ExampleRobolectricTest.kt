@@ -7134,5 +7134,128 @@ class ExampleRobolectricTest {
     assertEquals(0, org.json.JSONArray(WaterSyncBus.peekPendingJson(context, slot = 0)).length())
     WaterSyncBus.clearAll(context)
   }
+
+  @Test
+  fun multiProviderModelDiscovery_pricingTier_latencyVerdict_andInlineTestButtons_work() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val indexHtml = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    val styleCss = context.assets.open("style.css").bufferedReader().use { it.readText() }
+
+    // 1. Live /models URL resolution for all providers (including Cloudflare Account ID & custom paths)
+    assertEquals("https://api.groq.com/openai/v1/models", AiModelPolicy.resolveModelsListUrl("groq", ""))
+    assertEquals("https://openrouter.ai/api/v1/models", AiModelPolicy.resolveModelsListUrl("openrouter", ""))
+    assertEquals("https://integrate.api.nvidia.com/v1/models", AiModelPolicy.resolveModelsListUrl("nvidia", ""))
+    assertEquals("https://api.mistral.ai/v1/models", AiModelPolicy.resolveModelsListUrl("mistral", ""))
+    assertEquals("https://models.github.ai/catalog/models", AiModelPolicy.resolveModelsListUrl("github", ""))
+    assertEquals("https://router.requesty.ai/v1/models", AiModelPolicy.resolveModelsListUrl("requesty", ""))
+    assertEquals("https://api.z.ai/api/paas/v4/models", AiModelPolicy.resolveModelsListUrl("zai", ""))
+    assertEquals("https://api.cohere.ai/compatibility/v1/models", AiModelPolicy.resolveModelsListUrl("cohere", ""))
+    assertEquals("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/models", AiModelPolicy.resolveModelsListUrl("ovhcloud", ""))
+    assertEquals("https://api.x.ai/v1/models", AiModelPolicy.resolveModelsListUrl("grok", ""))
+    assertEquals(
+      "https://api.cloudflare.com/client/v4/accounts/abc123def/ai/models/search?per_page=100",
+      AiModelPolicy.resolveModelsListUrl("cloudflare", "https://api.cloudflare.com/client/v4/accounts/abc123def/ai/v1/chat/completions")
+    )
+    assertEquals("", AiModelPolicy.resolveModelsListUrl("cloudflare", "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1/chat/completions"))
+    assertEquals("http://127.0.0.1:11434/v1/models", AiModelPolicy.resolveModelsListUrl("termux_local", "http://127.0.0.1:11434/v1/chat/completions"))
+    assertEquals("https://my-proxy.example/v1/models", AiModelPolicy.resolveModelsListUrl("openai_compat", "https://my-proxy.example/v1/chat/completions"))
+
+    // 2. OpenRouter catalog parsing: filters whisper/tts/embed noise, classifies $0 free vs paid, sorts free first
+    val orJson = """
+      {
+        "data": [
+          {"id": "openai/gpt-5-paid", "pricing": {"prompt": "0.000002", "completion": "0.000008"}, "context_length": 128000},
+          {"id": "nvidia/nemotron-3-ultra-550b-a55b:free", "pricing": {"prompt": "0", "completion": "0"}, "context_length": 131072},
+          {"id": "openai/text-embedding-3-small", "pricing": {"prompt": "0.00000002", "completion": "0"}},
+          {"id": "groq/whisper-large-v3", "pricing": {"prompt": "0", "completion": "0"}}
+        ]
+      }
+    """.trimIndent()
+    val orModels = AiModelPolicy.parseProviderModelsCatalog("openrouter", "https://openrouter.ai/api/v1/chat/completions", "trainer_chat", orJson)
+    assertEquals(2, orModels.size)
+    assertEquals("nvidia/nemotron-3-ultra-550b-a55b:free", orModels[0].id)
+    assertEquals("free", orModels[0].pricingTier)
+    org.junit.Assert.assertTrue(orModels[0].pricingLabel.contains("Бесплатно"))
+    assertEquals("openai/gpt-5-paid", orModels[1].id)
+    assertEquals("paid", orModels[1].pricingTier)
+    org.junit.Assert.assertTrue(orModels[1].pricingLabel.contains("Платно"))
+    org.junit.Assert.assertTrue(orModels[1].pricingLabel.contains("$2/$8"))
+
+    // 3. GitHub Models root array + rate_limit_tier & Requesty pricing & Z.AI flash vs paid
+    val ghJson = """
+      [
+        {"id": "openai/gpt-4.1", "rate_limit_tier": "high", "supported_input_modalities": ["text", "image"]},
+        {"id": "openai/o3-pro", "rate_limit_tier": "custom", "supported_input_modalities": ["text"]}
+      ]
+    """.trimIndent()
+    val ghModels = AiModelPolicy.parseProviderModelsCatalog("github", "", "trainer_chat", ghJson)
+    assertEquals(2, ghModels.size)
+    assertEquals("free_tier", ghModels[0].pricingTier)
+    assertEquals("paid", ghModels[1].pricingTier)
+
+    val zaiJson = """
+      {"data": [{"id": "glm-5"}, {"id": "glm-4.7-flash"}]}
+    """.trimIndent()
+    val zaiModels = AiModelPolicy.parseProviderModelsCatalog("zai", "", "trainer_chat", zaiJson)
+    assertEquals("glm-4.7-flash", zaiModels[0].id)
+    assertEquals("free_tier", zaiModels[0].pricingTier)
+    assertEquals("glm-5", zaiModels[1].id)
+    assertEquals("paid", zaiModels[1].pricingTier)
+
+    // 4. Cloudflare search response filters non-text tasks (e.g. Automatic Speech Recognition)
+    val cfJson = """
+      {
+        "result": [
+          {"name": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "task": {"name": "Text Generation"}},
+          {"name": "@cf/openai/whisper", "task": {"name": "Automatic Speech Recognition"}}
+        ]
+      }
+    """.trimIndent()
+    val cfModels = AiModelPolicy.parseProviderModelsCatalog(
+      "cloudflare",
+      "https://api.cloudflare.com/client/v4/accounts/abc123def/ai/v1/chat/completions",
+      "trainer_chat",
+      cfJson
+    )
+    assertEquals(1, cfModels.size)
+    assertEquals("@cf/meta/llama-3.3-70b-instruct-fp8-fast", cfModels[0].id)
+
+    // 5. Latency & HTTP verdict classification (202ms, 800ms, 2100ms, 4500ms, HTTP 401/402/429)
+    val fast = AiModelPolicy.classifyLatencyVerdict(202L, ok = true, status = 200)
+    assertEquals("lightning", fast.first)
+    org.junit.Assert.assertTrue(fast.second.contains("Отлично"))
+
+    val norm = AiModelPolicy.classifyLatencyVerdict(800L, ok = true, status = 200)
+    assertEquals("ok", norm.first)
+    org.junit.Assert.assertTrue(norm.second.contains("Нормально"))
+
+    val slow = AiModelPolicy.classifyLatencyVerdict(2100L, ok = true, status = 200)
+    assertEquals("slow", slow.first)
+    org.junit.Assert.assertTrue(slow.second.contains("Медленновато"))
+
+    val lag = AiModelPolicy.classifyLatencyVerdict(4500L, ok = true, status = 200)
+    assertEquals("lag", lag.first)
+
+    assertEquals("auth_error", AiModelPolicy.classifyLatencyVerdict(150L, ok = false, status = 401).first)
+    assertEquals("paid_required", AiModelPolicy.classifyLatencyVerdict(190L, ok = false, status = 402).first)
+    assertEquals("rate_limit", AiModelPolicy.classifyLatencyVerdict(210L, ok = false, status = 429).first)
+
+    // 6. UI / CSS / Bridge contract assertions for inline Refresh + Test buttons right next to every model select
+    listOf(
+      "btnRefreshTrainerGeminiModels", "btnTestTrainerGeminiModel", "trainerModelProbeStatus",
+      "btnRefreshVisionGeminiModels", "btnTestVisionGeminiModel", "visionModelProbeStatus",
+      "btnRefreshTrainerReserveModels", "btnTestTrainerCustom", "trainerReserveModelProbeStatus",
+      "btnRefreshVisionReserveModels", "btnTestVisionCustom", "visionReserveModelProbeStatus",
+      "btnRefreshAiPoolModels", "btnTestAiPoolSelected", "aiPoolModelProbeStatus"
+    ).forEach { elemId ->
+      org.junit.Assert.assertTrue("Missing element id='$elemId' in index.html", indexHtml.contains("id=\"$elemId\""))
+    }
+    org.junit.Assert.assertTrue(aiJs.contains("window.testInlineSelectedModelUI"))
+    org.junit.Assert.assertTrue(aiJs.contains("window.fetchScopeProviderModelsUI"))
+    org.junit.Assert.assertTrue(aiJs.contains("window.onAiPoolKeyEdited"))
+    org.junit.Assert.assertTrue(aiJs.contains("window.onReserveKeyEdited"))
+    org.junit.Assert.assertTrue(styleCss.contains(".key-paste-row select"))
+  }
 }
 

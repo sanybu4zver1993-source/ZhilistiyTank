@@ -2045,9 +2045,12 @@ html, body, #app-shell, .main-content, .module {
     min-width: 0;
 }
 
-.key-paste-row input {
-    flex: 1 1 auto;
+.key-paste-row input,
+.key-paste-row select {
+    flex: 1 1 0%;
     min-width: 0;
+    max-width: 100%;
+    text-overflow: ellipsis;
 }
 
 .key-paste-btn {

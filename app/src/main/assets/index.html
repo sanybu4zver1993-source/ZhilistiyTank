@@ -1534,7 +1534,12 @@
                             </div>
                             <div class="input-group">
                                 <label>Модель Тренера</label>
-                                <select id="trainerModelSelect" class="cascade-select" onchange="syncApiKeysFromInputs(true); if(window.updateFullModelNamePills) window.updateFullModelNamePills();"></select>
+                                <div class="key-paste-row">
+                                    <select id="trainerModelSelect" class="cascade-select" onchange="syncApiKeysFromInputs(true); if(window.onInlineModelSelectionChanged) window.onInlineModelSelectionChanged('gemini_trainer'); if(window.updateFullModelNamePills) window.updateFullModelNamePills();"></select>
+                                    <button type="button" id="btnRefreshTrainerGeminiModels" class="btn btn-outline btn-sm key-paste-btn" onclick="loadModelsForRole('trainer')" title="Загрузить модели с ключа">🔄</button>
+                                    <button type="button" id="btnTestTrainerGeminiModel" class="btn btn-outline btn-sm key-paste-btn" onclick="testInlineSelectedModelUI('gemini_trainer')" title="Тест выбранной модели (мс и тариф)">🧪 Тест</button>
+                                </div>
+                                <div id="trainerModelProbeStatus" class="cascade-pill-hint mt-1" style="display:none;"></div>
                             </div>
                             <div class="input-group">
                                 <label>Глубина рассуждений (Тренер)</label>
@@ -1554,7 +1559,7 @@
                                 <label>API ключ Vision (пусто = ключ Тренера)</label>
                                 <div class="key-paste-row">
                                     <input type="password" id="geminiVisionKey" placeholder="Вставь AIza... или AQ..." oninput="onApiKeyEdited('vision')" onpaste="setTimeout(() => onApiKeyEdited('vision'), 60)" onchange="onApiKeyEdited('vision')">
-                                    <button type="button" class="btn btn-outline btn-sm key-paste-btn" onclick="pasteInputFromClipboardUI('geminiVisionKey')" title="Вставить ключ">📋</button>
+                                    <button type="button" class="btn btn-outline btn-sm key-paste-btn" onclick="pasteInputFromClipboardUI('geminiVisionKey', () => onApiKeyEdited('vision'))" title="Вставить ключ">📋</button>
                                     <button type="button" class="btn btn-outline btn-sm key-paste-btn" onclick="loadModelsForRole('vision')" title="Обновить модели">🔄</button>
                                     <button type="button" class="btn btn-outline btn-sm key-paste-btn" style="color:var(--danger);" title="Удалить отдельный Vision ключ" onclick="clearNativeSecretUI('vision')">✖</button>
                                 </div>
@@ -1571,7 +1576,12 @@
                             </div>
                             <div class="input-group">
                                 <label>Модель разбора фото</label>
-                                <select id="visionModelSelect" class="cascade-select" onchange="syncApiKeysFromInputs(true); if(window.updateFullModelNamePills) window.updateFullModelNamePills();"></select>
+                                <div class="key-paste-row">
+                                    <select id="visionModelSelect" class="cascade-select" onchange="syncApiKeysFromInputs(true); if(window.onInlineModelSelectionChanged) window.onInlineModelSelectionChanged('gemini_vision'); if(window.updateFullModelNamePills) window.updateFullModelNamePills();"></select>
+                                    <button type="button" id="btnRefreshVisionGeminiModels" class="btn btn-outline btn-sm key-paste-btn" onclick="loadModelsForRole('vision')" title="Загрузить модели с ключа">🔄</button>
+                                    <button type="button" id="btnTestVisionGeminiModel" class="btn btn-outline btn-sm key-paste-btn" onclick="testInlineSelectedModelUI('gemini_vision')" title="Тест выбранной модели (мс и тариф)">🧪 Тест</button>
+                                </div>
+                                <div id="visionModelProbeStatus" class="cascade-pill-hint mt-1" style="display:none;"></div>
                             </div>
                             <div class="input-group">
                                 <label>Глубина рассуждений (фото)</label>
@@ -1598,7 +1608,7 @@
                         <div class="settings-acc-body">
                             <div class="text-xs font-bold text-primary">💬 Текстовый Тренер (Чат / Пуши)</div>
                             <div class="input-group">
-                                <label>Провайдер</label>
+                                <label>1. Провайдер</label>
                                 <select id="trainerReserveProviderSelect" class="cascade-select" onchange="onReserveProviderChanged('trainer', this.value)">
                                     <option value="groq">Groq (быстрый чат)</option>
                                     <option value="openrouter">OpenRouter (бесплатно)</option>
@@ -1613,17 +1623,23 @@
                                 </select>
                             </div>
                             <div class="input-group">
-                                <label>Модель</label>
-                                <select id="trainerReserveModelSelect" class="cascade-select" onchange="onReserveModelChanged('trainer', this.value); if(window.updateFullModelNamePills) window.updateFullModelNamePills();"></select>
-                            </div>
-                            <div class="input-group">
-                                <label>API Key (Тренер резерв)</label>
+                                <label>2. API Key (вставь — модели подтянутся сами)</label>
                                 <div class="key-paste-row">
-                                    <input type="password" id="trainerCustomKey" placeholder="gsk_..." oninput="syncApiKeysFromInputs(true)" onchange="syncApiKeysFromInputs(true)">
-                                    <button type="button" class="btn btn-outline btn-sm key-paste-btn" onclick="pasteInputFromClipboardUI('trainerCustomKey', () => syncApiKeysFromInputs(true))" title="Вставить ключ">📋</button>
-                                    <button type="button" class="btn btn-outline btn-sm key-paste-btn" style="color:var(--danger);" onclick="clearNativeSecretUI('trainerCustom')">✖</button>
+                                    <input type="password" id="trainerCustomKey" placeholder="gsk_..." oninput="onReserveKeyEdited('trainer')" onpaste="setTimeout(() => onReserveKeyEdited('trainer'), 60)" onchange="onReserveKeyEdited('trainer')">
+                                    <button type="button" class="btn btn-outline btn-sm key-paste-btn" onclick="pasteInputFromClipboardUI('trainerCustomKey', () => onReserveKeyEdited('trainer'))" title="Вставить ключ">📋</button>
+                                    <button type="button" class="btn btn-outline btn-sm key-paste-btn" onclick="fetchReserveProviderModelsUI('trainer')" title="Обновить модели по ключу">🔄</button>
+                                    <button type="button" class="btn btn-outline btn-sm key-paste-btn" style="color:var(--danger);" onclick="clearNativeSecretUI('trainerCustom')" title="Удалить ключ">✖</button>
                                 </div>
                                 <div id="trainerCustomKeyHint" class="text-xs text-muted"></div>
+                            </div>
+                            <div class="input-group">
+                                <label>3. Модель (жми 🧪 Тест рядом)</label>
+                                <div class="key-paste-row">
+                                    <select id="trainerReserveModelSelect" class="cascade-select" onchange="onReserveModelChanged('trainer', this.value); if(window.onInlineModelSelectionChanged) window.onInlineModelSelectionChanged('reserve_trainer'); if(window.updateFullModelNamePills) window.updateFullModelNamePills();"></select>
+                                    <button type="button" id="btnRefreshTrainerReserveModels" class="btn btn-outline btn-sm key-paste-btn" onclick="fetchReserveProviderModelsUI('trainer')" title="Загрузить модели с ключа провайдера">🔄</button>
+                                    <button type="button" id="btnTestTrainerCustom" class="btn btn-outline btn-sm key-paste-btn" onclick="testInlineSelectedModelUI('reserve_trainer')" title="Тест выбранной модели (мс и тариф)">🧪 Тест</button>
+                                </div>
+                                <div id="trainerReserveModelProbeStatus" class="cascade-pill-hint mt-1" style="display:none;"></div>
                             </div>
                             <details id="trainerReserveAdvancedDetails" class="settings-subacc text-xs text-muted">
                                 <summary class="settings-acc-summary" style="color:var(--primary);">
@@ -1635,13 +1651,12 @@
                                     <div class="input-group"><label>Model ID</label><input type="text" id="trainerCustomModel" placeholder="qwen/qwen3.8-27b" onchange="syncApiKeysFromInputs(true)"></div>
                                 </div>
                             </details>
-                            <button type="button" class="btn btn-outline btn-sm" id="btnTestTrainerCustom" onclick="testCustomProviderUI('trainer')">🧪 Тест резерва Тренера</button>
 
                             <hr class="border-gray" style="margin:4px 0;">
 
                             <div class="text-xs font-bold text-success">📷 Фото еды (Vision, без Groq)</div>
                             <div class="input-group">
-                                <label>Провайдер (фото)</label>
+                                <label>1. Провайдер (фото)</label>
                                 <select id="visionReserveProviderSelect" class="cascade-select" onchange="onReserveProviderChanged('vision', this.value)">
                                     <option value="nvidia">NVIDIA NIM (фото)</option>
                                     <option value="openrouter">OpenRouter (фото)</option>
@@ -1654,17 +1669,23 @@
                                 </select>
                             </div>
                             <div class="input-group">
-                                <label>Модель разбора фото</label>
-                                <select id="visionReserveModelSelect" class="cascade-select" onchange="onReserveModelChanged('vision', this.value); if(window.updateFullModelNamePills) window.updateFullModelNamePills();"></select>
-                            </div>
-                            <div class="input-group">
-                                <label>Vision API Key</label>
+                                <label>2. Vision API Key (вставь — модели подтянутся сами)</label>
                                 <div class="key-paste-row">
-                                    <input type="password" id="visionCustomKey" placeholder="nvapi-..." oninput="syncApiKeysFromInputs(true)" onchange="syncApiKeysFromInputs(true)">
-                                    <button type="button" class="btn btn-outline btn-sm key-paste-btn" onclick="pasteInputFromClipboardUI('visionCustomKey', () => syncApiKeysFromInputs(true))" title="Вставить ключ">📋</button>
-                                    <button type="button" class="btn btn-outline btn-sm key-paste-btn" style="color:var(--danger);" onclick="clearNativeSecretUI('visionCustom')">✖</button>
+                                    <input type="password" id="visionCustomKey" placeholder="nvapi-..." oninput="onReserveKeyEdited('vision')" onpaste="setTimeout(() => onReserveKeyEdited('vision'), 60)" onchange="onReserveKeyEdited('vision')">
+                                    <button type="button" class="btn btn-outline btn-sm key-paste-btn" onclick="pasteInputFromClipboardUI('visionCustomKey', () => onReserveKeyEdited('vision'))" title="Вставить ключ">📋</button>
+                                    <button type="button" class="btn btn-outline btn-sm key-paste-btn" onclick="fetchReserveProviderModelsUI('vision')" title="Обновить модели по ключу">🔄</button>
+                                    <button type="button" class="btn btn-outline btn-sm key-paste-btn" style="color:var(--danger);" onclick="clearNativeSecretUI('visionCustom')" title="Удалить ключ">✖</button>
                                 </div>
                                 <div id="visionCustomKeyHint" class="text-xs text-muted"></div>
+                            </div>
+                            <div class="input-group">
+                                <label>3. Модель разбора фото (жми 🧪 Тест рядом)</label>
+                                <div class="key-paste-row">
+                                    <select id="visionReserveModelSelect" class="cascade-select" onchange="onReserveModelChanged('vision', this.value); if(window.onInlineModelSelectionChanged) window.onInlineModelSelectionChanged('reserve_vision'); if(window.updateFullModelNamePills) window.updateFullModelNamePills();"></select>
+                                    <button type="button" id="btnRefreshVisionReserveModels" class="btn btn-outline btn-sm key-paste-btn" onclick="fetchReserveProviderModelsUI('vision')" title="Загрузить модели с ключа провайдера">🔄</button>
+                                    <button type="button" id="btnTestVisionCustom" class="btn btn-outline btn-sm key-paste-btn" onclick="testInlineSelectedModelUI('reserve_vision')" title="Тест выбранной модели (мс и тариф)">🧪 Тест</button>
+                                </div>
+                                <div id="visionReserveModelProbeStatus" class="cascade-pill-hint mt-1" style="display:none;"></div>
                             </div>
                             <details id="visionReserveAdvancedDetails" class="settings-subacc text-xs text-muted">
                                 <summary class="settings-acc-summary" style="color:var(--success);">
@@ -1676,7 +1697,6 @@
                                     <div class="input-group"><label>Vision Model ID</label><input type="text" id="visionCustomModel" placeholder="nvidia/nemotron-3.5-super-vl:free" onchange="syncApiKeysFromInputs(true)"></div>
                                 </div>
                             </details>
-                            <button type="button" class="btn btn-outline btn-sm" id="btnTestVisionCustom" onclick="testCustomProviderUI('vision')">🧪 Тест Vision-резерва</button>
                         </div>
                     </details>
 
@@ -1709,8 +1729,21 @@
                                     <option value="openai_compat">Другой совместимый сервер</option>
                                 </select>
                             </div>
+                            <div id="aiPoolCloudflareAccountWrap" class="input-group" style="display:none;">
+                                <label>Cloudflare Account ID</label>
+                                <input type="text" id="aiPoolCloudflareAccountId" placeholder="32-значный ID из Workers AI" oninput="onAiPoolCloudflareAccountChanged(this.value)">
+                            </div>
                             <div class="input-group">
-                                <label>2. Роль</label>
+                                <label>2. 🔑 API Ключ (вставь — список моделей подгрузится сам)</label>
+                                <div class="key-paste-row">
+                                    <input type="password" id="aiPoolKeyInput" placeholder="gsk_..." oninput="onAiPoolKeyEdited()" onpaste="setTimeout(() => onAiPoolKeyEdited(), 60)" onchange="onAiPoolKeyEdited()">
+                                    <button type="button" id="btnPasteAiPoolKey" class="btn btn-outline btn-sm key-paste-btn" onclick="pasteInputFromClipboardUI('aiPoolKeyInput', () => onAiPoolKeyEdited())" title="Вставить">📋</button>
+                                    <button type="button" class="btn btn-outline btn-sm key-paste-btn" onclick="fetchAiPoolProviderModelsUI()" title="Загрузить модели с этого ключа">🔄</button>
+                                    <button type="button" class="btn btn-outline btn-sm key-paste-btn" style="color:var(--danger);" onclick="document.getElementById('aiPoolKeyInput').value=''; onAiPoolKeyEdited();" title="Очистить">✖</button>
+                                </div>
+                            </div>
+                            <div class="input-group">
+                                <label>3. Роль</label>
                                 <select id="aiPoolRolePresetSelect" class="cascade-select" onchange="onAiPoolRoleChanged(this.value)">
                                     <option value="trainer_chat">💬 Тренер (текст / чат)</option>
                                     <option value="vision">📷 Фото еды</option>
@@ -1719,33 +1752,24 @@
                                 </select>
                             </div>
                             <div class="input-group">
-                                <label>3. Уровень рассуждений</label>
+                                <label>4. Модель из твоего ключа (нажми и проверь 🧪 Тест)</label>
+                                <div class="key-paste-row">
+                                    <select id="aiPoolModelSelect" class="cascade-select" onchange="onAiPoolModelSelectChanged(this.value); if(window.onInlineModelSelectionChanged) window.onInlineModelSelectionChanged('pool'); if(window.updateFullModelNamePills) window.updateFullModelNamePills();"></select>
+                                    <button type="button" id="btnRefreshAiPoolModels" class="btn btn-outline btn-sm key-paste-btn" onclick="fetchAiPoolProviderModelsUI()" title="Обновить модели по ключу">🔄</button>
+                                    <button type="button" id="btnTestAiPoolSelected" class="btn btn-outline btn-sm key-paste-btn" onclick="testInlineSelectedModelUI('pool')" title="Тест выбранной модели (мс и тариф)">🧪 Тест</button>
+                                </div>
+                                <div id="aiPoolModelProbeStatus" class="cascade-pill-hint mt-1" style="display:none;"></div>
+                            </div>
+                            <div class="input-group">
+                                <label>5. Уровень рассуждений</label>
                                 <select id="aiPoolThinkingSelect" class="cascade-select" onchange="onAiPoolThinkingChanged(this.value)">
                                     <option value="auto" selected>Авто (стандарт)</option>
                                     <option value="off">Без рассуждений (быстро)</option>
                                     <option value="minimal">Минимальный</option>
                                 </select>
                             </div>
-                            <div class="input-group">
-                                <label>4. Выбранная модель</label>
-                                <select id="aiPoolModelSelect" class="cascade-select" onchange="onAiPoolModelSelectChanged(this.value); if(window.updateFullModelNamePills) window.updateFullModelNamePills();"></select>
-                            </div>
 
-                            <div id="aiPoolCascadeHint" class="cascade-pill-hint">Выбери провайдера и роль — URL и модель подставятся сами.</div>
-
-                            <div id="aiPoolCloudflareAccountWrap" class="input-group" style="display:none;">
-                                <label>Cloudflare Account ID</label>
-                                <input type="text" id="aiPoolCloudflareAccountId" placeholder="32-значный ID из Workers AI" oninput="onAiPoolCloudflareAccountChanged(this.value)">
-                            </div>
-
-                            <div class="input-group">
-                                <label>🔑 API Ключ</label>
-                                <div class="key-paste-row">
-                                    <input type="password" id="aiPoolKeyInput" placeholder="gsk_...">
-                                    <button type="button" id="btnPasteAiPoolKey" class="btn btn-outline btn-sm key-paste-btn" onclick="pasteInputFromClipboardUI('aiPoolKeyInput')" title="Вставить">📋</button>
-                                    <button type="button" class="btn btn-outline btn-sm key-paste-btn" style="color:var(--danger);" onclick="document.getElementById('aiPoolKeyInput').value=''" title="Очистить">✖</button>
-                                </div>
-                            </div>
+                            <div id="aiPoolCascadeHint" class="cascade-pill-hint">Выбери провайдера и вставь ключ — модели, тариф и мс покажутся прямо здесь.</div>
 
                             <details id="aiPoolAdvancedDetails" class="settings-subacc">
                                 <summary class="settings-acc-summary text-primary">
