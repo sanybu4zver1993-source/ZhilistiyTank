@@ -4209,6 +4209,7 @@ class WebAppInterface(
                     "api.cohere.ai",
                     "siren.pp.ua",
                     "api.open-meteo.com",
+                    "air-quality-api.open-meteo.com",
                     "services.swpc.noaa.gov"
                 )
                 val dnsArray = JSONArray()
@@ -4520,10 +4521,24 @@ class WebAppInterface(
         val cleanTz = timezone.trim().take(64).ifBlank { "auto" }
         val encTz = URLEncoder.encode(cleanTz, "UTF-8")
         val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-            "&current=temperature_2m,relative_humidity_2m,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,cloud_cover,uv_index,is_day" +
+            "&current=temperature_2m,apparent_temperature,dew_point_2m,relative_humidity_2m,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,cloud_cover,uv_index,is_day" +
             "&hourly=pressure_msl,uv_index,shortwave_radiation,direct_radiation,cloud_cover" +
             "&daily=uv_index_max,shortwave_radiation_sum" +
             "&forecast_days=1&wind_speed_unit=ms&timezone=$encTz"
+        fetchHttpGetAsync(url, null, callbackName)
+    }
+
+    @JavascriptInterface
+    fun fetchAirQualityAsyncWithTz(lat: Double, lon: Double, timezone: String, callbackName: String) {
+        if (!requireActiveSession()) {
+            invokeJsCallback(callbackName, JSONObject().put("ok", false).put("locked", true).toString())
+            return
+        }
+        val cleanTz = timezone.trim().take(64).ifBlank { "auto" }
+        val encTz = URLEncoder.encode(cleanTz, "UTF-8")
+        val url = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$lat&longitude=$lon" +
+            "&current=european_aqi,pm2_5,pm10,carbon_monoxide,nitrogen_dioxide,ozone,dust,ammonia" +
+            "&timezone=$encTz"
         fetchHttpGetAsync(url, null, callbackName)
     }
 

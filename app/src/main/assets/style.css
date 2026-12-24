@@ -2400,4 +2400,42 @@ html, body, #app-shell, .main-content, .module {
 .sab-anim-pulse { animation: sabPulse 1.6s ease-in-out infinite; }
 .sab-anim-tuck { animation: sabBobSoft 2.0s ease-in-out infinite; }
 
+/* Двухфазная анимация 4 позиций: 0–55% ЗАМРИ И ДЕРЖИ, 55–100% МЕДЛЕННО ВНИЗ */
+@keyframes sabPhaseMove1 {
+    0%, 52% { transform: translateY(0); }
+    88%, 100% { transform: translateY(18px); }
+}
+@keyframes sabPhaseMove2 {
+    0%, 52% { transform: translateY(0); }
+    88%, 100% { transform: translateY(14px); }
+}
+@keyframes sabPhaseMove3 {
+    0%, 52% { transform: translateY(0); }
+    88%, 100% { transform: translateY(12px); }
+}
+@keyframes sabPhaseScapDrop {
+    0%, 52% { transform: translateY(6px); }
+    88%, 100% { transform: translateY(0); }
+}
+@keyframes sabPhaseHoldLabel {
+    0%, 52% { opacity: 1; }
+    54%, 100% { opacity: 0; }
+}
+@keyframes sabPhaseDownLabel {
+    0%, 52% { opacity: 0; }
+    54%, 100% { opacity: 1; }
+}
+@keyframes sabArrowPulse {
+    0%, 50% { opacity: 0.25; transform: translateY(-2px); }
+    75%, 100% { opacity: 1; transform: translateY(4px); }
+}
+.sab-phase-move-1 { animation: sabPhaseMove1 3.8s ease-in-out infinite; }
+.sab-phase-move-2 { animation: sabPhaseMove2 3.8s ease-in-out infinite; }
+.sab-phase-move-3 { animation: sabPhaseMove3 3.8s ease-in-out infinite; }
+.sab-phase-scap-drop { animation: sabPhaseScapDrop 3.6s ease-in-out infinite; }
+.sab-phase-label-hold { animation: sabPhaseHoldLabel 3.8s linear infinite; }
+.sab-phase-label-down { animation: sabPhaseDownLabel 3.8s linear infinite; }
+.sab-arrow-down { animation: sabArrowPulse 3.8s ease-in-out infinite; }
+
+
 

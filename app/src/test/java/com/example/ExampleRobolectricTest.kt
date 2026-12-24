@@ -267,7 +267,7 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.WEDNESDAY).contains("3-3-1-3"))
     org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.THURSDAY).contains("ходьбы", ignoreCase = true))
     org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.FRIDAY).contains("предплечий"))
-    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.SATURDAY).contains("кошка-собака"))
+    org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.SATURDAY).contains("прогиб спины", ignoreCase = true))
     org.junit.Assert.assertTrue(CoachScheduler.weekdayWorkoutTask(java.util.Calendar.SUNDAY).contains("талии"))
 
     val customPlan = """
@@ -1048,7 +1048,7 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(aiJs.contains("электроплита"))
 
     val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
-    org.junit.Assert.assertTrue(appJs.contains("шар гиробол"))
+    org.junit.Assert.assertTrue(appJs.contains("шар-гиробол"))
     org.junit.Assert.assertTrue(appJs.contains("drainNativeCoachMessages"))
 
     BlackoutManager.clearSchedule(context)
@@ -6917,18 +6917,19 @@ class ExampleRobolectricTest {
   fun sabBigUpdate_20WebpPairs_zeroEnglish_stopwatch_andAccordion() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
     val sabJs = context.assets.open("sab_program.js").bufferedReader().use { it.readText() }
 
     // 1. HTML mounts accordion & loads sab_program.js
     org.junit.Assert.assertTrue(html.contains("id=\"sabProgramAccordionRoot\""))
     org.junit.Assert.assertTrue(html.contains("src=\"sab_program.js\""))
 
-    // 2. All 20 WebP animation pairs exist inside assets/ex/
+    // 2. Active WebP animation pairs exist inside assets/ex/ (long-band keys removed from active program, forearm_stretch added)
     val expectedKeys = listOf(
-      "pullup_neutral", "pullup_chinup", "pullup_wide", "pullup_scapular", "pullup_band",
+      "pullup_neutral", "pullup_chinup", "pullup_wide", "pullup_scapular",
       "dips_triceps", "dips_hold", "knee_raise", "knee_raise_side", "squat_bw",
       "glute_bridge", "rdl", "lunge", "pushup", "floor_press",
-      "bicep_curl", "bar_row", "band_row", "plank", "cat_stretch"
+      "bicep_curl", "bar_row", "plank", "cat_stretch", "forearm_stretch"
     )
     expectedKeys.forEach { key ->
       val f0 = context.assets.open("ex/${key}_0.webp").use { it.readBytes().size }
@@ -6937,7 +6938,13 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertTrue("Missing or empty ex/${key}_1.webp", f1 > 1000)
     }
 
-    // 3. Zero forbidden English/jargon words in sab_program.js user-facing rules
+    // 3. Long resistance band removed from active program, but old ID preserved in app.js for log compatibility
+    org.junit.Assert.assertFalse(sabJs.contains("pullup_band"))
+    org.junit.Assert.assertFalse(sabJs.contains("band_row"))
+    org.junit.Assert.assertTrue(appJs.contains("sab_band_row_finish"))
+    org.junit.Assert.assertTrue(appJs.contains("sab_pullup_par_17"))
+
+    // 4. Plain Russian exercise names & zero forbidden English/jargon words in sab_program.js
     val forbidden = listOf(
       "bench dips", "upright row", "Cuban press", "posterior pelvic tilt",
       "chin-ups", "Grease-the-Groove", "scapular pull-up", "isometric hold", "plug energy leaks"
@@ -6945,8 +6952,13 @@ class ExampleRobolectricTest {
     forbidden.forEach { bad ->
       org.junit.Assert.assertFalse("Forbidden jargon found in sab_program.js: $bad", sabJs.contains(bad, ignoreCase = true))
     }
+    org.junit.Assert.assertTrue(sabJs.contains("Подъём таза лёжа на полу"))
+    org.junit.Assert.assertTrue(sabJs.contains("Наклон с гантелями (ровная спина)"))
+    org.junit.Assert.assertTrue(sabJs.contains("Прогиб спины на четвереньках"))
+    org.junit.Assert.assertTrue(sabJs.contains("Колени на весу в упоре (пресс)"))
+    org.junit.Assert.assertTrue(sabJs.contains("Тяга к животу в наклоне"))
 
-    // 4. Core UX features: stopwatch, week 5 deload, odd/even order, 3 action buttons, custom file slot
+    // 5. Core UX features + 2-phase chair SVGs
     org.junit.Assert.assertTrue(sabJs.contains("sabGlobalSwClock"))
     org.junit.Assert.assertTrue(sabJs.contains("Разгрузочная неделя (−40% подходов)"))
     org.junit.Assert.assertTrue(sabJs.contains("1→2→3→4"))
@@ -6956,6 +6968,17 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(sabJs.contains("Пропустил / Заменить"))
     org.junit.Assert.assertTrue(sabJs.contains("pickExerciseMedia"))
     org.junit.Assert.assertTrue(sabJs.contains("shiftVikaWorkoutCyclePlusOne"))
+    org.junit.Assert.assertTrue(sabJs.contains("ФАЗА 1:"))
+    org.junit.Assert.assertTrue(sabJs.contains("ФАЗА 2:"))
+    org.junit.Assert.assertTrue(sabJs.contains("СТУЛ"))
+
+    // 6. Free Open-Meteo Air Quality telemetry + smart comfort metrics
+    org.junit.Assert.assertTrue(html.contains("id=\"airQualityBadge\""))
+    org.junit.Assert.assertTrue(html.contains("id=\"airQualityDetailBox\""))
+    org.junit.Assert.assertTrue(html.contains("id=\"smartComfortDetailBox\""))
+    org.junit.Assert.assertTrue(html.contains("https://air-quality-api.open-meteo.com"))
+    org.junit.Assert.assertTrue(appJs.contains("fetchAirQualityAsyncWithTz"))
+    org.junit.Assert.assertTrue(appJs.contains("air_quality: lastAirQualitySnapshot"))
   }
 }
 

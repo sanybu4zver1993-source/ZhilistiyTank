@@ -164,11 +164,11 @@ window.DEFAULT_SQUAT_PLAN_TEXT = `ПРИСЕДАНИЯ: ПЛАН
 - Дыхание: плавный вдох вниз, спокойный выдох вверх, без рывков.`;
 
 window.DEFAULT_WEEKLY_WORKOUT_TEXT = `Пн: ТОЛЧОК — грудь и плечи: базовые отжимания и жим с гантелями на полу (локти ~45°) + [SAB 5-в-1] упор на брусьях (просто замри и держи) 2–3×15–20с + опц. отжимания на брусьях не глубже 90° (2–3×5–8, ТОЛЬКО при 0 боли в плече!)
-Вт: НОГИ И КОР + осанка и хват — вытяжение позвоночника + кистевой эспандер и шар гиробол на сухожилия и предплечья + [SAB 5-в-1] подъём согнутых коленей в упоре 2–3×8–10 (подкрути таз вперёд, как будто задницу под себя поджимаешь!)
-Ср: Ноги — приседания 3-3-1-3 без резких ударов в коленях (мост, румынская, стульчик и весь старый кор сохраняются)
-Чт: ТЯГА И ХВАТ + восстановление — [SAB 5-в-1] ПОСЛЕ разминки, ДО хвата: 1) узкий хват за 2 внутренние ручки (ладони друг к другу) — 2–3×1–3 чистых или медленно опускаться вниз 2×4–5с + подержать верх 3–5с со стула БЕЗ прыжка; 2) обратный хват на бицепс (ладони к себе) 2×1–2; широкий хват 92 см — ЗАКРЫТ до 0 боли в плече; 3) вис на прямых руках, плечи опусти от ушей, 3×10–15с; добивка: тяга палки/петли 2×12–15; ПОСЛЕ турника хват (5–8м): Корникс ~32кг 2×15–20, паутинка 3×20–25, пончик ~30кг 3×20–30с (≤2р/нед), гиробол 3×60–90с в самом конце + ходьба 15 минут и лёгкая растяжка
-Пт: Спина и руки — гантели, тяги на спину, бицепс и укрепление предплечий
-Сб: Мобильность и хват — разминка спины («кошка-собака») + эспандер и гиробол на кисти
+Вт: НОГИ И КОР + осанка и хват — вытяжение позвоночника + кистевой эспандер и шар-гиробол на сухожилия и предплечья + [SAB 5-в-1] подъём согнутых коленей в упоре 2–3×8–10 (подкрути таз вперёд, как будто задницу под себя поджимаешь!)
+Ср: Ноги — приседания 3-3-1-3 без резких ударов в коленях (подъём таза лёжа на полу, наклон с гантелями (ровная спина), стульчик у стены и весь старый кор сохраняются)
+Чт: ТЯГА И ХВАТ + восстановление — [SAB 5-в-1] ПОСЛЕ разминки, ДО хвата: 1) узкий хват за 2 внутренние ручки (ладони друг к другу) — 2–3×1–3 чистых или медленно опускаться вниз 2×4–5с + подержать верх 3–5с со стула БЕЗ прыжка (слегка помогай себе носочком, длинной резинки нет); 2) обратный хват на бицепс (ладони к себе) 2×1–2; широкий хват 92 см — ЗАКРЫТ до 0 боли в плече; 3) вис на прямых руках (плечи вниз от ушей) 3×10–15с; добивка: тяга к животу в наклоне (гантели или палка) 2×12–15; ПОСЛЕ турника хват (5–8м): Корникс ~32кг 2×15–20, паутинка 3×20–25, пончик ~30кг 3×20–30с (≤2р/нед), шар-гиробол 3×60–90с в самом конце + ходьба 15 минут и лёгкая растяжка
+Пт: Спина и руки — гантели, тяга к животу в наклоне, бицепс и укрепление предплечий
+Сб: Мобильность и хват — прогиб спины на четвереньках + эспандер и шар-гиробол на кисти
 Вс: Итоги — замер талии, сон и восстановление ЦНС (раз в 4 нед — максимумы SAB)`;
 
 window.SAB_EQUIPMENT_INFO = {
@@ -190,7 +190,7 @@ window.SAB_EQUIPMENT_INFO = {
     dipsWidthCm: 60,
     dipsReachCm: 75,
     pads: "Адаптивная спинка и подлокотники",
-    centerHookWarning: "Центральный крюк — ТОЛЬКО под лёгкий эспандер/резину (НЕ под тяжёлый боксёрский мешок!).",
+    centerHookWarning: "Центральный крюк — НЕ под тяжёлый боксёрский мешок! Длинной резинки нет (только короткие мини-резинки на колени/пальцы).",
     userProfile: "33 года · 173 см · ~98 кг с креатином (~93 кг сухой) · цель 82 кг · травма плеча · нет снимка позвоночника"
 };
 
@@ -218,17 +218,18 @@ window.SAB_PRESET_EXERCISES = [
     },
     {
         id: "sab_hang_active",
-        name: "SAB: Вис на прямых руках (плечи вниз)",
+        name: "SAB: Вис на прямых руках (плечи вниз от ушей)",
         sets: 3,
         reps: "10–15с",
         note: "ЧТ (после подтягиваний). Висишь на прямых руках, плечи опусти от ушей, сведи лопатки и держи. Цель: 20–30с за 8 недель, дальше 45с."
     },
     {
         id: "sab_band_row_finish",
-        name: "SAB: Тяга палки / лёгкой петли (добивка)",
+        name: "Тяга к животу в наклоне (гантели / палка)",
         sets: 2,
         reps: "12–15",
-        note: "ЧТ (добивка после подтягиваний). Центральный крюк SAB — ТОЛЬКО лёгкая резина/эспандер, НЕ тяжёлый мешок!"
+        hidden: true,
+        note: "ЧТ (добивка после подтягиваний). Длинной резинки нет (старый ID sab_band_row_finish сохранён для чтения прошлых логов) — делай тягу к животу в наклоне с гантелями или палкой."
     },
     {
         id: "sab_dip_hold",
@@ -253,7 +254,7 @@ window.SAB_PRESET_EXERCISES = [
     },
     {
         id: "sab_lsit_bent_prog",
-        name: "SAB: Уголок с согнутыми ногами в упоре",
+        name: "SAB: Колени на весу в упоре (пресс)",
         sets: 2,
         reps: "10–20с",
         note: "ВТ (после уверенных подъёмов коленей). Подкрути таз вперёд, поясницу не прогибай, просто замри и держи."
@@ -1822,6 +1823,12 @@ window.wipeRuntimeSensitiveDom = () => {
     lastGeomagBadgeClass = "";
     lastGeomagDetailHtml = "";
     lastGeomagSnapshot = null;
+    lastAirQualityFetchMs = 0;
+    lastAirQualityCity = "";
+    lastAirQualityBadgeText = "";
+    lastAirQualityBadgeClass = "";
+    lastAirQualityDetailHtml = "";
+    lastAirQualitySnapshot = null;
     window.lastBlackoutSnapshot = null;
     lastSyncedVaultJson = null;
     pendingVaultSaves = [];
@@ -1889,7 +1896,7 @@ window.wipeRuntimeSensitiveDom = () => {
         "alertsTokenStatusHint",
         "smartFoodPreview", "quickFoodResults", "quickFoodUnitChips", "quickFoodCalcPreview", "activePotsQuickBar",
         "customExercisesList", "customTimerStatus", "pvtSeriesBadge",
-        "pvtBaselineInfo", "airAlertDetail", "meteoDetailBox", "geomagDetailBox", "heatmapGrid",
+        "pvtBaselineInfo", "airAlertDetail", "meteoDetailBox", "geomagDetailBox", "airQualityDetailBox", "smartComfortDetailBox", "heatmapGrid",
         "foodKcalTargetHint", "bTarget", "fTarget", "uTarget", "progress30dSummary",
         "cnsChartStatsLine", "vaultStorageText", "coachPushStatusText", "chatPhotoAttachBar",
         "suppsDailySummaryBar", "dossierGalleryGrid", "galleryIntegrityStatus", "rewardGalleryGrid", "dailyDoneChips",
@@ -3641,6 +3648,14 @@ let lastGeomagDetailHtml = "";
 let lastGeomagSnapshot = null;
 const GEOMAG_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 
+let lastAirQualityFetchMs = 0;
+let lastAirQualityCity = "";
+let lastAirQualityBadgeText = "";
+let lastAirQualityBadgeClass = "";
+let lastAirQualityDetailHtml = "";
+let lastAirQualitySnapshot = null;
+const AIR_QUALITY_CACHE_TTL_MS = 60 * 60 * 1000;
+
 let lastWeatherSummaryHtml = "";
 
 function wmoWeatherInfo(code, tempC = null) {
@@ -3758,12 +3773,14 @@ function formatWindNum(val) {
 window.refreshEnvironmentTelemetry = (manual = false) => {
     window.refreshWeather(manual);
     window.refreshGeomagnetic(manual);
+    window.refreshAirQuality(manual);
 };
 
 window.getEnvironmentSnapshot = () => ({
-    home_environment: "Закрытый домашний контур (учитывай уличную t°, влажность, ветер, давление 748–765 мм рт. ст. и график света)",
+    home_environment: "Закрытый домашний контур (учитывай уличную t°, ощущается/точку росы, влажность, ветер, давление 748–765 мм рт. ст., воздух EAQI/PM2.5/CO и график света)",
     weather: lastWeatherSnapshot,
     geomagnetic: lastGeomagSnapshot,
+    air_quality: lastAirQualitySnapshot,
     blackout: window.lastBlackoutSnapshot || null
 });
 
@@ -3812,7 +3829,7 @@ window.refreshWeather = (manual = false) => {
         window.AndroidBridge.fetchWeatherAsync(city.coords[0], city.coords[1], "onWeatherLoaded");
     } else {
         const tzParam = encodeURIComponent(city.timezone || "auto");
-        fetch(`https://api.open-meteo.com/v1/forecast?latitude=${city.coords[0]}&longitude=${city.coords[1]}&current=temperature_2m,relative_humidity_2m,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,cloud_cover,uv_index,is_day&hourly=pressure_msl,uv_index,shortwave_radiation,direct_radiation,cloud_cover&daily=uv_index_max,shortwave_radiation_sum&forecast_days=1&wind_speed_unit=ms&timezone=${tzParam}`)
+        fetch(`https://api.open-meteo.com/v1/forecast?latitude=${city.coords[0]}&longitude=${city.coords[1]}&current=temperature_2m,apparent_temperature,dew_point_2m,relative_humidity_2m,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,cloud_cover,uv_index,is_day&hourly=pressure_msl,uv_index,shortwave_radiation,direct_radiation,cloud_cover&daily=uv_index_max,shortwave_radiation_sum&forecast_days=1&wind_speed_unit=ms&timezone=${tzParam}`)
             .then(r => r.text())
             .then(body => window.onWeatherLoaded(JSON.stringify({ ok: true, body })))
             .catch(() => window.onWeatherLoaded(JSON.stringify({ ok: false, error: "Сетевой сбой" })));
@@ -3999,9 +4016,16 @@ window.onWeatherLoaded = (wrapperStr) => {
             lastUvBadgeText = uvBadgeText;
             lastUvBadgeClass = uvBadgeClass;
             lastSolarDetailHtml = solarHtml;
+            const rawApparent = Number(cur.apparent_temperature);
+            const apparentTemp = Number.isFinite(rawApparent) ? Math.round(rawApparent * 10) / 10 : null;
+            const rawDew = Number(cur.dew_point_2m);
+            const dewPoint = Number.isFinite(rawDew) ? Math.round(rawDew * 10) / 10 : null;
+
             lastWeatherSnapshot = {
                 city: city.cityName,
                 tempC: temp,
+                apparentTempC: apparentTemp,
+                dewPointC: dewPoint,
                 condition: wmo.text,
                 windMs: windMsNum,
                 windGustsMs: gustsMsNum,
@@ -4037,11 +4061,194 @@ window.onWeatherLoaded = (wrapperStr) => {
             }
             const solEl = document.getElementById("solarDetailBox");
             if (solEl) solEl.innerHTML = solarHtml;
+            renderSmartComfortDetail();
         } else {
             renderWeatherOffline("неверный ответ");
         }
     } catch (e) {
         renderWeatherOffline(e?.message || "ошибка разбора");
+    }
+};
+
+function classifyEuropeanAqi(aqi) {
+    const v = Number(aqi);
+    if (!Number.isFinite(v)) return { label: "нет данных", cls: "text-muted", risk: "unknown" };
+    if (v <= 20) return { label: "Отлично", cls: "text-success", risk: "low" };
+    if (v <= 40) return { label: "Хорошо", cls: "text-success", risk: "low" };
+    if (v <= 60) return { label: "Средне", cls: "text-primary", risk: "moderate" };
+    if (v <= 80) return { label: "Плохо", cls: "text-warning", risk: "high" };
+    if (v <= 100) return { label: "Очень плохо", cls: "text-danger", risk: "very_high" };
+    return { label: "Опасно", cls: "text-danger", risk: "severe" };
+}
+
+function renderSmartComfortDetail() {
+    const box = document.getElementById("smartComfortDetailBox");
+    if (!box) return;
+    const w = lastWeatherSnapshot;
+    const aq = lastAirQualitySnapshot;
+    const gm = lastGeomagSnapshot;
+    if (!w && !aq) {
+        box.innerHTML = "";
+        return;
+    }
+    const parts = [];
+    if (w && w.apparentTempC !== null && w.apparentTempC !== undefined) {
+        const aStr = w.apparentTempC > 0 ? `+${w.apparentTempC}` : String(w.apparentTempC);
+        parts.push(`Ощущается: <b>${escapeHtml(aStr)}°C</b>`);
+    }
+    if (w && w.dewPointC !== null && w.dewPointC !== undefined) {
+        const dStr = w.dewPointC > 0 ? `+${w.dewPointC}` : String(w.dewPointC);
+        parts.push(`Точка росы: <b>${escapeHtml(dStr)}°C</b>`);
+    }
+
+    const riskFactors = [];
+    if (w && w.pressureDelta3hMm !== null && Math.abs(w.pressureDelta3hMm) >= 3) {
+        riskFactors.push(`скачок давления ${w.pressureDelta3hMm > 0 ? "+" : ""}${w.pressureDelta3hMm} мм/3ч`);
+    }
+    if (gm && Number.isFinite(Number(gm.kp)) && Number(gm.kp) >= 5) {
+        riskFactors.push(`магнитная буря Kp ${gm.kp}`);
+    }
+    if (aq && Number.isFinite(Number(aq.pm25)) && Number(aq.pm25) >= 25) {
+        riskFactors.push(`пыль PM2.5 ${aq.pm25}`);
+    }
+    if (aq && Number.isFinite(Number(aq.carbonMonoxide)) && Number(aq.carbonMonoxide) >= 600) {
+        riskFactors.push(`CO ${aq.carbonMonoxide} мкг/м³ (проветривай аккуратно!)`);
+    }
+    const riskHtml = riskFactors.length
+        ? `<span class="text-warning">⚠️ Риск для головы/сосудов:</span> ${escapeHtml(riskFactors.join(" · "))}`
+        : `<span class="text-success">✅ Сосуды / голова:</span> фон спокойный`;
+    box.innerHTML = `${parts.length ? `<div>🌡 ${parts.join(" · ")}</div>` : ""}<div>${riskHtml}</div>`;
+}
+
+window.refreshAirQuality = (manual = false) => {
+    const city = getCityInfo();
+    if (!city.hasCity) {
+        const badge = document.getElementById("airQualityBadge");
+        if (badge) { badge.innerText = "🌫 Воздух: —"; badge.className = "text-muted"; }
+        const det = document.getElementById("airQualityDetailBox");
+        if (det) det.innerHTML = `<span class="text-muted">Укажи город в <b>🗃 Досье</b> для оценки качества воздуха.</span>`;
+        return;
+    }
+    const now = Date.now();
+    if (!manual && lastAirQualityDetailHtml && lastAirQualityCity === city.cityName && (now - lastAirQualityFetchMs) < AIR_QUALITY_CACHE_TTL_MS) {
+        const badge = document.getElementById("airQualityBadge");
+        if (badge && lastAirQualityBadgeText) {
+            badge.innerText = lastAirQualityBadgeText;
+            badge.className = lastAirQualityBadgeClass;
+        }
+        const det = document.getElementById("airQualityDetailBox");
+        if (det) det.innerHTML = lastAirQualityDetailHtml;
+        renderSmartComfortDetail();
+        return;
+    }
+    if (manual) {
+        const det = document.getElementById("airQualityDetailBox");
+        if (det) det.innerHTML = `<span class="text-muted">⏳ Обновление качества воздуха (${escapeHtml(city.cityName)})...</span>`;
+    }
+    if (window.AndroidBridge && window.AndroidBridge.fetchAirQualityAsyncWithTz) {
+        window.AndroidBridge.fetchAirQualityAsyncWithTz(city.coords[0], city.coords[1], city.timezone || "auto", "onAirQualityLoaded");
+    } else {
+        const tzParam = encodeURIComponent(city.timezone || "auto");
+        fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${city.coords[0]}&longitude=${city.coords[1]}&current=european_aqi,pm2_5,pm10,carbon_monoxide,nitrogen_dioxide,ozone,dust,ammonia&timezone=${tzParam}`)
+            .then(r => r.text())
+            .then(body => window.onAirQualityLoaded(JSON.stringify({ ok: true, body })))
+            .catch(() => window.onAirQualityLoaded(JSON.stringify({ ok: false, error: "Сетевой сбой" })));
+    }
+};
+
+window.onAirQualityLoaded = (wrapperStr) => {
+    if (!VaultSession.unlocked) return;
+    const renderOffline = (reasonText) => {
+        const badge = document.getElementById("airQualityBadge");
+        const det = document.getElementById("airQualityDetailBox");
+        const errEsc = escapeHtml(reasonText || "оффлайн");
+        if (lastAirQualityDetailHtml && lastAirQualityFetchMs > 0) {
+            const ageMin = Math.max(1, Math.round((Date.now() - lastAirQualityFetchMs) / 60000));
+            if (badge && lastAirQualityBadgeText) {
+                badge.innerText = `${lastAirQualityBadgeText} · оффлайн`;
+                badge.className = "text-warning";
+            }
+            if (det) det.innerHTML = `<div class="text-xs text-warning mb-1">⚠️ Воздух из кэша (${ageMin} мин назад · ${errEsc}):</div>${lastAirQualityDetailHtml}`;
+        } else {
+            if (badge) { badge.innerText = "🌫 Воздух: оффлайн"; badge.className = "text-warning"; }
+            if (det) det.innerHTML = `<span class="text-danger">Воздух недоступен (${errEsc}).</span>`;
+        }
+    };
+    try {
+        const wrapper = JSON.parse(wrapperStr);
+        if (wrapper.locked || (wrapper.sessionGen !== undefined && wrapper.sessionGen !== VaultSession.gen)) return;
+        if (!wrapper.ok) {
+            renderOffline(wrapper.error || "оффлайн");
+            return;
+        }
+        const data = JSON.parse(wrapper.body);
+        if (!data || !data.current) {
+            renderOffline("неверный ответ");
+            return;
+        }
+        const cur = data.current;
+        const numOrNull = (v) => Number.isFinite(Number(v)) ? Math.round(Number(v) * 10) / 10 : null;
+        const eaqi = Number.isFinite(Number(cur.european_aqi)) ? Math.round(Number(cur.european_aqi)) : null;
+        const pm25 = numOrNull(cur.pm2_5);
+        const pm10 = numOrNull(cur.pm10);
+        const co = numOrNull(cur.carbon_monoxide);
+        const no2 = numOrNull(cur.nitrogen_dioxide);
+        const o3 = numOrNull(cur.ozone);
+        const dust = numOrNull(cur.dust);
+        const info = classifyEuropeanAqi(eaqi);
+        const city = getCityInfo();
+        if (!city.hasCity) return;
+
+        const badgeText = eaqi !== null ? `🌫 Воздух ${eaqi}` : "🌫 Воздух: —";
+        const badgeClass = eaqi !== null ? info.cls : "text-muted";
+        const ventHint = (eaqi !== null && eaqi <= 40) && (co === null || co < 500)
+            ? "Можно проветривать спокойно."
+            : (eaqi !== null && eaqi >= 61) || (co !== null && co >= 600)
+                ? "Лучше закрыть окна (смог/генераторы) и включать влажную уборку."
+                : "Проветривай короткими сессиями по 5–10 мин.";
+        const coNote = co !== null ? ` · CO: <b>${co}</b> мкг/м³${co >= 600 ? " ⚠️" : ""}` : "";
+        const gasParts = [];
+        if (no2 !== null) gasParts.push(`NO₂: ${no2}`);
+        if (o3 !== null) gasParts.push(`O₃: ${o3}`);
+        if (dust !== null) gasParts.push(`пыль: ${dust}`);
+        const updatedHm = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        const detailHtml = `
+            <div>🌫 Воздух (EAQI): <span class="${info.cls}"><b>${eaqi !== null ? eaqi : "—"}</b> (${escapeHtml(info.label)})</span></div>
+            <div class="text-xs text-muted mt-1">PM2.5: <b>${pm25 !== null ? pm25 : "—"}</b> · PM10: <b>${pm10 !== null ? pm10 : "—"}</b> мкг/м³${coNote}</div>
+            ${gasParts.length ? `<div class="text-xs text-muted mt-1">${escapeHtml(gasParts.join(" · "))} мкг/м³</div>` : ""}
+            <div class="text-xs mt-1" style="line-height:1.35;">🪟 ${escapeHtml(ventHint)} <span class="text-muted">(обновл. ${escapeHtml(updatedHm)})</span></div>
+        `;
+
+        lastAirQualityFetchMs = Date.now();
+        lastAirQualityCity = city.cityName;
+        lastAirQualityBadgeText = badgeText;
+        lastAirQualityBadgeClass = badgeClass;
+        lastAirQualityDetailHtml = detailHtml;
+        lastAirQualitySnapshot = {
+            city: city.cityName,
+            europeanAqi: eaqi,
+            status: info.label,
+            risk: info.risk,
+            pm25: pm25,
+            pm10: pm10,
+            carbonMonoxide: co,
+            nitrogenDioxide: no2,
+            ozone: o3,
+            dust: dust,
+            ventAdvice: ventHint,
+            updatedAt: updatedHm
+        };
+
+        const badge = document.getElementById("airQualityBadge");
+        if (badge) {
+            badge.innerText = badgeText;
+            badge.className = badgeClass;
+        }
+        const det = document.getElementById("airQualityDetailBox");
+        if (det) det.innerHTML = detailHtml;
+        renderSmartComfortDetail();
+    } catch (e) {
+        renderOffline(e?.message || "ошибка разбора");
     }
 };
 
@@ -4688,7 +4895,7 @@ window.verifyDomContract = () => {
         "dashMoodChips", "cnsMoodChips", "hidePrivateDossierFromAi",
         "photoPreviewImg", "photoResultCard", "photoManualNoteInput", "dossierFullText",
         "trainerModelSelect", "visionModelSelect", "appVersionBadge",
-        "settingFlagSecure", "settingStealthFacade", "settingBgAutoLock", "meteoDetailBox", "solarDetailBox", "uvStatusBadge", "geomagDetailBox", "kpStatusBadge",
+        "settingFlagSecure", "settingStealthFacade", "settingBgAutoLock", "meteoDetailBox", "solarDetailBox", "uvStatusBadge", "geomagDetailBox", "kpStatusBadge", "airQualityBadge", "airQualityDetailBox", "smartComfortDetailBox",
         "calcExprSub", "keyRingRamBadge",
         "visionStyleSelect", "trainerStyleSelect", "settingsAiStyleSelect", "settingsLangSelect",
         "squatPlanTextarea", "weeklyWorkoutTextarea", "coachPushEnabledToggle",
