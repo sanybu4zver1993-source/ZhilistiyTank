@@ -1080,8 +1080,14 @@
 
                 <!-- 6. ТРЕНИРОВКИ -->
                 <div id="module-workout" class="module">
-                    <h2>🏋️ Изометрия и Тренировки</h2>
-                    <div class="card flex-col gap-2 mb-2 text-center">
+                    <h2>🏋️ Тренировки и Турник</h2>
+                    <div id="sabProgramAccordionRoot" class="flex-col gap-2 mb-2"></div>
+                    <details class="card settings-acc mb-2">
+                        <summary class="settings-acc-summary text-primary">
+                            <span class="settings-acc-title">⏱ Старый таймер (по желанию)</span>
+                            <span class="settings-acc-chevron" aria-hidden="true">▾</span>
+                        </summary>
+                        <div class="settings-acc-body flex-col gap-2 text-center">
                         <p id="workoutModeTitle" class="font-bold">Режим: НОРМА</p>
                         <div id="isoTimerDisplay" style="font-size:44px; font-family:monospace; font-weight:800; color:var(--primary);">00:00</div>
                         <div class="grid-3 gap-2">
@@ -1116,7 +1122,8 @@
                                 <div id="customTimerStatus" class="text-xs text-primary font-bold text-center"></div>
                             </div>
                         </details>
-                    </div>
+                        </div>
+                    </details>
 
                     <div id="workoutBlock2" class="card flex-col gap-2 mb-2">
                         <div class="card-head">
@@ -1152,6 +1159,18 @@
                                         <option value="Скручивания на пресс|3|20">Скручивания на пресс (3×20)</option>
                                         <option value="Жим гантелей|3|12">Жим гантелей (3×12)</option>
                                         <option value="Махи гантелями в стороны|3|15">Махи в стороны (3×15)</option>
+                                        <option value="SAB: Подтягивания за внутренние ручки (17 см)|3|1–3">SAB: Узкий хват, ладони друг к другу (3×1–3)</option>
+                                        <option value="SAB: Подтягивания обратным хватом на бицепс|2|1–2">SAB: Обратный хват на бицепс, ладони к себе (2×1–2)</option>
+                                        <option value="SAB: Вис на прямых руках (плечи вниз)|3|10–15с">SAB: Вис, плечи от ушей вниз (3×10–15с)</option>
+                                        <option value="SAB: Тяга палки / лёгкой петли (добивка)|2|12–15">SAB: Тяга палки/петли добивка (2×12–15)</option>
+                                        <option value="SAB: Упор на брусьях (замри и держи)|3|15–20с">SAB: Упор на брусьях, держи (3×15–20с)</option>
+                                        <option value="SAB: Отжимания на брусьях (до 90° в локте, если 0 боли)|3|5–8">SAB: Брусья до 90° (0 боли, 3×5–8)</option>
+                                        <option value="SAB: Подъём согнутых коленей в упоре|3|8–10">SAB: Колени в упоре (3×8–10)</option>
+                                        <option value="SAB: Уголок с согнутыми ногами в упоре|2|10–20с">SAB: Уголок с согнутыми ногами (2×10–20с)</option>
+                                        <option value="Хват (после SAB): Корникс ~32 кг (1-2-3)|2|15–20">Хват: Корникс ~32 кг (2×15–20)</option>
+                                        <option value="Хват (после SAB): Паутинка (разгибатели)|3|20–25">Хват: Паутинка (3×20–25)</option>
+                                        <option value="Хват (после SAB): Пончик ~30 кг (держи)|3|20–30с">Хват: Пончик ~30 кг (3×20–30с)</option>
+                                        <option value="Хват для давления: Корникс ~10 кг (держи)|4|2 мин">Давление: Корникс ~10 кг (4×2 мин)</option>
                                     </select>
                                     <input type="text" id="customExName" placeholder="Напр: Отжимания / Подтягивания / Планка">
                                 </div>
@@ -1167,6 +1186,64 @@
                         </details>
                         <div id="customExercisesList" class="flex-col gap-2"></div>
                     </div>
+
+                    <details id="sabEquipmentCard" class="card settings-acc mb-2" style="border-color:rgba(56,189,248,0.45);">
+                        <summary class="settings-acc-summary" style="color:#38bdf8;">
+                            <span class="settings-acc-title">🏗️ SAB 5-в-1 (В2) · Установлено</span>
+                            <span class="settings-acc-right">
+                                <span class="badge-pill text-xs">24.12.2026</span>
+                                <span class="settings-acc-chevron" aria-hidden="true">▾</span>
+                            </span>
+                        </summary>
+                        <div class="settings-acc-body flex-col gap-2 text-xs">
+                            <div class="card bg-dark flex-col gap-1" style="padding:8px; border-color:rgba(56,189,248,0.3);">
+                                <div class="font-bold text-success">✅ Покупка «Турник на стену» — Установлено (24.12.2026)</div>
+                                <div><b>Габариты:</b> перекладина <b>215 см</b> (до потолка 249 см — запас <b>+34 см</b>), вылет 48 см, длина 92 см, Ø26 мм (34 мм неопрен), параллельный хват <b>17 см</b>.</div>
+                                <div><b>Брусья и кор:</b> ширина 60 см, вылет 75 см, адаптивная спинка и подлокотники (бетонная стена).</div>
+                                <div class="text-warning font-bold">⚠️ Центральный крюк — ТОЛЬКО под лёгкий эспандер/резину (НЕ под тяжёлый мешок!).</div>
+                                <div class="text-muted"><b>Профиль:</b> 33 г · 173 см · ~98 кг (креатин) / ~93 кг сухой · цель 82 кг · травма плеча · нет снимка позвоночника.</div>
+                            </div>
+                            <div class="grid-2 gap-2">
+                                <button type="button" id="btnSeedSabExercises" class="btn btn-primary btn-sm" onclick="addSabPresetExercisesUI()">➕ Вписать SAB (не трогая старые)</button>
+                                <button type="button" id="btnSabShoulderAlert" class="btn btn-outline btn-sm" onclick="toggleSabShoulderAlertUI()">🩹 Болит плечо?</button>
+                            </div>
+                            <div id="sabShoulderAlertBox" class="card bg-dark text-warning" style="display:none; padding:8px; border-color:rgba(255,193,7,0.45); line-height:1.35;"></div>
+
+                            <details class="settings-subacc">
+                                <summary class="settings-acc-summary text-primary">
+                                    <span class="settings-acc-title">📐 Советы Джеффа Кавальера + запреты</span>
+                                    <span class="settings-acc-chevron" aria-hidden="true">▾</span>
+                                </summary>
+                                <div class="settings-subacc-body flex-col gap-1" style="line-height:1.4;">
+                                    <div>• <b>Подтягивания (узкий хват за внутренние ручки и обратный на бицепс):</b> висишь на прямых руках, плечи опусти от ушей, сведи лопатки и держи. Не болтайся как сопля — ноги чуть вперёд, пресс и жопу напряги, мизинец и безымянный сжимай. До потолка +34 см — без рывка головой вверх.</div>
+                                    <div>• <b>Старт и рост:</b> вставай со стула БЕЗ прыжка → подержи верх (≥5 с) → медленно опускайся вниз, не падай камнем (4–5 с) → малые чистые подходы без отказа (потом по чуть-чуть в течение дня).</div>
+                                    <div>• <b>Брусья SAB:</b> плечи вниз-назад, локти ближе к корпусу, не глубже прямого угла. При боли в плече &gt; 2 из 10 — только упор (просто замри и держи) или жим на полу.</div>
+                                    <div>• <b>Пресс в упоре SAB:</b> подкрути таз вперёд, как будто задницу под себя поджимаешь, не просто ногами махай! Плечи держи вниз.</div>
+                                    <div class="text-danger"><b>🚫 Что НЕ делать никогда:</b> обратные отжимания от дивана или стула, тяга к подбородку, жим из-за головы, разводка с выворотом как из чайника льёшь, кубинский жим.</div>
+                                </div>
+                            </details>
+
+                            <details id="sabMaxTrackerDetails" class="settings-subacc">
+                                <summary class="settings-acc-summary text-success">
+                                    <span class="settings-acc-title">📈 Максимумы SAB (раз в 4 недели)</span>
+                                    <span class="settings-acc-chevron" aria-hidden="true">▾</span>
+                                </summary>
+                                <div class="settings-subacc-body flex-col gap-2">
+                                    <div class="grid-2 gap-2">
+                                        <div class="input-group"><label>Параллельные (раз)</label><input type="number" id="sabMaxPullupsPar" min="0" max="100" placeholder="0"></div>
+                                        <div class="input-group"><label>Вис активный (сек)</label><input type="number" id="sabMaxHangSec" min="0" max="600" placeholder="15"></div>
+                                        <div class="input-group"><label>Упор на брусьях (сек)</label><input type="number" id="sabMaxDipHoldSec" min="0" max="600" placeholder="20"></div>
+                                        <div class="input-group"><label>Брусья ≤90° (0 боли, раз)</label><input type="number" id="sabMaxDips90" min="0" max="100" placeholder="0"></div>
+                                    </div>
+                                    <div class="flex gap-2 align-end">
+                                        <div class="input-group" style="flex:1;"><label>Колени в упоре SAB (раз)</label><input type="number" id="sabMaxKneeRaises" min="0" max="100" placeholder="10"></div>
+                                        <button type="button" class="btn btn-success btn-sm" style="width:auto; min-height:48px; flex-shrink:0;" onclick="saveSabMaxRecordUI()">💾 Записать</button>
+                                    </div>
+                                    <div id="sabMaxRecordsList" class="flex-col gap-1 text-muted"></div>
+                                </div>
+                            </details>
+                        </div>
+                    </details>
 
                     <div id="squatPlanCard" class="card flex-col gap-2 mb-2" style="border-color:rgba(3,218,198,0.4);">
                         <div class="flex justify-between align-center gap-2">
@@ -1907,6 +1984,19 @@
                                     </span>
                                 </summary>
                                 <div class="settings-subacc-body">
+                                    <div class="card bg-dark flex-col gap-1 text-xs" style="padding:8px; border-color:rgba(56,189,248,0.35);">
+                                        <div id="vikaCycleStatusBadge" class="font-bold text-primary">🔁 Цикл «Через день»: загрузка...</div>
+                                        <label class="flex align-center gap-2" style="cursor:pointer; min-height:48px;">
+                                            <input type="checkbox" id="vikaEveryOtherDayToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="saveVikaCallConfigUI()">
+                                            <span>🔁 Через день (Тренировка → Отдых → ...)</span>
+                                        </label>
+                                        <label class="flex align-center gap-2" style="cursor:pointer; min-height:48px;">
+                                            <input type="checkbox" id="vikaRestDayCheckinToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="saveVikaCallConfigUI()">
+                                            <span>🌿 Короткий чек-ин в день отдыха (иначе молчать)</span>
+                                        </label>
+                                        <button type="button" id="btnShiftCyclePlusOne" class="btn btn-outline btn-sm" onclick="shiftVikaCyclePlusOneUI()">⏭ Сдвинуть цикл +1 день</button>
+                                        <div class="text-warning" style="line-height:1.3;">⚠️ При активном MacroDroid «КИБЕР-ЩИТ» принимай звонок на разблокированном экране.</div>
+                                    </div>
                                     <button type="button" id="btnShiftMorningSlots" class="btn btn-success btn-sm" onclick="shiftMorningVikaSlotsUI()">🌅 Старт утра (Я проснулся · сдвиг слотов)</button>
                                     <div id="vikaScheduleSlotsBox" class="flex-col gap-2"></div>
                                     <div class="grid-2 gap-2">
@@ -2341,6 +2431,7 @@
     <script src="app.js"></script>
     <script src="food_pots.js"></script>
     <script src="cns_biometrics.js"></script>
+    <script src="sab_program.js"></script>
     <script src="security_stego.js"></script>
     <script src="cyberpunk_ai.js"></script>
 </body>

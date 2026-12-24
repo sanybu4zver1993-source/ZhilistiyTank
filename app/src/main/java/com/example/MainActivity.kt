@@ -112,6 +112,8 @@ class MainActivity : ComponentActivity() {
     private var pendingVikaVideoCallbackName: String? = null
     private var pendingVikaVideoSlot: String = VikaCallManager.SLOT_VIDEO_LOOP
     private var pendingVikaVideoSessionGen: Long = -1L
+    private var pendingExMediaId: String = ""
+    private var pendingExMediaSessionGen: Long = -1L
     private var pendingRewardVideoId: String = ""
     private var activeRewardVideoDialog: android.app.Dialog? = null
     private var pendingMicCallbackName: String? = null
@@ -204,6 +206,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var vikaAudioImportLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var vikaFolderImportLauncher: ActivityResultLauncher<Uri?>
     private lateinit var vikaVideoLoopPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>
+    private lateinit var exMediaPickerLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var nativePvtLauncher: ActivityResultLauncher<Intent>
     private lateinit var notifPermissionLauncher: ActivityResultLauncher<String>
     private lateinit var micPermissionLauncher: ActivityResultLauncher<String>
@@ -695,6 +698,58 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        exMediaPickerLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            clearExternalFlowGrace()
+            val exId = pendingExMediaId
+            val expectedGen = pendingExMediaSessionGen
+            pendingExMediaId = ""
+            pendingExMediaSessionGen = -1L
+            if (uri == null || exId.isBlank() || expectedGen != VaultManager.getSessionGeneration()) return@registerForActivityResult
+            if (!VaultManager.hasActiveSession() || VaultManager.getActiveSlot() != 0) return@registerForActivityResult
+            val safeId = exId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(48)
+            if (safeId.isBlank()) return@registerForActivityResult
+            imageExecutor.execute {
+                val ok = runCatching {
+                    val mime = contentResolver.getType(uri).orEmpty().lowercase()
+                    val ext = when {
+                        mime.contains("webp") -> "webp"
+                        mime.contains("gif") -> "gif"
+                        mime.contains("png") -> "png"
+                        mime.contains("mp4") -> "mp4"
+                        mime.contains("webm") -> "webm"
+                        else -> "jpg"
+                    }
+                    val dir = File(noBackupFilesDir, "ex_media").apply { mkdirs() }
+                    dir.listFiles()?.filter { it.name.startsWith("${safeId}.") }?.forEach { it.delete() }
+                    val dest = File(dir, "$safeId.$ext")
+                    val maxBytes = 12L * 1024L * 1024L
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(dest).use { output ->
+                            val buf = ByteArray(16 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val r = input.read(buf)
+                                if (r <= 0) break
+                                total += r
+                                if (total > maxBytes) throw IllegalStateException("Файл слишком большой (макс 12 МБ)")
+                                output.write(buf, 0, r)
+                            }
+                        }
+                    } ?: return@runCatching false
+                    true
+                }.getOrDefault(false)
+                if (ok) {
+                    val quoted = JSONObject.quote(safeId)
+                    mainHandler.post {
+                        webViewRef?.evaluateJavascript(
+                            "window.onExerciseMediaUpdated && window.onExerciseMediaUpdated($quoted);",
+                            null
+                        )
+                    }
+                }
+            }
+        }
+
         notifPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
             clearExternalFlowGrace()
         }
@@ -788,8 +843,10 @@ class MainActivity : ComponentActivity() {
             MyApplicationTheme {
                 AndroidView(
                     factory = { ctx ->
+                        val exMediaDir = File(ctx.noBackupFilesDir, "ex_media").apply { mkdirs() }
                         val assetLoader = WebViewAssetLoader.Builder()
                             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(ctx))
+                            .addPathHandler("/exmedia/", WebViewAssetLoader.InternalStoragePathHandler(ctx, exMediaDir))
                             .build()
 
                         WebView(ctx).apply {
@@ -1286,6 +1343,22 @@ class MainActivity : ComponentActivity() {
 
     fun launchVikaGreetingVideoPicker(callbackName: String) {
         launchVikaVideoSlotPicker(VikaCallManager.SLOT_VIDEO_GREETING, callbackName)
+    }
+
+    fun launchExerciseMediaPicker(exId: String) {
+        mainHandler.post {
+            if (!VaultManager.hasActiveSession() || VaultManager.getActiveSlot() != 0) return@post
+            pendingExMediaId = exId
+            pendingExMediaSessionGen = VaultManager.getSessionGeneration()
+            try {
+                launchExternalSystemFlow(ttlMs = 120_000L) {
+                    exMediaPickerLauncher.launch(arrayOf("image/*", "video/*"))
+                }
+            } catch (_: Exception) {
+                pendingExMediaId = ""
+                pendingExMediaSessionGen = -1L
+            }
+        }
     }
 
     private fun launchVikaVideoSlotPicker(slot: String, callbackName: String) {
@@ -4727,6 +4800,51 @@ class WebAppInterface(
         } catch (t: Throwable) {
             JSONObject().put("ok", false).put("error", t.message ?: "Ошибка сохранения настроек звонка").toString()
         }
+    }
+
+    @JavascriptInterface
+    fun shiftVikaWorkoutCyclePlusOne(): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) {
+            return JSONObject().put("ok", false).put("locked", true).toString()
+        }
+        VikaCallManager.shiftWorkoutCyclePlusOne(context)
+        return VikaCallManager.getConfigWithStatusJson(context).put("ok", true).toString()
+    }
+
+    private fun resolveExMediaFile(exId: String): File? {
+        val safeId = exId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(48)
+        if (safeId.isBlank()) return null
+        val dir = File(context.noBackupFilesDir, "ex_media")
+        if (!dir.exists()) return null
+        return dir.listFiles()?.firstOrNull { it.isFile && it.name.startsWith("$safeId.") }
+    }
+
+    @JavascriptInterface
+    fun hasExerciseMedia(exId: String): Boolean {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
+        return resolveExMediaFile(exId) != null
+    }
+
+    @JavascriptInterface
+    fun getExerciseMediaUrl(exId: String): String {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return ""
+        val f = resolveExMediaFile(exId) ?: return ""
+        return "https://appassets.androidplatform.net/exmedia/${f.name}?v=${f.lastModified()}"
+    }
+
+    @JavascriptInterface
+    fun pickExerciseMedia(exId: String) {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return
+        val safeId = exId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(48)
+        if (safeId.isBlank()) return
+        activity.launchExerciseMediaPicker(safeId)
+    }
+
+    @JavascriptInterface
+    fun clearExerciseMedia(exId: String): Boolean {
+        if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
+        val f = resolveExMediaFile(exId) ?: return false
+        return f.delete()
     }
 
     @JavascriptInterface

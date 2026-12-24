@@ -2121,3 +2121,283 @@ html, body, #app-shell, .main-content, .module {
     }
 }
 
+/* Программа SAB 5-в-1 + Кавальер: аккордеоны, секундомеры, статусы и лёгкие SVG-анимации */
+.sab-touch-btn {
+    min-height: 48px;
+    min-width: 48px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1.2;
+}
+
+.btn-xs {
+    padding: 6px 8px;
+    font-size: 11.5px;
+    border-radius: 10px;
+}
+
+.sab-sw-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: #0d1117;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 12px;
+    padding: 8px 10px;
+}
+
+.sab-sw-clock {
+    font-family: monospace;
+    font-size: 28px;
+    font-weight: 800;
+    color: #38bdf8;
+    line-height: 1.05;
+}
+
+.sab-day-card {
+    background: var(--bg-card, #161b22);
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    border-radius: 14px;
+    overflow: hidden;
+}
+
+.sab-day-card.is-today {
+    border-color: rgba(56, 189, 248, 0.7);
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.18);
+}
+
+.sab-day-head {
+    width: 100%;
+    min-height: 56px;
+    padding: 10px 12px;
+    background: transparent;
+    border: none;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.sab-day-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    width: 100%;
+}
+
+.sab-day-title {
+    font-size: 13.5px;
+    font-weight: 800;
+    line-height: 1.25;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.sab-today-badge {
+    font-size: 10px;
+    font-weight: 800;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.2);
+    color: #38bdf8;
+    border: 1px solid rgba(56, 189, 248, 0.45);
+}
+
+.sab-day-body {
+    padding: 0 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.sab-ex-item {
+    background: #0d1117;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    border-radius: 12px;
+    overflow: hidden;
+}
+
+.sab-ex-item.is-open {
+    border-color: rgba(187, 134, 252, 0.55);
+}
+
+.sab-ex-head {
+    width: 100%;
+    min-height: 50px;
+    padding: 8px 10px;
+    background: transparent;
+    border: none;
+    color: inherit;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    text-align: left;
+}
+
+.sab-ex-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    line-height: 1.25;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.sab-pill {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 3px 7px;
+    border-radius: 999px;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.sab-pill-empty { background: rgba(148, 163, 184, 0.14); color: #94a3b8; }
+.sab-pill-done { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
+.sab-pill-part { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
+.sab-pill-skip { background: rgba(148, 163, 184, 0.22); color: #cbd5e1; }
+
+.sab-ex-body {
+    padding: 0 10px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.sab-media-box {
+    background: #111827;
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    border-radius: 10px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.sab-media-stage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 130px;
+    max-height: 220px;
+    overflow: hidden;
+    border-radius: 8px;
+    background: #0b1120;
+}
+
+.sab-media-img {
+    max-width: 100%;
+    max-height: 200px;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    display: block;
+}
+
+.sab-svg {
+    width: 100%;
+    max-width: 240px;
+    height: auto;
+    display: block;
+}
+
+.sab-media-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.sab-target-box {
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 12px;
+    line-height: 1.3;
+}
+
+.sab-ex-sw {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    background: #111827;
+    border: 1px solid rgba(34, 197, 94, 0.3);
+    border-radius: 10px;
+    padding: 6px 8px;
+}
+
+.sab-ex-sw-clock {
+    font-family: monospace;
+    font-size: 19px;
+    font-weight: 800;
+    color: #4ade80;
+    min-width: 56px;
+}
+
+.sab-btn-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.sab-fact-form {
+    flex-direction: column;
+    gap: 6px;
+    background: #111827;
+    border: 1px solid rgba(187, 134, 252, 0.35);
+    border-radius: 10px;
+    padding: 8px;
+}
+
+@keyframes sabBobSoft {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-4px); }
+}
+@keyframes sabScapMove {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(5px); }
+}
+@keyframes sabSqueezeL {
+    0%, 100% { transform: translateX(0); }
+    50% { transform: translateX(7px); }
+}
+@keyframes sabSqueezeR {
+    0%, 100% { transform: translateX(0); }
+    50% { transform: translateX(-7px); }
+}
+@keyframes sabExpand {
+    0%, 100% { transform: scale(0.92); }
+    50% { transform: scale(1.08); }
+}
+@keyframes sabSpin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+@keyframes sabPulse {
+    0%, 100% { opacity: 0.65; }
+    50% { opacity: 1; }
+}
+.sab-anim-hold-top { animation: sabBobSoft 1.8s ease-in-out infinite; }
+.sab-anim-hold-mid { animation: sabBobSoft 2.0s ease-in-out infinite; }
+.sab-anim-hold-low { animation: sabBobSoft 2.2s ease-in-out infinite; }
+.sab-anim-scap { animation: sabScapMove 2.0s ease-in-out infinite; }
+.sab-anim-squeeze-l { animation: sabSqueezeL 2.2s ease-in-out infinite; }
+.sab-anim-squeeze-r { animation: sabSqueezeR 2.2s ease-in-out infinite; }
+.sab-anim-expand { transform-origin: center; animation: sabExpand 2.0s ease-in-out infinite; }
+.sab-anim-donut { transform-origin: center; animation: sabExpand 2.4s ease-in-out infinite; }
+.sab-anim-spin { transform-origin: center; animation: sabSpin 1.4s linear infinite; }
+.sab-anim-pulse { animation: sabPulse 1.6s ease-in-out infinite; }
+.sab-anim-tuck { animation: sabBobSoft 2.0s ease-in-out infinite; }
+
+

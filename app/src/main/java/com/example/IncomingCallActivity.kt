@@ -71,6 +71,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -332,6 +333,19 @@ class IncomingCallActivity : ComponentActivity() {
                     onQuickReply = { txt ->
                         VikaCallService.dispatchAction(this, VikaCallService.ACTION_SEND_QUICK_REPLY, txt)
                     },
+                    onOpenWorkout = {
+                        VikaCallService.dispatchAction(
+                            this,
+                            if (callState.phase == VikaCallService.CallPhase.RINGING) VikaCallService.ACTION_DECLINE else VikaCallService.ACTION_HANGUP
+                        )
+                        startActivity(
+                            Intent(this, MainActivity::class.java).apply {
+                                putExtra("open_module", "workout")
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            }
+                        )
+                        finish()
+                    },
                     onCloseFallback = { finish() }
                 )
             }
@@ -420,6 +434,7 @@ internal fun IncomingCallScreen(
     onToggleSelfCam: () -> Unit = {},
     onBargeIn: () -> Unit = {},
     onQuickReply: (String) -> Unit,
+    onOpenWorkout: () -> Unit = {},
     onCloseFallback: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -879,6 +894,27 @@ internal fun IncomingCallScreen(
                             )
                         }
                     }
+                    if (state.scenario == "workout") {
+                        OutlinedButton(
+                            onClick = onOpenWorkout,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .padding(bottom = 6.dp)
+                                .testTag("call_open_workout_button")
+                        ) {
+                            Text(
+                                text = "🏋️ К тренировке (сразу открыть)",
+                                color = Color(0xFF7DD3FC),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
 
                 VikaCallService.CallPhase.ACTIVE -> {
@@ -1032,6 +1068,26 @@ internal fun IncomingCallScreen(
                                 maxLines = 1,
                                 softWrap = false
                             )
+                        }
+                        if (state.scenario == "workout") {
+                            OutlinedButton(
+                                onClick = onOpenWorkout,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("call_active_open_workout_button")
+                            ) {
+                                Text(
+                                    text = "🏋️ Завершить и открыть тренировку",
+                                    color = Color(0xFF7DD3FC),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

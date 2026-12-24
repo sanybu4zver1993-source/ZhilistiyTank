@@ -1015,6 +1015,7 @@ window.updateWorkoutUI = () => {
     window.renderHeatmap();
     if (window.renderWorkoutPlanUI) window.renderWorkoutPlanUI();
     if (window.renderCustomExercisesUI) window.renderCustomExercisesUI();
+    if (window.renderSabCardUI) window.renderSabCardUI();
     if (window.loadCustomTimerConfigUI) window.loadCustomTimerConfigUI();
     const bb = AppState.bodyBattery ?? 85;
     const wTitle = document.getElementById("workoutModeTitle");
@@ -1459,6 +1460,103 @@ window.renderWorkoutPlanUI = () => {
         hintBox.style.display = "block";
         hintBox.innerHTML = `<div><b>📊 Прогрессия:</b> ${escapeHtml(overloadMsg)}</div><div class="text-muted mt-1">🦾 <b>Плечи / жим / отжимания:</b> держи локти под <b>~45°</b> к корпусу (не разводи в стороны под 90°).</div>`;
     }
+};
+
+window.addSabPresetExercisesUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const presets = Array.isArray(window.SAB_PRESET_EXERCISES) ? window.SAB_PRESET_EXERCISES : [];
+    if (!Array.isArray(AppState.customExercises)) AppState.customExercises = [];
+    const existingIds = new Set(AppState.customExercises.map(x => String(x?.id || "")));
+    let added = 0;
+    presets.forEach(p => {
+        if (existingIds.has(p.id)) return;
+        AppState.customExercises.push({
+            id: p.id,
+            name: p.name,
+            sets: p.sets,
+            reps: p.reps,
+            note: p.note
+        });
+        existingIds.add(p.id);
+        added++;
+    });
+    if (window.renderCustomExercisesUI) window.renderCustomExercisesUI();
+    saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    showToast(added > 0 ? `🏗️ Добавлено ${added} упражнений SAB 5-в-1 (старые не тронуты)!` : "✅ Все упражнения SAB 5-в-1 уже в списке");
+};
+
+window.toggleSabShoulderAlertUI = () => {
+    const box = document.getElementById("sabShoulderAlertBox");
+    if (!box) return;
+    const showing = box.style.display !== "none" && box.innerHTML.trim().length > 0;
+    if (showing) {
+        box.style.display = "none";
+        box.innerHTML = "";
+        return;
+    }
+    box.style.display = "block";
+    box.innerHTML = `
+        <div class="font-bold">🩹 Щадящий режим при боли в плече (&gt; 2 из 10):</div>
+        <div>• <b>Брусья:</b> убери отжимания на брусьях! Оставь только упор (просто замри и держи, 2–3×15–20с, плечи вниз) или жим на полу (локти ~45°).</div>
+        <div>• <b>Подтягивания:</b> медленно опускайся вниз, не падай камнем (4–5с со стула без прыжка), тяни лёгкую петлю/палку (2×12–15) или делай мягкий вис на прямых руках.</div>
+        <div>• <b>Широкий хват 92 см:</b> закрыт до 0 боли!</div>
+        <div>• <b>Что НЕ делать никогда:</b> обратные отжимания от дивана или стула, тяга к подбородку, жим из-за головы, разводка с выворотом как из чайника льёшь, кубинский жим.</div>
+        <div class="mt-1"><b>⚠️ Крюк SAB:</b> НЕ вешать тяжёлый боксёрский мешок — только лёгкую резину/эспандер!</div>
+    `;
+};
+
+window.renderSabCardUI = () => {
+    const box = document.getElementById("sabMaxRecordsList");
+    if (!box) return;
+    const list = Array.isArray(AppState.sabMaxRecords) ? AppState.sabMaxRecords : [];
+    if (list.length === 0) {
+        box.innerHTML = `<div class="text-xs text-muted">Пока нет замеров. Проверяй максимумы раз в 4 недели!</div>`;
+        return;
+    }
+    box.innerHTML = list.slice(-6).reverse().map(r => {
+        const parts = [];
+        if (r.pullupsPar !== null && r.pullupsPar !== undefined && r.pullupsPar !== "") parts.push(`Паралл.: <b>${escapeHtml(r.pullupsPar)}</b> раз`);
+        if (r.hangSec !== null && r.hangSec !== undefined && r.hangSec !== "") parts.push(`Вис: <b>${escapeHtml(r.hangSec)}</b> с`);
+        if (r.dipHoldSec !== null && r.dipHoldSec !== undefined && r.dipHoldSec !== "") parts.push(`Упор: <b>${escapeHtml(r.dipHoldSec)}</b> с`);
+        if (r.dips90 !== null && r.dips90 !== undefined && r.dips90 !== "") parts.push(`Брусья≤90°: <b>${escapeHtml(r.dips90)}</b> раз`);
+        if (r.kneeRaises !== null && r.kneeRaises !== undefined && r.kneeRaises !== "") parts.push(`Колени: <b>${escapeHtml(r.kneeRaises)}</b> раз`);
+        return `<div class="card bg-dark" style="padding:6px 8px;"><b>${escapeHtml(r.date || "")}</b> · ${parts.join(" · ") || "—"}</div>`;
+    }).join("");
+};
+
+window.saveSabMaxRecordUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const getNum = (id) => {
+        const raw = (document.getElementById(id)?.value || "").trim();
+        if (raw === "") return "";
+        const n = Math.max(0, Math.min(600, Math.round(Number(raw) || 0)));
+        return n;
+    };
+    const rec = {
+        id: "sabmax_" + Date.now().toString(36),
+        date: window.todayKey(),
+        pullupsPar: getNum("sabMaxPullupsPar"),
+        hangSec: getNum("sabMaxHangSec"),
+        dipHoldSec: getNum("sabMaxDipHoldSec"),
+        dips90: getNum("sabMaxDips90"),
+        kneeRaises: getNum("sabMaxKneeRaises")
+    };
+    if (rec.pullupsPar === "" && rec.hangSec === "" && rec.dipHoldSec === "" && rec.dips90 === "" && rec.kneeRaises === "") {
+        return showToast("Введи хотя бы один результат!");
+    }
+    if (!Array.isArray(AppState.sabMaxRecords)) AppState.sabMaxRecords = [];
+    AppState.sabMaxRecords.push(rec);
+    if (AppState.sabMaxRecords.length > 60) AppState.sabMaxRecords = AppState.sabMaxRecords.slice(-60);
+    ["sabMaxPullupsPar", "sabMaxHangSec", "sabMaxDipHoldSec", "sabMaxDips90", "sabMaxKneeRaises"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = "";
+    });
+    window.logEvent("sab_max_record", rec);
+    window.renderSabCardUI();
+    saveUIState();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    showToast("📈 Максимумы SAB 5-в-1 записаны!");
 };
 
 window.adjustSquatWeek = (delta) => {

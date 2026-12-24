@@ -160,16 +160,148 @@ window.DEFAULT_SQUAT_PLAN_TEXT = `ПРИСЕДАНИЯ: ПЛАН
 - Довести до 5×12, затем добавлять отягощение (рюкзак +5 кг) или полную глубину без потери техники и темпа 3-3-1-3.
 
 ПРАВИЛА
-- При ЦНС ≤ 20 или боли в коленях — режим DELOAD (вдвое меньше или отдых).
+- При ЦНС ≤ 20 или боли в коленях — разгрузочная неделя (чуть скинь подходы, дай мышцам выдохнуть).
 - Дыхание: плавный вдох вниз, спокойный выдох вверх, без рывков.`;
 
-window.DEFAULT_WEEKLY_WORKOUT_TEXT = `Пн: Грудь и плечи — базовые отжимания и жим с гантелями/штангой в подконтрольном темпе
-Вт: Осанка и хват — вытяжение позвоночника + конкретно кистевой эспандер и гиробол (powerball) на сухожилия и предплечья
-Ср: Ноги — приседания 3-3-1-3 без резких ударов в коленях
-Чт: Восстановление — ходьба 15 минут и лёгкая растяжка
-Пт: Спина и руки — бери штангу/гантели, тяги на спину, бицепс и укрепление предплечий
-Сб: Мобильность и хват — разминка спины («кошка-собака») + эспандер/гиробол на кисти
-Вс: Итоги — замер талии, сон и восстановление ЦНС`;
+window.DEFAULT_WEEKLY_WORKOUT_TEXT = `Пн: ТОЛЧОК — грудь и плечи: базовые отжимания и жим с гантелями на полу (локти ~45°) + [SAB 5-в-1] упор на брусьях (просто замри и держи) 2–3×15–20с + опц. отжимания на брусьях не глубже 90° (2–3×5–8, ТОЛЬКО при 0 боли в плече!)
+Вт: НОГИ И КОР + осанка и хват — вытяжение позвоночника + кистевой эспандер и шар гиробол на сухожилия и предплечья + [SAB 5-в-1] подъём согнутых коленей в упоре 2–3×8–10 (подкрути таз вперёд, как будто задницу под себя поджимаешь!)
+Ср: Ноги — приседания 3-3-1-3 без резких ударов в коленях (мост, румынская, стульчик и весь старый кор сохраняются)
+Чт: ТЯГА И ХВАТ + восстановление — [SAB 5-в-1] ПОСЛЕ разминки, ДО хвата: 1) узкий хват за 2 внутренние ручки (ладони друг к другу) — 2–3×1–3 чистых или медленно опускаться вниз 2×4–5с + подержать верх 3–5с со стула БЕЗ прыжка; 2) обратный хват на бицепс (ладони к себе) 2×1–2; широкий хват 92 см — ЗАКРЫТ до 0 боли в плече; 3) вис на прямых руках, плечи опусти от ушей, 3×10–15с; добивка: тяга палки/петли 2×12–15; ПОСЛЕ турника хват (5–8м): Корникс ~32кг 2×15–20, паутинка 3×20–25, пончик ~30кг 3×20–30с (≤2р/нед), гиробол 3×60–90с в самом конце + ходьба 15 минут и лёгкая растяжка
+Пт: Спина и руки — гантели, тяги на спину, бицепс и укрепление предплечий
+Сб: Мобильность и хват — разминка спины («кошка-собака») + эспандер и гиробол на кисти
+Вс: Итоги — замер талии, сон и восстановление ЦНС (раз в 4 нед — максимумы SAB)`;
+
+window.SAB_EQUIPMENT_INFO = {
+    id: "eq_sab_5in1_v2",
+    name: "Турник-брусья-пресс SAB 5-в-1 (В2)",
+    status: "installed",
+    statusLabel: "Установлено (24.12.2026)",
+    shoppingItem: "Турник на стену",
+    shoppingDone: true,
+    mountedIn: "Бетонная стена",
+    barHeightCm: 215,
+    ceilingHeightCm: 249,
+    ceilingClearanceCm: 34,
+    reachCm: 48,
+    barLengthCm: 92,
+    barDiameterMm: 26,
+    barNeopreneDiameterMm: 34,
+    parallelGripCm: 17,
+    dipsWidthCm: 60,
+    dipsReachCm: 75,
+    pads: "Адаптивная спинка и подлокотники",
+    centerHookWarning: "Центральный крюк — ТОЛЬКО под лёгкий эспандер/резину (НЕ под тяжёлый боксёрский мешок!).",
+    userProfile: "33 года · 173 см · ~98 кг с креатином (~93 кг сухой) · цель 82 кг · травма плеча · нет снимка позвоночника"
+};
+
+window.SAB_PRESET_EXERCISES = [
+    {
+        id: "sab_pullup_par_17",
+        name: "SAB: Узкий хват за 2 внутренние ручки (ладони друг к другу)",
+        sets: 3,
+        reps: "1–3 (или медленно вниз 2×4–5с)",
+        note: "ЧТ (основной, щадящий плечу). Старт со стула БЕЗ прыжка: медленно опускайся вниз, не падай камнем. Позже 5–6×2–3 (можно по чуть-чуть в течение дня). Висишь на прямых руках, плечи опусти от ушей, ноги чуть вперёд, пресс и жопу напряги, мизинец+безымянный сжать."
+    },
+    {
+        id: "sab_pullup_chinup",
+        name: "SAB: Подтягивания обратным хватом на бицепс (ладони к себе)",
+        sets: 2,
+        reps: "1–2 (или медленно вниз 2×4с)",
+        note: "ЧТ (ладони к себе, бицепс). Старт со стула БЕЗ прыжка, до потолка +34 см — без рывка головой, плечи от ушей вниз."
+    },
+    {
+        id: "sab_pullup_wide_locked",
+        name: "SAB: Прямой широкий хват (92 см) — ЗАКРЫТ",
+        sets: 1,
+        reps: "ТОЛЬКО при 0 боли",
+        note: "Не делать на старте! Открыть позже только при 0 боли в плече. Тянуть плавно до подбородка (34 см до потолка)."
+    },
+    {
+        id: "sab_hang_active",
+        name: "SAB: Вис на прямых руках (плечи вниз)",
+        sets: 3,
+        reps: "10–15с",
+        note: "ЧТ (после подтягиваний). Висишь на прямых руках, плечи опусти от ушей, сведи лопатки и держи. Цель: 20–30с за 8 недель, дальше 45с."
+    },
+    {
+        id: "sab_band_row_finish",
+        name: "SAB: Тяга палки / лёгкой петли (добивка)",
+        sets: 2,
+        reps: "12–15",
+        note: "ЧТ (добивка после подтягиваний). Центральный крюк SAB — ТОЛЬКО лёгкая резина/эспандер, НЕ тяжёлый мешок!"
+    },
+    {
+        id: "sab_dip_hold",
+        name: "SAB: Упор на брусьях (просто замри и держи)",
+        sets: 3,
+        reps: "15–20с",
+        note: "ПН (ТОЛЧОК). Ширина 60 см, вылет 75 см. Плечи опусти от ушей. Безопасно при боли в плече > 2 из 10."
+    },
+    {
+        id: "sab_dip_90_opt",
+        name: "SAB: Отжимания на брусьях (до 90° в локте, если 0 боли)",
+        sets: 3,
+        reps: "5–8",
+        note: "ПН (ТОЛЧОК). ⚠️ Делать ТОЛЬКО при 0 боли в плече! Локти ближе к корпусу. При боли > 2 из 10 — только упор или жим на полу."
+    },
+    {
+        id: "sab_knee_raise",
+        name: "SAB: Подъём согнутых коленей в упоре",
+        sets: 3,
+        reps: "8–10",
+        note: "ВТ (НОГИ И КОР). Подкрути таз вперёд, как будто задницу под себя поджимаешь, не просто ногами махай! Безопаснее прямых ног, пока нет снимка спины."
+    },
+    {
+        id: "sab_lsit_bent_prog",
+        name: "SAB: Уголок с согнутыми ногами в упоре",
+        sets: 2,
+        reps: "10–20с",
+        note: "ВТ (после уверенных подъёмов коленей). Подкрути таз вперёд, поясницу не прогибай, просто замри и держи."
+    },
+    {
+        id: "sab_grip_cornix",
+        name: "Хват (после SAB): Cornix ~32 кг (1-2-3)",
+        sets: 2,
+        reps: "15–20 / руку",
+        note: "ЧТ строго ПОСЛЕ турника! Темп 1-2-3 (или ножницы 32 кг: 3–4×15–20). Правая рука на ступень легче, без боли в костяшках."
+    },
+    {
+        id: "sab_grip_extensor",
+        name: "Хват (после SAB): Паутинка (разгибатели)",
+        sets: 3,
+        reps: "20–25 / руку",
+        note: "ЧТ (блок хвата 5–8 мин после турника)."
+    },
+    {
+        id: "sab_grip_donut",
+        name: "Хват (после SAB): Пончик ~30 кг (статика)",
+        sets: 3,
+        reps: "20–30с",
+        note: "ЧТ (после турника). Максимальный хват не чаще 2 раз/нед с паузой 2–3 дня."
+    },
+    {
+        id: "sab_grip_bp_iso",
+        name: "Изометрия для давления: Cornix ~30% (~10 кг)",
+        sets: 4,
+        reps: "2 мин по очереди",
+        note: "3 раза/нед ПОСЛЕ замеров давления."
+    },
+    {
+        id: "sab_grip_gyro",
+        name: "Хват (в конце): Гиробол",
+        sets: 3,
+        reps: "60–90с / руку",
+        note: "ЧТ строго в самом конце блока хвата!"
+    }
+];
+
+window.SAB_MAX_TARGETS = [
+    { key: "pullups_par", label: "Подтягивания параллельным (17 см)", unit: "раз" },
+    { key: "hang_sec", label: "Вис активный (SAB)", unit: "сек" },
+    { key: "dip_hold_sec", label: "Упор на брусьях (статика)", unit: "сек" },
+    { key: "dips_90", label: "Отжимания на брусьях ≤90° (0 боли)", unit: "раз" },
+    { key: "knee_raises", label: "Подъём коленей в упоре SAB", unit: "раз" }
+];
 
 window.DEFAULT_GEMINI_CASCADE = [
     "gemini-4-hydrogen",
@@ -222,6 +354,15 @@ function createDefaultState() {
             currentWeek: 1,
             squatPlanText: window.DEFAULT_SQUAT_PLAN_TEXT,
             weeklyScheduleText: window.DEFAULT_WEEKLY_WORKOUT_TEXT
+        },
+        equipmentList: [JSON.parse(JSON.stringify(window.SAB_EQUIPMENT_INFO))],
+        sabMaxRecords: [],
+        sabProgramState: {
+            splitMode: "eod",
+            workoutSessionCount: 0,
+            logsByDate: {},
+            sessionLogs: [],
+            customMedia: {}
         },
         sleepLogs: [],
         pvtHistory: [],
@@ -747,14 +888,35 @@ window.mergeStateWithDefaults = (rawObj) => {
     } else {
         merged.customExercises = merged.customExercises
             .filter(ex => ex && typeof ex === "object" && String(ex.name || "").trim())
-            .slice(0, 40)
+            .slice(0, 60)
             .map(ex => ({
                 id: String(ex.id || ("ex_" + Math.random().toString(36).slice(2, 8))),
-                name: String(ex.name).trim().slice(0, 80),
+                name: String(ex.name).trim().slice(0, 100),
                 sets: Math.max(1, Math.min(30, Math.round(finiteOr(ex.sets, 3)))),
-                reps: String(ex.reps || "10").trim().slice(0, 30),
-                note: String(ex.note || "").trim().slice(0, 120)
+                reps: String(ex.reps || "10").trim().slice(0, 48),
+                note: String(ex.note || "").trim().slice(0, 420)
             }));
+    }
+    if (!Array.isArray(merged.equipmentList) || merged.equipmentList.length === 0) {
+        merged.equipmentList = [JSON.parse(JSON.stringify(window.SAB_EQUIPMENT_INFO))];
+    } else if (!merged.equipmentList.some(item => item && item.id === "eq_sab_5in1_v2")) {
+        merged.equipmentList.unshift(JSON.parse(JSON.stringify(window.SAB_EQUIPMENT_INFO)));
+    }
+    if (!Array.isArray(merged.sabMaxRecords)) {
+        merged.sabMaxRecords = [];
+    } else {
+        merged.sabMaxRecords = merged.sabMaxRecords
+            .filter(r => r && typeof r === "object" && r.date)
+            .slice(-60);
+    }
+    if (!merged.sabProgramState || typeof merged.sabProgramState !== "object") {
+        merged.sabProgramState = JSON.parse(JSON.stringify(def.sabProgramState));
+    } else {
+        if (merged.sabProgramState.splitMode !== "four_day") merged.sabProgramState.splitMode = "eod";
+        if (!Number.isFinite(Number(merged.sabProgramState.workoutSessionCount))) merged.sabProgramState.workoutSessionCount = 0;
+        if (!merged.sabProgramState.logsByDate || typeof merged.sabProgramState.logsByDate !== "object") merged.sabProgramState.logsByDate = {};
+        if (!Array.isArray(merged.sabProgramState.sessionLogs)) merged.sabProgramState.sessionLogs = [];
+        if (!merged.sabProgramState.customMedia || typeof merged.sabProgramState.customMedia !== "object") merged.sabProgramState.customMedia = {};
     }
     const rawTimerCfg = safePlainAssign(Object.assign({}, def.customTimerConfig), merged.customTimerConfig);
     merged.customTimerConfig = {
@@ -1375,6 +1537,7 @@ window.hydrateAllUI = () => {
     if (window.calculateRecoveryScore) window.calculateRecoveryScore();
     if (window.renderHeatmap) window.renderHeatmap();
     if (window.renderWorkoutPlanUI) window.renderWorkoutPlanUI();
+    if (window.renderSabCardUI) window.renderSabCardUI();
     if (window.renderPhaseEngineCardUI) window.renderPhaseEngineCardUI();
     if (window.loadApiKeysUI) window.loadApiKeysUI();
     if (window.renderAiPoolUI) window.renderAiPoolUI();
@@ -1733,7 +1896,8 @@ window.wipeRuntimeSensitiveDom = () => {
         "blackoutDetailBox", "blackoutAiWindowHint", "automationCapabilitiesBox", "automationTokenDisplay", "macrosListContainer",
         "citySearchResults", "wizCitySearchResults", "activeCityTimezoneHint", "wizActiveCityBadge", "tankgalStatusBox", "monolithStatusBox",
         "aiPoolListBox", "vikaClipsListBox", "vikaRedialBanner", "galleryPostureResultBox", "gallerySelectSummary",
-        "photoSessionLogBox", "workoutOverloadHintBox", "apkIntegrityStatusBox", "keyRingRamBadge", "secCodeTestResultBox"
+        "photoSessionLogBox", "workoutOverloadHintBox", "apkIntegrityStatusBox", "keyRingRamBadge", "secCodeTestResultBox",
+        "sabMaxRecordsList", "sabShoulderAlertBox"
     ];
     clearHtmlIds.forEach(id => {
         const el = document.getElementById(id);
@@ -1815,6 +1979,7 @@ window.wipeRuntimeSensitiveDom = () => {
     });
     const previewImg = document.getElementById("photoPreviewImg");
     if (previewImg) previewImg.removeAttribute("src");
+    if (window.clearSabProgramRuntime) window.clearSabProgramRuntime();
 };
 
 window.activeModuleId = "dashboard";
@@ -1842,6 +2007,7 @@ window.showModule = (id) => {
         window.renderQuickFoodCatalog();
     }
     if (id === "workout") {
+        if (window.renderSabProgramUI) window.renderSabProgramUI();
         if (window.updateWorkoutUI) window.updateWorkoutUI();
         if (window.renderPhaseEngineCardUI) window.renderPhaseEngineCardUI();
     }

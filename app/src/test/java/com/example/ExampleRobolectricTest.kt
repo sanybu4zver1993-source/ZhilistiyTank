@@ -1048,7 +1048,7 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(aiJs.contains("электроплита"))
 
     val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
-    org.junit.Assert.assertTrue(appJs.contains("гиробол (powerball)"))
+    org.junit.Assert.assertTrue(appJs.contains("шар гиробол"))
     org.junit.Assert.assertTrue(appJs.contains("drainNativeCoachMessages"))
 
     BlackoutManager.clearSchedule(context)
@@ -6784,7 +6784,7 @@ class ExampleRobolectricTest {
         set(2026, java.util.Calendar.DECEMBER, 21, 18, 0, 0) // Monday
       }
       val wkPhrase = VikaCallManager.buildWorkoutCallPhrase(context, mondayCal.timeInMillis)
-      org.junit.Assert.assertTrue(wkPhrase.contains("Пн") || wkPhrase.contains("трениров") || wkPhrase.contains("размин"))
+      org.junit.Assert.assertTrue(wkPhrase.contains("Пн", ignoreCase = true) || wkPhrase.contains("трениров", ignoreCase = true) || wkPhrase.contains("размин", ignoreCase = true))
 
       val freqPrompt = VikaCallManager.buildVoiceCallSystemPrompt(
         ctx = context,
@@ -6829,6 +6829,133 @@ class ExampleRobolectricTest {
     } finally {
       VikaCallManager.clearAll(context)
     }
+  }
+
+  @Test
+  fun sab5in1_everyOtherDayCycle_andShoulderFallback() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    try {
+      // 1. Every-other-day cycle alternates Training -> Rest -> Training and shifts +1 day
+      val baseCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Europe/Kyiv")).apply {
+        set(2026, java.util.Calendar.DECEMBER, 24, 15, 0, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+      }
+      val cfg0 = VikaCallManager.CallConfig(everyOtherDayEnabled = true, restDayCheckinEnabled = true, cycleAnchorDayEpoch = 0L)
+      val d0 = VikaCallManager.computeWorkoutCycleState(cfg0, baseCal.timeInMillis)
+      org.junit.Assert.assertFalse(d0.isRestDay)
+      org.junit.Assert.assertTrue(d0.dayLabel.contains("ТОЛЧОК"))
+
+      val cfgSeeded = cfg0.copy(cycleAnchorDayEpoch = Math.floorDiv(baseCal.timeInMillis + baseCal.timeZone.getOffset(baseCal.timeInMillis), 86_400_000L))
+      val nextDay = baseCal.timeInMillis + 86_400_000L
+      val d1 = VikaCallManager.computeWorkoutCycleState(cfgSeeded, nextDay)
+      org.junit.Assert.assertTrue(d1.isRestDay)
+      org.junit.Assert.assertTrue(d1.tomorrowLabel.contains("НОГИ И КОР"))
+
+      val d2 = VikaCallManager.computeWorkoutCycleState(cfgSeeded, nextDay + 86_400_000L)
+      org.junit.Assert.assertFalse(d2.isRestDay)
+      org.junit.Assert.assertTrue(d2.dayLabel.contains("НОГИ И КОР"))
+
+      val d4 = VikaCallManager.computeWorkoutCycleState(cfgSeeded, nextDay + 3 * 86_400_000L)
+      org.junit.Assert.assertFalse(d4.isRestDay)
+      org.junit.Assert.assertTrue(d4.dayLabel.contains("ТЯГА И ХВАТ"))
+
+      VikaCallManager.saveConfig(context, cfgSeeded)
+
+      // 2. Shoulder-pain & central-hook safety replies
+      val shoulderReply = VikaCallManager.buildContextualOfflineReply(context, "workout", "Блин, болит плечо после подтягиваний")
+      org.junit.Assert.assertTrue(shoulderReply.contains("брусь", ignoreCase = true))
+      org.junit.Assert.assertTrue(shoulderReply.contains("медленное опускание", ignoreCase = true))
+      org.junit.Assert.assertTrue(shoulderReply.contains("крюк", ignoreCase = true))
+      val hookReply = VikaCallManager.buildContextualOfflineReply(context, "workout", "Можно повесить мешок на крюк?")
+      org.junit.Assert.assertTrue(hookReply.contains("лёгк", ignoreCase = true))
+
+      // 3. System prompt embeds SAB specs, plain-Russian Cavaliere cues, and ban-list (training day before shift)
+      val prompt = VikaCallManager.buildVoiceCallSystemPrompt(
+        ctx = context,
+        pushCfg = CoachScheduler.PushConfig(style = "cheeky_wife"),
+        scenario = "workout",
+        isGreetingLine = true,
+        nowMillis = baseCal.timeInMillis
+      )
+      org.junit.Assert.assertTrue(prompt.contains("SAB 5-в-1"))
+      org.junit.Assert.assertTrue(prompt.contains("обратные отжимания"))
+      org.junit.Assert.assertTrue(prompt.contains("тяга к подбородку"))
+      org.junit.Assert.assertTrue(prompt.contains("кубинский жим"))
+      org.junit.Assert.assertTrue(prompt.contains("20–35 секунд"))
+
+      val shifted = VikaCallManager.shiftWorkoutCyclePlusOne(context, baseCal.timeInMillis)
+      assertEquals(cfgSeeded.cycleAnchorDayEpoch + 1L, shifted.cycleAnchorDayEpoch)
+      val restPrompt = VikaCallManager.buildVoiceCallSystemPrompt(
+        ctx = context,
+        pushCfg = CoachScheduler.PushConfig(style = "cheeky_wife"),
+        scenario = "workout",
+        isGreetingLine = true,
+        nowMillis = baseCal.timeInMillis
+      )
+      org.junit.Assert.assertTrue(restPrompt.contains("ДЕНЬ ОТДЫХА"))
+
+      // 4. Assets contain SAB card, unique IDs, max tracker, and every-other-day UI controls
+      val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+      val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+      org.junit.Assert.assertTrue(html.contains("id=\"sabEquipmentCard\""))
+      org.junit.Assert.assertTrue(html.contains("id=\"vikaEveryOtherDayToggle\""))
+      org.junit.Assert.assertTrue(html.contains("id=\"vikaRestDayCheckinToggle\""))
+      org.junit.Assert.assertTrue(html.contains("id=\"btnShiftCyclePlusOne\""))
+      org.junit.Assert.assertTrue(html.contains("КИБЕР-ЩИТ"))
+      org.junit.Assert.assertTrue(appJs.contains("sab_pullup_par_17"))
+      org.junit.Assert.assertTrue(appJs.contains("sab_pullup_chinup"))
+      org.junit.Assert.assertTrue(appJs.contains("sab_dip_hold"))
+      org.junit.Assert.assertTrue(appJs.contains("sab_dip_90_opt"))
+      org.junit.Assert.assertTrue(appJs.contains("sab_knee_raise"))
+      org.junit.Assert.assertTrue(appJs.contains("eq_sab_5in1_v2"))
+    } finally {
+      VikaCallManager.clearAll(context)
+    }
+  }
+
+  @Test
+  fun sabBigUpdate_20WebpPairs_zeroEnglish_stopwatch_andAccordion() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val sabJs = context.assets.open("sab_program.js").bufferedReader().use { it.readText() }
+
+    // 1. HTML mounts accordion & loads sab_program.js
+    org.junit.Assert.assertTrue(html.contains("id=\"sabProgramAccordionRoot\""))
+    org.junit.Assert.assertTrue(html.contains("src=\"sab_program.js\""))
+
+    // 2. All 20 WebP animation pairs exist inside assets/ex/
+    val expectedKeys = listOf(
+      "pullup_neutral", "pullup_chinup", "pullup_wide", "pullup_scapular", "pullup_band",
+      "dips_triceps", "dips_hold", "knee_raise", "knee_raise_side", "squat_bw",
+      "glute_bridge", "rdl", "lunge", "pushup", "floor_press",
+      "bicep_curl", "bar_row", "band_row", "plank", "cat_stretch"
+    )
+    expectedKeys.forEach { key ->
+      val f0 = context.assets.open("ex/${key}_0.webp").use { it.readBytes().size }
+      val f1 = context.assets.open("ex/${key}_1.webp").use { it.readBytes().size }
+      org.junit.Assert.assertTrue("Missing or empty ex/${key}_0.webp", f0 > 1000)
+      org.junit.Assert.assertTrue("Missing or empty ex/${key}_1.webp", f1 > 1000)
+    }
+
+    // 3. Zero forbidden English/jargon words in sab_program.js user-facing rules
+    val forbidden = listOf(
+      "bench dips", "upright row", "Cuban press", "posterior pelvic tilt",
+      "chin-ups", "Grease-the-Groove", "scapular pull-up", "isometric hold", "plug energy leaks"
+    )
+    forbidden.forEach { bad ->
+      org.junit.Assert.assertFalse("Forbidden jargon found in sab_program.js: $bad", sabJs.contains(bad, ignoreCase = true))
+    }
+
+    // 4. Core UX features: stopwatch, week 5 deload, odd/even order, 3 action buttons, custom file slot
+    org.junit.Assert.assertTrue(sabJs.contains("sabGlobalSwClock"))
+    org.junit.Assert.assertTrue(sabJs.contains("Разгрузочная неделя (−40% подходов)"))
+    org.junit.Assert.assertTrue(sabJs.contains("1→2→3→4"))
+    org.junit.Assert.assertTrue(sabJs.contains("4→3→2→1"))
+    org.junit.Assert.assertTrue(sabJs.contains("Выполнил полностью"))
+    org.junit.Assert.assertTrue(sabJs.contains("Сделал по-своему"))
+    org.junit.Assert.assertTrue(sabJs.contains("Пропустил / Заменить"))
+    org.junit.Assert.assertTrue(sabJs.contains("pickExerciseMedia"))
+    org.junit.Assert.assertTrue(sabJs.contains("shiftVikaWorkoutCyclePlusOne"))
   }
 }
 

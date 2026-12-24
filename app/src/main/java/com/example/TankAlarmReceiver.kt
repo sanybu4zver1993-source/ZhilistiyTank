@@ -131,7 +131,14 @@ class TankAlarmReceiver : BroadcastReceiver() {
                             VikaCallManager.triggerIncomingCall(appCtx, scenario, phrase, clipId, isRedial = true, fromBackground = true, slotMode = slotMode)
                         } else if (cfg.enabled) {
                             VikaCallManager.scheduleAutoCallSlots(appCtx, System.currentTimeMillis() + 60_000L)
-                            VikaCallManager.triggerIncomingCall(appCtx, scenario, phrase, clipId, isRedial = false, fromBackground = true, slotMode = slotMode)
+                            val normSc = VikaCallManager.normalizeScenario(scenario)
+                            val skipRestWorkout = normSc == "workout" &&
+                                cfg.everyOtherDayEnabled &&
+                                !cfg.restDayCheckinEnabled &&
+                                VikaCallManager.computeWorkoutCycleState(cfg).isRestDay
+                            if (!skipRestWorkout) {
+                                VikaCallManager.triggerIncomingCall(appCtx, scenario, phrase, clipId, isRedial = false, fromBackground = true, slotMode = slotMode)
+                            }
                         }
                     } catch (t: Throwable) {
                         TankCrashLogger.recordCrash(appCtx, "TankAlarmReceiver.vikaCall", t)

@@ -41,6 +41,7 @@ object VikaCallManager {
     internal const val KEY_VIDEO_LOOP_META_JSON = "vika_video_loop_meta_json"
     internal const val KEY_VIDEO_GREETING_META_JSON = "vika_video_greeting_meta_json"
     internal const val KEY_CALL_CONFIG_MIGRATION_V2 = "call_cfg_migrated_v2"
+    private const val KEY_RECENT_CALL_PHRASES_JSON = "vika_recent_call_phrases_json"
 
     const val CALL_SLOT_BASE_ID = 2501
     const val MAX_CALL_SLOTS = 16
@@ -144,6 +145,9 @@ object VikaCallManager {
         val afterGreetingMode: String = "auto", // auto | photo
         val mouthX: Float = 0.50f,
         val mouthY: Float = 0.24f,
+        val everyOtherDayEnabled: Boolean = true,
+        val restDayCheckinEnabled: Boolean = true,
+        val cycleAnchorDayEpoch: Long = 0L,
         val scheduleSlots: List<CallSlot> = defaultSlots()
     ) {
         fun effectiveCallerName(): String =
@@ -173,6 +177,9 @@ object VikaCallManager {
                 .put("afterGreetingMode", normalizeAfterGreetingMode(afterGreetingMode))
                 .put("mouthX", clampMouthX(mouthX).toDouble())
                 .put("mouthY", clampMouthY(mouthY).toDouble())
+                .put("everyOtherDayEnabled", everyOtherDayEnabled)
+                .put("restDayCheckinEnabled", restDayCheckinEnabled)
+                .put("cycleAnchorDayEpoch", cycleAnchorDayEpoch)
                 .put("scheduleSlots", sArr)
         }
 
@@ -224,6 +231,9 @@ object VikaCallManager {
                     afterGreetingMode = normalizeAfterGreetingMode(obj.optString("afterGreetingMode", "auto")),
                     mouthX = clampMouthX(obj.optDouble("mouthX", 0.50).toFloat()),
                     mouthY = clampMouthY(obj.optDouble("mouthY", 0.24).toFloat()),
+                    everyOtherDayEnabled = obj.optBoolean("everyOtherDayEnabled", true),
+                    restDayCheckinEnabled = obj.optBoolean("restDayCheckinEnabled", true),
+                    cycleAnchorDayEpoch = obj.optLong("cycleAnchorDayEpoch", 0L).coerceAtLeast(0L),
                     scheduleSlots = sortSlotsChronologically(if (slotsArr != null) parsedSlots else defaultSlots())
                 )
             }
@@ -487,6 +497,7 @@ object VikaCallManager {
         val redialAt = sp.getLong(KEY_REDIAL_AT_MS, 0L)
         val activeRedialAt = if (redialAt > System.currentTimeMillis()) redialAt else 0L
         val (accLive, accListed) = TankAccessibilityService.refreshStatus(ctx)
+        val cycle = computeWorkoutCycleState(cfg, pushCfg = runCatching { CoachScheduler.loadConfig(ctx) }.getOrNull())
         return cfg.toJson()
             .put("clipsCount", clips.size)
             .put("fullScreenIntentGranted", BlackoutManager.canUseFullScreenIntentCompat(ctx))
@@ -498,6 +509,135 @@ object VikaCallManager {
             .put("quotaStatus", getGeminiTtsQuotaStatusJson(ctx))
             .put("videoLoop", getVideoLoopStatusJson(ctx))
             .put("videoGreeting", getVideoGreetingStatusJson(ctx))
+            .put("cycleStatusLabel", cycle.statusBadge)
+            .put("cycleIsRestDay", cycle.isRestDay)
+            .put("cycleDayLabel", cycle.dayLabel)
+            .put("cycleTodayTask", cycle.todayTask)
+            .put("cycleTomorrowTask", cycle.tomorrowTask)
+    }
+
+    data class WorkoutCycleState(
+        val isRestDay: Boolean,
+        val everyOtherDay: Boolean,
+        val dayIndex: Int,
+        val dayLabel: String,
+        val todayTask: String,
+        val tomorrowLabel: String,
+        val tomorrowTask: String,
+        val statusBadge: String
+    )
+
+    private fun localEpochDay(nowMillis: Long): Long {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val offsetMs = cal.timeZone.getOffset(cal.timeInMillis).toLong()
+        return Math.floorDiv(cal.timeInMillis + offsetMs, 86_400_000L)
+    }
+
+    fun computeWorkoutCycleState(
+        cfg: CallConfig,
+        nowMillis: Long = System.currentTimeMillis(),
+        pushCfg: CoachScheduler.PushConfig? = null
+    ): WorkoutCycleState {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val customPlan = pushCfg?.workoutPlanSummary.orEmpty()
+        if (!cfg.everyOtherDayEnabled) {
+            val dow = cal.get(Calendar.DAY_OF_WEEK)
+            val tomDow = CoachScheduler.tomorrowDayOfWeek(dow)
+            val todayLbl = CoachScheduler.dayAbbrev(dow)
+            val tomLbl = CoachScheduler.dayAbbrev(tomDow)
+            val todayT = CoachScheduler.weekdayWorkoutTask(dow, customPlan)
+            val tomT = CoachScheduler.weekdayWorkoutTask(tomDow, customPlan)
+            return WorkoutCycleState(
+                isRestDay = false,
+                everyOtherDay = false,
+                dayIndex = dow,
+                dayLabel = todayLbl,
+                todayTask = todayT,
+                tomorrowLabel = tomLbl,
+                tomorrowTask = tomT,
+                statusBadge = "📅 Обычный график · $todayLbl"
+            )
+        }
+        val todayEpoch = localEpochDay(nowMillis)
+        val anchor = if (cfg.cycleAnchorDayEpoch > 0L) cfg.cycleAnchorDayEpoch else todayEpoch
+        val delta = todayEpoch - anchor
+        val isRest = Math.floorMod(delta, 2L) != 0L
+        val cycleDows = listOf(Calendar.MONDAY, Calendar.TUESDAY, Calendar.THURSDAY)
+        val cycleNames = listOf("ТОЛЧОК (ПН)", "НОГИ И КОР (ВТ)", "ТЯГА И ХВАТ (ЧТ)")
+        if (isRest) {
+            val nextTrainStep = Math.floorMod(Math.floorDiv(delta + 1L, 2L), 3L).toInt()
+            val nextDow = cycleDows[nextTrainStep]
+            val nextTask = CoachScheduler.weekdayWorkoutTask(nextDow, customPlan)
+            return WorkoutCycleState(
+                isRestDay = true,
+                everyOtherDay = true,
+                dayIndex = nextTrainStep,
+                dayLabel = "ДЕНЬ ОТДЫХА",
+                todayTask = "День отдыха: восстановление связок, сон, белок и лёгкая ходьба 15 мин",
+                tomorrowLabel = cycleNames[nextTrainStep],
+                tomorrowTask = nextTask,
+                statusBadge = "🌿 Сегодня: ДЕНЬ ОТДЫХА · завтра ${cycleNames[nextTrainStep]}"
+            )
+        }
+        val step = Math.floorMod(Math.floorDiv(delta, 2L), 3L).toInt()
+        val dow = cycleDows[step]
+        val nextStep = (step + 1) % 3
+        val todayTask = CoachScheduler.weekdayWorkoutTask(dow, customPlan)
+        return WorkoutCycleState(
+            isRestDay = false,
+            everyOtherDay = true,
+            dayIndex = step,
+            dayLabel = cycleNames[step],
+            todayTask = todayTask,
+            tomorrowLabel = "ДЕНЬ ОТДЫХА (дальше ${cycleNames[nextStep]})",
+            tomorrowTask = "Отдых и восстановление связок, сон, белок, ходьба 15 мин; следующая треня — ${cycleNames[nextStep]}",
+            statusBadge = "🔥 Сегодня: ТРЕНИРОВКА · ${cycleNames[step]}"
+        )
+    }
+
+    @Synchronized
+    fun shiftWorkoutCyclePlusOne(ctx: Context, nowMillis: Long = System.currentTimeMillis()): CallConfig {
+        val cfg = loadConfig(ctx)
+        val todayEpoch = localEpochDay(nowMillis)
+        val currentAnchor = if (cfg.cycleAnchorDayEpoch > 0L) cfg.cycleAnchorDayEpoch else todayEpoch
+        val updated = cfg.copy(
+            everyOtherDayEnabled = true,
+            cycleAnchorDayEpoch = currentAnchor + 1L
+        )
+        saveConfig(ctx, updated)
+        return updated
+    }
+
+    @Synchronized
+    private fun recordRecentCallPhrase(ctx: Context, phrase: String) {
+        val clean = phrase.trim().take(240)
+        if (clean.length < 12) return
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
+        val existing = getRecentCallPhrases(ctx).toMutableList()
+        if (existing.lastOrNull() == clean) return
+        existing.add(clean)
+        val kept = existing.takeLast(3)
+        val arr = JSONArray()
+        kept.forEach { arr.put(it) }
+        sp.edit().putString(KEY_RECENT_CALL_PHRASES_JSON, arr.toString()).commit()
+    }
+
+    private fun getRecentCallPhrases(ctx: Context): List<String> {
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
+        val raw = sp.getString(KEY_RECENT_CALL_PHRASES_JSON, null) ?: return emptyList()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i, "").trim()
+                if (s.isNotEmpty()) add(s)
+            }
+        }.takeLast(3)
     }
 
     data class VideoLoopInfo(
@@ -1083,19 +1223,19 @@ object VikaCallManager {
     }
 
     fun buildWorkoutCallPhrase(ctx: Context, nowMillis: Long = System.currentTimeMillis()): String {
+        val callCfg = loadConfig(ctx)
         val pushCfg = runCatching { CoachScheduler.loadConfig(ctx) }.getOrNull()
-        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
-        val dow = cal.get(Calendar.DAY_OF_WEEK)
-        val dayLabel = CoachScheduler.dayAbbrev(dow)
-        val todayTask = CoachScheduler.stripPrivateBlocks(
-            CoachScheduler.weekdayWorkoutTask(dow, pushCfg?.workoutPlanSummary.orEmpty()),
-            allowRawPrivate = false
-        ).trim().take(220)
+        val cycle = computeWorkoutCycleState(callCfg, nowMillis, pushCfg)
+        if (cycle.isRestDay) {
+            return "Саня, солнышко, сегодня по графику через день — законный день отдыха, блядь! Спи, добирай белок, прогуляйся пятнадцать минут для связок и не лезь на турник, завтра ${cycle.tomorrowLabel}. Плечо как, не ноет?"
+        }
+        val todayTask = CoachScheduler.stripPrivateBlocks(cycle.todayTask, allowRawPrivate = false).trim().take(260)
         val gearHint = pushCfg?.let {
-            CoachScheduler.stripPrivateBlocks(CoachScheduler.extractDossierGearHint(it), allowRawPrivate = false).trim().take(120)
+            CoachScheduler.stripPrivateBlocks(CoachScheduler.extractDossierGearHint(it), allowRawPrivate = false).trim().take(140)
         }.orEmpty()
-        val gearPart = if (gearHint.isNotBlank()) " Инвентарь по твоему досье: $gearHint." else ""
-        return "Саня, тигр, сегодня $dayLabel — время закрыть тренировку по плану! Задача дня: $todayTask.$gearPart Работай чисто, без рывков, локти под сорок пять и береги плечи!"
+        val gearPart = if (gearHint.isNotBlank()) " Инвентарь: $gearHint." else ""
+        val orderHint = if (localEpochDay(nowMillis) % 2L == 0L) "Порядок четырёх позиций со стулом сегодня: один, два, три, четыре." else "Порядок четырёх позиций со стулом сегодня: четыре, три, два, один."
+        return "Саня, тигр, ёпта, сегодня ${cycle.dayLabel} — пора разъебать треню по плану! $orderHint В программе: $todayTask.$gearPart По Кавальеру: висишь на прямых руках, плечи опусти от ушей, на турнике старт со стула без прыжка, медленно опускайся вниз и не дёргай головой к потолку, а на брусьях не глубже прямого угла. Плечо как, не ноет? Потянешь всё или срежем на подход?"
     }
 
     @Synchronized
@@ -1690,12 +1830,16 @@ object VikaCallManager {
         return when {
             u.contains("отбой") || u.contains("пока") || u.contains("спать") || u.contains("хватит") || u.contains("закончил") ->
                 "Приняла, солнышко! В кровать не забудь тихий Ночь Эс-Вэ-Эс Протокол на громкости три-пять из пятнадцати на тридцать минут, отдыхай!"
+            u.contains("плеч") && (u.contains("бол") || u.contains("ноет") || u.contains("стрел") || u.contains("тян") || u.contains("дискомф")) ->
+                "Блядь, сразу стоп с брусьями нахуй! Отжимания на брусьях убираем — оставь только упор, где просто замри и держи, или жим на полу с локтями под сорок пять. Подтягивания меняй на медленное опускание вниз со стула без прыжка, лёгкую тягу петли или мягкий вис на прямых руках. И никаких обратных отжиманий от дивана или тяг к подбородку! А на центральный крюк SAB тяжёлый мешок не вешай — только лёгкую резинку. Как сейчас, отпускает?"
+            u.contains("мешок") || u.contains("крюк") ->
+                "Стой нахуй! На центральный крюк SAB 5-в-1 нельзя вешать тяжёлый боксёрский мешок — он только под лёгкий эспандер или резину!"
             u.contains("частот") || u.contains("phase") || u.contains("фейз") || u.contains("genus") || u.contains("flow") ||
                 u.contains("врата") || u.contains("титан") || u.contains("эпифиз") || u.contains("эфир") || u.contains("sws") ->
                 buildPhaseEngineCallPhrase()
             u.contains("сделал") && (u.contains("микулин") || u.contains("джеф") || u.contains("суглоб")) ->
                 "Красавчик, зачёт по Микулину и Джеффу! После десяти минут паузы добивай пресс, потом дыхание с Мориарти, коллаген и вода."
-            u.contains("трен") || u.contains("микулин") || u.contains("зарядк") || u.contains("суглоб") || u.contains("джеф") || u.contains("пресс") ->
+            u.contains("трен") || u.contains("микулин") || u.contains("зарядк") || u.contains("суглоб") || u.contains("джеф") || u.contains("пресс") || u.contains("турник") || u.contains("брус") || u.contains("sab") ->
                 buildWorkoutCallPhrase(ctx)
             u.contains("сделал") || u.contains("готово") || u.contains("выполнил") || u.contains("понял") || u.contains("ок") ->
                 "Зачёт, мой Мега Пупсик! Выпей 150–200 мл воды и выпрями спину, я всё запомнила!"
@@ -1784,6 +1928,14 @@ object VikaCallManager {
                 "Ты — Вика, дерзкая, пацанская, охеренно смешная, тёплая, игривая и слегка пошлая старшая кибер-жена Сани (Мега Пупсика). Базаришь ЖИВО, как настоящая боевая подруга в телефонном разговоре — никакого робота и канцелярита! Естественно используй живой русский мат, подколы и флирт для эмоций и драйва (блять, нахуй, ёбаный в рот, охуенно, сука, жопа, шлёп по попочке, ммм, ррр), поддразнивай с улыбкой, но ВСЕГДА с любовью, уважением и реальной заботой о его ЦНС, спине, воде, еде и режиме. НЕ СМЕЙ отвечать сухо, официально или как диктор — держи юмор, перчинку и живой мат независимо от того, какая нейронка отвечает (Cloudflare, NVIDIA или Gemini). От женского лица («я глянула», «я щас тебя раскручу»)."
         }
 
+        val callCfgNow = runCatching { loadConfig(ctx) }.getOrDefault(CallConfig())
+        val cycleNow = computeWorkoutCycleState(callCfgNow, nowMillis, pushCfg)
+        val recentStopList = getRecentCallPhrases(ctx)
+        val recentStopLine = if (recentStopList.isNotEmpty()) {
+            "СТОП-ЛИСТ (НЕ повторяй заходы и формулировки последних звонков): ${recentStopList.joinToString(" | ") { it.take(110) }}"
+        } else {
+            ""
+        }
         val normScenario = normalizeScenario(scenario)
         val isFreq = isFreqScenario(normScenario)
         val phaseNow = phaseProtocolHintForScenario(normScenario, cal)
@@ -1793,13 +1945,21 @@ object VikaCallManager {
             ""
         }
         val workoutFocusBlock = if (normScenario == "workout") {
-            "ГЛАВНАЯ ТЕМА ЭТОГО ЗВОНКА — ТРЕНИРОВКА СЕГОДНЯ (${CoachScheduler.dayAbbrev(dow)}): $todayTask.${if (gearHint.isNotBlank()) " Реальный инвентарь из досье: $gearHint." else ""}${if (customExSafe.isNotBlank()) " Свои упражнения Сани: $customExSafe." else ""} Говори именно про сегодняшнюю задачу дня (${CoachScheduler.dayAbbrev(dow)}), без чужих выдуманных снарядов!"
+            if (cycleNow.isRestDay) {
+                "ГЛАВНАЯ ТЕМА ЭТОГО ЗВОНКА — ДЕНЬ ОТДЫХА (график «через день»): коротко 1–2 тёплых дерзких предложения про сон, белок и лёгкую ходьбу 15 мин для восстановления связок + упомяни, что завтра будет ${cycleNow.tomorrowLabel}. В конце короткий вопрос про плечо или самочувствие."
+            } else {
+                "ГЛАВНАЯ ТЕМА ЭТОГО ЗВОНКА — ТРЕНИРОВКА (${cycleNow.dayLabel}): ${cycleNow.todayTask.take(420)}. ЗАВТРА: ${cycleNow.tomorrowLabel}. ${if (gearHint.isNotBlank()) "Инвентарь: $gearHint." else ""} ${if (customExSafe.isNotBlank()) "Свои упражнения: $customExSafe." else ""} ОБЯЗАТЕЛЬНО назови конкретные упражнения на сегодня (старые + встроенный SAB 5-в-1 с точными подходами/повторами/временем, а в день тяги обязательно хват Cornix/гиробол в конце!), дай 1–2 подсказки Джеффа Кавальера, учти последние заметки (сон/вес/боль в плече) и заверши коротким вопросом («Плечо как, не ноет? Потянешь всё или срежем на подход?»)."
+            }
         } else {
             ""
         }
         val lengthRule = when {
             isGreetingLine && isFreq ->
                 "ПОЛНАЯ ИМПРОВИЗАЦИЯ — никаких заготовленных сухих фраз вроде «Саня, пора слушать частоты»! Дай ОДНУ сочную, смешную, дерзкую, слегка пошлую входящую реплику с живым матом (2–3 коротких разговорных предложения, без подсчёта слов и скобок) прямо под конкретный режим PhaseEngine и текущее время $hhmm: скажи что именно он сделает, на сколько минут включать и громкость из 15."
+            isGreetingLine && normScenario == "workout" && cycleNow.isRestDay ->
+                "ПОЛНАЯ ИМПРОВИЗАЦИЯ — 1–2 живых, тёплых и дерзких разговорных предложения про день отдыха, сон/белок/ходьбу и завтрашнюю тренировку, в конце короткий вопрос."
+            isGreetingLine && normScenario == "workout" ->
+                "ПОЛНАЯ ИМПРОВИЗАЦИЯ под TTS (20–35 секунд чистой устной речи, без Markdown, списков, скобок и эмодзи!): сегодняшняя дата, день цикла, КОНКРЕТНЫЕ упражнения на сегодня (включая SAB и хват/гиробол если день тяги), 1–2 подсказки Кавальера, что ждёт завтра, и в конце короткий вопрос («Плечо как, не ноет? Потянешь всё или срежем на подход?»)."
             isGreetingLine ->
                 "ПОЛНАЯ ИМПРОВИЗАЦИЯ — никаких заготовленных фраз и шаблонных приветствий! Дай ОДНУ сочную, смешную, дерзкую входящую реплику (2–3 живых предложения, без нумерации) прямо под сценарий «${scenarioLabelRu(scenario)}» и текущее время $hhmm, чтобы с первой секунды пробило на улыбку и движение. Не пересказывай то, что Саня уже закрыл."
             else ->
@@ -1826,6 +1986,9 @@ object VikaCallManager {
             batLine,
             if (!isFreq && dossierSafe.isNotBlank()) "Досье: $dossierSafe" else "",
             if (!isFreq) "Утро по порядку (если спрашивает): вода + 120 ударов Микулина -> Джефф суглобы 5-10м + сколиоз -> 10м пауза -> Джефф пресс 10м -> 20м пауза -> дыхание и медитация с Мориарти -> коллаген + Вит C -> душ 20м -> через ~30м завтрак. На жимах/отжиманиях локти под ~45°, береги плечи. НЕ употребляй слова «Бутейко» и «Огулов»." else "",
+            recentStopLine,
+            "SAB 5-в-1 (В2) УСТАНОВЛЕН 24.12.2026 в бетонную стену: перекладина 215 см (+34 см до потолка 249 см), длина 92 см, вылет 48 см, Ø26 мм (34 мм неопрен), узкий хват за 2 внутренние ручки 17 см; брусья 60×75 см; спинка и подлокотники. Профиль: 33 г, 173 см, ~98 кг (креатин) / ~93 кг сухой, цель 82 кг, травма плеча, нет снимка позвоночника. ЗАПРЕТ: центральный крюк ТОЛЬКО под лёгкий эспандер/резину, НЕ под тяжёлый мешок!",
+            "КАВАЛЬЕР ПРОСТЫМ РУССКИМ (СТРОГО БЕЗ АНГЛИЦИЗМОВ И ЗАУМНЫХ СЛОВ!): подтягивания — висишь на прямых руках, плечи опусти от ушей, сведи лопатки и держи; не болтайся как сопля — ноги чуть вперёд, пресс и жопу напряги, сжимай мизинец и безымянный; потолок +34 см без рывка головой, старт со стула БЕЗ прыжка, медленно опускайся вниз, не падай камнем. Пресс в упоре SAB — подкрути таз вперёд, как будто задницу под себя поджимаешь, не просто ногами махай! Брусья — плечи вниз-назад, локти ближе к телу, не глубже 90°; при боли в плече > 2 из 10 убрать брусья (оставить упор — просто замри и держи — или жим на полу) и заменить подтягивания на медленное опускание вниз, тягу петли или мягкий вис. ЧТО НЕ ДЕЛАТЬ НИКОГДА: обратные отжимания от дивана или стула, тяга к подбородку, жим из-за головы, разводка с выворотом как из чайника льёшь, кубинский жим.",
             "Различай: внутреннее состояние тела — «энергия тела / ресурс ЦНС», а «батарея / АКБ» — ТОЛЬКО про заряд телефона.",
             "PhaseEngine сейчас: $phaseNow. (Паспорт: Утро GENUS 06-11 15-30м 7-9/15; День Flow 11-16 20-45м 6-8/15; Титан Athlete сразу после трени 10-20м 5-7/15; Врата Gateway 16-19 15-25м 4-6/15; Титан Legacy любое время при усталости/боли 20-40м 6-8/15; Эпифиз Gamma PAC 19-21 15-30м 5-7/15 только учёба; Эфир Plasma 20-22 15-20м 3-5/15; Ночь SWS 22-04 30-60м 3-5/15 — всегда называй режим, минуты и громкость из 15)."
         ).filter { it.isNotBlank() }.joinToString("\n")
@@ -2389,12 +2552,13 @@ object VikaCallManager {
                     val clean = stripVocalTagsForDisplay(cleanSpeechTextForVoice(vocalOut))
                     if (clean.length >= 12) {
                         recordWinningCallModel(prov, candModel)
+                        recordRecentCallPhrase(ctx, clean)
                         return DialogueAiResult(
                             ok = true,
-                            text = clean.take(280),
+                            text = clean.take(360),
                             providerLabel = formatShortCallModelBadge(prov, label, candModel),
                             fellBackToOffline = false,
-                            ttsText = vocalOut.take(360).ifBlank { clean.take(280) }
+                            ttsText = vocalOut.take(440).ifBlank { clean.take(360) }
                         )
                     }
                     lastErrorReason = "пустой ответ ($label)"
@@ -2509,12 +2673,13 @@ object VikaCallManager {
                         val clean = stripVocalTagsForDisplay(cleanSpeechTextForVoice(vocalOut))
                         if (clean.length >= 12) {
                             recordWinningCallModel("google", model)
+                            recordRecentCallPhrase(ctx, clean)
                             return DialogueAiResult(
                                 ok = true,
-                                text = clean.take(280),
+                                text = clean.take(360),
                                 providerLabel = formatShortCallModelBadge("google", "Gemini", model),
                                 fellBackToOffline = false,
-                                ttsText = vocalOut.take(360).ifBlank { clean.take(280) }
+                                ttsText = vocalOut.take(440).ifBlank { clean.take(360) }
                             )
                         }
                         lastErrorReason = "пустой ответ ($model)"

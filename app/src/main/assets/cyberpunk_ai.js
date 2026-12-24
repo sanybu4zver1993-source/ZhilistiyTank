@@ -2327,12 +2327,15 @@ window.buildWeeklyFeaturePack = (opts = {}) => {
         tomorrow_task: extractDayWorkout(tomorrowDowLabel),
         squat_plan: String(AppState.workoutPlan?.squatPlanText || window.DEFAULT_SQUAT_PLAN_TEXT || "").slice(0, 1200),
         weekly_schedule: rawSchedText.slice(0, 900),
-        custom_exercises: (Array.isArray(AppState.customExercises) ? AppState.customExercises : []).slice(0, 20).map(ex => ({
+        custom_exercises: (Array.isArray(AppState.customExercises) ? AppState.customExercises : []).slice(0, 30).map(ex => ({
             name: ex.name,
             sets: ex.sets,
             reps: ex.reps,
             note: ex.note || ""
         })),
+        sab_equipment: window.SAB_EQUIPMENT_INFO || null,
+        sab_program_today: window.getSabProgramTodayContext ? window.getSabProgramTodayContext() : null,
+        sab_max_records: (Array.isArray(AppState.sabMaxRecords) ? AppState.sabMaxRecords : []).slice(-6),
         custom_timer: AppState.customTimerConfig || null
     };
 
@@ -3791,13 +3794,13 @@ function extractLocalDayTask(rawSched, dowIdx) {
     const abbrevs = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
     const lbl = abbrevs[dowIdx % 7];
     const defaults = {
-        "Пн": "Грудь и плечи — базовые отжимания и жим с гантелями/штангой в подконтрольном темпе",
-        "Вт": "Осанка и хват — вытяжение позвоночника + конкретно кистевой эспандер и гиробол (powerball) на сухожилия и предплечья",
+        "Пн": "ТОЛЧОК — грудь и плечи: базовые отжимания и жим гантелей на полу (локти ~45°) + SAB 5-в-1: упор на брусьях (просто замри и держи) 2–3×15–20с + опц. отжимания до 90° (2–3×5–8, ТОЛЬКО при 0 боли)",
+        "Вт": "НОГИ И КОР + осанка и хват — вытяжение позвоночника + кистевой эспандер и шар гиробол + SAB 5-в-1: подъём согнутых коленей в упоре 2–3×8–10 (подкрути таз вперёд, как будто задницу под себя поджимаешь)",
         "Ср": "Ноги — приседания 3-3-1-3 без резких ударов в коленях",
-        "Чт": "Активное восстановление — 15 минут ходьбы и лёгкая растяжка",
-        "Пт": "Спина и руки — бери штангу/гантели, тяги на спину, бицепс и укрепление предплечий",
-        "Сб": "Мобильность и кисти — разминка спины («кошка-собака») + эспандер/гиробол на хват",
-        "Вс": "Итоги недели — замер талии, сон и восстановление ЦНС"
+        "Чт": "ТЯГА И ХВАТ + восстановление — SAB 5-в-1 (узкий хват за 2 внутренние ручки, обратный хват на бицепс, вис на прямых руках плечи вниз, тяга палки/петли) + ПОСЛЕ турника хват (Корникс, паутинка, пончик, гиробол в конце) + 15 мин ходьбы и растяжка",
+        "Пт": "Спина и руки — гантели, тяги на спину, бицепс и укрепление предплечий",
+        "Сб": "Мобильность и кисти — разминка спины («кошка-собака») + эспандер и гиробол на хват",
+        "Вс": "Итоги недели — замер талии, сон и восстановление ЦНС (раз в 4 нед — максимумы SAB)"
     };
     const m = String(rawSched || "").match(new RegExp(`(?:^|\\n)${lbl}\\s*[:\\-]\\s*(.+)`, "i"));
     return { day: lbl, task: (m && m[1].trim()) ? m[1].trim() : defaults[lbl] };
@@ -4184,7 +4187,13 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
   6) **Ночь (SWS Protocol)** [OPEN-LOOP / LIMITED EVIDENCE]: 22:00–04:00 (уже в постели ко сну) | 30–60 мин | громк. 3–5/15 (20–35%) | 1.5 Гц дельта + 11–15.5 Гц сонные веретёна.
   7) **Титан Legacy** [EXPERIMENTAL]: в любое время при усталости, мышечной боли или тревоге | 20–40 мин | громк. 6–8/15 (40–55%) | 285/396/528 Гц + Курамото + 2 Гц дельта.
   8) **Титан Athlete / Recovery** [SUPPORTED]: сразу после тренировок/Джеффа/стресса (~15:30) | 10–20 мин | громк. 5–7/15 (35–45%) | дыхательный пейсер 0.075–0.120 Гц (~6 в/мин, 40% вдох / 60% выдох, HRV).
-- ЖЁСТКИЙ ЗАПРЕТ НА ОБОБЩЕНИЯ ТРЕНИРОВОК И ТЕХНИКУ: НИКОГДА не пиши расплывчато («у тебя сегодня хват», «поработай над телом»). Всегда смотри \`dossier.fullText\`, \`workout_plan\` и \`custom_exercises\` и называй ТОЧНО: например, на сухожилия/хват — **кистевой эспандер и гиробол (powerball)**; на ноги — **приседания 3-3-1-3**; на верх/спину — **штангу, гантели или отжимания** ровно так, как прописано у пользователя! При любых жимах и отжиманиях напоминай держать **локти под ~45° к корпусу** (не разводить под 90°, беречь плечи).
+- ЖЁСТКИЙ ЗАПРЕТ НА ОБОБЩЕНИЯ, АНГЛИЦИЗМЫ И ЗАУМНЫЕ ТЕРМИНЫ: НИКОГДА не пиши расплывчато («у тебя сегодня хват») и НЕ используй английские названия или профессорскую заумь! Говори простым живым пацанским русским с теплотой и матюками по делу. Всегда смотри \`sab_program_today\`, \`dossier.fullText\`, \`workout_plan\` и \`custom_exercises\` и называй ТОЧНО: на хват — **Корникс, паутинку, пончик и шар гиробол**; на ноги — **приседания 3-3-1-3**; на верх/спину — **гантели, отжимания или SAB 5-в-1** ровно так, как прописано!
+- ДОМАШНИЙ КОМПЛЕКС **SAB 5-в-1 (В2) — УСТАНОВЛЕНО 24.12.2026** в бетонную стену (покупка «Турник на стену» выполнена!): перекладина **215 см** (**+34 см** до потолка 249 см), вылет 48 см, длина 92 см, Ø26 мм (34 мм неопрен), узкий хват за 2 внутренние ручки **17 см**; брусья ширина 60 см, вылет 75 см; спинка и подлокотники. **Профиль:** 33 года, 173 см, ~98 кг с креатином (~93 кг сухой), цель 82 кг, травма плеча, нет снимка позвоночника. **КРИТИЧНО:** центральный крюк SAB — ТОЛЬКО под лёгкий эспандер/резину (НЕ под тяжёлый боксёрский мешок!).
+- ПРОСТЫЕ ПРАВИЛА КАВАЛЬЕРА + БОЛЬ В ПЛЕЧЕ (БЕЗ АНГЛИЙСКОГО!):
+  * Подтягивания (узкий хват за 2 внутренние ручки ладонями друг к другу, и обратный хват на бицепс ладонями к себе): висишь на прямых руках, плечи опусти от ушей, сведи лопатки и держи. Не болтайся как сопля — ноги чуть вперёд, пресс и жопу напряги, сжимай мизинец и безымянный; до потолка +34 см — без рывка головой. Старт со стула БЕЗ прыжка: медленно опускайся вниз, не падай камнем → потом малые чистые подходы по чуть-чуть в течение дня.
+  * Пресс на упоре SAB: подкрути таз вперёд, как будто задницу под себя поджимаешь, не просто ногами махай! Плечи держи вниз.
+  * Брусья SAB: плечи вниз-назад, локти ближе к корпусу, **не глубже 90°**. При жалобе на **боль в плече (> 2 из 10)** АВТОМАТИЧЕСКИ предлагай убрать отжимания на брусьях (оставить только упор — просто замри и держи — или жим на полу) и заменить подтягивания на медленное опускание вниз со стула, тягу лёгкой петли или мягкий вис + напомни про запрет тяжёлого мешка на центральном крюке!
+  * **ЧТО НЕ ДЕЛАТЬ НИКОГДА:** обратные отжимания от дивана или стула, тяга к подбородку, жим из-за головы, разводка с выворотом как из чайника льёшь, кубинский жим.
 - ПРАВИЛА ФАРМЫ И БАДОВ:
   * **Коллаген (\`collagen\`)**: принимать натощак с **Витамином C (\`c300\`)**; советовать чередование/цикл источников (**домашний холодец/желатин → рыбный → телячий**).
   * **Витамин D3 + K2 + Omega-3**: строго с приёмом пищи, содержащей жиры.
@@ -9272,6 +9281,10 @@ window.loadVikaCallUI = () => {
         setV("vikaGeminiTtsModelSelect", cfg.geminiTtsModelMode || "expressive");
         setV("vikaSttModeSelect", cfg.sttMode || "auto");
         setV("vikaAfterGreetingModeSelect", cfg.afterGreetingMode === "photo" ? "photo" : "auto");
+        setC("vikaEveryOtherDayToggle", cfg.everyOtherDayEnabled !== false);
+        setC("vikaRestDayCheckinToggle", cfg.restDayCheckinEnabled !== false);
+        const cycEl = document.getElementById("vikaCycleStatusBadge");
+        if (cycEl && cfg.cycleStatusLabel) cycEl.innerText = cfg.cycleStatusLabel;
         window.updateVikaMouthPreviewMarkerUI(
             cfg.mouthX !== undefined ? cfg.mouthX : 0.50,
             cfg.mouthY !== undefined ? cfg.mouthY : 0.24
@@ -9328,6 +9341,9 @@ window.saveVikaCallConfigUI = (silent = false) => {
         afterGreetingMode: String(document.getElementById("vikaAfterGreetingModeSelect")?.value || "auto") === "photo" ? "photo" : "auto",
         mouthX: mCoords.x,
         mouthY: mCoords.y,
+        everyOtherDayEnabled: Boolean(document.getElementById("vikaEveryOtherDayToggle")?.checked !== false),
+        restDayCheckinEnabled: Boolean(document.getElementById("vikaRestDayCheckinToggle")?.checked !== false),
+        cycleAnchorDayEpoch: Number(cachedVikaCallConfig?.cycleAnchorDayEpoch || 0),
         scheduleSlots
     };
 
@@ -9335,6 +9351,8 @@ window.saveVikaCallConfigUI = (silent = false) => {
         const res = JSON.parse(window.AndroidBridge.saveVikaCallConfig(JSON.stringify(payload)) || "{}");
         if (res.ok) {
             cachedVikaCallConfig = res;
+            const cycEl = document.getElementById("vikaCycleStatusBadge");
+            if (cycEl && res.cycleStatusLabel) cycEl.innerText = res.cycleStatusLabel;
             window.renderVikaVoiceQuotaStatus(res);
             window.renderVikaGreetingVideoStatus(res);
             window.renderVikaVideoLoopStatus(res);
@@ -9345,6 +9363,22 @@ window.saveVikaCallConfigUI = (silent = false) => {
         }
     } catch (e) {
         showToast("❌ " + e.message);
+    }
+};
+
+window.shiftVikaCyclePlusOneUI = () => {
+    if (!window.assertVaultUnlocked()) return;
+    if (!window.AndroidBridge?.shiftVikaWorkoutCyclePlusOne) return showToast("Доступно только в Android APK");
+    try {
+        const res = JSON.parse(window.AndroidBridge.shiftVikaWorkoutCyclePlusOne() || "{}");
+        if (res.ok) {
+            cachedVikaCallConfig = res;
+            const cycEl = document.getElementById("vikaCycleStatusBadge");
+            if (cycEl && res.cycleStatusLabel) cycEl.innerText = res.cycleStatusLabel;
+            showToast(res.cycleStatusLabel ? `⏭ ${res.cycleStatusLabel}` : "⏭ Цикл сдвинут на +1 день");
+        }
+    } catch (e) {
+        showToast("❌ " + (e?.message || e));
     }
 };
 
