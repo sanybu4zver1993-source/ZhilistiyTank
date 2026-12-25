@@ -21,6 +21,7 @@ import java.net.URLEncoder
 import java.util.Calendar
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -74,7 +75,15 @@ object VikaCallManager {
         "whisper-large-v3-turbo",
         "whisper-large-v3"
     )
-    const val GEMINI_TTS_COOLDOWN_MINUTES = 20L
+    const val GEMINI_TTS_COOLDOWN_MINUTES = 1L
+
+    internal const val CALL_COOLDOWN_429_MS = 45_000L
+    internal const val CALL_COOLDOWN_AUTH_MS = 180_000L
+    internal const val CALL_COOLDOWN_TIMEOUT_MS = 30_000L
+    internal const val CALL_TTS_429_COOLDOWN_MS = 60_000L
+    internal const val CALL_TTS_HTTP_COOLDOWN_MS = 120_000L
+    internal const val CALL_TTS_TIMEOUT_COOLDOWN_MS = 45_000L
+    internal const val CALL_TIMEOUT_STREAK_LIMIT = 2
 
     internal const val CALL_STT_CONNECT_TIMEOUT_MS = 2_000
     internal const val CALL_STT_READ_TIMEOUT_MS = 4_500
@@ -97,6 +106,76 @@ object VikaCallManager {
     internal const val CALL_LLM_DIALOGUE_MAX_TOKENS = 105
     internal const val CALL_LLM_GREETING_MAX_TOKENS = 120
     internal const val CALL_LLM_HEDGE_FANOUT = 2
+
+    private val targetCooldownUntilMs = ConcurrentHashMap<String, Long>()
+    private val targetTimeoutStreak = ConcurrentHashMap<String, AtomicInteger>()
+    private val geminiTtsTimeoutStreak = AtomicInteger(0)
+
+    internal fun targetCooldownKey(scope: String, provider: String, apiKey: String): String {
+        val keyTag = if (apiKey.isBlank()) "anon" else apiKey.hashCode().toUInt().toString(16)
+        return "${scope.trim().lowercase()}:${provider.trim().lowercase()}:$keyTag"
+    }
+
+    internal fun isTargetInCooldown(scope: String, provider: String, apiKey: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val k = targetCooldownKey(scope, provider, apiKey)
+        val until = targetCooldownUntilMs[k] ?: return false
+        if (until <= nowMs) {
+            targetCooldownUntilMs.remove(k, until)
+            return false
+        }
+        return true
+    }
+
+    internal fun recordTargetSuccess(scope: String, provider: String, apiKey: String) {
+        val k = targetCooldownKey(scope, provider, apiKey)
+        targetCooldownUntilMs.remove(k)
+        targetTimeoutStreak.remove(k)
+    }
+
+    internal fun recordTargetFailure(
+        scope: String,
+        provider: String,
+        apiKey: String,
+        httpStatus: Int,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val k = targetCooldownKey(scope, provider, apiKey)
+        when {
+            httpStatus == 429 -> {
+                targetTimeoutStreak.remove(k)
+                targetCooldownUntilMs[k] = nowMs + CALL_COOLDOWN_429_MS
+            }
+            httpStatus == 401 || httpStatus == 403 -> {
+                targetTimeoutStreak.remove(k)
+                targetCooldownUntilMs[k] = nowMs + CALL_COOLDOWN_AUTH_MS
+            }
+            httpStatus == 0 -> {
+                val streak = targetTimeoutStreak.computeIfAbsent(k) { AtomicInteger(0) }.incrementAndGet()
+                if (streak >= CALL_TIMEOUT_STREAK_LIMIT) {
+                    targetCooldownUntilMs[k] = nowMs + CALL_COOLDOWN_TIMEOUT_MS
+                    targetTimeoutStreak.remove(k)
+                }
+            }
+        }
+    }
+
+    internal fun <T> prioritizeReadyTargets(
+        items: List<T>,
+        nowMs: Long = System.currentTimeMillis(),
+        keyFn: (T) -> String
+    ): List<T> {
+        if (items.size <= 1) return items
+        return items.sortedBy { item ->
+            val until = targetCooldownUntilMs[keyFn(item)] ?: 0L
+            if (until <= nowMs) 0L else until
+        }
+    }
+
+    internal fun resetAllCallCooldownsForTest() {
+        targetCooldownUntilMs.clear()
+        targetTimeoutStreak.clear()
+        geminiTtsTimeoutStreak.set(0)
+    }
 
     @Volatile
     private var lastWinningCallProvider: String = ""
@@ -558,6 +637,7 @@ object VikaCallManager {
 
     @Synchronized
     fun resetGeminiTtsCooldown(ctx: Context) {
+        geminiTtsTimeoutStreak.set(0)
         SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
             .remove(KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS)
             .remove(KEY_GEMINI_TTS_LAST_REASON)
@@ -566,6 +646,7 @@ object VikaCallManager {
 
     @Synchronized
     private fun recordGeminiTtsSuccess(ctx: Context, nowMs: Long = System.currentTimeMillis()) {
+        geminiTtsTimeoutStreak.set(0)
         val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val today = todayKey(nowMs)
         val prevCount = if (sp.getString(KEY_GEMINI_TTS_DAY, "") == today) sp.getInt(KEY_GEMINI_TTS_COUNT, 0) else 0
@@ -578,11 +659,16 @@ object VikaCallManager {
     }
 
     @Synchronized
-    private fun markGeminiTtsCooldown(ctx: Context, reason: String, minutes: Long = GEMINI_TTS_COOLDOWN_MINUTES, nowMs: Long = System.currentTimeMillis()) {
+    private fun markGeminiTtsCooldownMs(ctx: Context, reason: String, durationMs: Long, nowMs: Long = System.currentTimeMillis()) {
         SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS).edit()
-            .putLong(KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS, nowMs + minutes * 60_000L)
+            .putLong(KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS, nowMs + durationMs.coerceAtLeast(1_000L))
             .putString(KEY_GEMINI_TTS_LAST_REASON, reason.take(64))
             .commit()
+    }
+
+    @Synchronized
+    private fun markGeminiTtsCooldown(ctx: Context, reason: String, minutes: Long = GEMINI_TTS_COOLDOWN_MINUTES, nowMs: Long = System.currentTimeMillis()) {
+        markGeminiTtsCooldownMs(ctx, reason, minutes * 60_000L, nowMs)
     }
 
     fun getConfigWithStatusJson(ctx: Context): JSONObject {
@@ -1755,6 +1841,7 @@ object VikaCallManager {
         } else {
             baseCascade
         }
+        val orderedTtsKeys = prioritizeReadyTargets(keys, nowMs) { targetCooldownKey("tts", "google", it) }
         var saw429 = false
         var lastStatus = 0
         var attemptsDone = 0
@@ -1763,7 +1850,7 @@ object VikaCallManager {
             val encModel = URLEncoder.encode(ttsModel, "UTF-8").replace("+", "%20")
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$encModel:generateContent"
             val supportsMeta = ttsModel.contains("3.8", ignoreCase = true)
-            for (key in keys) {
+            for (key in orderedTtsKeys) {
                 val remMs = ttsDeadlineElapsed - SystemClock.elapsedRealtime()
                 if (attemptsDone >= CALL_TTS_MAX_ATTEMPTS || remMs < 1_000L) break@outer
                 attemptsDone++
@@ -1816,6 +1903,7 @@ object VikaCallManager {
                 }
                 lastStatus = resp.status
                 if (!resp.ok) {
+                    recordTargetFailure("tts", "google", key, resp.status, nowMs)
                     if (resp.status == 429) saw429 = true
                     continue
                 }
@@ -1841,6 +1929,7 @@ object VikaCallManager {
                 if (pcmBytes.size < 64) continue
                 val outFile = File(ctx.cacheDir, "vika_gemini_tts_${nowMs}.wav")
                 writePcm16MonoToWavFile(pcmBytes, 24_000, outFile)
+                recordTargetSuccess("tts", "google", key)
                 recordGeminiTtsSuccess(ctx, nowMs)
                 lastWinningGeminiTtsModel = ttsModel
                 return GeminiTtsResult(ok = true, wavFile = outFile, reason = ttsModel, statusCode = 200)
@@ -1848,11 +1937,18 @@ object VikaCallManager {
         }
 
         if (saw429) {
-            markGeminiTtsCooldown(ctx, "rate_limit_429", GEMINI_TTS_COOLDOWN_MINUTES, nowMs)
+            markGeminiTtsCooldownMs(ctx, "rate_limit_429", CALL_TTS_429_COOLDOWN_MS, nowMs)
             return GeminiTtsResult(ok = false, reason = "rate_limit_429", statusCode = 429, switchedToFallback = true)
         }
         if (lastStatus == 403 || lastStatus == 404) {
-            markGeminiTtsCooldown(ctx, "http_$lastStatus", 10L, nowMs)
+            markGeminiTtsCooldownMs(ctx, "http_$lastStatus", CALL_TTS_HTTP_COOLDOWN_MS, nowMs)
+        } else if (lastStatus == 0) {
+            val streak = geminiTtsTimeoutStreak.incrementAndGet()
+            if (streak >= CALL_TIMEOUT_STREAK_LIMIT) {
+                geminiTtsTimeoutStreak.set(0)
+                markGeminiTtsCooldownMs(ctx, "timeout_streak", CALL_TTS_TIMEOUT_COOLDOWN_MS, nowMs)
+                return GeminiTtsResult(ok = false, reason = "timeout_cooldown", statusCode = 0, switchedToFallback = true)
+            }
         }
         return GeminiTtsResult(
             ok = false,
@@ -1867,11 +1963,13 @@ object VikaCallManager {
         if (keys.isEmpty()) {
             return WhisperSttResult(ok = false, errorReason = "no_groq_key")
         }
+        val nowWallMs = System.currentTimeMillis()
+        val orderedKeys = prioritizeReadyTargets(keys, nowWallMs) { targetCooldownKey("stt", "groq", it) }
         var lastStatus = 0
         var lastErr = "network_error"
         val sttDeadlineElapsed = SystemClock.elapsedRealtime() + CALL_STT_HARD_CEILING_MS
         outer@ for (whisperModel in GROQ_WHISPER_CASCADE) {
-            for (key in keys) {
+            for (key in orderedKeys) {
                 val remMs = sttDeadlineElapsed - SystemClock.elapsedRealtime()
                 if (remMs < 1_000L) break@outer
                 val effCallMs = remMs.coerceIn(1_000L, CALL_STT_TOTAL_TIMEOUT_MS.toLong()).toInt()
@@ -1894,6 +1992,7 @@ object VikaCallManager {
                 )
                 lastStatus = resp.status
                 if (!resp.ok) {
+                    recordTargetFailure("stt", "groq", key, resp.status)
                     lastErr = if (resp.status == 429) "whisper_429" else "http_${resp.status}"
                     continue
                 }
@@ -1901,6 +2000,7 @@ object VikaCallManager {
                     JSONObject(resp.body).optString("text", "").trim()
                 }.getOrDefault("")
                 if (parsedText.isNotEmpty()) {
+                    recordTargetSuccess("stt", "groq", key)
                     return WhisperSttResult(ok = true, text = parsedText, statusCode = 200)
                 }
                 lastErr = "empty_transcript"
@@ -1938,13 +2038,15 @@ object VikaCallManager {
                 )
             )
         )
+        val nowWallMs = System.currentTimeMillis()
+        val orderedKeys = prioritizeReadyTargets(keys, nowWallMs) { targetCooldownKey("stt", "google", it) }
         var lastStatus = 0
         var lastErr = "network_error"
         val sttDeadlineElapsed = SystemClock.elapsedRealtime() + CALL_STT_HARD_CEILING_MS
         outer@ for (sttModel in sttModels) {
             val encModel = URLEncoder.encode(sttModel, "UTF-8").replace("+", "%20")
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$encModel:generateContent"
-            for (key in keys) {
+            for (key in orderedKeys) {
                 val remMs = sttDeadlineElapsed - SystemClock.elapsedRealtime()
                 if (remMs < 1_000L) break@outer
                 val effCallMs = remMs.coerceIn(1_000L, CALL_STT_TOTAL_TIMEOUT_MS.toLong()).toInt()
@@ -1961,6 +2063,7 @@ object VikaCallManager {
                 )
                 lastStatus = resp.status
                 if (!resp.ok) {
+                    recordTargetFailure("stt", "google", key, resp.status)
                     lastErr = if (resp.status == 429) "gemini_stt_429" else "http_${resp.status}"
                     continue
                 }
@@ -1978,6 +2081,7 @@ object VikaCallManager {
                     }.trim()
                 }.getOrDefault("")
                 if (parsedText.isNotEmpty()) {
+                    recordTargetSuccess("stt", "google", key)
                     return WhisperSttResult(ok = true, text = parsedText, statusCode = 200)
                 }
                 lastErr = "empty_transcript"
@@ -2413,6 +2517,7 @@ object VikaCallManager {
                     val vocalOut = prepareGemini38VocalText(rawOut, scenario = scenario, persona = pushCfg.style)
                     val clean = stripVocalTagsForDisplay(cleanSpeechTextForVoice(vocalOut))
                     if (clean.length >= 4) {
+                        recordTargetSuccess("llm", prov, bearerKey)
                         recordWinningCallModel(prov, candModel)
                         return DialogueAiResult(
                             ok = true,
@@ -2424,6 +2529,7 @@ object VikaCallManager {
                     }
                     recordLastError("пустой ответ ($label)")
                 } else {
+                    recordTargetFailure("llm", prov, bearerKey, resp.status)
                     recordLastError(formatRespErr(resp, label))
                     if (resp.status == 401 || resp.status == 403) {
                         break
@@ -2530,10 +2636,13 @@ object VikaCallManager {
             tryGoogleDialogueFallback()?.let { return it }
         }
 
-        val orderedPool = if (stickyProv.isNotBlank() && stickyProv != "google") {
+        val baseOrderedPool = if (stickyProv.isNotBlank() && stickyProv != "google") {
             voicePool.sortedByDescending { it.provider == stickyProv }
         } else {
             voicePool
+        }
+        val orderedPool = prioritizeReadyTargets(baseOrderedPool) {
+            targetCooldownKey("llm", it.provider, it.apiKey)
         }
 
         val (hedgeLead, restPool) = splitHedgeLeadAndRest(orderedPool, CALL_LLM_HEDGE_FANOUT)
@@ -2782,7 +2891,10 @@ object VikaCallManager {
             return null
         }
 
-        val pool = selectOrderedVoicePool(pushCfg)
+        val poolRaw = selectOrderedVoicePool(pushCfg)
+        val pool = prioritizeReadyTargets(poolRaw) {
+            targetCooldownKey("llm", it.provider, it.apiKey)
+        }
         val (hedgeLead, restPool) = splitHedgeLeadAndRest(pool, CALL_LLM_HEDGE_FANOUT)
         if (hedgeLead.isNotEmpty() && remainingMs() >= 1_000L) {
             val hedgeTasks = hedgeLead.map { entry ->

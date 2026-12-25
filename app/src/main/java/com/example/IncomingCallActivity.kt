@@ -706,6 +706,25 @@ internal fun IncomingCallScreen(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
+                if (isActive && state.lastTurnLatencyHint.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0x88060C16),
+                        border = BorderStroke(1.dp, neonCyan.copy(alpha = 0.28f)),
+                        modifier = Modifier.testTag("call_latency_badge")
+                    ) {
+                        Text(
+                            text = state.lastTurnLatencyHint,
+                            color = Color(0xFFD5F7FF),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             }
 
             // Center: open full-screen view during ACTIVE call; glowing ring avatar when RINGING

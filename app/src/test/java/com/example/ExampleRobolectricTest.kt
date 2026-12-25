@@ -7398,5 +7398,63 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(compactPrompt.contains("центральный крюк"))
     org.junit.Assert.assertTrue(compactPrompt.contains("обратные отжимания"))
   }
+
+  @Test
+  fun smartShortCooldowns_andLatencyBadge_work() {
+    VikaCallManager.resetAllCallCooldownsForTest()
+    try {
+      val now = 1_000_000L
+      // 1. No 20-minute lockouts!
+      org.junit.Assert.assertTrue(VikaCallManager.GEMINI_TTS_COOLDOWN_MINUTES <= 2L)
+      org.junit.Assert.assertTrue(VikaCallManager.CALL_COOLDOWN_429_MS <= 60_000L)
+      org.junit.Assert.assertTrue(VikaCallManager.CALL_TTS_429_COOLDOWN_MS <= 60_000L)
+      org.junit.Assert.assertTrue(VikaCallManager.CALL_TTS_TIMEOUT_COOLDOWN_MS <= 60_000L)
+
+      val key1 = "sk-secret-alpha-111"
+      val key2 = "sk-secret-beta-222"
+      // 2. Cooldown key never leaks raw secret
+      val ck1 = VikaCallManager.targetCooldownKey("llm", "groq", key1)
+      org.junit.Assert.assertFalse(ck1.contains(key1))
+      org.junit.Assert.assertFalse(ck1.contains("secret-alpha"))
+
+      // 3. 429 on key1 cools ONLY key1; key2 stays ready and moves ahead
+      VikaCallManager.recordTargetFailure("llm", "groq", key1, 429, now)
+      org.junit.Assert.assertTrue(VikaCallManager.isTargetInCooldown("llm", "groq", key1, now + 1_000L))
+      org.junit.Assert.assertFalse(VikaCallManager.isTargetInCooldown("llm", "groq", key2, now + 1_000L))
+      val ordered = VikaCallManager.prioritizeReadyTargets(listOf(key1, key2), now + 1_000L) {
+        VikaCallManager.targetCooldownKey("llm", "groq", it)
+      }
+      assertEquals(listOf(key2, key1), ordered)
+      // Expires quickly after CALL_COOLDOWN_429_MS
+      org.junit.Assert.assertFalse(VikaCallManager.isTargetInCooldown("llm", "groq", key1, now + VikaCallManager.CALL_COOLDOWN_429_MS + 1L))
+
+      // 4. All cooled down -> never drops all, puts earliest-expiring first
+      VikaCallManager.recordTargetFailure("llm", "groq", key1, 401, now) // 3m
+      VikaCallManager.recordTargetFailure("llm", "groq", key2, 429, now) // 45s
+      val fallbackOrder = VikaCallManager.prioritizeReadyTargets(listOf(key1, key2), now + 1_000L) {
+        VikaCallManager.targetCooldownKey("llm", "groq", it)
+      }
+      assertEquals(listOf(key2, key1), fallbackOrder)
+
+      // 5. Two consecutive timeouts trigger short cooldown; single timeout does not; success resets
+      VikaCallManager.resetAllCallCooldownsForTest()
+      VikaCallManager.recordTargetFailure("stt", "groq", key1, 0, now)
+      org.junit.Assert.assertFalse(VikaCallManager.isTargetInCooldown("stt", "groq", key1, now + 500L))
+      VikaCallManager.recordTargetFailure("stt", "groq", key1, 0, now)
+      org.junit.Assert.assertTrue(VikaCallManager.isTargetInCooldown("stt", "groq", key1, now + 500L))
+      VikaCallManager.recordTargetSuccess("stt", "groq", key1)
+      org.junit.Assert.assertFalse(VikaCallManager.isTargetInCooldown("stt", "groq", key1, now + 500L))
+
+      // 6. Latency badge formatting & IncomingCallActivity wiring
+      val hint = VikaCallService.formatTurnLatencyHint(sttMs = 1_240L, llmMs = 890L, ttsMs = 0L, ttsTag = "Android")
+      assertEquals("⚡ STT 1.2с · LLM 0.9с · TTS 0.0с (Android)", hint)
+      val incFile = java.io.File("src/main/java/com/example/IncomingCallActivity.kt")
+      val incText = if (incFile.exists()) incFile.readText() else java.io.File("app/src/main/java/com/example/IncomingCallActivity.kt").readText()
+      org.junit.Assert.assertTrue(incText.contains("call_latency_badge"))
+      org.junit.Assert.assertTrue(incText.contains("state.lastTurnLatencyHint"))
+    } finally {
+      VikaCallManager.resetAllCallCooldownsForTest()
+    }
+  }
 }
 

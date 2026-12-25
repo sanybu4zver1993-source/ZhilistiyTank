@@ -99,7 +99,8 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         val micFgsBlockedTextFallback: Boolean = false,
         val micSilencedByOs: Boolean = false,
         val accessibilityConnected: Boolean = false,
-        val accessibilityListedInSettings: Boolean = false
+        val accessibilityListedInSettings: Boolean = false,
+        val lastTurnLatencyHint: String = ""
     )
 
     companion object {
@@ -165,6 +166,12 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
          */
         internal fun resolveDesiredAudioMode(speakerOn: Boolean): Int =
             if (speakerOn) AudioManager.MODE_NORMAL else AudioManager.MODE_IN_COMMUNICATION
+
+        internal fun formatTurnLatencyHint(sttMs: Long, llmMs: Long, ttsMs: Long, ttsTag: String = ""): String {
+            fun sec(ms: Long): String = String.format(java.util.Locale.US, "%.1fс", ms.coerceAtLeast(0L) / 1000.0)
+            val ttsPart = if (ttsTag.isNotBlank()) "${sec(ttsMs)} ($ttsTag)" else sec(ttsMs)
+            return "⚡ STT ${sec(sttMs)} · LLM ${sec(llmMs)} · TTS $ttsPart"
+        }
 
         internal fun isZeroPcmOrSilenced(
             totalSamples: Int,
@@ -608,6 +615,10 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
     private var transcriptCommitted = false
     @Volatile
     private var consecutiveEmptySttRetries = 0
+    @Volatile
+    private var lastSttElapsedMs = 0L
+    @Volatile
+    private var lastLlmElapsedMs = 0L
 
     private val ringTimeoutRunnable = Runnable {
         handleMissedTimeout()
@@ -1774,6 +1785,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                                 }
                                 else -> {
                                     consecutiveEmptySttRetries = 0
+                                    lastSttElapsedMs = 0L
                                     submitUserUtterance(text, viaLabel = "🎤 Android STT")
                                 }
                             }
@@ -2013,14 +2025,16 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 } else {
                     VikaCallManager.transcribeAudioWithGroqWhisper(applicationContext, wavFile)
                 }
-                val sttElapsedMs = SystemClock.elapsedRealtime() - sttStartedElapsed
-                if (!sttRes.ok && isGeminiEngine && allowGroqFallback && sttElapsedMs < 5_200L) {
+                var sttTotalElapsedMs = SystemClock.elapsedRealtime() - sttStartedElapsed
+                if (!sttRes.ok && isGeminiEngine && allowGroqFallback && sttTotalElapsedMs < 5_200L) {
                     val groqFb = VikaCallManager.transcribeAudioWithGroqWhisper(applicationContext, wavFile)
+                    sttTotalElapsedMs = SystemClock.elapsedRealtime() - sttStartedElapsed
                     if (groqFb.ok) {
                         sttRes = groqFb
                         usedLabel = "🎙️ Whisper"
                     }
                 }
+                val capturedSttMs = sttTotalElapsedMs.coerceAtLeast(0L)
 
                 mainHandler.post {
                     if (sttRes.ok && sttRes.text.isNotBlank()) {
@@ -2040,7 +2054,10 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                                     voiceStatusHint = "Не расслышала — скажи чуть громче"
                                 )
                             }
-                            else -> submitUserUtterance(sttRes.text, viaLabel = usedLabel)
+                            else -> {
+                                lastSttElapsedMs = capturedSttMs
+                                submitUserUtterance(sttRes.text, viaLabel = usedLabel)
+                            }
                         }
                     } else if (allowAndroidFallback && _uiState.value.phase == CallPhase.ACTIVE) {
                         _uiState.value = _uiState.value.copy(
@@ -2185,6 +2202,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         val autoListen = true
 
         aiExecutor.execute {
+            val llmStartedElapsed = SystemClock.elapsedRealtime()
             val aiRes = if (voiceMode == "offline_only") {
                 VikaCallManager.DialogueAiResult(
                     ok = false,
@@ -2200,6 +2218,8 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     userUtterance = text
                 )
             }
+            val llmElapsedMs = (SystemClock.elapsedRealtime() - llmStartedElapsed).coerceAtLeast(0L)
+            lastLlmElapsedMs = llmElapsedMs
 
             mainHandler.post {
                 val cur = _uiState.value
@@ -2210,6 +2230,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     badge = aiRes.providerLabel
                 )
                 activeLlmLabel = aiRes.providerLabel
+                val pendingLatency = formatTurnLatencyHint(lastSttElapsedMs, llmElapsedMs, 0L, if (voiceMode == "gemini_first" && !aiRes.fellBackToOffline) "..." else "Android")
                 _uiState.value = cur.copy(
                     isThinking = false,
                     phraseText = aiRes.text,
@@ -2217,6 +2238,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     clipTitle = "",
                     transcriptTurns = cur.transcriptTurns + replyTurn,
                     activeLlmLabel = aiRes.providerLabel,
+                    lastTurnLatencyHint = pendingLatency,
                     voiceEngineLabel = if (aiRes.fellBackToOffline) "🔒 Оффлайн" else cur.voiceEngineLabel,
                     voiceStatusHint = if (aiRes.fellBackToOffline) {
                         if (aiRes.errorReason.isNotBlank()) "🔒 ${aiRes.errorReason} -> оффлайн-ответ" else "🔒 Нет сети/лимита AI -> оффлайн-ответ"
@@ -2264,6 +2286,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 voiceEngineLabel = "🧠 Gemini 3.8 TTS..."
             )
             aiExecutor.execute {
+                val ttsStartedElapsed = SystemClock.elapsedRealtime()
                 val ttsRes = VikaCallManager.synthesizeGeminiTtsWav(
                     ctx = applicationContext,
                     text = vocalPayloadText,
@@ -2271,12 +2294,16 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     ttsModelMode = currentConfig.geminiTtsModelMode,
                     scenario = scenarioSnap
                 )
+                val ttsElapsedMs = (SystemClock.elapsedRealtime() - ttsStartedElapsed).coerceAtLeast(0L)
                 mainHandler.post {
                     if (voiceMediaGen != synthGen || _uiState.value.phase != CallPhase.ACTIVE) {
                         runCatching { ttsRes.wavFile?.delete() }
                         return@post
                     }
                     if (ttsRes.ok && ttsRes.wavFile != null) {
+                        _uiState.value = _uiState.value.copy(
+                            lastTurnLatencyHint = formatTurnLatencyHint(lastSttElapsedMs, lastLlmElapsedMs, ttsElapsedMs, "Gemini")
+                        )
                         val badge = VikaCallManager.formatGeminiTtsBadgeLabel(ttsRes.reason, currentConfig.geminiTtsVoice)
                         playAudioFile(
                             file = ttsRes.wavFile,
@@ -2286,11 +2313,15 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                         )
                     } else {
                         val hint = when (ttsRes.reason) {
-                            "rate_limit_429", "cooldown_active" -> "⚡ Лимит Gemini TTS -> перешла на Android TTS"
+                            "rate_limit_429", "cooldown_active" -> "⚡ Пауза Gemini TTS -> сразу Android TTS"
+                            "timeout_cooldown" -> "⚡ Таймауты Gemini TTS -> на 45с Android TTS"
                             "no_google_key" -> "🗣️ Нет Google-ключа -> Android TTS"
                             else -> "🗣️ Android TTS (резерв после ${ttsRes.reason})"
                         }
-                        _uiState.value = _uiState.value.copy(voiceStatusHint = hint)
+                        _uiState.value = _uiState.value.copy(
+                            voiceStatusHint = hint,
+                            lastTurnLatencyHint = formatTurnLatencyHint(lastSttElapsedMs, lastLlmElapsedMs, ttsElapsedMs, "Android")
+                        )
                         speakViaDeviceTts(clean, autoListenAfter = autoListenAfter)
                     }
                 }
@@ -2298,6 +2329,9 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             return
         }
 
+        _uiState.value = _uiState.value.copy(
+            lastTurnLatencyHint = formatTurnLatencyHint(lastSttElapsedMs, lastLlmElapsedMs, 0L, "Android")
+        )
         speakViaDeviceTts(clean, autoListenAfter = autoListenAfter)
     }
 
