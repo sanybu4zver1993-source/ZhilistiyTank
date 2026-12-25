@@ -1916,7 +1916,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 var heardSpeech = false
                 var silentSamples = 0
                 var maxPeakAbs = 0
-                val maxTrailingSilenceSamples = (sampleRate * 1.55).toInt()
+                val maxTrailingSilenceSamples = (sampleRate * 0.95).toInt()
                 var uiStep = 0
 
                 recorder.startRecording()
@@ -2007,12 +2007,14 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 VikaCallManager.pcmShortsToWavFile(captured, totalRead, sampleRate, wavFile)
 
                 var usedLabel = if (isGeminiEngine) "🧠 Gemini STT" else "🎙️ Whisper"
+                val sttStartedElapsed = SystemClock.elapsedRealtime()
                 var sttRes = if (isGeminiEngine) {
                     VikaCallManager.transcribeAudioWithGemini(applicationContext, wavFile)
                 } else {
                     VikaCallManager.transcribeAudioWithGroqWhisper(applicationContext, wavFile)
                 }
-                if (!sttRes.ok && isGeminiEngine && allowGroqFallback) {
+                val sttElapsedMs = SystemClock.elapsedRealtime() - sttStartedElapsed
+                if (!sttRes.ok && isGeminiEngine && allowGroqFallback && sttElapsedMs < 5_200L) {
                     val groqFb = VikaCallManager.transcribeAudioWithGroqWhisper(applicationContext, wavFile)
                     if (groqFb.ok) {
                         sttRes = groqFb

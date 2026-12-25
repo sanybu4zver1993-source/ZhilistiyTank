@@ -4630,7 +4630,7 @@ window.analyzeFoodImageBase64 = async (base64data, mimeType = "image/jpeg", extr
     const activeVisionThinking = visionRoute.thinking || keys.visionThinkingLevel || "MEDIUM";
     setPhotoStatus(`<span class='text-primary'>⏳ Вика · Vision (${escapeHtml(activeVisionModel)} · ${escapeHtml(activeVisionThinking)}) объединяет локальный ML-скан и тарелку...</span>`);
 
-    const userHint = (document.getElementById("photoContextInput")?.value || "").trim().slice(0, 240);
+    const userHint = (document.getElementById("photoContextInput")?.value || document.getElementById("photoFollowUpInput")?.value || "").trim().slice(0, 240);
     const weeklyData = window.buildWeeklyFeaturePack(window.getEffectiveAiPrivacyMode("vision"));
     const localMlJson = (localMl && localMl.ok)
         ? JSON.stringify({

@@ -7257,5 +7257,146 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(aiJs.contains("window.onReserveKeyEdited"))
     org.junit.Assert.assertTrue(styleCss.contains(".key-paste-row select"))
   }
+
+  @Test
+  fun fullScreenCallAndPhotographerChat_layoutContracts_work() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val indexHtml = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val styleCss = context.assets.open("style.css").bufferedReader().use { it.readText() }
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+
+    // 1. Full-screen ContentScale.Crop mouth oval geometry stays centered on both wide and tall images
+    val wideCrop = IncomingCallActivity.computeCroppedMouthOvalGeometry(
+      boxWidth = 360f, boxHeight = 800f, imageWidth = 1000f, imageHeight = 1000f,
+      mouthX = 0.5f, mouthY = 0.35f, density = 2f, activeEnergy = 0.5f
+    )
+    assertEquals(180f, wideCrop.cx, 0.5f)
+    assertEquals(280f, wideCrop.cy, 0.5f)
+
+    val tallCrop = IncomingCallActivity.computeCroppedMouthOvalGeometry(
+      boxWidth = 400f, boxHeight = 600f, imageWidth = 400f, imageHeight = 1200f,
+      mouthX = 0.5f, mouthY = 0.5f, density = 2f, activeEnergy = 0.8f
+    )
+    assertEquals(200f, tallCrop.cx, 0.5f)
+    assertEquals(300f, tallCrop.cy, 0.5f)
+
+    // 2. IncomingCallActivity.kt: full-screen stage active, bottom subtitle box removed, lively sway present
+    val incFile = java.io.File("src/main/java/com/example/IncomingCallActivity.kt")
+    val incText = if (incFile.exists()) incFile.readText() else java.io.File("app/src/main/java/com/example/IncomingCallActivity.kt").readText()
+    org.junit.Assert.assertTrue(incText.contains("isFullScreen = true"))
+    org.junit.Assert.assertTrue(incText.contains("ContentScale.Crop"))
+    org.junit.Assert.assertTrue(incText.contains("vika_mouth_canvas"))
+    org.junit.Assert.assertTrue(incText.contains("translationX = panX"))
+    org.junit.Assert.assertTrue(incText.contains("rotationZ = rotZ"))
+    org.junit.Assert.assertFalse(incText.contains("state.transcriptTurns"))
+
+    // 3. Photographer chat: scrollable body + unclipped result card + sticky bottom comment composer + hint fallback
+    org.junit.Assert.assertTrue(indexHtml.contains("id=\"photoScrollBody\""))
+    org.junit.Assert.assertTrue(indexHtml.contains("photo-result-full"))
+    org.junit.Assert.assertTrue(indexHtml.contains("photo-composer-dock"))
+    org.junit.Assert.assertTrue(indexHtml.contains("id=\"photoFollowUpInput\""))
+    org.junit.Assert.assertTrue(styleCss.contains(".photo-scroll-body"))
+    org.junit.Assert.assertTrue(styleCss.contains(".photo-result-full"))
+    org.junit.Assert.assertTrue(styleCss.contains(".photo-composer-dock"))
+    org.junit.Assert.assertTrue(aiJs.contains("document.getElementById(\"photoFollowUpInput\")?.value"))
+  }
+
+  @Test
+  fun turboCallSpeedup_parallelRace_compactPrompt_andBoundedTimeouts_work() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    // 1. Timeout ceilings stay tight so STT + LLM + TTS can never stall 20-30s
+    org.junit.Assert.assertTrue(VikaCallManager.CALL_STT_TOTAL_TIMEOUT_MS <= 5_000)
+    org.junit.Assert.assertTrue(VikaCallManager.CALL_STT_HARD_CEILING_MS <= 6_000L)
+    org.junit.Assert.assertTrue(VikaCallManager.CALL_TTS_TOTAL_TIMEOUT_MS <= 3_500)
+    org.junit.Assert.assertTrue(VikaCallManager.CALL_TTS_HARD_CEILING_MS <= 4_000L)
+    org.junit.Assert.assertTrue(VikaCallManager.CALL_TTS_MAX_ATTEMPTS <= 2)
+    org.junit.Assert.assertTrue(VikaCallManager.CALL_LLM_DIALOGUE_BUDGET_MS <= 10_000L)
+    org.junit.Assert.assertTrue(VikaCallManager.CALL_LLM_PER_HOP_CALL_TIMEOUT_MS <= 3_500)
+    org.junit.Assert.assertTrue(VikaCallManager.CALL_LLM_DIALOGUE_MAX_TOKENS <= 120)
+
+    // 2. raceFirstNonNull returns fast winner without waiting on slow loser
+    val t0 = System.nanoTime()
+    val winner = VikaCallManager.raceFirstNonNull(
+      tasks = listOf(
+        {
+          Thread.sleep(1_500L)
+          "slow"
+        },
+        {
+          Thread.sleep(60L)
+          "fast"
+        }
+      ),
+      maxWaitMs = 2_000L
+    )
+    val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+    assertEquals("fast", winner)
+    org.junit.Assert.assertTrue("Expected fast win < 700ms, got ${elapsedMs}ms", elapsedMs < 700L)
+
+    // 3. raceFirstNonNull returns second valid value when first fails fast
+    val fallbackWin = VikaCallManager.raceFirstNonNull(
+      tasks = listOf(
+        { null },
+        {
+          Thread.sleep(40L)
+          "backup"
+        }
+      ),
+      maxWaitMs = 1_000L
+    )
+    assertEquals("backup", fallbackWin)
+
+    // 4. raceFirstNonNull returns null quickly when all tasks fail
+    val allFail = VikaCallManager.raceFirstNonNull<String>(
+      tasks = listOf({ null }, { throw RuntimeException("boom") }),
+      maxWaitMs = 1_000L
+    )
+    org.junit.Assert.assertNull(allFail)
+
+    // 5. splitHedgeLeadAndRest picks top 2 distinct non-Google eligible providers
+    val pGoogle = VaultManager.Companion.AiPoolProfile(
+      id = "g1", label = "Google", provider = "google",
+      endpointUrl = "https://generativelanguage.googleapis.com", apiKey = "k-g", modelId = "gemini-2.5-flash"
+    )
+    val pNoKey = VaultManager.Companion.AiPoolProfile(
+      id = "n0", label = "NoKey", provider = "groq",
+      endpointUrl = "https://api.groq.com/openai/v1/chat/completions", apiKey = "", modelId = "llama-3.3-70b"
+    )
+    val pCf1 = VaultManager.Companion.AiPoolProfile(
+      id = "cf1", label = "CF1", provider = "cloudflare",
+      endpointUrl = "https://api.cloudflare.com/client/v4/accounts/x/ai/v1/chat/completions", apiKey = "k-cf", modelId = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    )
+    val pCf2 = VaultManager.Companion.AiPoolProfile(
+      id = "cf2", label = "CF2", provider = "cloudflare",
+      endpointUrl = "https://api.cloudflare.com/client/v4/accounts/x/ai/v1/chat/completions", apiKey = "k-cf2", modelId = "@cf/openai/gpt-oss-20b"
+    )
+    val pNim = VaultManager.Companion.AiPoolProfile(
+      id = "nim1", label = "NIM", provider = "nvidia",
+      endpointUrl = "https://integrate.api.nvidia.com/v1/chat/completions", apiKey = "k-nim", modelId = "nvidia/nemotron-3.5-lightning"
+    )
+    val pGroq = VaultManager.Companion.AiPoolProfile(
+      id = "gr1", label = "Groq", provider = "groq",
+      endpointUrl = "https://api.groq.com/openai/v1/chat/completions", apiKey = "k-gr", modelId = "llama-3.3-70b-versatile"
+    )
+    val (hedge, rest) = VikaCallManager.splitHedgeLeadAndRest(listOf(pGoogle, pNoKey, pCf1, pCf2, pNim, pGroq))
+    assertEquals(listOf("cf1", "nim1"), hedge.map { it.id })
+    assertEquals(listOf("cf2", "gr1"), rest.map { it.id })
+
+    // 6. Compact dialogue prompt shrinks tokens sharply while preserving privacy & safety rules
+    val cfg = CoachScheduler.PushConfig(
+      style = "cheeky_wife",
+      dossierSummary = "Рост 173, [private]тайна[/private]",
+      dailyCommentText = "Вода выпита"
+    )
+    val fullPrompt = VikaCallManager.buildVoiceCallSystemPrompt(context, cfg, "workout", allowRawPrivate = false, isGreetingLine = false, compactForDialogue = false)
+    val compactPrompt = VikaCallManager.buildVoiceCallSystemPrompt(context, cfg, "workout", allowRawPrivate = false, isGreetingLine = false, compactForDialogue = true)
+    org.junit.Assert.assertTrue("Compact prompt should be noticeably shorter (${compactPrompt.length} vs ${fullPrompt.length})", compactPrompt.length < fullPrompt.length * 0.65)
+    org.junit.Assert.assertFalse(compactPrompt.contains("тайна"))
+    org.junit.Assert.assertTrue(compactPrompt.contains("мужчина-атлет"))
+    org.junit.Assert.assertTrue(compactPrompt.contains("PhaseEngine сейчас:"))
+    org.junit.Assert.assertTrue(compactPrompt.contains("центральный крюк"))
+    org.junit.Assert.assertTrue(compactPrompt.contains("обратные отжимания"))
+  }
 }
 
