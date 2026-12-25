@@ -542,6 +542,7 @@ class MainActivity : ComponentActivity() {
                     if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
                         JSONObject().put("ok", false).put("locked", true).toString()
                     } else {
+                        bridgeRef?.awaitPendingVaultWrites()
                         rawVaultBytes = vaultManager.exportActiveSlotRawJsonWithKeyRing()
                         val payloadBytes = rawVaultBytes
                         if (payloadBytes == null) {
@@ -1714,6 +1715,7 @@ class MainActivity : ComponentActivity() {
                     val targetFile = File(dir, fileName)
                     shareFile = targetFile
 
+                    bridgeRef?.awaitPendingVaultWrites()
                     rawVaultBytes = vaultManager.exportActiveSlotRawJsonWithKeyRing()
                     val payloadBytes = rawVaultBytes
                     if (payloadBytes == null) {
@@ -2209,6 +2211,12 @@ class WebAppInterface(
 
     fun cancelPendingUnlock() {
         activeUnlockSeq.incrementAndGet()
+    }
+
+    internal fun awaitPendingVaultWrites(timeoutMs: Long = 3_000L) {
+        runCatching {
+            cryptoExecutor.submit {}.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
     }
 
     init {
@@ -5247,7 +5255,9 @@ class WebAppInterface(
         if (safeId.isBlank()) return null
         val dir = File(context.noBackupFilesDir, "ex_media")
         if (!dir.exists()) return null
-        return dir.listFiles()?.firstOrNull { it.isFile && it.name.startsWith("$safeId.") }
+        return dir.listFiles()?.firstOrNull {
+            it.isFile && it.name.startsWith("$safeId.") && !it.name.endsWith(".tmp")
+        }
     }
 
     @JavascriptInterface
@@ -5274,8 +5284,15 @@ class WebAppInterface(
     @JavascriptInterface
     fun clearExerciseMedia(exId: String): Boolean {
         if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
-        val f = resolveExMediaFile(exId) ?: return false
-        return f.delete()
+        val safeId = exId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(48)
+        if (safeId.isBlank()) return false
+        val dir = File(context.noBackupFilesDir, "ex_media")
+        if (!dir.exists()) return false
+        val matches = dir.listFiles()?.filter { it.isFile && it.name.startsWith("$safeId.") } ?: return false
+        if (matches.isEmpty()) return false
+        var deletedAny = false
+        matches.forEach { if (it.delete()) deletedAny = true }
+        return deletedAny
     }
 
     @JavascriptInterface

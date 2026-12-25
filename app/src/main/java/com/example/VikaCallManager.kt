@@ -319,7 +319,7 @@ object VikaCallManager {
         val afterGreetingMode: String = "auto", // auto | photo
         val mouthX: Float = 0.50f,
         val mouthY: Float = 0.24f,
-        val everyOtherDayEnabled: Boolean = true,
+        val everyOtherDayEnabled: Boolean = false,
         val restDayCheckinEnabled: Boolean = true,
         val cycleAnchorDayEpoch: Long = 0L,
         val scheduleSlots: List<CallSlot> = defaultSlots()
@@ -405,7 +405,7 @@ object VikaCallManager {
                     afterGreetingMode = normalizeAfterGreetingMode(obj.optString("afterGreetingMode", "auto")),
                     mouthX = clampMouthX(obj.optDouble("mouthX", 0.50).toFloat()),
                     mouthY = clampMouthY(obj.optDouble("mouthY", 0.24).toFloat()),
-                    everyOtherDayEnabled = obj.optBoolean("everyOtherDayEnabled", true),
+                    everyOtherDayEnabled = obj.optBoolean("everyOtherDayEnabled", false),
                     restDayCheckinEnabled = obj.optBoolean("restDayCheckinEnabled", true),
                     cycleAnchorDayEpoch = obj.optLong("cycleAnchorDayEpoch", 0L).coerceAtLeast(0L),
                     scheduleSlots = sortSlotsChronologically(if (slotsArr != null) parsedSlots else defaultSlots())

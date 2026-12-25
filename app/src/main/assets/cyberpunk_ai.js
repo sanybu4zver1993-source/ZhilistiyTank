@@ -9788,7 +9788,7 @@ window.loadVikaCallUI = () => {
         setV("vikaGeminiTtsModelSelect", cfg.geminiTtsModelMode || "expressive");
         setV("vikaSttModeSelect", cfg.sttMode || "auto");
         setV("vikaAfterGreetingModeSelect", cfg.afterGreetingMode === "photo" ? "photo" : "auto");
-        setC("vikaEveryOtherDayToggle", cfg.everyOtherDayEnabled !== false);
+        setC("vikaEveryOtherDayToggle", Boolean(cfg.everyOtherDayEnabled));
         setC("vikaRestDayCheckinToggle", cfg.restDayCheckinEnabled !== false);
         const cycEl = document.getElementById("vikaCycleStatusBadge");
         if (cycEl && cfg.cycleStatusLabel) cycEl.innerText = cfg.cycleStatusLabel;
@@ -9848,7 +9848,7 @@ window.saveVikaCallConfigUI = (silent = false) => {
         afterGreetingMode: String(document.getElementById("vikaAfterGreetingModeSelect")?.value || "auto") === "photo" ? "photo" : "auto",
         mouthX: mCoords.x,
         mouthY: mCoords.y,
-        everyOtherDayEnabled: Boolean(document.getElementById("vikaEveryOtherDayToggle")?.checked !== false),
+        everyOtherDayEnabled: Boolean(document.getElementById("vikaEveryOtherDayToggle")?.checked),
         restDayCheckinEnabled: Boolean(document.getElementById("vikaRestDayCheckinToggle")?.checked !== false),
         cycleAnchorDayEpoch: Number(cachedVikaCallConfig?.cycleAnchorDayEpoch || 0),
         scheduleSlots

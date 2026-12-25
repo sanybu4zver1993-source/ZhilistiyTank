@@ -884,6 +884,13 @@ window.mergeStateWithDefaults = (rawObj) => {
     const prevWeekly = String(merged.workoutPlan.weeklyScheduleText || "").trim();
     if (!prevWeekly || prevWeekly.startsWith("Пн: Приседания Неумывакина (темп 3-3-1-3) + кор")) {
         merged.workoutPlan.weeklyScheduleText = def.workoutPlan.weeklyScheduleText;
+    } else {
+        merged.workoutPlan.weeklyScheduleText = prevWeekly
+            .replace(/ТОЛЧОК\s*—\s*грудь и плечи/gi, "Грудь, плечи и отжимания")
+            .replace(/НОГИ И КОР/gi, "Ноги, приседания и пресс")
+            .replace(/ТЯГА И ХВАТ/gi, "Спина, турник и кисти")
+            .replace(/ТОЛЧОК/gi, "Грудь, плечи и отжимания")
+            .replace(/старый кор/gi, "старый блок на пресс");
     }
     if (!Array.isArray(merged.customExercises)) {
         merged.customExercises = [];

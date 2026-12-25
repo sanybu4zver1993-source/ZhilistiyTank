@@ -1949,7 +1949,7 @@ window.onMonolithShareResult = (resStr) => {
             AppState.lastMonolithBackupMs = Date.now();
             if (window.markVaultDirty) window.markVaultDirty();
         }
-        const info = `✅ Свежий бэкап сделан сегодня · ${res.fileName || "архив"} (${res.totalKb || 0} КБ · фото ${res.photoCount || 0}, видео ${res.videoCount || 0}, клипы ${res.clipCount || 0}) → ${where}`;
+        const info = `✅ Свежий бэкап сделан сегодня · ${res.fileName || "архив"} (${res.totalKb || 0} КБ · фото ${res.photoCount || 0}, видео ${res.videoCount || 0}, клипы ${res.clipCount || 0}, упражнения ${res.exMediaCount || 0}) → ${where}`;
         setMonolithStatus(`<span>${escapeHtml(info)}</span>`);
         showToast("✅ Подтверди загрузку в открывшемся окне!");
     } catch (_) {
@@ -1976,7 +1976,7 @@ window.onMonolithExportResult = (resStr) => {
             AppState.lastMonolithBackupMs = Date.now();
             if (window.markVaultDirty) window.markVaultDirty();
         }
-        const info = `✅ Свежий бэкап сделан сегодня (фото ${res.photoCount || 0}, видео ${res.videoCount || 0}, клипы ${res.clipCount || 0}, ${res.totalKb || 0} КБ)`;
+        const info = `✅ Свежий бэкап сделан сегодня (фото ${res.photoCount || 0}, видео ${res.videoCount || 0}, клипы ${res.clipCount || 0}, упражнения ${res.exMediaCount || 0}, ${res.totalKb || 0} КБ)`;
         setMonolithStatus(`<span>${escapeHtml(info)}</span>`);
         showToast(info);
     } catch (_) {
@@ -2036,8 +2036,9 @@ window.onMonolithImportResult = (resStr) => {
             window.AppState = window.mergeVaultWithDefaults ? window.mergeVaultWithDefaults(parsed) : parsed;
             if (window.markVaultSynced) window.markVaultSynced(null);
             if (window.hydrateAllUI) window.hydrateAllUI();
+            if (window.renderSabProgramUI) window.renderSabProgramUI();
         }
-        const info = `✅ Восстановлено из бэкапа: фото ${res.restoredPhotos || 0}, видео ${res.restoredVideos || 0}, клипы ${res.restoredClips || 0}`;
+        const info = `✅ Восстановлено из бэкапа: фото ${res.restoredPhotos || 0}, видео ${res.restoredVideos || 0}, клипы ${res.restoredClips || 0}, упражнения ${res.restoredExMedia || 0}`;
         setMonolithStatus(`<span class='text-success'>${escapeHtml(info)}</span>`);
         showToast(info);
     } catch (e) {
