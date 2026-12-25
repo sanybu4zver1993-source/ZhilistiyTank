@@ -256,7 +256,13 @@
         if (!st.logsByDate || typeof st.logsByDate !== "object") st.logsByDate = {};
         if (!Array.isArray(st.sessionLogs)) st.sessionLogs = [];
         if (!Number.isFinite(Number(st.workoutSessionCount))) st.workoutSessionCount = 0;
-        if (st.splitMode !== "four_day" && st.splitMode !== "eod") st.splitMode = "eod";
+        if (!st.weekdaysMigratedV1) {
+            st.splitMode = "weekdays";
+            st.weekdaysMigratedV1 = true;
+        }
+        if (st.splitMode !== "weekdays" && st.splitMode !== "four_day" && st.splitMode !== "eod") {
+            st.splitMode = "weekdays";
+        }
         if (!st.customMedia || typeof st.customMedia !== "object") st.customMedia = {};
         if (!AppState.workoutPlan || typeof AppState.workoutPlan !== "object") {
             AppState.workoutPlan = { currentWeek: 1 };
@@ -279,7 +285,8 @@
 
     function getSplitMode() {
         const st = ensureState();
-        return st?.splitMode === "four_day" ? "four_day" : "eod";
+        if (st?.splitMode === "eod") return "eod";
+        return "weekdays";
     }
 
     function localEpochDayNow() {
@@ -288,14 +295,21 @@
         return Math.floor(utc / 86400000);
     }
 
+    function getTodayWeekdayKey(dowArg) {
+        const dow = Number.isInteger(dowArg) ? dowArg : new Date().getDay();
+        if (dow === 1) return "day_b";         // Понедельник — Грудь, плечи и отжимания
+        if (dow === 2) return "day_c";         // Вторник — Ноги, приседания и пресс
+        if (dow === 3) return "day_wed_rest";  // Среда — Отдых и лёгкая разминка
+        if (dow === 4) return "day_a";         // Четверг — Спина, турник и кисти
+        if (dow === 5) return "day_fri";       // Пятница — Спина, турник и кисти (добивка)
+        if (dow === 6) return "day_sat_rest";  // Суббота — Отдых и разминка спины
+        return "day_rest";                     // Воскресенье — Отдых и восстановление
+    }
+
     function getTodayCycleKey() {
         const split = getSplitMode();
-        const dow = new Date().getDay();
-        if (split === "four_day") {
-            if (dow === 1) return "day_b";
-            if (dow === 2) return "day_c";
-            if (dow === 4 || dow === 6) return "day_a";
-            return "day_rest";
+        if (split === "weekdays") {
+            return getTodayWeekdayKey();
         }
         let anchor = 0;
         try {
@@ -311,6 +325,18 @@
         if (isRest) return "day_rest";
         const step = (((Math.floor(delta / 2)) % 3) + 3) % 3;
         return step === 0 ? "day_b" : (step === 1 ? "day_c" : "day_a");
+    }
+
+    function resolveInitialOpenDayKey(days, logs, todayCycleKey) {
+        const validKeys = new Set((days || []).map(d => d.key));
+        const activeEntries = Object.values(logs || {}).filter(e =>
+            e && (e.status === "done" || e.status === "partial") && e.dayKey && validKeys.has(e.dayKey)
+        );
+        if (activeEntries.length > 0) {
+            const latest = activeEntries.sort((a, b) => Number(b.ts || 0) - Number(a.ts || 0))[0];
+            if (latest?.dayKey) return latest.dayKey;
+        }
+        return validKeys.has(todayCycleKey) ? todayCycleKey : (days[0]?.key || "day_b");
     }
 
     function buildProgramDays(week, orderLabel) {
@@ -668,10 +694,13 @@
         ];
 
         return [
-            { key: "day_a", title: `День А — Тяга, Турник и Хват (${orderLabel})`, subtitle: "4 ступени со стулом · подтягивания · тяга к животу · хват в конце", exercises: dayAExercises },
-            { key: "day_b", title: "День Б — Толчок (грудь, плечи, брусья)", subtitle: "отжимания · жим на полу · упор на брусьях · брусья до 90° при 0 боли", exercises: dayBExercises },
-            { key: "day_c", title: "День В — Ноги и Кор", subtitle: "приседания 3-3-1-3 · подъём таза · наклон с гантелями · стульчик · пресс", exercises: dayCExercises },
-            { key: "day_rest", title: "День отдыха — Восстановление", subtitle: "сон · белок 125–150 г · ходьба 15 минут · лёгкая осанка", exercises: dayRestExercises }
+            { key: "day_b", title: "Понедельник — Грудь, плечи и отжимания", subtitle: "отжимания · жим на полу · упор на брусьях · брусья до 90° при 0 боли", exercises: dayBExercises },
+            { key: "day_c", title: "Вторник — Ноги, приседания и пресс", subtitle: "приседания 3-3-1-3 · подъём таза · наклон с гантелями · стульчик · пресс", exercises: dayCExercises },
+            { key: "day_wed_rest", title: "Среда — Отдых и лёгкая разминка", subtitle: "сон · белок 125–150 г · ходьба 15 минут · лёгкая осанка", exercises: dayRestExercises },
+            { key: "day_a", title: `Четверг — Спина, турник и кисти (${orderLabel})`, subtitle: "4 ступени со стулом · подтягивания · тяга к животу · кисти в конце", exercises: dayAExercises },
+            { key: "day_fri", title: `Пятница — Спина, турник и кисти (добивка, ${orderLabel})`, subtitle: "турник / добивка спины и кистей · все сегодняшние отметки видны здесь", exercises: dayAExercises },
+            { key: "day_sat_rest", title: "Суббота — Отдых и разминка спины", subtitle: "прогиб спины на четвереньках · лёгкая ходьба · восстановление", exercises: dayRestExercises },
+            { key: "day_rest", title: "Воскресенье — Отдых и восстановление", subtitle: "сон · белок 125–150 г · замер талии · восстановление связок", exercises: dayRestExercises }
         ];
     }
 
@@ -970,12 +999,12 @@
             });
         }
 
-        if (dayKey === "day_a" && status === "done" && !prev && (exId === "kav_pullup_par_17" || exId === "kav_pos_4_scap" || exId === "kav_pos_1_top")) {
+        if ((dayKey === "day_a" || dayKey === "day_fri") && status === "done" && !prev && (exId === "kav_pullup_par_17" || exId === "kav_pos_4_scap" || exId === "kav_pos_1_top")) {
             const alreadyCountedToday = st._lastDayACountedDate === (window.todayKey ? window.todayKey() : "");
-            if (!alreadyCountedToday && Object.keys(logs).filter(k => logs[k].dayKey === "day_a" && logs[k].status === "done").length >= 3) {
+            if (!alreadyCountedToday && Object.keys(logs).filter(k => (logs[k].dayKey === "day_a" || logs[k].dayKey === "day_fri") && logs[k].status === "done").length >= 3) {
                 st.workoutSessionCount = Number(st.workoutSessionCount || 0) + 1;
                 st._lastDayACountedDate = window.todayKey ? window.todayKey() : "";
-                window.showToast && window.showToast(`🔥 День А засчитан! Следующий порядок: ${getPullOrderLabel()}`);
+                window.showToast && window.showToast(`🔥 Спина и турник засчитаны! Следующий порядок: ${getPullOrderLabel()}`);
             }
         }
 
@@ -1045,12 +1074,13 @@
     window.sabToggleSplitMode = () => {
         if (!window.assertVaultUnlocked || !window.assertVaultUnlocked()) return;
         const st = ensureState();
-        st.splitMode = st.splitMode === "four_day" ? "eod" : "four_day";
+        st.splitMode = st.splitMode === "eod" ? "weekdays" : "eod";
+        st.weekdaysMigratedV1 = true;
         openDayKey = getTodayCycleKey();
         window.saveUIState && window.saveUIState();
         window.renderSabProgramUI();
         window.showToast && window.showToast(
-            st.splitMode === "four_day" ? "📅 График: 4 дня в неделю (месяц 3+)" : "🔁 График: через день"
+            st.splitMode === "eod" ? "🔁 График: плавающий (через день)" : "📅 График: строго по дням недели (Пн–Вс)"
         );
     };
 
@@ -1122,7 +1152,7 @@
         return {
             week,
             phase: ph.label,
-            splitMode: split === "four_day" ? "4 дня в неделю" : "через день",
+            splitMode: split === "eod" ? "через день" : "по дням недели (Пн–Вс)",
             pullOrderToday: order,
             todayDayKey: activeDay.key,
             todayDayTitle: activeDay.title,
@@ -1160,11 +1190,11 @@
         const order = getPullOrderLabel();
         const split = getSplitMode();
         const todayCycleKey = getTodayCycleKey();
-        if (openDayKey === null) {
-            openDayKey = todayCycleKey;
-        }
         const days = buildProgramDays(week, order);
         const logs = getTodayLogsMap();
+        if (openDayKey === null || !days.some(d => d.key === openDayKey)) {
+            openDayKey = resolveInitialOpenDayKey(days, logs, todayCycleKey);
+        }
         const lastSess = st.sessionLogs.length ? st.sessionLogs[st.sessionLogs.length - 1] : null;
         const lastSessTxt = lastSess ? `Последняя: ${formatClock(lastSess.durationSec)} (${lastSess.date})` : "Пока нет замеров";
 
@@ -1180,7 +1210,7 @@
             <div class="card flex-col gap-2 mb-2" style="border-color:rgba(56,189,248,0.45);">
                 <div class="flex justify-between align-center gap-2" style="flex-wrap:wrap;">
                     <div class="text-xs font-bold" style="color:#38bdf8;">
-                        Неделя ${week} · Цикл: ${split === "four_day" ? "4 дня/нед" : "через день"} · Сегодня: ${escapeHtml(order)}
+                        Неделя ${week} · ${split === "eod" ? "Через день" : "Пн–Вс (по дням недели)"} · Хват: ${escapeHtml(order)}
                     </div>
                     <span class="badge-pill text-xs">${escapeHtml(ph.isDeload ? "Разгрузка −40%" : ph.label.split(":")[0])}</span>
                 </div>
@@ -1198,8 +1228,8 @@
                 <div class="grid-2 gap-1">
                     <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabAdjustProgramWeek(-1)">−1 нед</button>
                     <button type="button" class="btn btn-outline btn-xs sab-touch-btn" ${st.shoulderPainBlocked ? "disabled" : ""} onclick="sabAdjustProgramWeek(1)">${st.shoulderPainBlocked ? "🔒 +1 нед (плечо)" : "+1 нед"}</button>
-                    <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabShiftCyclePlusOne()">Сдвинуть +1 день</button>
-                    <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabToggleSplitMode()">${split === "four_day" ? "🔁 Через день" : "📅 4 дня в неделю"}</button>
+                    ${split === "eod" ? `<button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabShiftCyclePlusOne()">Сдвинуть +1 день</button>` : `<button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="toggleSabDayAccordion('${escapeHtml(todayCycleKey)}')">Открыть сегодня</button>`}
+                    <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabToggleSplitMode()">${split === "eod" ? "📅 По дням (Пн–Вс)" : "🔁 Через день"}</button>
                 </div>
             </div>
         `;

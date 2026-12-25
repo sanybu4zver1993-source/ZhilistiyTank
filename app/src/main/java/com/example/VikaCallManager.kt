@@ -750,7 +750,7 @@ object VikaCallManager {
         val delta = todayEpoch - anchor
         val isRest = Math.floorMod(delta, 2L) != 0L
         val cycleDows = listOf(Calendar.MONDAY, Calendar.TUESDAY, Calendar.THURSDAY)
-        val cycleNames = listOf("ТОЛЧОК (ПН)", "НОГИ И КОР (ВТ)", "ТЯГА И ХВАТ (ЧТ)")
+        val cycleNames = listOf("ГРУДЬ И ОТЖИМАНИЯ (ПН)", "НОГИ И ПРЕСС (ВТ)", "СПИНА И КИСТИ (ЧТ)")
         if (isRest) {
             val nextTrainStep = Math.floorMod(Math.floorDiv(delta + 1L, 2L), 3L).toInt()
             val nextDow = cycleDows[nextTrainStep]

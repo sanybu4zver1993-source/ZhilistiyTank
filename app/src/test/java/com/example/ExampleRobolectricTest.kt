@@ -6843,21 +6843,21 @@ class ExampleRobolectricTest {
       val cfg0 = VikaCallManager.CallConfig(everyOtherDayEnabled = true, restDayCheckinEnabled = true, cycleAnchorDayEpoch = 0L)
       val d0 = VikaCallManager.computeWorkoutCycleState(cfg0, baseCal.timeInMillis)
       org.junit.Assert.assertFalse(d0.isRestDay)
-      org.junit.Assert.assertTrue(d0.dayLabel.contains("ТОЛЧОК"))
+      org.junit.Assert.assertTrue(d0.dayLabel.contains("ГРУДЬ И ОТЖИМАНИЯ"))
 
       val cfgSeeded = cfg0.copy(cycleAnchorDayEpoch = Math.floorDiv(baseCal.timeInMillis + baseCal.timeZone.getOffset(baseCal.timeInMillis), 86_400_000L))
       val nextDay = baseCal.timeInMillis + 86_400_000L
       val d1 = VikaCallManager.computeWorkoutCycleState(cfgSeeded, nextDay)
       org.junit.Assert.assertTrue(d1.isRestDay)
-      org.junit.Assert.assertTrue(d1.tomorrowLabel.contains("НОГИ И КОР"))
+      org.junit.Assert.assertTrue(d1.tomorrowLabel.contains("НОГИ И ПРЕСС"))
 
       val d2 = VikaCallManager.computeWorkoutCycleState(cfgSeeded, nextDay + 86_400_000L)
       org.junit.Assert.assertFalse(d2.isRestDay)
-      org.junit.Assert.assertTrue(d2.dayLabel.contains("НОГИ И КОР"))
+      org.junit.Assert.assertTrue(d2.dayLabel.contains("НОГИ И ПРЕСС"))
 
       val d4 = VikaCallManager.computeWorkoutCycleState(cfgSeeded, nextDay + 3 * 86_400_000L)
       org.junit.Assert.assertFalse(d4.isRestDay)
-      org.junit.Assert.assertTrue(d4.dayLabel.contains("ТЯГА И ХВАТ"))
+      org.junit.Assert.assertTrue(d4.dayLabel.contains("СПИНА И КИСТИ"))
 
       VikaCallManager.saveConfig(context, cfgSeeded)
 
@@ -7455,6 +7455,41 @@ class ExampleRobolectricTest {
     } finally {
       VikaCallManager.resetAllCallCooldownsForTest()
     }
+  }
+
+  @Test
+  fun sabWeekdaysSchedule_noAbcLabels_andPinnedDay_work() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val sabJs = context.assets.open("sab_program.js").bufferedReader().use { it.readText() }
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+
+    // 1. Zero legacy "День А / День Б / День В" or jargon "Толчок / Ноги и Кор" labels in sab_program.js
+    org.junit.Assert.assertFalse(sabJs.contains("День А"))
+    org.junit.Assert.assertFalse(sabJs.contains("День Б"))
+    org.junit.Assert.assertFalse(sabJs.contains("День В"))
+    org.junit.Assert.assertFalse(sabJs.contains("Толчок"))
+    org.junit.Assert.assertFalse(sabJs.contains("Ноги и Кор"))
+
+    // 2. All 7 real Russian weekdays present in plain Russian & internal legacy keys preserved for old logs
+    listOf("Понедельник — Грудь, плечи и отжимания", "Вторник — Ноги, приседания и пресс", "Среда —", "Четверг — Спина, турник и кисти", "Пятница — Спина, турник и кисти", "Суббота —", "Воскресенье —").forEach { label ->
+      org.junit.Assert.assertTrue("Missing weekday label: $label", sabJs.contains(label))
+    }
+    listOf("\"day_b\"", "\"day_c\"", "\"day_a\"", "\"day_fri\"", "\"day_rest\"").forEach { key ->
+      org.junit.Assert.assertTrue("Missing preserved key: $key", sabJs.contains(key))
+    }
+
+    // 3. Default schedule migrated cleanly to weekdays and pinned to today's logged day
+    org.junit.Assert.assertTrue(sabJs.contains("weekdaysMigratedV1"))
+    org.junit.Assert.assertTrue(sabJs.contains("function resolveInitialOpenDayKey"))
+    org.junit.Assert.assertTrue(appJs.contains("splitMode: \"weekdays\""))
+    org.junit.Assert.assertTrue(appJs.contains("weekdaysMigratedV1"))
+
+    // 4. Monolith .tankmon backup includes custom exercise media (ex_media)
+    val monFile = java.io.File("src/main/java/com/example/MonolithBackupManager.kt")
+    val monText = if (monFile.exists()) monFile.readText() else java.io.File("app/src/main/java/com/example/MonolithBackupManager.kt").readText()
+    org.junit.Assert.assertTrue(monText.contains("media/ex_media/"))
+    org.junit.Assert.assertTrue(monText.contains("exMediaCount"))
+    org.junit.Assert.assertTrue(monText.contains("restoredExMedia"))
   }
 }
 

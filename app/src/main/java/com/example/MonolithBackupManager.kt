@@ -430,6 +430,7 @@ object MonolithBackupManager {
         val loopFiles = listSafeMediaFiles(File(ctx.noBackupFilesDir, VikaCallManager.VIDEO_LOOP_DIR_NAME))
         val greetingFiles = listSafeMediaFiles(File(ctx.noBackupFilesDir, VikaCallManager.VIDEO_GREETING_DIR_NAME))
         val clipFiles = listSafeMediaFiles(File(ctx.noBackupFilesDir, VikaCallManager.CLIPS_DIR_NAME))
+        val exMediaFiles = listSafeMediaFiles(File(ctx.noBackupFilesDir, "ex_media"))
 
         var estimatedSourceBytes = vaultRawJsonUtf8.size.toLong() + 65_536L
         for (id in photoIds) {
@@ -440,7 +441,7 @@ object MonolithBackupManager {
             val f = File(galleryDir, "$id.vid.enc")
             if (f.isFile) estimatedSourceBytes += f.length()
         }
-        for (f in loopFiles + greetingFiles + clipFiles) {
+        for (f in loopFiles + greetingFiles + clipFiles + exMediaFiles) {
             estimatedSourceBytes += f.length()
         }
 
@@ -477,6 +478,7 @@ object MonolithBackupManager {
         var exportedPhotos = 0
         var exportedVideos = 0
         var exportedClips = 0
+        var exportedExMedia = 0
 
         try {
             ChunkedGcmOutputStream(outStream, exportKey, archiveIdHex, headerHashHex).use { gcmOut ->
@@ -541,6 +543,10 @@ object MonolithBackupManager {
                         totalWrittenPlain += streamFileIntoZip(f, "media/voice_clips/${f.name}", zos, copyBuf)
                         exportedClips++
                     }
+                    for (f in exMediaFiles) {
+                        totalWrittenPlain += streamFileIntoZip(f, "media/ex_media/${f.name}", zos, copyBuf)
+                        exportedExMedia++
+                    }
 
                     val vikaMeta = collectVikaMediaMetaJson(ctx)
                     zos.putNextEntry(ZipEntry("media/vika_call_media_meta.json"))
@@ -558,6 +564,7 @@ object MonolithBackupManager {
                         .put("photoCount", exportedPhotos)
                         .put("videoCount", exportedVideos)
                         .put("clipCount", exportedClips)
+                        .put("exMediaCount", exportedExMedia)
                         .put("photos", photoManifest)
                         .toString()
                         .toByteArray(Charsets.UTF_8)
@@ -578,6 +585,7 @@ object MonolithBackupManager {
             .put("photoCount", exportedPhotos)
             .put("videoCount", exportedVideos)
             .put("clipCount", exportedClips)
+            .put("exMediaCount", exportedExMedia)
             .put("totalKb", (totalWrittenPlain / 1024L).toInt())
     }
 
@@ -750,6 +758,7 @@ object MonolithBackupManager {
             // 3. Stream video/audio files into live noBackupFilesDir
             var restoredVideos = 0
             var restoredClips = 0
+            var restoredExMedia = 0
             val rewardVidStage = File(stagingDir, "gallery_videos")
             if (rewardVidStage.isDirectory) {
                 rewardVidStage.listFiles()?.forEach { f ->
@@ -786,6 +795,14 @@ object MonolithBackupManager {
                     restoredClips++
                 }
             }
+            val exMediaStage = File(stagingDir, "media/ex_media")
+            if (exMediaStage.isDirectory) {
+                val dstDir = File(ctx.noBackupFilesDir, "ex_media").apply { if (!exists()) mkdirs() }
+                exMediaStage.listFiles()?.filter { it.isFile && SAFE_FILE_NAME_REGEX.matches(it.name) }?.forEach { f ->
+                    streamCopyFile(f, File(dstDir, f.name), copyBuf)
+                    restoredExMedia++
+                }
+            }
             applyVikaMediaMetaJson(ctx, File(stagingDir, "media/vika_call_media_meta.json"))
 
             return JSONObject()
@@ -794,6 +811,7 @@ object MonolithBackupManager {
                 .put("restoredPhotos", restoredPhotos)
                 .put("restoredVideos", restoredVideos)
                 .put("restoredClips", restoredClips)
+                .put("restoredExMedia", restoredExMedia)
                 .put("stateJson", vaultCommitRes.optString("stateJson", "{}"))
                 .put("sessionGen", vaultCommitRes.optLong("sessionGen", -1L))
                 .put("usedBytes", vaultCommitRes.optInt("usedBytes", 0))
