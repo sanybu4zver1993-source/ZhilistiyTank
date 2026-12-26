@@ -7230,6 +7230,7 @@ function buildCoachPushPayload() {
         nextDnsHost: AppState.apiKeys?.nextDnsHost || "",
         trainerCustomUrl: AppState.apiKeys?.trainerCustomUrl || "",
         trainerCustomModel: AppState.apiKeys?.trainerCustomModel || "",
+        visionCustomUrl: AppState.apiKeys?.visionCustomUrl || "",
         dossierSummary: dossierParts.join(" | ").slice(0, 1150),
         localFullDossier: localFullDossierParts.join(" | ").slice(0, 2500),
         workoutPlanSummary: workoutSummary,
@@ -9575,11 +9576,15 @@ window.renderVikaVoiceQuotaStatus = (cfg) => {
     const inCooldown = Boolean(qs.isInCooldown) && remSec > 0;
     const micGranted = window.AndroidBridge?.hasRecordAudioPermission ? window.AndroidBridge.hasRecordAudioPermission() : false;
 
+    const googleKeysCount = Number(qs.googleKeysCount ?? (hasGoogle ? 1 : 0)) || 0;
+    const keysBadge = googleKeysCount > 0
+        ? `${googleKeysCount} ${pluralRu(googleKeysCount, "ключ Google", "ключа Google", "ключей Google")}`
+        : "0 ключей Google";
     const geminiBadge = inCooldown
-        ? `<span class="text-warning">⏸ Gemini TTS на паузе (429/лимит еще ${Math.ceil(remSec / 60)} мин · активен откат на Android TTS)</span>`
+        ? `<span class="text-warning">⏸ Gemini TTS на паузе (429/лимит еще ${Math.ceil(remSec / 60)} мин · ${keysBadge} · активен откат на Android TTS)</span>`
         : hasGoogle
-            ? `<span class="text-success">🟢 Gemini TTS готов (${usedToday} ${pluralRu(usedToday, "реплика", "реплики", "реплик")} сегодня · free-лимит проекта, автооткат на Android TTS)</span>`
-            : `<span class="text-muted">⚪ Ключ Google не найден — сразу Android TTS</span>`;
+            ? `<span class="text-success">🟢 Gemini TTS готов (${keysBadge} в пуле · ${usedToday} ${pluralRu(usedToday, "реплика", "реплики", "реплик")} сегодня · ротация по моделям 3.8 TTS / Lite)</span>`
+            : `<span class="text-muted">⚪ Ключи Google не найдены — сразу Android TTS</span>`;
 
     const whisperBadge = hasGroq && hasGoogle
         ? `<span class="text-success">🟢 STT: Groq Whisper (8ч/день) + Gemini Transcribe (gemini-3.5-transcribe / gemini-transcribe-1) + Android STT</span>`

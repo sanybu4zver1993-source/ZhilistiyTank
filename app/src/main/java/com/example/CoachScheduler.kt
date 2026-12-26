@@ -154,6 +154,9 @@ object CoachScheduler {
         val trainerCustomKey: String = "",
         val trainerCustomModel: String = "",
         val visionKey: String = "",
+        val visionBackupKey: String = "",
+        val visionCustomUrl: String = "",
+        val visionCustomKey: String = "",
         val nextDnsHost: String = ResilientNetwork.DEFAULT_NEXTDNS_HOST,
         val dossierSummary: String = "",
         val workoutPlanSummary: String = "",
@@ -182,6 +185,9 @@ object CoachScheduler {
             .put("trainerCustomKey", trainerCustomKey)
             .put("trainerCustomModel", trainerCustomModel)
             .put("visionKey", visionKey)
+            .put("visionBackupKey", visionBackupKey)
+            .put("visionCustomUrl", visionCustomUrl)
+            .put("visionCustomKey", visionCustomKey)
             .put("nextDnsHost", nextDnsHost)
             .put("dossierSummary", dossierSummary)
             .put("workoutPlanSummary", workoutPlanSummary)
@@ -214,6 +220,9 @@ object CoachScheduler {
                     trainerCustomKey = obj.optString("trainerCustomKey", "").trim(),
                     trainerCustomModel = obj.optString("trainerCustomModel", "").trim().take(120),
                     visionKey = obj.optString("visionKey", "").trim(),
+                    visionBackupKey = obj.optString("visionBackupKey", "").trim(),
+                    visionCustomUrl = obj.optString("visionCustomUrl", "").trim().take(320),
+                    visionCustomKey = obj.optString("visionCustomKey", "").trim(),
                     nextDnsHost = obj.optString("nextDnsHost", ResilientNetwork.DEFAULT_NEXTDNS_HOST).trim(),
                     dossierSummary = obj.optString("dossierSummary", "").take(1200),
                     workoutPlanSummary = obj.optString("workoutPlanSummary", "").take(1800),

@@ -7305,15 +7305,62 @@ class ExampleRobolectricTest {
   fun turboCallSpeedup_parallelRace_compactPrompt_andBoundedTimeouts_work() {
     val context = ApplicationProvider.getApplicationContext<Context>()
 
-    // 1. Timeout ceilings stay tight so STT + LLM + TTS can never stall 20-30s
+    // 1. Timeout ceilings stay bounded while allowing multi-key Gemini TTS to finish cleanly
     org.junit.Assert.assertTrue(VikaCallManager.CALL_STT_TOTAL_TIMEOUT_MS <= 5_000)
     org.junit.Assert.assertTrue(VikaCallManager.CALL_STT_HARD_CEILING_MS <= 6_000L)
-    org.junit.Assert.assertTrue(VikaCallManager.CALL_TTS_TOTAL_TIMEOUT_MS <= 3_500)
-    org.junit.Assert.assertTrue(VikaCallManager.CALL_TTS_HARD_CEILING_MS <= 4_000L)
-    org.junit.Assert.assertTrue(VikaCallManager.CALL_TTS_MAX_ATTEMPTS <= 2)
+    org.junit.Assert.assertTrue(VikaCallManager.CALL_TTS_TOTAL_TIMEOUT_MS <= 7_500)
+    org.junit.Assert.assertTrue(VikaCallManager.CALL_TTS_HARD_CEILING_MS <= 9_500L)
+    org.junit.Assert.assertTrue(VikaCallManager.CALL_TTS_MAX_ATTEMPTS in 2..4)
     org.junit.Assert.assertTrue(VikaCallManager.CALL_LLM_DIALOGUE_BUDGET_MS <= 10_000L)
     org.junit.Assert.assertTrue(VikaCallManager.CALL_LLM_PER_HOP_CALL_TIMEOUT_MS <= 3_500)
-    org.junit.Assert.assertTrue(VikaCallManager.CALL_LLM_DIALOGUE_MAX_TOKENS <= 120)
+    org.junit.Assert.assertTrue(VikaCallManager.CALL_LLM_DIALOGUE_MAX_TOKENS <= 160)
+
+    // Voice call auto-logger detects supplements, habits, food, water, and skips negated items
+    val parsedLog = VoiceCallActionLogger.parseUtterance("коллаген и витамин С въебал, побрился, в душ сходил, варю яйца и какао, не пил магний")
+    org.junit.Assert.assertTrue(parsedLog.tags.contains("collagen"))
+    org.junit.Assert.assertTrue(parsedLog.tags.contains("vit_c"))
+    org.junit.Assert.assertTrue(parsedLog.tags.contains("shower"))
+    org.junit.Assert.assertTrue(parsedLog.tags.contains("food"))
+    org.junit.Assert.assertFalse(parsedLog.tags.contains("magnesium"))
+
+    // Google TTS key pooling collects trainer/vision/backups/custom AIza/AI Pool gemini entries and skips non-Google keys
+    val poolJson = """[
+      {"id":"g_gem","label":"Gemini Pool","provider":"gemini","endpointUrl":"https://example.invalid/v1","apiKey":"POOL_GEM_KEY","modelId":"gemini-3-flash","enabled":true,"priority":1,"roles":["auto_push"]},
+      {"id":"g_url","label":"Google URL","provider":"custom","endpointUrl":"https://generativelanguage.googleapis.com/v1beta","apiKey":"POOL_URL_KEY","modelId":"gemini-3-flash","enabled":true,"priority":2,"roles":["trainer_chat"]},
+      {"id":"g_off","label":"Disabled","provider":"google","endpointUrl":"https://generativelanguage.googleapis.com","apiKey":"AIzaDisabledOff","modelId":"gemini-3-flash","enabled":false,"priority":3,"roles":["voice_call"]},
+      {"id":"nv_1","label":"NVIDIA","provider":"nvidia","endpointUrl":"https://integrate.api.nvidia.com/v1/chat/completions","apiKey":"nvapi-not-google","modelId":"nvidia/nemotron-3.5-lightning-30b-a3b","enabled":true,"priority":4,"roles":["voice_call"]}
+    ]""".trimIndent()
+    CoachScheduler.saveConfig(
+      context,
+      CoachScheduler.PushConfig(
+        trainerKey = "AIzaT1",
+        trainerBackupKey = "AIzaT2",
+        visionKey = "AIzaV1",
+        visionBackupKey = "AIzaV2",
+        trainerCustomKey = "gsk_not_google",
+        visionCustomKey = "AIzaVCustom",
+        aiPoolJson = poolJson
+      )
+    )
+    val pooledTtsKeys = VikaCallManager.findGoogleKeysForTts(context)
+    org.junit.Assert.assertTrue(pooledTtsKeys.containsAll(listOf("AIzaT1", "AIzaT2", "AIzaV1", "AIzaV2", "AIzaVCustom", "POOL_GEM_KEY", "POOL_URL_KEY")))
+    org.junit.Assert.assertFalse(pooledTtsKeys.contains("AIzaDisabledOff"))
+    org.junit.Assert.assertFalse(pooledTtsKeys.contains("gsk_not_google"))
+    org.junit.Assert.assertFalse(pooledTtsKeys.contains("nvapi-not-google"))
+    val quotaJson = VikaCallManager.getGeminiTtsQuotaStatusJson(context)
+    assertEquals(pooledTtsKeys.size, quotaJson.getInt("googleKeysCount"))
+
+    // Per-model TTS & LLM call cooldown isolation: cooling one model does not block fallback models on the same key
+    val cdNow = System.currentTimeMillis()
+    VikaCallManager.recordTargetFailure("tts:gemini-3.8-flash-tts", "google", "AIzaT1", 429, cdNow)
+    org.junit.Assert.assertTrue(VikaCallManager.isTargetInCooldown("tts:gemini-3.8-flash-tts", "google", "AIzaT1", cdNow))
+    org.junit.Assert.assertFalse(VikaCallManager.isTargetInCooldown("tts:gemini-3.8-flash-lite-tts", "google", "AIzaT1", cdNow))
+    VikaCallManager.recordTargetSuccess("tts:gemini-3.8-flash-tts", "google", "AIzaT1")
+    VikaCallManager.recordTargetFailure("llm:gemini-3.5-flash", "google", "AIzaT1", 429, cdNow)
+    org.junit.Assert.assertTrue(VikaCallManager.isTargetInCooldown("llm:gemini-3.5-flash", "google", "AIzaT1", cdNow))
+    org.junit.Assert.assertFalse(VikaCallManager.isTargetInCooldown("llm:gemini-3-flash-preview", "google", "AIzaT1", cdNow))
+    VikaCallManager.recordTargetSuccess("llm:gemini-3.5-flash", "google", "AIzaT1")
+    CoachScheduler.saveConfig(context, CoachScheduler.PushConfig())
 
     // 2. raceFirstNonNull returns fast winner without waiting on slow loser
     val t0 = System.nanoTime()

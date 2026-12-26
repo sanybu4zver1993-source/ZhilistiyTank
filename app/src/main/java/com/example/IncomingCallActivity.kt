@@ -605,9 +605,27 @@ internal fun IncomingCallScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (isActive) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xAA070B12),
+                            border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.55f)),
+                            modifier = Modifier.testTag("video_hd_aes_badge")
+                        ) {
+                            Text(
+                                text = "AES-256",
+                                color = Color(0xFFE2FDF3),
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = Color(0xAA0A1220),
@@ -632,11 +650,11 @@ internal fun IncomingCallScreen(
                                 else -> "📞 ВХОДЯЩИЙ"
                             },
                             color = if (isActive) neonCyan else neonMagenta,
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                     Surface(
@@ -647,25 +665,60 @@ internal fun IncomingCallScreen(
                         Text(
                             text = state.voiceEngineLabel,
                             color = Color(0xFFE2EEFA),
-                            fontSize = 11.sp,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(5.dp))
-                Text(
-                    text = state.scenarioLabel,
-                    color = Color(0xFFE2EEFA),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isActive) {
+                        val stageColor = when {
+                            state.isListening -> Color(0xFF10B981)
+                            state.isThinking -> Color(0xFFF59E0B)
+                            state.isSpeakingOrPlaying -> neonCyan
+                            else -> neonMagenta
+                        }
+                        val stageText = when {
+                            state.isListening -> "● СЛУШАЮ"
+                            state.isThinking -> "● ДУМАЮ"
+                            state.isSpeakingOrPlaying -> "● ГОВОРЮ"
+                            else -> "● НА СВЯЗИ"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0x99070B12),
+                            border = BorderStroke(1.dp, stageColor.copy(alpha = 0.6f))
+                        ) {
+                            Text(
+                                text = stageText,
+                                color = stageColor,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .padding(horizontal = 7.dp, vertical = 1.dp)
+                                    .testTag("video_slot_stage_badge")
+                            )
+                        }
+                    }
+                    Text(
+                        text = state.scenarioLabel,
+                        color = Color(0xFFE2EEFA),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
                 val llmBadge = state.activeLlmLabel.ifBlank { "Оффлайн" }
                 val llmLower = llmBadge.lowercase()
@@ -828,18 +881,49 @@ internal fun IncomingCallScreen(
                     overflow = TextOverflow.Ellipsis
                 )
 
+                if (isActive && state.lastAutoLogBadge.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xCC06281E),
+                        border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.7f)),
+                        modifier = Modifier.testTag("call_autolog_badge")
+                    ) {
+                        Text(
+                            text = state.lastAutoLogBadge,
+                            color = Color(0xFFD1FAE5),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
                 if (isActive && (state.isListening || state.isSpeakingOrPlaying)) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    val barEnergy = if (state.isSpeakingOrPlaying) state.speechMouthEnergy else state.micLevel
-                    LinearProgressIndicator(
-                        progress = { barEnergy.coerceIn(0.08f, 1f) },
-                        color = if (state.isListening) Color(0xFF10B981) else neonCyan,
-                        trackColor = Color(0x551E293B),
-                        modifier = Modifier
-                            .fillMaxWidth(0.52f)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val barEnergy = (if (state.isSpeakingOrPlaying) state.speechMouthEnergy else state.micLevel).coerceIn(0.08f, 1f)
+                    val waveColor = if (state.isListening) Color(0xFF10B981) else neonCyan
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.height(14.dp)
+                    ) {
+                        val weights = listOf(0.45f, 0.75f, 1.0f, 0.85f, 1.0f, 0.72f, 0.45f)
+                        weights.forEachIndexed { idx, w ->
+                            val wavePhase = ((state.elapsedSec * 7 + idx * 2) % 6) / 6f
+                            val dyn = (0.35f + 0.65f * kotlin.math.abs(kotlin.math.sin((wavePhase + barEnergy) * Math.PI.toFloat())))
+                            val barH = (4f + 10f * barEnergy * w * dyn).coerceIn(4f, 14f)
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .height(barH.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(waveColor)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1221,14 +1305,14 @@ private fun Vika25DVideoStage(
         isSpeaking -> neonCyan
         else -> neonMagenta
     }
-    // Stronger breathing + organic figure-8 sway (base zoom >= 1.12f keeps edges covered!)
-    val baseScale = if (isFullScreen) 1.12f else 1.04f
-    val zoomPulse = baseScale + activeEnergy * 0.026f + sin(driftPhase) * 0.018f
-    val panX = sin(swayPhase) * (if (isSpeaking) 14f else 9f) * density
-    val panY = (cos(driftPhase) * (if (isSpeaking) 6f else 4f) - smoothSpeech * 3.5f) * density
-    val rotY = sin(swayPhase) * (if (isSpeaking) 5.5f else 3.2f)
-    val rotX = sin(driftPhase) * 2.2f + (if (isSpeaking) sin(swayPhase * 3.0f) * smoothSpeech * 2.0f else 0f)
-    val rotZ = sin(swayPhase * 0.5f + driftPhase * 0.5f) * (if (isSpeaking) 1.7f else 1.0f)
+    // Gentle breathing only (no dizzy shaking of close-up face!)
+    val baseScale = if (isFullScreen) 1.05f else 1.02f
+    val zoomPulse = baseScale + sin(driftPhase) * 0.010f + activeEnergy * 0.008f
+    val panX = sin(swayPhase) * (if (isSpeaking) 3.5f else 2.2f) * density
+    val panY = cos(driftPhase) * (if (isSpeaking) 2.0f else 1.4f) * density
+    val rotY = sin(swayPhase) * (if (isSpeaking) 1.6f else 1.0f)
+    val rotX = sin(driftPhase) * 0.7f
+    val rotZ = sin(swayPhase * 0.5f + driftPhase * 0.5f) * (if (isSpeaking) 0.5f else 0.3f)
     val selfCamActive = hasCameraPermission && isSelfCamEnabled
 
     val stageModifier = if (isFullScreen) {
@@ -1267,7 +1351,7 @@ private fun Vika25DVideoStage(
                     rotationX = rotX
                     rotationZ = rotZ
                     scaleX = zoomPulse
-                    scaleY = zoomPulse + smoothSpeech * 0.010f
+                    scaleY = zoomPulse
                 }
         ) {
             if (avatarBmp != null) {
@@ -1319,15 +1403,23 @@ private fun Vika25DVideoStage(
                     val mx = geom.cx - geom.width / 2f
                     val my = geom.cy - geom.height / 2f
                     drawOval(
-                        color = Color(0xCC060A12),
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                accentTint.copy(alpha = 0.20f + activeEnergy * 0.28f),
+                                Color(0x44060A12),
+                                Color.Transparent
+                            ),
+                            center = Offset(geom.cx, geom.cy),
+                            radius = maxOf(geom.width, geom.height) * 0.65f
+                        ),
                         topLeft = Offset(mx, my),
                         size = Size(geom.width, geom.height)
                     )
                     drawOval(
-                        color = accentTint.copy(alpha = 0.65f + activeEnergy * 0.35f),
+                        color = accentTint.copy(alpha = 0.35f + activeEnergy * 0.45f),
                         topLeft = Offset(mx, my),
                         size = Size(geom.width, geom.height),
-                        style = Stroke(width = (1.5f + activeEnergy * 1.0f) * density)
+                        style = Stroke(width = (1.1f + activeEnergy * 1.1f) * density)
                     )
                 }
             }
@@ -1385,67 +1477,85 @@ private fun Vika25DVideoStage(
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.align(Alignment.TopStart)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color(0x99070B12),
-                    border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.5f)),
-                    modifier = Modifier.testTag("video_hd_aes_badge")
+            if (!isFullScreen) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.align(Alignment.TopStart)
                 ) {
-                    Text(
-                        text = if (isFullScreen) "AES-256" else "HD • Зашифровано AES-256",
-                        color = Color(0xFFE2FDF3),
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color(0x99070B12),
-                    border = BorderStroke(1.dp, accentTint.copy(alpha = 0.6f))
-                ) {
-                    Text(
-                        text = when {
-                            showGreeting -> "● ПРИВЕТСТВИЕ"
-                            isListening -> "● СЛУШАЮ"
-                            isSpeaking -> "● ГОВОРЮ"
-                            showLoop -> "● ЖИВОЕ"
-                            else -> "● 2.5D"
-                        },
-                        color = accentTint,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                            .testTag("video_slot_stage_badge")
-                    )
-                }
-                if (greetingEntry != null && greetingCompleted && !greetingPlaybackFailed) {
                     Surface(
-                        onClick = { greetingCompleted = false },
                         shape = RoundedCornerShape(999.dp),
                         color = Color(0x99070B12),
-                        border = BorderStroke(1.dp, Color(0xFFF472B6).copy(alpha = 0.65f)),
-                        modifier = Modifier
-                            .size(width = 48.dp, height = 48.dp)
-                            .testTag("video_replay_greeting_btn")
+                        border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.5f)),
+                        modifier = Modifier.testTag("video_hd_aes_badge")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(text = "🔁", color = Color(0xFFF9A8D4), fontSize = 15.sp)
+                        Text(
+                            text = "HD • Зашифровано AES-256",
+                            color = Color(0xFFE2FDF3),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0x99070B12),
+                        border = BorderStroke(1.dp, accentTint.copy(alpha = 0.6f))
+                    ) {
+                        Text(
+                            text = when {
+                                showGreeting -> "● ПРИВЕТСТВИЕ"
+                                isListening -> "● СЛУШАЮ"
+                                isSpeaking -> "● ГОВОРЮ"
+                                showLoop -> "● ЖИВОЕ"
+                                else -> "● 2.5D"
+                            },
+                            color = accentTint,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                .testTag("video_slot_stage_badge")
+                        )
+                    }
+                    if (greetingEntry != null && greetingCompleted && !greetingPlaybackFailed) {
+                        Surface(
+                            onClick = { greetingCompleted = false },
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0x99070B12),
+                            border = BorderStroke(1.dp, Color(0xFFF472B6).copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .size(width = 48.dp, height = 48.dp)
+                                .testTag("video_replay_greeting_btn")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(text = "🔁", color = Color(0xFFF9A8D4), fontSize = 15.sp)
+                            }
                         }
+                    }
+                }
+            } else if (greetingEntry != null && greetingCompleted && !greetingPlaybackFailed) {
+                Surface(
+                    onClick = { greetingCompleted = false },
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0x99070B12),
+                    border = BorderStroke(1.dp, Color(0xFFF472B6).copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = 112.dp)
+                        .size(width = 48.dp, height = 48.dp)
+                        .testTag("video_replay_greeting_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(text = "🔁", color = Color(0xFFF9A8D4), fontSize = 15.sp)
                     }
                 }
             }
 
-            // Top-right 64.dp circular CameraX self-view PiP with 1-tap toggle (only when video mode / selfie active)
+            // Top-right circular CameraX self-view PiP tucked below top HUD pills so it never overlaps badges
             if (showSelfPip || selfCamActive) {
                 Surface(
                     onClick = onToggleSelfCam,
@@ -1458,7 +1568,8 @@ private fun Vika25DVideoStage(
                     shadowElevation = 6.dp,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .size(64.dp)
+                        .padding(top = if (isFullScreen) 112.dp else 0.dp)
+                        .size(if (isFullScreen) 52.dp else 64.dp)
                         .clip(CircleShape)
                         .testTag("video_self_pip_box")
                 ) {

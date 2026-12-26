@@ -198,15 +198,35 @@ object VaultKeyRing {
         }
     }
 
+    fun isGoogleKeyEntry(provider: String, endpointUrl: String, apiKey: String): Boolean {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) return false
+        val prov = provider.trim().lowercase()
+        val url = endpointUrl.trim().lowercase()
+        return prov == "google" ||
+            prov == "gemini" ||
+            url.contains("generativelanguage.googleapis.com") ||
+            cleanKey.startsWith("AIza")
+    }
+
     fun collectGoogleKeys(): List<String> = synchronized(ringLock) {
         val keys = mutableListOf<String>()
         listOf("trainerKey", "trainerBackupKey", "visionKey", "visionBackupKey").forEach { f ->
             val v = getScalarInternal(f)
             if (v.isNotEmpty()) keys.add(v)
         }
-        poolEntries.filter { it.enabled && it.provider == "google" && it.apiKeyChars.isNotEmpty() }
-            .forEach { keys.add(String(it.apiKeyChars)) }
-        keys.distinct()
+        val tCustom = getScalarInternal("trainerCustomKey")
+        if (tCustom.startsWith("AIza")) keys.add(tCustom)
+        val vCustom = getScalarInternal("visionCustomKey")
+        if (vCustom.startsWith("AIza")) keys.add(vCustom)
+        poolEntries.forEach { entry ->
+            if (!entry.enabled || entry.apiKeyChars.isEmpty()) return@forEach
+            val keyStr = String(entry.apiKeyChars).trim()
+            if (isGoogleKeyEntry(entry.provider, entry.endpointUrl, keyStr)) {
+                keys.add(keyStr)
+            }
+        }
+        keys.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }
 
     fun collectGroqKeys(): List<String> = synchronized(ringLock) {

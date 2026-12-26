@@ -1518,14 +1518,74 @@ window.checkDailyReset = () => {
     }
 };
 
+window.syncVoiceLogsFromNative = () => {
+    if (!VaultSession.unlocked || VaultSession.slot !== 0) return;
+    if (!window.AndroidBridge || !window.AndroidBridge.peekVoiceLogQueue) return;
+    try {
+        const pending = JSON.parse(window.AndroidBridge.peekVoiceLogQueue() || "[]");
+        if (!Array.isArray(pending) || pending.length === 0) return;
+        const today = window.todayKey();
+        const knownIds = new Set(
+            (AppState.events || [])
+                .filter(e => e && e.type === "voice_log" && e.payload && e.payload.nativeId)
+                .map(e => e.payload.nativeId)
+        );
+        const ackIds = [];
+        let dirty = false;
+        pending.forEach(item => {
+            if (!item || !item.id) return;
+            if (!knownIds.has(item.id)) {
+                const evtDay = item.day || today;
+                if (evtDay === today) {
+                    if (!AppState.dailyComment || AppState.dailyComment.day !== today) {
+                        const prevSkipPref = AppState.dailyComment?.skipCompleted !== false;
+                        AppState.dailyComment = { day: today, text: "", doneTags: [], updatedAtTime: "", skipCompleted: prevSkipPref };
+                    }
+                    const prevTags = Array.isArray(AppState.dailyComment.doneTags) ? AppState.dailyComment.doneTags : [];
+                    const addTags = Array.isArray(item.tags) ? item.tags : [];
+                    AppState.dailyComment.doneTags = Array.from(new Set([...prevTags, ...addTags]));
+                    const note = String(item.note || "").trim();
+                    if (note && !String(AppState.dailyComment.text || "").includes(note)) {
+                        AppState.dailyComment.text = (AppState.dailyComment.text ? (AppState.dailyComment.text + "\n") : "") + note;
+                        AppState.dailyComment.text = AppState.dailyComment.text.slice(-1500);
+                    }
+                    AppState.dailyComment.updatedAtTime = item.hhmm || "";
+                }
+                AppState.events.push({
+                    id: "evt_vc_" + item.id,
+                    type: "voice_log",
+                    occurred_at: new Date(item.ts || Date.now()).toISOString(),
+                    day: evtDay,
+                    payload: {
+                        nativeId: item.id,
+                        tags: Array.isArray(item.tags) ? item.tags : [],
+                        labels: Array.isArray(item.labels) ? item.labels : [],
+                        waterMl: Number(item.waterMl || 0),
+                        note: String(item.note || "").slice(0, 240)
+                    }
+                });
+                dirty = true;
+            }
+            ackIds.push(item.id);
+        });
+        if (window.AndroidBridge.ackVoiceLogQueue && ackIds.length > 0) {
+            window.AndroidBridge.ackVoiceLogQueue(JSON.stringify(ackIds));
+        }
+        if (dirty && window.flushVaultNow) {
+            window.flushVaultNow(true);
+        }
+    } catch (_) {}
+};
+
 window.hydrateAllUI = () => {
     vaultOverflowWarned = false;
     // 1. Roll over previous day BEFORE draining QuickSettings tile events
     window.checkDailyReset();
     // 2. Reconcile today's food totals against non-voided events (single source of truth)
     window.recomputeDay(window.todayKey());
-    // 3. Drain queued QuickSettings water events (yesterday's go into dailyHistory, today's into AppState.water)
+    // 3. Drain queued QuickSettings water events and voice-call action logs
     if (window.syncWaterFromNative) window.syncWaterFromNative();
+    if (window.syncVoiceLogsFromNative) window.syncVoiceLogsFromNative();
 
     if (window.TankI18n) {
         const chosenLang = (AppState.i18nLang && window.TankI18n.LANGUAGES.some(l => l.code === AppState.i18nLang))

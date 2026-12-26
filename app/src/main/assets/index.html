@@ -2079,11 +2079,13 @@
                                     <div class="input-group">
                                         <label>Распознавание речи (STT)</label>
                                         <select id="vikaSttModeSelect" onchange="saveVikaCallConfigUI()">
-                                            <option value="auto" selected>Авто: Android STT → Groq Whisper</option>
+                                            <option value="auto" selected>Авто: Android STT → Gemini → Groq</option>
+                                            <option value="gemini">Gemini Transcribe (все ключи Google)</option>
                                             <option value="whisper">Groq Whisper (8ч/день)</option>
                                             <option value="android">Только Android STT</option>
                                         </select>
                                     </div>
+                                    <div class="text-xs text-muted" style="line-height:1.35;">ℹ️ <b>Как работает голос:</b> быстрые модели NVIDIA/Cloudflare дают <b>текст-ответ</b>, а живой голос берётся из <b>всех</b> включённых ключей Google (Тренер, Еда, резервы, AI-пул). Добавь новые ключи Google в AI-пул — ротация TTS (3.8 Flash ↔ Lite) подхватит их сама.</div>
                                     <div id="vikaVoiceQuotaStatusBox" class="text-xs text-muted" style="line-height:1.35;">Загружаю статус квот...</div>
                                     <div class="grid-2 gap-1">
                                         <button type="button" class="btn btn-outline btn-sm" onclick="requestVikaMicPermUI()">🎙️ Микрофон</button>

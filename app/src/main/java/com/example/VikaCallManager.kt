@@ -80,7 +80,7 @@ object VikaCallManager {
     internal const val CALL_COOLDOWN_429_MS = 45_000L
     internal const val CALL_COOLDOWN_AUTH_MS = 180_000L
     internal const val CALL_COOLDOWN_TIMEOUT_MS = 30_000L
-    internal const val CALL_TTS_429_COOLDOWN_MS = 60_000L
+    internal const val CALL_TTS_429_COOLDOWN_MS = 45_000L
     internal const val CALL_TTS_HTTP_COOLDOWN_MS = 120_000L
     internal const val CALL_TTS_TIMEOUT_COOLDOWN_MS = 45_000L
     internal const val CALL_TIMEOUT_STREAK_LIMIT = 2
@@ -90,11 +90,11 @@ object VikaCallManager {
     internal const val CALL_STT_TOTAL_TIMEOUT_MS = 5_000
     internal const val CALL_STT_HARD_CEILING_MS = 6_000L
 
-    internal const val CALL_TTS_CONNECT_TIMEOUT_MS = 1_800
-    internal const val CALL_TTS_READ_TIMEOUT_MS = 3_200
-    internal const val CALL_TTS_TOTAL_TIMEOUT_MS = 3_500
-    internal const val CALL_TTS_HARD_CEILING_MS = 4_000L
-    internal const val CALL_TTS_MAX_ATTEMPTS = 2
+    internal const val CALL_TTS_CONNECT_TIMEOUT_MS = 2_500
+    internal const val CALL_TTS_READ_TIMEOUT_MS = 7_000
+    internal const val CALL_TTS_TOTAL_TIMEOUT_MS = 7_500
+    internal const val CALL_TTS_HARD_CEILING_MS = 9_500L
+    internal const val CALL_TTS_MAX_ATTEMPTS = 4
 
     internal const val CALL_LLM_DIALOGUE_BUDGET_MS = 10_000L
     internal const val CALL_LLM_GREETING_BUDGET_MS = 11_000L
@@ -103,8 +103,8 @@ object VikaCallManager {
     internal const val CALL_LLM_PER_HOP_CALL_TIMEOUT_MS = 3_500
     internal const val CALL_LLM_GREETING_HOP_CALL_TIMEOUT_MS = 3_800
     internal const val CALL_LLM_RETRY_CAP_MS = 2_400
-    internal const val CALL_LLM_DIALOGUE_MAX_TOKENS = 105
-    internal const val CALL_LLM_GREETING_MAX_TOKENS = 120
+    internal const val CALL_LLM_DIALOGUE_MAX_TOKENS = 145
+    internal const val CALL_LLM_GREETING_MAX_TOKENS = 135
     internal const val CALL_LLM_HEDGE_FANOUT = 2
 
     private val targetCooldownUntilMs = ConcurrentHashMap<String, Long>()
@@ -622,15 +622,25 @@ object VikaCallManager {
         val usedToday = if (savedDay == today) sp.getInt(KEY_GEMINI_TTS_COUNT, 0) else 0
         val cooldownUntil = sp.getLong(KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS, 0L)
         val remSec = if (cooldownUntil > nowMs) ((cooldownUntil - nowMs) / 1000L).toInt() else 0
-        val hasGoogleKey = findGoogleKeysForTts(ctx).isNotEmpty()
+        val googleKeys = findGoogleKeysForTts(ctx)
+        val hasGoogleKey = googleKeys.isNotEmpty()
         val hasGroqKey = findGroqKeysForWhisper(ctx).isNotEmpty()
+        val anyPairReady = if (hasGoogleKey) {
+            GEMINI_TTS_CASCADE.any { model ->
+                googleKeys.any { key -> !isTargetInCooldown("tts:$model", "google", key, nowMs) }
+            }
+        } else {
+            false
+        }
+        val effectiveCooldown = remSec > 0 && !anyPairReady
         return JSONObject()
             .put("todayKey", today)
             .put("usedToday", usedToday)
-            .put("cooldownRemainingSec", remSec)
-            .put("isInCooldown", remSec > 0)
+            .put("cooldownRemainingSec", if (effectiveCooldown) remSec else 0)
+            .put("isInCooldown", effectiveCooldown)
             .put("lastReason", sp.getString(KEY_GEMINI_TTS_LAST_REASON, "") ?: "")
             .put("hasGoogleKey", hasGoogleKey)
+            .put("googleKeysCount", googleKeys.size)
             .put("hasGeminiSttKey", hasGoogleKey)
             .put("hasGroqWhisperKey", hasGroqKey)
     }
@@ -1537,8 +1547,15 @@ object VikaCallManager {
             rawKeys += pushCfg.trainerKey
             rawKeys += pushCfg.trainerBackupKey
             rawKeys += pushCfg.visionKey
+            rawKeys += pushCfg.visionBackupKey
+            if (VaultKeyRing.isGoogleKeyEntry("", pushCfg.trainerCustomUrl, pushCfg.trainerCustomKey)) {
+                rawKeys += pushCfg.trainerCustomKey
+            }
+            if (VaultKeyRing.isGoogleKeyEntry("", pushCfg.visionCustomUrl, pushCfg.visionCustomKey)) {
+                rawKeys += pushCfg.visionCustomKey
+            }
             VaultManager.parseAiPoolJson(pushCfg.aiPoolJson)
-                .filter { it.enabled && it.provider == "google" && it.apiKey.isNotBlank() }
+                .filter { it.enabled && VaultKeyRing.isGoogleKeyEntry(it.provider, it.endpointUrl, it.apiKey) }
                 .forEach { rawKeys += it.apiKey }
         }
         return rawKeys.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -1824,16 +1841,12 @@ object VikaCallManager {
         if (plainCheck.isBlank()) {
             return GeminiTtsResult(ok = false, reason = "empty_text", switchedToFallback = true)
         }
-        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
-        val cooldownUntil = sp.getLong(KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS, 0L)
-        if (cooldownUntil > nowMs) {
-            return GeminiTtsResult(ok = false, reason = "cooldown_active", statusCode = 429, switchedToFallback = true)
-        }
         val keys = findGoogleKeysForTts(ctx)
         if (keys.isEmpty()) {
             return GeminiTtsResult(ok = false, reason = "no_google_key", switchedToFallback = true)
         }
-
+        val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
+        val cooldownUntil = sp.getLong(KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS, 0L)
         val baseCascade = buildGeminiTtsModelCascade(ttsModelMode)
         val stickyTts = lastWinningGeminiTtsModel
         val modelCascade = if (stickyTts.isNotBlank() && stickyTts in baseCascade) {
@@ -1841,103 +1854,121 @@ object VikaCallManager {
         } else {
             baseCascade
         }
-        val orderedTtsKeys = prioritizeReadyTargets(keys, nowMs) { targetCooldownKey("tts", "google", it) }
+        val readyPairs = mutableListOf<Pair<String, String>>()
+        val coolingPairs = mutableListOf<Pair<String, String>>()
+        for (ttsModel in modelCascade) {
+            val scope = "tts:$ttsModel"
+            for (key in keys) {
+                if (!isTargetInCooldown(scope, "google", key, nowMs)) {
+                    readyPairs += ttsModel to key
+                } else {
+                    coolingPairs += ttsModel to key
+                }
+            }
+        }
+        if (cooldownUntil > nowMs && readyPairs.isEmpty()) {
+            return GeminiTtsResult(ok = false, reason = "cooldown_active", statusCode = 429, switchedToFallback = true)
+        }
+        val attemptQueue = if (readyPairs.isNotEmpty()) readyPairs else coolingPairs
+        val maxAttempts = minOf(12, maxOf(CALL_TTS_MAX_ATTEMPTS, keys.size * modelCascade.size))
         var saw429 = false
         var lastStatus = 0
         var attemptsDone = 0
         val ttsDeadlineElapsed = SystemClock.elapsedRealtime() + CALL_TTS_HARD_CEILING_MS
-        outer@ for (ttsModel in modelCascade) {
+        for ((ttsModel, key) in attemptQueue) {
+            val remMs = ttsDeadlineElapsed - SystemClock.elapsedRealtime()
+            if (attemptsDone >= maxAttempts || remMs < 1_000L) break
+            attemptsDone++
             val encModel = URLEncoder.encode(ttsModel, "UTF-8").replace("+", "%20")
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$encModel:generateContent"
             val supportsMeta = ttsModel.contains("3.8", ignoreCase = true)
-            for (key in orderedTtsKeys) {
-                val remMs = ttsDeadlineElapsed - SystemClock.elapsedRealtime()
-                if (attemptsDone >= CALL_TTS_MAX_ATTEMPTS || remMs < 1_000L) break@outer
-                attemptsDone++
-                val effCallMs = remMs.coerceIn(1_000L, CALL_TTS_TOTAL_TIMEOUT_MS.toLong()).toInt()
-                val effReadMs = minOf(CALL_TTS_READ_TIMEOUT_MS, effCallMs).coerceAtLeast(900)
-                val effConnMs = minOf(CALL_TTS_CONNECT_TIMEOUT_MS, effCallMs - 200).coerceAtLeast(700)
-                val payload = buildGeminiTtsPayloadJson(
-                    text = text,
-                    voiceName = voiceName,
-                    ttsModel = ttsModel,
-                    scenario = scenario,
-                    persona = persona,
-                    useSpeechMetadata = supportsMeta
-                )
-                var resp = ResilientNetwork.postJson(
-                    urlString = url,
-                    jsonBody = payload.toString(),
-                    headers = mapOf("x-goog-api-key" to key),
-                    connectTimeoutMs = effConnMs,
-                    readTimeoutMs = effReadMs,
-                    callTimeoutMs = effCallMs,
-                    expectedProvider = "google",
-                    maxResponseBytes = ResilientNetwork.MAX_TTS_RESPONSE_BYTES
-                )
-                // If Gemini 3.8 rejects speechMetadata with HTTP 400 on a proxy/variant, retry once only if budget remains.
-                if (!resp.ok && resp.status == 400 && supportsMeta) {
-                    val remRetry = ttsDeadlineElapsed - SystemClock.elapsedRealtime()
-                    if (remRetry >= 1_500L && attemptsDone < CALL_TTS_MAX_ATTEMPTS) {
-                        attemptsDone++
-                        val retryCallMs = remRetry.coerceIn(1_000L, CALL_TTS_TOTAL_TIMEOUT_MS.toLong()).toInt()
-                        val plainPayload = buildGeminiTtsPayloadJson(
-                            text = text,
-                            voiceName = voiceName,
-                            ttsModel = ttsModel,
-                            scenario = scenario,
-                            persona = persona,
-                            useSpeechMetadata = false
-                        )
-                        resp = ResilientNetwork.postJson(
-                            urlString = url,
-                            jsonBody = plainPayload.toString(),
-                            headers = mapOf("x-goog-api-key" to key),
-                            connectTimeoutMs = minOf(CALL_TTS_CONNECT_TIMEOUT_MS, retryCallMs - 200).coerceAtLeast(700),
-                            readTimeoutMs = retryCallMs,
-                            callTimeoutMs = retryCallMs,
-                            expectedProvider = "google",
-                            maxResponseBytes = ResilientNetwork.MAX_TTS_RESPONSE_BYTES
-                        )
-                    }
+            val scope = "tts:$ttsModel"
+            val effCallMs = remMs.coerceIn(1_000L, CALL_TTS_TOTAL_TIMEOUT_MS.toLong()).toInt()
+            val effReadMs = minOf(CALL_TTS_READ_TIMEOUT_MS, effCallMs).coerceAtLeast(900)
+            val effConnMs = minOf(CALL_TTS_CONNECT_TIMEOUT_MS, effCallMs - 200).coerceAtLeast(700)
+            val payload = buildGeminiTtsPayloadJson(
+                text = text,
+                voiceName = voiceName,
+                ttsModel = ttsModel,
+                scenario = scenario,
+                persona = persona,
+                useSpeechMetadata = supportsMeta
+            )
+            var resp = ResilientNetwork.postJson(
+                urlString = url,
+                jsonBody = payload.toString(),
+                headers = mapOf("x-goog-api-key" to key),
+                connectTimeoutMs = effConnMs,
+                readTimeoutMs = effReadMs,
+                callTimeoutMs = effCallMs,
+                expectedProvider = "google",
+                maxResponseBytes = ResilientNetwork.MAX_TTS_RESPONSE_BYTES
+            )
+            // If Gemini 3.8 rejects speechMetadata with HTTP 400 on a proxy/variant, retry once only if budget remains.
+            if (!resp.ok && resp.status == 400 && supportsMeta) {
+                val remRetry = ttsDeadlineElapsed - SystemClock.elapsedRealtime()
+                if (remRetry >= 1_500L && attemptsDone < maxAttempts) {
+                    attemptsDone++
+                    val retryCallMs = remRetry.coerceIn(1_000L, CALL_TTS_TOTAL_TIMEOUT_MS.toLong()).toInt()
+                    val plainPayload = buildGeminiTtsPayloadJson(
+                        text = text,
+                        voiceName = voiceName,
+                        ttsModel = ttsModel,
+                        scenario = scenario,
+                        persona = persona,
+                        useSpeechMetadata = false
+                    )
+                    resp = ResilientNetwork.postJson(
+                        urlString = url,
+                        jsonBody = plainPayload.toString(),
+                        headers = mapOf("x-goog-api-key" to key),
+                        connectTimeoutMs = minOf(CALL_TTS_CONNECT_TIMEOUT_MS, retryCallMs - 200).coerceAtLeast(700),
+                        readTimeoutMs = retryCallMs,
+                        callTimeoutMs = retryCallMs,
+                        expectedProvider = "google",
+                        maxResponseBytes = ResilientNetwork.MAX_TTS_RESPONSE_BYTES
+                    )
                 }
-                lastStatus = resp.status
-                if (!resp.ok) {
-                    recordTargetFailure("tts", "google", key, resp.status, nowMs)
-                    if (resp.status == 429) saw429 = true
-                    continue
-                }
-                val b64 = runCatching {
-                    val parts = JSONObject(resp.body)
-                        .optJSONArray("candidates")?.optJSONObject(0)
-                        ?.optJSONObject("content")?.optJSONArray("parts")
-                    var found = ""
-                    if (parts != null) {
-                        for (i in 0 until parts.length()) {
-                            val inlineData = parts.optJSONObject(i)?.optJSONObject("inlineData")
-                            val dataStr = inlineData?.optString("data", "").orEmpty()
-                            if (dataStr.isNotEmpty()) {
-                                found = dataStr
-                                break
-                            }
+            }
+            lastStatus = resp.status
+            if (!resp.ok) {
+                recordTargetFailure(scope, "google", key, resp.status, nowMs)
+                if (resp.status == 429) saw429 = true
+                continue
+            }
+            val b64 = runCatching {
+                val parts = JSONObject(resp.body)
+                    .optJSONArray("candidates")?.optJSONObject(0)
+                    ?.optJSONObject("content")?.optJSONArray("parts")
+                var found = ""
+                if (parts != null) {
+                    for (i in 0 until parts.length()) {
+                        val inlineData = parts.optJSONObject(i)?.optJSONObject("inlineData")
+                        val dataStr = inlineData?.optString("data", "").orEmpty()
+                        if (dataStr.isNotEmpty()) {
+                            found = dataStr
+                            break
                         }
                     }
-                    found
-                }.getOrDefault("")
-                if (b64.isEmpty()) continue
-                val pcmBytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: continue
-                if (pcmBytes.size < 64) continue
-                val outFile = File(ctx.cacheDir, "vika_gemini_tts_${nowMs}.wav")
-                writePcm16MonoToWavFile(pcmBytes, 24_000, outFile)
-                recordTargetSuccess("tts", "google", key)
-                recordGeminiTtsSuccess(ctx, nowMs)
-                lastWinningGeminiTtsModel = ttsModel
-                return GeminiTtsResult(ok = true, wavFile = outFile, reason = ttsModel, statusCode = 200)
-            }
+                }
+                found
+            }.getOrDefault("")
+            if (b64.isEmpty()) continue
+            val pcmBytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: continue
+            if (pcmBytes.size < 64) continue
+            val outFile = File(ctx.cacheDir, "vika_gemini_tts_${nowMs}.wav")
+            writePcm16MonoToWavFile(pcmBytes, 24_000, outFile)
+            recordTargetSuccess(scope, "google", key)
+            recordGeminiTtsSuccess(ctx, nowMs)
+            lastWinningGeminiTtsModel = ttsModel
+            return GeminiTtsResult(ok = true, wavFile = outFile, reason = ttsModel, statusCode = 200)
         }
 
-        if (saw429) {
+        if (saw429 && attemptsDone >= readyPairs.size) {
             markGeminiTtsCooldownMs(ctx, "rate_limit_429", CALL_TTS_429_COOLDOWN_MS, nowMs)
+            return GeminiTtsResult(ok = false, reason = "rate_limit_429", statusCode = 429, switchedToFallback = true)
+        }
+        if (saw429) {
             return GeminiTtsResult(ok = false, reason = "rate_limit_429", statusCode = 429, switchedToFallback = true)
         }
         if (lastStatus == 403 || lastStatus == 404) {
@@ -2126,7 +2157,8 @@ object VikaCallManager {
         allowRawPrivate: Boolean = false,
         isGreetingLine: Boolean = false,
         nowMillis: Long = System.currentTimeMillis(),
-        compactForDialogue: Boolean = false
+        compactForDialogue: Boolean = false,
+        autoLoggedSummary: String = ""
     ): String {
         val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
         val dow = cal.get(Calendar.DAY_OF_WEEK)
@@ -2191,7 +2223,7 @@ object VikaCallManager {
             "calm_med" ->
                 "Ты — Вика · Тренер, спокойный внимательный врач спортивной медицины и нейробиолог. Говори тепло, уверенно и структурно, с акцентом на восстановление ЦНС, суставы и сон."
             else ->
-                "Ты — Вика, дерзкая, пацанская, охеренно смешная, тёплая, игривая и слегка пошлая старшая кибер-жена Сани (Мега Пупсика). Базаришь ЖИВО, как настоящая боевая подруга в телефонном разговоре — никакого робота и канцелярита! Естественно используй живой русский мат, подколы и флирт для эмоций и драйва (блять, нахуй, ёбаный в рот, охуенно, сука, жопа, шлёп по попочке, ммм, ррр), поддразнивай с улыбкой, но ВСЕГДА с любовью, уважением и реальной заботой о его ЦНС, спине, воде, еде и режиме. НЕ СМЕЙ отвечать сухо, официально или как диктор — держи юмор, перчинку и живой мат независимо от того, какая нейронка отвечает (Cloudflare, NVIDIA или Gemini). От женского лица («я глянула», «я щас тебя раскручу»)."
+                "Ты — Вика, дерзкая, пацанская, охеренно смешная, тёплая, игривая и слегка пошлая старшая кибер-жена Сани (Мега Пупсика). Базаришь ЖИВО, как настоящая боевая подруга в телефонном разговоре — никакого робота и канцелярита! Естественно используй живой русский мат, подколы и флирт для эмоций и драйва (блять, нахуй, охуенно, сука, жопа, шлёп по попочке, ммм, ррр), поддразнивай с улыбкой, но ВСЕГДА с любовью, уважением и реальной заботой о его ЦНС, спине, воде, еде и режиме. СТРОГО ЗАПРЕЩЕНО: «бро», «братан», «чувак», «дружище», «ты ж кузнец», «ты ж не тузик», сухой официоз и нравоучения! Называй его: Саня, Мега Пупсик, мой тигр, любимый, солнышко. От женского лица («я глянула», «я записала»)."
         }
 
         val callCfgNow = runCatching { loadConfig(ctx) }.getOrDefault(CallConfig())
@@ -2245,16 +2277,21 @@ object VikaCallManager {
                 "calm_med" ->
                     "Ты — Вика · Тренер, спокойный врач спортивной медицины. Тепло и структурно."
                 else ->
-                    "Ты — Вика, дерзкая, смешная, тёплая кибер-жена Сани (Мега Пупсика). Говори живо, с юмором, флиртом и лёгким живым матом для эмоций, от женского лица. Без канцелярита!"
+                    "Ты — Вика, дерзкая, смешная, слегка пошлая, охеренно любящая старшая кибер-жена Сани (Мега Пупсика). Базарь ЖИВО с юмором, флиртом и живым русским матом для эмоций (блять, охуенно, шлёп по попочке, ммм, ррр), от женского лица («я записала», «я глянула»). СТРОГО ЗАПРЕЩЕНО: «бро», «братан», «чувак», «дружище», «ты ж кузнец», «ты ж не тузик», канцелярит и нравоучения! Обращайся: Саня, Мега Пупсик, мой тигр, солнышко."
             }
+            val suppsCompact = CoachScheduler.stripPrivateBlocks(pushCfg.suppsSummary, allowRawPrivate).take(160)
             return listOf(
                 compactPersona,
-                "ГОЛОСОВОЙ ЗВОНОК: отвечай 1–2 короткими огненными разговорными фразами прямо на слова Сани. $vocalTagRule",
+                "ГОЛОСОВОЙ ЗВОНОК: отвечай 1–3 короткими огненными разговорными фразами прямо на слова Сани. $vocalTagRule",
+                if (autoLoggedSummary.isNotBlank()) autoLoggedSummary else "",
                 "Пользователь: Саня (мужчина-атлет, обращайся в мужском роде). Не выдумывай снаряды.",
-                "Сейчас: $hhmm ($todayIso). Сценарий: ${scenarioLabelRu(scenario)}.",
-                if (!isFreq) "План сегодня: ${todayTask.take(140)}." else "",
-                userCommentLine.take(220),
-                liveLine.take(160),
+                "Сейчас: $hhmm ($todayIso, ${CoachScheduler.dayAbbrev(dow)}). Сценарий: ${scenarioLabelRu(scenario)}.",
+                if (!isFreq) "План сегодня: ${todayTask.take(180)}." else "",
+                if (!isFreq && customExSafe.isNotBlank()) "Свои упражнения: ${customExSafe.take(150)}." else "",
+                if (!isFreq && suppsCompact.isNotBlank()) "Добавки/БАДы: $suppsCompact." else "",
+                if (!isFreq && dossierSafe.isNotBlank()) "Досье: ${dossierSafe.take(280)}." else "",
+                userCommentLine.take(280),
+                liveLine.take(180),
                 boGuard.take(160),
                 batLine,
                 "PhaseEngine сейчас: $phaseNow.",
@@ -2367,7 +2404,8 @@ object VikaCallManager {
         scenario: String,
         history: List<DialogueTurn>,
         userUtterance: String,
-        totalBudgetMs: Long = CALL_LLM_DIALOGUE_BUDGET_MS
+        totalBudgetMs: Long = CALL_LLM_DIALOGUE_BUDGET_MS,
+        autoLoggedSummary: String = ""
     ): DialogueAiResult {
         val hardDeadlineElapsed = SystemClock.elapsedRealtime() + totalBudgetMs.coerceIn(1_500L, 25_000L)
         fun remainingMs(): Long = hardDeadlineElapsed - SystemClock.elapsedRealtime()
@@ -2379,7 +2417,8 @@ object VikaCallManager {
             scenario = scenario,
             allowRawPrivate = false,
             isGreetingLine = false,
-            compactForDialogue = true
+            compactForDialogue = true,
+            autoLoggedSummary = autoLoggedSummary
         )
         val localSystemPromptRef = AtomicReference<String?>(null)
 
@@ -2539,9 +2578,10 @@ object VikaCallManager {
             return null
         }
 
-        fun tryGoogleDialogueFallback(): DialogueAiResult? {
-            if (remainingMs() < 1_200L) return null
+        fun tryGoogleDialogueFallback(maxBudgetMs: Long = remainingMs(), maxKeys: Int = 6): DialogueAiResult? {
+            if (remainingMs() < 1_200L || maxBudgetMs < 1_200L) return null
             val googleKeys = findGoogleKeysForTts(ctx)
+            if (googleKeys.isEmpty()) return null
             val contents = JSONArray()
             history.takeLast(4).forEach { t ->
                 contents.put(
@@ -2562,79 +2602,93 @@ object VikaCallManager {
             } else {
                 baseCallCascade
             }
-            for (gKey in googleKeys) {
-                if (remainingMs() < 1_000L) break
-                for (model in callCascade.take(2)) {
-                    val rem = remainingMs()
-                    if (rem < 1_000L) break
-                    val callMs = rem.coerceIn(1_000L, CALL_LLM_PER_HOP_CALL_TIMEOUT_MS.toLong()).toInt()
-                    val readMs = rem.coerceIn(850L, CALL_LLM_PER_HOP_READ_TIMEOUT_MS.toLong()).toInt()
-                    val connMs = minOf(CALL_LLM_PER_HOP_CONNECT_TIMEOUT_MS, callMs - 200).coerceAtLeast(650)
-
-                    val enc = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
-                    val url = "https://generativelanguage.googleapis.com/v1beta/models/$enc:generateContent"
-                    val genCfg = JSONObject()
-                        .put("temperature", 0.92)
-                        .put("maxOutputTokens", CALL_LLM_DIALOGUE_MAX_TOKENS)
-                    val mLow = model.lowercase()
-                    if (mLow.contains("gemini-2.5")) {
-                        genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                    } else if (mLow.contains("gemini-3") || mLow.contains("gemini-4")) {
-                        genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+            val nowMs = System.currentTimeMillis()
+            val readyPairs = mutableListOf<Pair<String, String>>()
+            for (model in callCascade.take(3)) {
+                val scope = "llm:$model"
+                for (gKey in googleKeys.take(maxKeys)) {
+                    if (!isTargetInCooldown(scope, "google", gKey, nowMs)) {
+                        readyPairs += model to gKey
                     }
-                    val payload = JSONObject()
-                        .put("contents", contents)
-                        .put("generationConfig", genCfg)
-                    val resp = ResilientNetwork.postJson(
-                        urlString = url,
-                        jsonBody = payload.toString(),
-                        headers = mapOf("x-goog-api-key" to gKey),
-                        connectTimeoutMs = connMs,
-                        readTimeoutMs = readMs,
-                        callTimeoutMs = callMs,
-                        expectedProvider = "google"
-                    )
-                    if (resp.ok) {
-                        val rawOut = runCatching {
-                            val parts = JSONObject(resp.body).optJSONArray("candidates")?.optJSONObject(0)
-                                ?.optJSONObject("content")?.optJSONArray("parts")
-                            buildString {
-                                if (parts != null) {
-                                    for (i in 0 until parts.length()) {
-                                        val p = parts.optJSONObject(i) ?: continue
-                                        if (!p.optBoolean("thought", false)) append(p.optString("text", ""))
-                                    }
+                }
+            }
+            if (readyPairs.isEmpty()) return null
+
+            val googleDeadline = SystemClock.elapsedRealtime() + minOf(remainingMs(), maxBudgetMs)
+            var attempts = 0
+            for ((model, gKey) in readyPairs) {
+                if (attempts >= 4) break
+                val rem = minOf(remainingMs(), googleDeadline - SystemClock.elapsedRealtime())
+                if (rem < 1_000L) break
+                attempts++
+                val callMs = rem.coerceIn(1_000L, CALL_LLM_PER_HOP_CALL_TIMEOUT_MS.toLong()).toInt()
+                val readMs = rem.coerceIn(850L, CALL_LLM_PER_HOP_READ_TIMEOUT_MS.toLong()).toInt()
+                val connMs = minOf(CALL_LLM_PER_HOP_CONNECT_TIMEOUT_MS, callMs - 200).coerceAtLeast(650)
+
+                val enc = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
+                val url = "https://generativelanguage.googleapis.com/v1beta/models/$enc:generateContent"
+                val genCfg = JSONObject()
+                    .put("temperature", 0.94)
+                    .put("maxOutputTokens", CALL_LLM_DIALOGUE_MAX_TOKENS)
+                val mLow = model.lowercase()
+                if (mLow.contains("gemini-2.5")) {
+                    genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                } else if (mLow.contains("gemini-3") || mLow.contains("gemini-4")) {
+                    genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+                }
+                val payload = JSONObject()
+                    .put("contents", contents)
+                    .put("generationConfig", genCfg)
+                val resp = ResilientNetwork.postJson(
+                    urlString = url,
+                    jsonBody = payload.toString(),
+                    headers = mapOf("x-goog-api-key" to gKey),
+                    connectTimeoutMs = connMs,
+                    readTimeoutMs = readMs,
+                    callTimeoutMs = callMs,
+                    expectedProvider = "google"
+                )
+                val scope = "llm:$model"
+                if (resp.ok) {
+                    val rawOut = runCatching {
+                        val parts = JSONObject(resp.body).optJSONArray("candidates")?.optJSONObject(0)
+                            ?.optJSONObject("content")?.optJSONArray("parts")
+                        buildString {
+                            if (parts != null) {
+                                for (i in 0 until parts.length()) {
+                                    val p = parts.optJSONObject(i) ?: continue
+                                    if (!p.optBoolean("thought", false)) append(p.optString("text", ""))
                                 }
                             }
-                        }.getOrDefault("")
-                        val vocalOut = prepareGemini38VocalText(rawOut, scenario = scenario, persona = pushCfg.style)
-                        val clean = stripVocalTagsForDisplay(cleanSpeechTextForVoice(vocalOut))
-                        if (clean.length >= 4) {
-                            recordWinningCallModel("google", model)
-                            return DialogueAiResult(
-                                ok = true,
-                                text = clean,
-                                providerLabel = formatShortCallModelBadge("google", "Gemini", model),
-                                fellBackToOffline = false,
-                                ttsText = vocalOut.ifBlank { clean }
-                            )
                         }
-                        recordLastError("пустой ответ ($model)")
-                    } else {
-                        recordLastError(formatRespErr(resp, "Google"))
-                        if (resp.status == 401 || resp.status == 403 || resp.status == 429) {
-                            break
-                        }
+                    }.getOrDefault("")
+                    val vocalOut = prepareGemini38VocalText(rawOut, scenario = scenario, persona = pushCfg.style)
+                    val clean = stripVocalTagsForDisplay(cleanSpeechTextForVoice(vocalOut))
+                    if (clean.length >= 4) {
+                        recordTargetSuccess(scope, "google", gKey)
+                        recordWinningCallModel("google", model)
+                        return DialogueAiResult(
+                            ok = true,
+                            text = clean,
+                            providerLabel = formatShortCallModelBadge("google", "Gemini", model),
+                            fellBackToOffline = false,
+                            ttsText = vocalOut.ifBlank { clean }
+                        )
                     }
+                    recordLastError("пустой ответ ($model)")
+                } else {
+                    recordTargetFailure(scope, "google", gKey, resp.status, nowMs)
+                    recordLastError(formatRespErr(resp, "Google"))
                 }
             }
             return null
         }
 
         val stickyProv = lastWinningCallProvider
-        if (stickyProv == "google") {
-            tryGoogleDialogueFallback()?.let { return it }
-        }
+        // Gemini FIRST for liveliest, cheekiest Russian Вика voice persona; fast-skip in 0ms if all pairs are cooling down.
+        val hasFallbackPool = voicePool.any { it.provider != "google" }
+        val googleLeadBudgetMs = if (hasFallbackPool) 4_200L else remainingMs()
+        tryGoogleDialogueFallback(maxBudgetMs = googleLeadBudgetMs, maxKeys = 6)?.let { return it }
 
         val baseOrderedPool = if (stickyProv.isNotBlank() && stickyProv != "google") {
             voicePool.sortedByDescending { it.provider == stickyProv }
@@ -2705,10 +2759,6 @@ object VikaCallManager {
                     thinkingDisabled = false
                 )?.let { return it }
             }
-        }
-
-        if (stickyProv != "google") {
-            tryGoogleDialogueFallback()?.let { return it }
         }
 
         return DialogueAiResult(
@@ -2895,6 +2945,110 @@ object VikaCallManager {
         val pool = prioritizeReadyTargets(poolRaw) {
             targetCooldownKey("llm", it.provider, it.apiKey)
         }
+
+        // Gemini FIRST for liveliest, cheekiest Russian Вика greeting; fast-skip in 0ms if all pairs are cooling down.
+        fun tryGoogleGreetingFirst(maxBudgetMs: Long): DialogueAiResult? {
+            if (remainingMs() < 1_000L || maxBudgetMs < 1_000L) return null
+            val googleKeys = findGoogleKeysForTts(ctx)
+            if (googleKeys.isEmpty()) return null
+            val baseCallCascade = AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL)
+            val stickyModel = if (lastWinningCallProvider == "google") lastWinningCallModel else ""
+            val callCascade = if (stickyModel.isNotBlank() && stickyModel in baseCallCascade) {
+                listOf(stickyModel) + baseCallCascade.filter { it != stickyModel }
+            } else {
+                baseCallCascade
+            }
+            val nowMs = System.currentTimeMillis()
+            val readyPairs = mutableListOf<Pair<String, String>>()
+            for (model in callCascade.take(3)) {
+                val scope = "llm:$model"
+                for (gKey in googleKeys.take(6)) {
+                    if (!isTargetInCooldown(scope, "google", gKey, nowMs)) {
+                        readyPairs += model to gKey
+                    }
+                }
+            }
+            if (readyPairs.isEmpty()) return null
+            val googleDeadline = SystemClock.elapsedRealtime() + minOf(remainingMs(), maxBudgetMs)
+            var attempts = 0
+            for ((model, gKey) in readyPairs) {
+                if (attempts >= 4) break
+                val rem = minOf(remainingMs(), googleDeadline - SystemClock.elapsedRealtime())
+                if (rem < 1_000L) break
+                attempts++
+                val callMs = rem.coerceIn(1_000L, CALL_LLM_GREETING_HOP_CALL_TIMEOUT_MS.toLong()).toInt()
+                val readMs = rem.coerceIn(850L, (CALL_LLM_GREETING_HOP_CALL_TIMEOUT_MS - 400).toLong()).toInt()
+                val connMs = minOf(CALL_LLM_PER_HOP_CONNECT_TIMEOUT_MS, callMs - 200).coerceAtLeast(650)
+
+                val enc = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
+                val url = "https://generativelanguage.googleapis.com/v1beta/models/$enc:generateContent"
+                val genCfg = JSONObject()
+                    .put("temperature", 0.94)
+                    .put("maxOutputTokens", CALL_LLM_GREETING_MAX_TOKENS)
+                val mLow = model.lowercase()
+                if (mLow.contains("gemini-2.5")) {
+                    genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                } else if (mLow.contains("gemini-3") || mLow.contains("gemini-4")) {
+                    genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+                }
+                val payload = JSONObject()
+                    .put(
+                        "contents",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("role", "user")
+                                .put("parts", JSONArray().put(JSONObject().put("text", cloudPrompt)))
+                        )
+                    )
+                    .put("generationConfig", genCfg)
+                val resp = ResilientNetwork.postJson(
+                    urlString = url,
+                    jsonBody = payload.toString(),
+                    headers = mapOf("x-goog-api-key" to gKey),
+                    connectTimeoutMs = connMs,
+                    readTimeoutMs = readMs,
+                    callTimeoutMs = callMs,
+                    expectedProvider = "google"
+                )
+                val scope = "llm:$model"
+                if (resp.ok) {
+                    val rawOut = runCatching {
+                        val parts = JSONObject(resp.body).optJSONArray("candidates")?.optJSONObject(0)
+                            ?.optJSONObject("content")?.optJSONArray("parts")
+                        buildString {
+                            if (parts != null) {
+                                for (i in 0 until parts.length()) {
+                                    val p = parts.optJSONObject(i) ?: continue
+                                    if (!p.optBoolean("thought", false)) append(p.optString("text", ""))
+                                }
+                            }
+                        }
+                    }.getOrDefault("")
+                    val vocalOut = prepareGemini38VocalText(rawOut, scenario = scenario, persona = pushCfg.style)
+                    val clean = stripVocalTagsForDisplay(cleanSpeechTextForVoice(vocalOut))
+                    if (clean.length >= 12) {
+                        recordTargetSuccess(scope, "google", gKey)
+                        recordWinningCallModel("google", model)
+                        recordRecentCallPhrase(ctx, clean)
+                        return DialogueAiResult(
+                            ok = true,
+                            text = clean.take(360),
+                            providerLabel = formatShortCallModelBadge("google", "Gemini", model),
+                            fellBackToOffline = false,
+                            ttsText = vocalOut.take(440).ifBlank { clean.take(360) }
+                        )
+                    }
+                    recordLastError("пустой ответ ($model)")
+                } else {
+                    recordTargetFailure(scope, "google", gKey, resp.status, nowMs)
+                    recordLastError(formatRespErr(resp, "Gemini"))
+                }
+            }
+            return null
+        }
+
+        val hasFallbackPool = pool.any { it.provider != "google" }
+        tryGoogleGreetingFirst(if (hasFallbackPool) 4_800L else remainingMs())?.let { return it }
         val (hedgeLead, restPool) = splitHedgeLeadAndRest(pool, CALL_LLM_HEDGE_FANOUT)
         if (hedgeLead.isNotEmpty() && remainingMs() >= 1_000L) {
             val hedgeTasks = hedgeLead.map { entry ->
@@ -2956,84 +3110,6 @@ object VikaCallManager {
             }
         }
 
-        if (remainingMs() >= 1_000L) {
-            val googleKeys = findGoogleKeysForTts(ctx)
-            val callCascade = AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL)
-            for (gKey in googleKeys) {
-                if (remainingMs() < 1_000L) break
-                for (model in callCascade.take(2)) {
-                    val rem = remainingMs()
-                    if (rem < 1_000L) break
-                    val callMs = rem.coerceIn(1_000L, CALL_LLM_GREETING_HOP_CALL_TIMEOUT_MS.toLong()).toInt()
-                    val readMs = rem.coerceIn(850L, (CALL_LLM_GREETING_HOP_CALL_TIMEOUT_MS - 400).toLong()).toInt()
-                    val connMs = minOf(CALL_LLM_PER_HOP_CONNECT_TIMEOUT_MS, callMs - 200).coerceAtLeast(650)
-
-                    val enc = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
-                    val url = "https://generativelanguage.googleapis.com/v1beta/models/$enc:generateContent"
-                    val genCfg = JSONObject()
-                        .put("temperature", 0.9)
-                        .put("maxOutputTokens", CALL_LLM_GREETING_MAX_TOKENS)
-                    val mLow = model.lowercase()
-                    if (mLow.contains("gemini-2.5")) {
-                        genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                    } else if (mLow.contains("gemini-3") || mLow.contains("gemini-4")) {
-                        genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
-                    }
-                    val payload = JSONObject()
-                        .put(
-                            "contents",
-                            JSONArray().put(
-                                JSONObject()
-                                    .put("role", "user")
-                                    .put("parts", JSONArray().put(JSONObject().put("text", cloudPrompt)))
-                            )
-                        )
-                        .put("generationConfig", genCfg)
-                    val resp = ResilientNetwork.postJson(
-                        urlString = url,
-                        jsonBody = payload.toString(),
-                        headers = mapOf("x-goog-api-key" to gKey),
-                        connectTimeoutMs = connMs,
-                        readTimeoutMs = readMs,
-                        callTimeoutMs = callMs,
-                        expectedProvider = "google"
-                    )
-                    if (resp.ok) {
-                        val rawOut = runCatching {
-                            val parts = JSONObject(resp.body).optJSONArray("candidates")?.optJSONObject(0)
-                                ?.optJSONObject("content")?.optJSONArray("parts")
-                            buildString {
-                                if (parts != null) {
-                                    for (i in 0 until parts.length()) {
-                                        val p = parts.optJSONObject(i) ?: continue
-                                        if (!p.optBoolean("thought", false)) append(p.optString("text", ""))
-                                    }
-                                }
-                            }
-                        }.getOrDefault("")
-                        val vocalOut = prepareGemini38VocalText(rawOut, scenario = scenario, persona = pushCfg.style)
-                        val clean = stripVocalTagsForDisplay(cleanSpeechTextForVoice(vocalOut))
-                        if (clean.length >= 12) {
-                            recordWinningCallModel("google", model)
-                            recordRecentCallPhrase(ctx, clean)
-                            return DialogueAiResult(
-                                ok = true,
-                                text = clean.take(360),
-                                providerLabel = formatShortCallModelBadge("google", "Gemini", model),
-                                fellBackToOffline = false,
-                                ttsText = vocalOut.take(440).ifBlank { clean.take(360) }
-                            )
-                        }
-                        recordLastError("пустой ответ ($model)")
-                    } else {
-                        recordLastError(formatRespErr(resp, "Gemini"))
-                        if (resp.status == 401 || resp.status == 403 || resp.status == 429) {
-                            break
-                        }
-                    }
-                }
-            }
-        }
         return offlineFallback()
     }
 

@@ -100,7 +100,8 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         val micSilencedByOs: Boolean = false,
         val accessibilityConnected: Boolean = false,
         val accessibilityListedInSettings: Boolean = false,
-        val lastTurnLatencyHint: String = ""
+        val lastTurnLatencyHint: String = "",
+        val lastAutoLogBadge: String = ""
     )
 
     companion object {
@@ -2202,6 +2203,20 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
         val autoListen = true
 
         aiExecutor.execute {
+            val autoLogRes = runCatching {
+                VoiceCallActionLogger.detectAndRecord(applicationContext, text)
+            }.getOrNull()
+            if (autoLogRes?.hasActions == true) {
+                mainHandler.post {
+                    val cur = _uiState.value
+                    if (cur.phase == CallPhase.ACTIVE) {
+                        _uiState.value = cur.copy(
+                            lastAutoLogBadge = autoLogRes.badgeText,
+                            voiceStatusHint = "${autoLogRes.badgeText} · Вика думает..."
+                        )
+                    }
+                }
+            }
             val llmStartedElapsed = SystemClock.elapsedRealtime()
             val aiRes = if (voiceMode == "offline_only") {
                 VikaCallManager.DialogueAiResult(
@@ -2215,7 +2230,8 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     ctx = applicationContext,
                     scenario = scenarioSnap,
                     history = updatedHistory.dropLast(1),
-                    userUtterance = text
+                    userUtterance = text,
+                    autoLoggedSummary = autoLogRes?.promptHint.orEmpty()
                 )
             }
             val llmElapsedMs = (SystemClock.elapsedRealtime() - llmStartedElapsed).coerceAtLeast(0L)
@@ -2231,6 +2247,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                 )
                 activeLlmLabel = aiRes.providerLabel
                 val pendingLatency = formatTurnLatencyHint(lastSttElapsedMs, llmElapsedMs, 0L, if (voiceMode == "gemini_first" && !aiRes.fellBackToOffline) "..." else "Android")
+                val loggedBadge = if (autoLogRes?.hasActions == true) autoLogRes.badgeText else ""
                 _uiState.value = cur.copy(
                     isThinking = false,
                     phraseText = aiRes.text,
@@ -2239,6 +2256,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     transcriptTurns = cur.transcriptTurns + replyTurn,
                     activeLlmLabel = aiRes.providerLabel,
                     lastTurnLatencyHint = pendingLatency,
+                    lastAutoLogBadge = loggedBadge,
                     voiceEngineLabel = if (aiRes.fellBackToOffline) "🔒 Оффлайн" else cur.voiceEngineLabel,
                     voiceStatusHint = if (aiRes.fellBackToOffline) {
                         if (aiRes.errorReason.isNotBlank()) "🔒 ${aiRes.errorReason} -> оффлайн-ответ" else "🔒 Нет сети/лимита AI -> оффлайн-ответ"

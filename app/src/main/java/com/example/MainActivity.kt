@@ -2641,6 +2641,20 @@ class WebAppInterface(
     }
 
     @JavascriptInterface
+    fun peekVoiceLogQueue(): String {
+        val slot = VaultManager.getActiveSlot()
+        if (!requireActiveSession() || slot != 0) return "[]"
+        return VoiceCallActionLogger.peekPendingJson(context)
+    }
+
+    @JavascriptInterface
+    fun ackVoiceLogQueue(ackIdsJson: String) {
+        val slot = VaultManager.getActiveSlot()
+        if (!requireActiveSession() || slot != 0) return
+        VoiceCallActionLogger.ackPendingIds(context, ackIdsJson)
+    }
+
+    @JavascriptInterface
     fun scheduleWaterAlarm(delaySeconds: Long): Boolean {
         if (!requireActiveSession() || VaultManager.getActiveSlot() != 0) return false
         return WaterSyncBus.scheduleWaterReminderWithQuietHours(context, delaySeconds)
@@ -2842,6 +2856,9 @@ class WebAppInterface(
                 trainerCustomKey = VaultManager.getNativeSecret("trainerCustomKey"),
                 trainerCustomModel = req.optString("trainerCustomModel", "").trim().take(120),
                 visionKey = VaultManager.getNativeSecret("visionKey"),
+                visionBackupKey = VaultManager.getNativeSecret("visionBackupKey"),
+                visionCustomUrl = req.optString("visionCustomUrl", "").trim().take(320),
+                visionCustomKey = VaultManager.getNativeSecret("visionCustomKey"),
                 nextDnsHost = req.optString("nextDnsHost", ResilientNetwork.DEFAULT_NEXTDNS_HOST).trim(),
                 dossierSummary = req.optString("dossierSummary", "").take(1200),
                 workoutPlanSummary = req.optString("workoutPlanSummary", "").take(1800),
