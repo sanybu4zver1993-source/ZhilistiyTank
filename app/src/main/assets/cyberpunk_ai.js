@@ -3341,8 +3341,11 @@ window.renderPhotographerSessionLogUI = () => {
         const tmDisplay = (item.day && today && item.day !== today)
             ? `${item.day.slice(5)} ${item.time || ""}`.trim()
             : (item.time || "");
+        const savedTag = item.savedToFood
+            ? ` <span class="badge-pill text-xs text-success">✅ в БЖУ</span>`
+            : "";
         const macrosBadge = Number(item.kcal) > 0
-            ? `<div class="mt-1"><span class="badge-pill text-xs">${Math.round(item.kcal)} ккал · Б:${Math.round(item.b || 0)} Ж:${Math.round(item.f || 0)} У:${Math.round(item.u || 0)}</span></div>`
+            ? `<div class="mt-1 flex gap-1 align-center flex-wrap"><span class="badge-pill text-xs">${Math.round(item.kcal)} ккал · Б:${Math.round(item.b || 0)} Ж:${Math.round(item.f || 0)} У:${Math.round(item.u || 0)}</span>${savedTag}</div>`
             : "";
         const txt = String(item.verdict || item.photographerVerdict || item.name || "").trim();
         const speakAction = !isUser
@@ -3475,20 +3478,24 @@ window.askPhotographerFollowUpUI = async () => {
     const curB = Math.round(Number(document.getElementById("photoFoodB")?.value || lastPhotoAnalysisMeta?.b || 0));
     const curF = Math.round(Number(document.getElementById("photoFoodF")?.value || lastPhotoAnalysisMeta?.f || 0));
     const curU = Math.round(Number(document.getElementById("photoFoodU")?.value || lastPhotoAnalysisMeta?.u || 0));
+    const isCurDishSaved = Boolean(lastPhotoAnalysisMeta?.savedToFood && lastPhotoAnalysisMeta?.savedFoodEventId);
     const activeDishBlock = curDish || curKcal > 0
-        ? `Текущее незаписанное/последнее блюдо: ${curDish || "Тарелка"} (~${curKcal} ккал, Б:${curB} Ж:${curF} У:${curU}).`
-        : "Активного незаписанного блюда сейчас нет — общайся свободно или оцени новую еду, если Саня о ней написал.";
+        ? `Последнее блюдо с фото (${isCurDishSaved ? "УЖЕ записано в сегодня" : "не записано"}): ${curDish || "Тарелка"} (~${curKcal} ккал, Б:${curB} Ж:${curF} У:${curU}).`
+        : "Активного блюда с фото сейчас нет — общайся свободно или оцени новую еду, если Саня о ней написал.";
 
     const systemInstruction = `${styleBlock}${avatarCtx.textBlock}${langDirective}
 - Ты общаешься с Саней прямо во вкладке «Вика · Еда» (живой диалог + разбор/пересчёт еды). Будь живой, тёплой и дерзкой, как в основном чате Тренера, БЕЗ сухого канцелярита и без подсчёта слов (N).
 - Учитывай всё из контекста дня: \`today_food\`, \`macro_targets\`, воду, досье (\`dossier.fullText\`), коллаген (~200 г холодца ежедневно), норму 125–150 г белка (~1900–2100 ккал/сут), домашнюю ЭЛЕКТРОПЛИТУ (без газа!) и \`blackout_schedule\` (если \`BLACKOUT_NOW\`, не говори про готовку на плите, если света нет), а также Гавискон при тяжёлой/жирной пище.
 - ${activeDishBlock}
-- Если пользователь уточняет состав/граммы последнего блюда, добавляет/убирает ингредиент или описывает съеденное блюдо — поставь \`"update_dish": true\` и верни ИТОГОВЫЕ обновлённые \`name\`, \`kcal\`, \`b\`, \`f\`, \`u\` (приложение само обновит запись за сегодня без дублей). Если это просто разговор, совет по питанию или вопрос без пересчёта конкретной тарелки — поставь \`"update_dish": false\`, а в \`"reply"\` дай полный живой ответ.
+- Если пользователь уточняет состав/граммы/масло/соус ПОСЛЕДНЕГО БЛЮДА С ФОТО — поставь \`"update_dish": true\`, \`"dish_action": "replace"\` и верни ИТОГОВЫЕ пересчитанные \`name\`, \`kcal\`, \`b\`, \`f\`, \`u\` (приложение аккуратно заменит запись без дублей).
+- Если пользователь говорит, что съел ДРУГУЮ / ДОПОЛНИТЕЛЬНУЮ еду (напр. «ещё съел банан и 2 яйца») — поставь \`"update_dish": true\`, \`"dish_action": "add"\` и верни КБЖУ именно этой новой еды (приложение добавит отдельную запись, не затирая фото!).
+- Если это просто разговор, совет по питанию или вопрос без пересчёта/записи еды — поставь \`"update_dish": false\`, а в \`"reply"\` дай полный живой ответ.
 
 Верни СТРОГО валидный JSON без markdown-обёрток:
 {
   "reply": "живой ответ Вики",
   "update_dish": false,
+  "dish_action": "replace",
   "name": "${escapeHtml(curDish || "Блюдо")}",
   "kcal": ${curKcal},
   "b": ${curB},
@@ -3590,34 +3597,38 @@ ${weeklyData}
 
     let savedFollowUpEvId = "";
     if (shouldUpdateDish) {
-        const prevSavedId = (lastPhotoPayload?.base64 && lastPhotoAnalysisMeta?.savedFoodEventId)
-            ? lastPhotoAnalysisMeta.savedFoodEventId
-            : "";
-        const mergedComment = [lastPhotoPayload?.comment || lastPhotoAnalysisMeta?.userComment || "", msg]
-            .map(s => String(s || "").trim()).filter(Boolean).join("; ").slice(0, 360);
-        if (lastPhotoPayload?.base64) {
+        const rawDishAction = String(parsed.dish_action || "").trim().toLowerCase();
+        const isAddNewMeal = rawDishAction === "add" || !(lastPhotoPayload?.base64 && lastPhotoAnalysisMeta?.savedFoodEventId);
+        const prevSavedId = isAddNewMeal ? "" : (lastPhotoAnalysisMeta?.savedFoodEventId || "");
+        const mergedComment = isAddNewMeal
+            ? String(msg || "").trim().slice(0, 360)
+            : [lastPhotoPayload?.comment || lastPhotoAnalysisMeta?.userComment || "", msg]
+                .map(s => String(s || "").trim()).filter(Boolean).join("; ").slice(0, 360);
+        if (!isAddNewMeal && lastPhotoPayload?.base64) {
             lastPhotoPayload.comment = mergedComment;
             renderPhotoSubmittedCommentChip(mergedComment);
         }
-        const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
-        setVal("foodName", nextName);
-        setVal("foodKcal", nextKcal);
-        setVal("foodB", nextB);
-        setVal("foodF", nextF);
-        setVal("foodU", nextU);
-        setVal("photoFoodNameInput", nextName);
-        setVal("photoFoodKcal", nextKcal);
-        setVal("photoFoodB", nextB);
-        setVal("photoFoodF", nextF);
-        setVal("photoFoodU", nextU);
-        const titleEl = document.getElementById("photoFoodTitle");
-        if (titleEl) titleEl.innerText = nextName;
-        const weightEl = document.getElementById("photoWeightRange");
-        if (weightEl) weightEl.innerText = `⚖️ Пересчёт · ${nextKcal} ккал`;
-        const commentEl = document.getElementById("photoAiComment");
-        if (commentEl) commentEl.innerText = replyText;
-        const cardEl = document.getElementById("photoResultCard");
-        if (cardEl && (curDish || curKcal > 0 || nextKcal > 0)) cardEl.style.display = "flex";
+        if (!isAddNewMeal) {
+            const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+            setVal("foodName", nextName);
+            setVal("foodKcal", nextKcal);
+            setVal("foodB", nextB);
+            setVal("foodF", nextF);
+            setVal("foodU", nextU);
+            setVal("photoFoodNameInput", nextName);
+            setVal("photoFoodKcal", nextKcal);
+            setVal("photoFoodB", nextB);
+            setVal("photoFoodF", nextF);
+            setVal("photoFoodU", nextU);
+            const titleEl = document.getElementById("photoFoodTitle");
+            if (titleEl) titleEl.innerText = nextName;
+            const weightEl = document.getElementById("photoWeightRange");
+            if (weightEl) weightEl.innerText = `⚖️ Пересчёт · ${nextKcal} ккал`;
+            const commentEl = document.getElementById("photoAiComment");
+            if (commentEl) commentEl.innerText = replyText;
+            const cardEl = document.getElementById("photoResultCard");
+            if (cardEl && (curDish || curKcal > 0 || nextKcal > 0)) cardEl.style.display = "flex";
+        }
 
         savedFollowUpEvId = autoRecordOrUpdatePhotoFood({
             name: nextName,
@@ -3627,13 +3638,13 @@ ${weeklyData}
             u: nextU,
             note: mergedComment,
             extraMeta: {
-                source: prevSavedId ? "photo_followup_update" : "photo_followup",
+                source: isAddNewMeal ? "photo_followup_add" : "photo_followup_update",
                 photographerVerdict: replyText.slice(0, 320)
             },
             replaceEventId: prevSavedId,
             isUpdate: Boolean(prevSavedId)
         });
-        if (lastPhotoAnalysisMeta) {
+        if (!isAddNewMeal && lastPhotoAnalysisMeta) {
             lastPhotoAnalysisMeta.name = nextName;
             lastPhotoAnalysisMeta.kcal = nextKcal;
             lastPhotoAnalysisMeta.b = nextB;
@@ -5499,6 +5510,15 @@ window.clearAiRuntimeState = () => {
     lastPhotoPayload = null;
     lastPhotoAnalysisMeta = null;
     window.lastAiFoodPrediction = null;
+    if (typeof renderPhotoSubmittedCommentChip === "function") renderPhotoSubmittedCommentChip("");
+    if (typeof syncPhotoSavedStatusUI === "function") syncPhotoSavedStatusUI(false, 0, "unsaved");
+    if (typeof syncPhotoComposerModeHint === "function") syncPhotoComposerModeHint();
+    const pCard = document.getElementById("photoResultCard");
+    if (pCard) pCard.style.display = "none";
+    const pWrap = document.getElementById("photoPreviewWrap");
+    if (pWrap) pWrap.style.display = "none";
+    const pImg = document.getElementById("photoPreviewImg");
+    if (pImg) pImg.removeAttribute("src");
     Object.keys(lastAutoFetchedKey).forEach(k => { lastAutoFetchedKey[k] = ""; });
     Object.keys(discoveredModelCatalogCache).forEach(k => { discoveredModelCatalogCache[k] = {}; });
     unsupportedReasoningEffortPairs.clear();

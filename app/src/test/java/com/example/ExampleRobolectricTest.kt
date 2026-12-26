@@ -7306,6 +7306,8 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(aiJs.contains("function autoRecordOrUpdatePhotoFood("))
     org.junit.Assert.assertTrue(aiJs.contains("window.undoAutoSavedPhotoFood ="))
     org.junit.Assert.assertTrue(aiJs.contains("skipPotDeduction"))
+    org.junit.Assert.assertTrue(aiJs.contains("\"dish_action\": \"add\""))
+    org.junit.Assert.assertTrue(aiJs.contains("✅ в БЖУ"))
   }
 
   @Test
