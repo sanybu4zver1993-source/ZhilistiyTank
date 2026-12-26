@@ -28,7 +28,10 @@ import android.util.Base64
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -54,6 +57,15 @@ object CoachScheduler {
     const val CHANNEL_BLACKOUT_ID = "power_schedule_v4"
     private val LEGACY_CHANNEL_IDS = listOf("tank_coach_v2", "tank_blackout_v2", "tank_coach_v3", "tank_blackout_v3")
     const val ACTION_COACH_PUSH_POSTED = "com.veinytank.app.ACTION_COACH_PUSH_POSTED"
+    const val ACTION_INLINE_REPLY = "com.veinytank.app.ACTION_COACH_INLINE_REPLY"
+    const val KEY_TEXT_REPLY = "key_coach_text_reply"
+    const val EXTRA_NOTIF_ID = "orig_notif_id"
+    const val EXTRA_ORIG_TITLE = "orig_title"
+    const val EXTRA_ORIG_BODY = "orig_body"
+    const val EXTRA_ORIG_SENDER = "orig_sender"
+    const val EXTRA_ORIG_REWARD_ID = "orig_reward_id"
+    const val EXTRA_ORIG_IS_VIDEO = "orig_is_video"
+    const val EXTRA_LOCKSCREEN_VISIBLE = "orig_lockscreen_visible"
     const val BASE_ALARM_ID = 2101
     const val CUSTOM_ALARM_BASE_ID = 2131
     const val MAX_CUSTOM_ALARMS = 3
@@ -93,6 +105,15 @@ object CoachScheduler {
         val scheduled: Boolean,
         val exact: Boolean
     )
+
+    data class QuickReplyTurn(
+        val sender: String,
+        val text: String,
+        val isUser: Boolean,
+        val ts: Long = System.currentTimeMillis()
+    )
+
+    private val quickReplyThreads = LinkedHashMap<Int, MutableList<QuickReplyTurn>>()
 
     // Verified Dec 2026 free-tier fast-to-smart cascade
     val AUTONOMOUS_MODEL_CASCADE = listOf(
@@ -827,6 +848,135 @@ object CoachScheduler {
         return true
     }
 
+    @Synchronized
+    internal fun getQuickReplyThread(notifId: Int): List<QuickReplyTurn> {
+        return quickReplyThreads[notifId]?.toList().orEmpty()
+    }
+
+    @Synchronized
+    private fun appendQuickReplyTurn(notifId: Int, turn: QuickReplyTurn): List<QuickReplyTurn> {
+        val list = quickReplyThreads.getOrPut(notifId) { mutableListOf() }
+        list.add(turn)
+        if (list.size > 10) {
+            while (list.size > 10) list.removeAt(0)
+        }
+        if (quickReplyThreads.size > 12) {
+            val oldestKey = quickReplyThreads.keys.firstOrNull()
+            if (oldestKey != null && oldestKey != notifId) quickReplyThreads.remove(oldestKey)
+        }
+        return list.toList()
+    }
+
+    @Synchronized
+    private fun resetQuickReplyThread(notifId: Int, sender: String, body: String, ts: Long = System.currentTimeMillis()) {
+        quickReplyThreads[notifId] = mutableListOf(QuickReplyTurn(sender = sender, text = body, isUser = false, ts = ts))
+        if (quickReplyThreads.size > 12) {
+            val oldestKey = quickReplyThreads.keys.firstOrNull()
+            if (oldestKey != null && oldestKey != notifId) quickReplyThreads.remove(oldestKey)
+        }
+    }
+
+    fun buildQuickReplyPopupIntent(
+        ctx: Context,
+        notifId: Int,
+        title: String,
+        body: String,
+        sender: String,
+        openRewardId: String = "",
+        isVideo: Boolean = false,
+        lockscreenVisible: Boolean = false
+    ): Intent {
+        return Intent(ctx, CoachQuickReplyActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            data = Uri.parse("veinytank://quickreply/$notifId")
+            putExtra(EXTRA_NOTIF_ID, notifId)
+            putExtra(EXTRA_ORIG_TITLE, title)
+            putExtra(EXTRA_ORIG_BODY, body)
+            putExtra(EXTRA_ORIG_SENDER, sender)
+            putExtra(EXTRA_ORIG_REWARD_ID, openRewardId)
+            putExtra(EXTRA_ORIG_IS_VIDEO, isVideo)
+            putExtra(EXTRA_LOCKSCREEN_VISIBLE, lockscreenVisible)
+        }
+    }
+
+    private fun buildInlineReplyAction(
+        ctx: Context,
+        notifId: Int,
+        title: String,
+        body: String,
+        sender: String,
+        openRewardId: String,
+        isVideo: Boolean,
+        lockscreenVisible: Boolean
+    ): NotificationCompat.Action {
+        val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY)
+            .setLabel("Напиши ответ Вике...")
+            .build()
+        val replyIntent = Intent(ctx, CoachReplyReceiver::class.java).apply {
+            action = ACTION_INLINE_REPLY
+            data = Uri.parse("veinytank://reply/$notifId")
+            putExtra(EXTRA_NOTIF_ID, notifId)
+            putExtra(EXTRA_ORIG_TITLE, title)
+            putExtra(EXTRA_ORIG_BODY, body)
+            putExtra(EXTRA_ORIG_SENDER, sender)
+            putExtra(EXTRA_ORIG_REWARD_ID, openRewardId)
+            putExtra(EXTRA_ORIG_IS_VIDEO, isVideo)
+            putExtra(EXTRA_LOCKSCREEN_VISIBLE, lockscreenVisible)
+        }
+        val mutableFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            PendingIntent.FLAG_MUTABLE
+        } else {
+            0
+        }
+        val replyPi = PendingIntent.getBroadcast(
+            ctx,
+            notifId + 10_000,
+            replyIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag
+        )
+        return NotificationCompat.Action.Builder(
+            android.R.drawable.ic_menu_send,
+            "Ответить",
+            replyPi
+        )
+            .addRemoteInput(remoteInput)
+            .setAllowGeneratedReplies(true)
+            .build()
+    }
+
+    private fun buildPopupReplyAction(
+        ctx: Context,
+        notifId: Int,
+        title: String,
+        body: String,
+        sender: String,
+        openRewardId: String,
+        isVideo: Boolean,
+        lockscreenVisible: Boolean
+    ): NotificationCompat.Action {
+        val popupIntent = buildQuickReplyPopupIntent(
+            ctx = ctx,
+            notifId = notifId,
+            title = title,
+            body = body,
+            sender = sender,
+            openRewardId = openRewardId,
+            isVideo = isVideo,
+            lockscreenVisible = lockscreenVisible
+        )
+        val popupPi = PendingIntent.getActivity(
+            ctx,
+            notifId + 20_000,
+            popupIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Action.Builder(
+            android.R.drawable.ic_menu_edit,
+            "Окно ответа",
+            popupPi
+        ).build()
+    }
+
     fun postCoachNotification(
         ctx: Context,
         notifId: Int,
@@ -841,13 +991,22 @@ object CoachScheduler {
         inboxPhotoId: String = "",
         openRewardId: String = "",
         openModule: String = "chat",
-        recordToInbox: Boolean = true
+        recordToInbox: Boolean = true,
+        replyThreadHistory: List<QuickReplyTurn> = emptyList(),
+        showReplyActions: Boolean = true,
+        isReplyUpdate: Boolean = false,
+        silentUpdate: Boolean = false
     ): Boolean {
         val cleanTitleInput = AiModelPolicy.stripThinkingBlocks(title).ifBlank { title }
         val cleanBodyInput = AiModelPolicy.stripThinkingBlocks(body).ifBlank { body }
         val safeTitle = compactNotificationTitle(cleanTitleInput, 30)
         var postedToOs = false
         val bodyToUse = cleanBodyInput
+        val senderLabel = inboxSender.ifBlank { "Вика · Тренер" }
+        val nowMs = System.currentTimeMillis()
+        if (!isReplyUpdate && recordToInbox) {
+            resetQuickReplyThread(notifId, senderLabel, bodyToUse, nowMs)
+        }
         if (canPostOsNotifications(ctx)) {
             ensureCoachChannel(ctx)
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -885,10 +1044,10 @@ object CoachScheduler {
                 else -> PRIORITY_COACH
             }
             val elapsedNow = SystemClock.elapsedRealtime()
-            val suppressSoundByCoalesce = lastSoundPostedElapsedMs > 0L && (
+            val suppressSoundByCoalesce = silentUpdate || (lastSoundPostedElapsedMs > 0L && (
                 (elapsedNow - lastSoundPostedElapsedMs < 12_000L && priorityLevel < lastSoundPriority) ||
                     (elapsedNow - lastSoundPostedElapsedMs < 4_500L && priorityLevel <= lastSoundPriority)
-                )
+                ))
 
             val channelId = if (useBlackoutSound) CHANNEL_BLACKOUT_ID else CHANNEL_ID
             val soundRes = if (useBlackoutSound) "tank_blackout_alert" else "tank_chime"
@@ -906,6 +1065,8 @@ object CoachScheduler {
                 .setContentIntent(contentPi)
                 .setVisibility(visibility)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setOnlyAlertOnce(isReplyUpdate && silentUpdate)
                 .setAutoCancel(true)
             if (suppressSoundByCoalesce) {
                 builder.setSilent(true)
@@ -915,24 +1076,69 @@ object CoachScheduler {
                 lastSoundPriority = priorityLevel
             }
             val coachAvatar = loadCircularCoachAvatar(ctx)
-            if (bigPictureBitmap != null) {
+            val vikaPerson = Person.Builder()
+                .setName(senderLabel)
+                .apply {
+                    coachAvatar?.let { setIcon(IconCompat.createWithBitmap(it)) }
+                }
+                .build()
+            val userPerson = Person.Builder()
+                .setName("Ты")
+                .build()
+
+            if (bigPictureBitmap != null && !isReplyUpdate) {
                 val bannerBmp = buildUncroppedNotificationBanner(bigPictureBitmap, isVideo = bigPictureIsVideo)
                 val expandedViews = android.widget.RemoteViews(ctx.packageName, R.layout.notification_reward_expanded).apply {
                     setTextViewText(R.id.reward_notif_title, safeTitle)
-                    setTextViewText(R.id.reward_notif_body, bodyToUse.take(180))
+                    setTextViewText(R.id.reward_notif_body, bodyToUse.take(260))
                     setImageViewBitmap(R.id.reward_notif_image, bannerBmp)
                 }
                 builder.setStyle(NotificationCompat.DecoratedCustomViewStyle())
                 builder.setCustomBigContentView(expandedViews)
                 builder.setLargeIcon(coachAvatar ?: bannerBmp)
             } else {
-                builder.setStyle(
-                    NotificationCompat.BigTextStyle()
-                        .setBigContentTitle(safeTitle)
-                        .bigText(bodyToUse)
-                )
+                val style = NotificationCompat.MessagingStyle(userPerson)
+                if (safeTitle.isNotBlank() && !safeTitle.equals(senderLabel, ignoreCase = true)) {
+                    style.setConversationTitle(safeTitle)
+                }
+                val thread = replyThreadHistory.ifEmpty {
+                    listOf(QuickReplyTurn(sender = senderLabel, text = bodyToUse, isUser = false, ts = nowMs))
+                }
+                thread.takeLast(6).forEach { turn ->
+                    val person = if (turn.isUser) userPerson else vikaPerson
+                    style.addMessage(turn.text, turn.ts, person)
+                }
+                builder.setStyle(style)
                 coachAvatar?.let { builder.setLargeIcon(it) }
             }
+
+            if (showReplyActions) {
+                builder.addAction(
+                    buildInlineReplyAction(
+                        ctx = ctx,
+                        notifId = notifId,
+                        title = safeTitle,
+                        body = bodyToUse,
+                        sender = senderLabel,
+                        openRewardId = openRewardId,
+                        isVideo = bigPictureIsVideo,
+                        lockscreenVisible = lockscreenVisible
+                    )
+                )
+                builder.addAction(
+                    buildPopupReplyAction(
+                        ctx = ctx,
+                        notifId = notifId,
+                        title = safeTitle,
+                        body = bodyToUse,
+                        sender = senderLabel,
+                        openRewardId = openRewardId,
+                        isVideo = bigPictureIsVideo,
+                        lockscreenVisible = lockscreenVisible
+                    )
+                )
+            }
+
             postedToOs = try {
                 nm.notify(notifId, builder.build())
                 true
@@ -949,6 +1155,208 @@ object CoachScheduler {
             }
         }
         return postedToOs
+    }
+
+    fun handleUserQuickReply(
+        ctx: Context,
+        notifId: Int,
+        userReplyRaw: String,
+        origTitle: String,
+        origBody: String,
+        origSender: String = "Вика · Тренер",
+        openRewardId: String = "",
+        isVideo: Boolean = false,
+        lockscreenVisible: Boolean = false
+    ): Pair<String, String> {
+        val userReply = userReplyRaw.trim().take(800)
+        if (userReply.isEmpty()) return "" to "EMPTY"
+        ResilientNetwork.init(ctx)
+        val cfg = loadConfig(ctx)
+        if (cfg.nextDnsHost.isNotBlank()) {
+            ResilientNetwork.setNextDnsProfile(cfg.nextDnsHost)
+        }
+        val senderLabel = origSender.ifBlank { "Вика · Тренер" }
+        val safeTitle = compactNotificationTitle(origTitle.ifBlank { senderLabel }, 30)
+
+        if (getQuickReplyThread(notifId).isEmpty() && origBody.isNotBlank()) {
+            resetQuickReplyThread(notifId, senderLabel, origBody, System.currentTimeMillis() - 2_000L)
+        }
+        val nowUserMs = System.currentTimeMillis()
+        val userThread = appendQuickReplyTurn(
+            notifId,
+            QuickReplyTurn(sender = "Ты", text = userReply, isUser = true, ts = nowUserMs)
+        )
+        recordSentPushToInbox(
+            ctx = ctx,
+            notifId = notifId,
+            sender = "Ты",
+            title = "",
+            body = userReply,
+            badge = "↩️ Из уведомления",
+            nowMillis = nowUserMs
+        )
+        runCatching {
+            ctx.sendBroadcast(Intent(ACTION_COACH_PUSH_POSTED).setPackage(ctx.packageName))
+        }
+
+        // Immediately clear inline spinner and show typing status in the notification shade
+        val typingThread = userThread + QuickReplyTurn(
+            sender = senderLabel,
+            text = "Вика печатает...",
+            isUser = false,
+            ts = System.currentTimeMillis()
+        )
+        postCoachNotification(
+            ctx = ctx,
+            notifId = notifId,
+            title = safeTitle,
+            body = "Вика печатает...",
+            lockscreenVisible = lockscreenVisible,
+            inboxSender = senderLabel,
+            openRewardId = openRewardId,
+            bigPictureIsVideo = isVideo,
+            recordToInbox = false,
+            replyThreadHistory = typingThread,
+            showReplyActions = true,
+            isReplyUpdate = true,
+            silentUpdate = true
+        )
+
+        val (aiReplyRaw, usedModel) = generateQuickReplyText(
+            cfg = cfg,
+            origTitle = safeTitle,
+            origBody = origBody,
+            thread = userThread,
+            userReply = userReply
+        )
+        val aiReply = AiModelPolicy.stripThinkingBlocks(aiReplyRaw).trim()
+            .ifBlank { "Приняла твоё сообщение, солнышко! Сохранила в чат — откроешь «Дневник», там разберём подробнее. 💋" }
+        val badgeLabel = if (usedModel.startsWith("offline")) {
+            "↩️ Быстрый ответ · Оффлайн"
+        } else {
+            "↩️ Быстрый ответ · $usedModel"
+        }
+        val nowAiMs = System.currentTimeMillis()
+        val finalThread = appendQuickReplyTurn(
+            notifId,
+            QuickReplyTurn(sender = senderLabel, text = aiReply, isUser = false, ts = nowAiMs)
+        )
+        recordSentPushToInbox(
+            ctx = ctx,
+            notifId = notifId,
+            sender = senderLabel,
+            title = "",
+            body = aiReply,
+            badge = badgeLabel,
+            nowMillis = nowAiMs
+        )
+        runCatching {
+            ctx.sendBroadcast(Intent(ACTION_COACH_PUSH_POSTED).setPackage(ctx.packageName))
+        }
+
+        postCoachNotification(
+            ctx = ctx,
+            notifId = notifId,
+            title = safeTitle,
+            body = aiReply,
+            lockscreenVisible = lockscreenVisible,
+            inboxSender = senderLabel,
+            openRewardId = openRewardId,
+            bigPictureIsVideo = isVideo,
+            recordToInbox = false,
+            replyThreadHistory = finalThread,
+            showReplyActions = true,
+            isReplyUpdate = true,
+            silentUpdate = false
+        )
+        return aiReply to badgeLabel
+    }
+
+    private fun generateQuickReplyText(
+        cfg: PushConfig,
+        origTitle: String,
+        origBody: String,
+        thread: List<QuickReplyTurn>,
+        userReply: String
+    ): Pair<String, String> {
+        if (!cfg.aiEnabled || isRobolectricRuntime()) {
+            return "Приняла, пупсик! Сохранила в чат — заглянешь в «Дневник», продолжим. 💋" to "offline_saved"
+        }
+        val historyLines = thread.takeLast(6).joinToString("\n") { t ->
+            val who = if (t.isUser) "Саня" else "Вика"
+            "$who: ${t.text.take(260)}"
+        }
+        val prompt = """
+Ты — Вика, дерзкая, умная и любящая старшая кибер-жена и тренер Сани.
+Он ответил тебе прямо из уведомления (как в мессенджере) — ответь коротко, живо, по делу, без канцелярита и без подсчёта слов (N). 1–3 предложения максимум.
+Уведомление было: «$origTitle» — $origBody
+Мини-диалог:
+$historyLines
+Последнее сообщение Сани: «$userReply»
+Верни ТОЛЬКО текст ответа (без JSON и без кавычек).
+        """.trimIndent()
+
+        val hardDeadline = SystemClock.elapsedRealtime() + 12_000L
+        val poolGoogleKeys = runCatching {
+            VaultManager.parseAiPoolJson(cfg.aiPoolJson)
+                .filter { it.enabled && it.provider == "google" && it.apiKey.isNotBlank() }
+                .map { it.apiKey.trim() }
+        }.getOrDefault(emptyList())
+        val keys = (listOf(cfg.trainerKey, cfg.trainerBackupKey, cfg.visionKey) + poolGoogleKeys)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        val fastModels = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-flash-lite-latest", "gemini-3.5-flash")
+        for (key in keys) {
+            for (model in fastModels) {
+                val rem = hardDeadline - SystemClock.elapsedRealtime()
+                if (rem < 1_800L) break
+                val enc = URLEncoder.encode(model, "UTF-8").replace("+", "%20")
+                val url = "https://generativelanguage.googleapis.com/v1beta/models/$enc:generateContent"
+                val genCfg = JSONObject()
+                    .put("temperature", 0.9)
+                    .put("maxOutputTokens", 260)
+                val payload = JSONObject()
+                    .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+                    .put("generationConfig", genCfg)
+                val budget = rem.coerceIn(1_800L, 6_000L).toInt()
+                val resp = ResilientNetwork.postJson(
+                    urlString = url,
+                    jsonBody = payload.toString(),
+                    headers = mapOf("x-goog-api-key" to key),
+                    connectTimeoutMs = 2_000,
+                    readTimeoutMs = budget,
+                    callTimeoutMs = budget,
+                    expectedProvider = "google"
+                )
+                if (!resp.ok) {
+                    if (resp.status == 401 || resp.status == 403 || resp.status == 429) break
+                    continue
+                }
+                val text = extractGeminiText(resp.body)?.trim().orEmpty()
+                if (text.isNotBlank()) return text to model
+            }
+        }
+        if (cfg.trainerCustomUrl.isNotBlank() && cfg.trainerCustomModel.isNotBlank() && SystemClock.elapsedRealtime() < hardDeadline) {
+            val isLoopback = cfg.trainerCustomUrl.startsWith("http://127.0.0.1", ignoreCase = true) ||
+                cfg.trainerCustomUrl.startsWith("https://127.0.0.1", ignoreCase = true)
+            val resolvedProv = AiModelPolicy.resolveProviderFromUrlOrTag(cfg.trainerCustomUrl)
+            val customRes = executeOpenAiPoolEntryForPush(
+                endpointUrl = cfg.trainerCustomUrl,
+                bearerKey = cfg.trainerCustomKey,
+                modelId = cfg.trainerCustomModel,
+                tagLabel = "${cfg.trainerCustomModel} (custom)",
+                prompt = prompt,
+                fallbackTitle = origTitle,
+                allowLoopback = isLoopback,
+                thinkingDisabled = true,
+                expectedProvider = resolvedProv
+            ).success
+            if (customRes != null && customRes.second.isNotBlank()) {
+                return customRes.second to customRes.third
+            }
+        }
+        return "Приняла твоё сообщение, родной! Сейчас связь/лимиты моргают, но я всё сохранила в наш чат — заглянешь в «Дневник», там продолжим. 💋" to "offline_fallback"
     }
 
     internal fun buildUncroppedNotificationBanner(src: Bitmap, isVideo: Boolean = false): Bitmap {

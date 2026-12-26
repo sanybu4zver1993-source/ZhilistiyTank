@@ -100,6 +100,16 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
 
+        <activity
+            android:name=".CoachQuickReplyActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:label="@string/quick_reply_activity_label"
+            android:windowSoftInputMode="adjustResize|stateVisible"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:theme="@style/Theme.VeinyTank.QuickReply" />
+
         <service
             android:name=".VikaCallService"
             android:exported="false"
@@ -150,6 +160,10 @@
 
         <receiver
             android:name=".TankAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".CoachReplyReceiver"
             android:exported="false" />
 
         <receiver

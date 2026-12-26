@@ -1310,25 +1310,90 @@ window.deleteCustomExerciseUI = (id) => {
     showToast("🗑 Упражнение удалено");
 };
 
+function markWorkoutDayAndDuration(day, addDurationSec = 0) {
+    if (!day) return;
+    if (!Array.isArray(AppState.workoutDays)) AppState.workoutDays = [];
+    if (!AppState.workoutDays.includes(day)) {
+        AppState.workoutDays.push(day);
+    }
+    if (!AppState.dailyHistory || typeof AppState.dailyHistory !== "object") {
+        AppState.dailyHistory = {};
+    }
+    const prev = AppState.dailyHistory[day] || {};
+    const nextDur = Math.max(0, Math.round((Number(prev.workoutSec) || 0) + Math.max(0, Number(addDurationSec) || 0)));
+    AppState.dailyHistory[day] = Object.assign({}, prev, {
+        workout: true,
+        workoutSec: nextDur
+    });
+}
+
+window.getWorkoutLogWhenAndDuration = ({ clearAfter = false } = {}) => {
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    const dEl = document.getElementById("workoutLogDateInput");
+    const tEl = document.getElementById("workoutLogTimeInput");
+    const mEl = document.getElementById("workoutLogDurationMin");
+    const dateVal = String(dEl?.value || "").trim();
+    const timeVal = String(tEl?.value || "").trim();
+    const durMinRaw = parseInt(String(mEl?.value || "").trim(), 10);
+    const durationMin = (Number.isFinite(durMinRaw) && durMinRaw > 0 && durMinRaw <= 300) ? durMinRaw : 0;
+    const durationSec = durationMin * 60;
+    const when = window.buildTimestampForDayTime
+        ? window.buildTimestampForDayTime(dateVal || null, timeVal || null)
+        : {
+            day: dateVal || today,
+            time: timeVal || new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }),
+            ts: Date.now(),
+            iso: new Date().toISOString()
+        };
+    const isToday = when.day === today;
+    const isCustom = Boolean(dateVal || timeVal || durationMin > 0);
+    const hasCustomDateOrTime = Boolean(dateVal || timeVal);
+    if (clearAfter) {
+        if (dEl) dEl.value = "";
+        if (tEl) tEl.value = "";
+        if (mEl) mEl.value = "";
+    }
+    const labelParts = [];
+    if (!isToday) labelParts.push(when.day.slice(5));
+    if (hasCustomDateOrTime || !isToday) labelParts.push(when.time);
+    if (durationMin > 0) labelParts.push(`${durationMin} мин`);
+    return {
+        when,
+        durationMin,
+        durationSec,
+        isToday,
+        isCustom,
+        hasCustomDateOrTime,
+        label: labelParts.join(" · ")
+    };
+};
+
 window.logCustomExerciseUI = (id) => {
     if (!window.assertVaultUnlocked()) return;
     if (window.checkDailyReset) window.checkDailyReset();
     const ex = (AppState.customExercises || []).find(x => x.id === id);
     if (!ex) return;
     window.haptic(40);
-    const today = window.todayKey();
-    if (!AppState.workoutDays.includes(today)) {
-        AppState.workoutDays.push(today);
-    }
+    const meta = window.getWorkoutLogWhenAndDuration({ clearAfter: true });
+    const targetDay = meta.when.day;
+    markWorkoutDayAndDuration(targetDay, meta.durationSec);
     const detail = `${ex.sets}×${ex.reps || "10"}`;
-    window.logEvent("custom_exercise", { id: ex.id, name: ex.name, detail });
-    window.logEvent("workout", { date: today, kind: "custom_exercise", note: `${ex.name} (${detail})` });
+    const durNote = meta.durationMin > 0 ? ` · ${meta.durationMin} мин` : "";
+    window.logEvent("custom_exercise", { id: ex.id, name: ex.name, detail, time: meta.when.time }, meta.when);
+    window.logEvent("workout", {
+        date: targetDay,
+        time: meta.when.time,
+        durationSec: meta.durationSec,
+        kind: "custom_exercise",
+        note: `${ex.name} (${detail})${durNote}`
+    }, meta.when);
     window.calculateRecoveryScore();
     window.renderHeatmap();
     if (window.renderDailyStatsLog) window.renderDailyStatsLog();
     saveUIState();
     if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
-    showToast(`✅ Зачтено: ${ex.name} (${detail})`);
+    const whenTag = meta.label ? ` [${meta.label}]` : "";
+    showToast(`✅ Зачтено: ${ex.name} (${detail})${whenTag}`);
 };
 
 window.addRep = (intensity = "normal") => {
@@ -1342,16 +1407,23 @@ window.completeWorkout = () => {
     if (!window.assertVaultUnlocked()) return;
     if (window.checkDailyReset) window.checkDailyReset();
     window.haptic(60);
-    const today = window.todayKey();
-    if (!AppState.workoutDays.includes(today)) {
-        AppState.workoutDays.push(today);
-    }
-    window.logEvent("workout", { date: today });
+    const meta = window.getWorkoutLogWhenAndDuration({ clearAfter: true });
+    const targetDay = meta.when.day;
+    markWorkoutDayAndDuration(targetDay, meta.durationSec);
+    const note = meta.durationMin > 0 ? `Тренировка (${meta.durationMin} мин)` : "";
+    window.logEvent("workout", {
+        date: targetDay,
+        time: meta.when.time,
+        durationSec: meta.durationSec,
+        note
+    }, meta.when);
     window.calculateRecoveryScore();
     window.renderHeatmap();
+    if (window.renderDailyStatsLog) window.renderDailyStatsLog();
     saveUIState();
     if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
-    showToast("🏋️ Тренировка закрыта и отмечена в календаре!");
+    const whenTag = meta.label ? ` (${meta.label})` : "";
+    showToast(`🏋️ Тренировка закрыта и отмечена в календаре${whenTag}!`);
 };
 
 window.logJeffComplexDoneUI = () => {
@@ -1359,37 +1431,42 @@ window.logJeffComplexDoneUI = () => {
     if (window.checkDailyReset) window.checkDailyReset();
     window.haptic(50);
     const today = window.todayKey();
-    if (!Array.isArray(AppState.workoutDays)) AppState.workoutDays = [];
-    if (!AppState.workoutDays.includes(today)) {
-        AppState.workoutDays.push(today);
+    const meta = window.getWorkoutLogWhenAndDuration({ clearAfter: true });
+    const targetDay = meta.when.day;
+    markWorkoutDayAndDuration(targetDay, meta.durationSec);
+    if (meta.isToday) {
+        const nowTime = meta.when.time || new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        if (!AppState.dailyComment || AppState.dailyComment.day !== today) {
+            AppState.dailyComment = {
+                day: today,
+                text: "",
+                doneTags: [],
+                updatedAtTime: nowTime,
+                skipCompleted: AppState.dailyComment?.skipCompleted !== false
+            };
+        }
+        if (!Array.isArray(AppState.dailyComment.doneTags)) AppState.dailyComment.doneTags = [];
+        if (!AppState.dailyComment.doneTags.includes("jeff")) {
+            AppState.dailyComment.doneTags.push("jeff");
+        }
+        AppState.dailyComment.updatedAtTime = nowTime;
     }
-    const nowTime = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-    if (!AppState.dailyComment || AppState.dailyComment.day !== today) {
-        AppState.dailyComment = {
-            day: today,
-            text: "",
-            doneTags: [],
-            updatedAtTime: nowTime,
-            skipCompleted: AppState.dailyComment?.skipCompleted !== false
-        };
-    }
-    if (!Array.isArray(AppState.dailyComment.doneTags)) AppState.dailyComment.doneTags = [];
-    if (!AppState.dailyComment.doneTags.includes("jeff")) {
-        AppState.dailyComment.doneTags.push("jeff");
-    }
-    AppState.dailyComment.updatedAtTime = nowTime;
+    const durNote = meta.durationMin > 0 ? ` (${meta.durationMin} мин)` : "";
     window.logEvent("workout", {
-        date: today,
+        date: targetDay,
+        time: meta.when.time,
+        durationSec: meta.durationSec,
         kind: "jeff_complex",
-        note: "Комплекс Джеффа (суглобы + сколиоз + пресс)"
-    });
+        note: `Комплекс Джеффа (суглобы + сколиоз + пресс)${durNote}`
+    }, meta.when);
     window.calculateRecoveryScore();
     window.renderHeatmap();
     if (window.renderDailyDoneChips) window.renderDailyDoneChips();
     if (window.renderDailyStatsLog) window.renderDailyStatsLog();
     saveUIState();
     if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
-    showToast("🦴 Комплекс Джеффа (суглобы + сколиоз + пресс) зачтён!");
+    const whenTag = meta.label ? ` [${meta.label}]` : "";
+    showToast(`🦴 Комплекс Джеффа (суглобы + сколиоз + пресс) зачтён${whenTag}!`);
 };
 
 // --- Squat Plan (Неумывакин-гибрид) & Weekly Split Editor ---
@@ -1603,18 +1680,26 @@ window.logSquatWorkout = () => {
     window.haptic(50);
     const wp = ensureWorkoutPlanState();
     const wk = wp.currentWeek || 1;
-    const today = window.todayKey();
-    if (!AppState.workoutDays.includes(today)) {
-        AppState.workoutDays.push(today);
-    }
-    const note = `Приседания Неумывакина (темп 3-3-1-3 · Неделя ${wk})`;
-    window.logEvent("workout", { date: today, kind: "squats_neumyvakin", week: wk, note });
+    const meta = window.getWorkoutLogWhenAndDuration({ clearAfter: true });
+    const targetDay = meta.when.day;
+    markWorkoutDayAndDuration(targetDay, meta.durationSec);
+    const durNote = meta.durationMin > 0 ? ` · ${meta.durationMin} мин` : "";
+    const note = `Приседания Неумывакина (темп 3-3-1-3 · Неделя ${wk})${durNote}`;
+    window.logEvent("workout", {
+        date: targetDay,
+        time: meta.when.time,
+        durationSec: meta.durationSec,
+        kind: "squats_neumyvakin",
+        week: wk,
+        note
+    }, meta.when);
     window.calculateRecoveryScore();
     window.renderHeatmap();
     if (window.renderDailyStatsLog) window.renderDailyStatsLog();
     saveUIState();
     if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
-    showToast(`🦵 Засчитано: ${note}`);
+    const whenTag = meta.label ? ` [${meta.label}]` : "";
+    showToast(`🦵 Засчитано: ${note}${whenTag}`);
 };
 
 // --- Interactive Squat Hybrid Tempo Pacer (3s down -> 3s pause -> 1s up -> 3s pause + 2m rest) ---

@@ -7308,6 +7308,102 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(aiJs.contains("skipPotDeduction"))
     org.junit.Assert.assertTrue(aiJs.contains("\"dish_action\": \"add\""))
     org.junit.Assert.assertTrue(aiJs.contains("✅ в БЖУ"))
+
+    val sabJs = java.io.File("src/main/assets/sab_program.js").let { if (it.exists()) it.readText() else java.io.File("app/src/main/assets/sab_program.js").readText() }
+    val appJs = java.io.File("src/main/assets/app.js").let { if (it.exists()) it.readText() else java.io.File("app/src/main/assets/app.js").readText() }
+    org.junit.Assert.assertTrue(sabJs.contains("function ensureWorkoutDayMarked("))
+    org.junit.Assert.assertTrue(sabJs.contains("ensureWorkoutDayMarked(day, durSec)"))
+    org.junit.Assert.assertTrue(sabJs.contains("ensureWorkoutDayMarked(today, 0)"))
+    org.junit.Assert.assertTrue(sabJs.contains("name: exTitle"))
+    org.junit.Assert.assertTrue(appJs.contains("workoutSecTotal"))
+    org.junit.Assert.assertTrue(appJs.contains("workoutExCount"))
+    org.junit.Assert.assertTrue(appJs.contains("sabDayLogsObj"))
+
+    // 4. Live header clock + workout backdating inputs/helpers + explicit meal/workout time parsing
+    val cnsJs = java.io.File("src/main/assets/cns_biometrics.js").let { if (it.exists()) it.readText() else java.io.File("app/src/main/assets/cns_biometrics.js").readText() }
+    org.junit.Assert.assertTrue(indexHtml.contains("id=\"liveHeaderClock\""))
+    org.junit.Assert.assertTrue(indexHtml.contains("id=\"workoutLogDateInput\""))
+    org.junit.Assert.assertTrue(indexHtml.contains("id=\"workoutLogTimeInput\""))
+    org.junit.Assert.assertTrue(indexHtml.contains("id=\"workoutLogDurationMin\""))
+    org.junit.Assert.assertTrue(appJs.contains("window.startLiveHeaderClock ="))
+    org.junit.Assert.assertTrue(appJs.contains("customWhen = null"))
+    org.junit.Assert.assertTrue(cnsJs.contains("window.getWorkoutLogWhenAndDuration ="))
+    org.junit.Assert.assertTrue(aiJs.contains("function resolveMealWhenFromAiAndText("))
+    org.junit.Assert.assertTrue(aiJs.contains("\"durationMin\":0"))
+    org.junit.Assert.assertTrue(sabJs.contains("getWorkoutLogWhenAndDuration"))
+  }
+
+  @Test
+  fun notificationMessagingStyle_inlineRemoteInput_andQuickReplyPopup_work() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+    val shadowNm = org.robolectric.Shadows.shadowOf(nm)
+    CoachScheduler.testForceNotificationsDisabled = false
+    CoachScheduler.popPendingChatMessages(context)
+    nm.cancelAll()
+
+    val notifId = 4955
+    val posted = CoachScheduler.postCoachNotification(
+      ctx = context,
+      notifId = notifId,
+      title = "Проверка воды",
+      body = "Как ты, солнышко? Воду пил сегодня?",
+      lockscreenVisible = true,
+      inboxSender = "Вика · Тренер",
+      openModule = "chat",
+      recordToInbox = true
+    )
+    org.junit.Assert.assertTrue(posted)
+    val notif = shadowNm.getNotification(notifId)
+    org.junit.Assert.assertNotNull(notif)
+    val actions = notif.actions
+    org.junit.Assert.assertNotNull(actions)
+    org.junit.Assert.assertTrue("Expected at least 2 reply actions", actions.size >= 2)
+    val inlineAction = actions.firstOrNull { it.title?.toString() == "Ответить" }
+    org.junit.Assert.assertNotNull("Missing inline RemoteInput action", inlineAction)
+    org.junit.Assert.assertTrue(
+      "Inline action must attach RemoteInput KEY_TEXT_REPLY",
+      inlineAction!!.remoteInputs?.any { it.resultKey == CoachScheduler.KEY_TEXT_REPLY } == true
+    )
+    val popupAction = actions.firstOrNull { it.title?.toString() == "Окно ответа" }
+    org.junit.Assert.assertNotNull("Missing quick-reply popup action", popupAction)
+    val popupIntent = org.robolectric.Shadows.shadowOf(popupAction!!.actionIntent).savedIntent
+    assertEquals(CoachQuickReplyActivity::class.java.name, popupIntent.component?.className)
+
+    val messagingStyle = androidx.core.app.NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notif)
+    org.junit.Assert.assertNotNull("Text push should use MessagingStyle", messagingStyle)
+    org.junit.Assert.assertTrue(messagingStyle!!.messages.any { it.text?.toString()?.contains("Воду пил") == true })
+
+    // Simulate user replying via RemoteInput or CoachQuickReplyActivity
+    CoachScheduler.popPendingChatMessages(context)
+    val (replyText, _) = CoachScheduler.handleUserQuickReply(
+      ctx = context,
+      notifId = notifId,
+      userReplyRaw = "Да, уже литр бахнул!",
+      origTitle = "Проверка воды",
+      origBody = "Как ты, солнышко? Воду пил сегодня?",
+      origSender = "Вика · Тренер",
+      lockscreenVisible = true
+    )
+    org.junit.Assert.assertTrue(replyText.isNotBlank())
+
+    val pending = CoachScheduler.popPendingChatMessages(context)
+    org.junit.Assert.assertTrue("Expected user + AI messages queued in inbox", pending.length() >= 2)
+    val hasUser = (0 until pending.length()).any {
+      val o = pending.getJSONObject(it)
+      o.optString("sender") == "Ты" && o.optString("body").contains("литр бахнул")
+    }
+    val hasAi = (0 until pending.length()).any {
+      val o = pending.getJSONObject(it)
+      o.optString("sender") == "Вика · Тренер" && o.optString("body").isNotBlank()
+    }
+    org.junit.Assert.assertTrue("Missing user reply in inbox", hasUser)
+    org.junit.Assert.assertTrue("Missing coach reply in inbox", hasAi)
+
+    val updatedNotif = shadowNm.getNotification(notifId)
+    val updatedStyle = androidx.core.app.NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(updatedNotif)
+    org.junit.Assert.assertNotNull(updatedStyle)
+    org.junit.Assert.assertTrue("Thread should retain >= 3 turns", updatedStyle!!.messages.size >= 3)
   }
 
   @Test

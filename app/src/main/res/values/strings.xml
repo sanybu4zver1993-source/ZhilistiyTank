@@ -4,4 +4,5 @@
     <string name="vika_call_activity_label">Входящий вызов</string>
     <string name="stealth_calc_recents_label">Калькулятор</string>
     <string name="native_pvt_activity_label">Тест реакции</string>
+    <string name="quick_reply_activity_label">Быстрый ответ</string>
 </resources>

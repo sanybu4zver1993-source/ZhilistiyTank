@@ -878,32 +878,51 @@
                 clearInterval(workoutSwTickId);
                 workoutSwTickId = null;
             }
-            const durSec = Math.max(1, Math.round(workoutSwElapsedMs / 1000));
+            const swDurSec = Math.max(1, Math.round(workoutSwElapsedMs / 1000));
+            const customMeta = window.getWorkoutLogWhenAndDuration
+                ? window.getWorkoutLogWhenAndDuration({ clearAfter: true })
+                : null;
+            const useCustomWhen = Boolean(customMeta && customMeta.hasCustomDateOrTime);
+            const durSec = (customMeta && customMeta.durationSec > 0) ? customMeta.durationSec : swDurSec;
             const st = ensureState();
-            const day = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+            const day = useCustomWhen ? customMeta.when.day : (window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10));
+            const evWhen = useCustomWhen ? customMeta.when : null;
             const activeDayKey = openDayKey || getTodayCycleKey();
+            const days = buildProgramDays(getCurrentWeek(), getPullOrderLabel());
+            const activeDayObj = days.find(d => d.key === activeDayKey);
+            const dayTitle = activeDayObj ? activeDayObj.title : activeDayKey;
             st.sessionLogs.push({
                 id: "sess_" + Date.now().toString(36),
                 date: day,
+                time: evWhen ? evWhen.time : new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }),
                 dayKey: activeDayKey,
+                dayTitle,
                 week: getCurrentWeek(),
                 order: getPullOrderLabel(),
                 durationSec: durSec,
-                ts: Date.now()
+                ts: evWhen ? evWhen.ts : Date.now()
             });
-            if (st.sessionLogs.length > 180) st.sessionLogs = st.sessionLogs.slice(-180);
+            if (st.sessionLogs.length > 365) st.sessionLogs = st.sessionLogs.slice(-365);
+            ensureWorkoutDayMarked(day, durSec);
             if (window.logEvent) {
                 window.logEvent("workout", {
                     source: "sab_stopwatch",
                     dayKey: activeDayKey,
+                    time: evWhen ? evWhen.time : new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }),
                     durationSec: durSec,
-                    week: getCurrentWeek()
-                });
+                    week: getCurrentWeek(),
+                    note: `${dayTitle} (${formatClock(durSec)})`
+                }, evWhen);
             }
             workoutSwElapsedMs = 0;
             updateGlobalStopwatchDom();
+            if (window.calculateRecoveryScore) window.calculateRecoveryScore();
+            if (window.renderHeatmap) window.renderHeatmap();
+            if (window.renderDailyStatsLog) window.renderDailyStatsLog();
             window.saveUIState && window.saveUIState();
-            window.showToast && window.showToast(`✅ Тренировка записана: ${formatClock(durSec)}`);
+            if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+            const tag = (useCustomWhen && customMeta.label) ? ` [${customMeta.label}]` : "";
+            window.showToast && window.showToast(`✅ Тренировка записана: ${formatClock(durSec)}${tag}`);
             window.renderSabProgramUI();
         }
     };
@@ -976,48 +995,111 @@
         window.renderSabProgramUI();
     };
 
+    function ensureWorkoutDayMarked(day, addDurationSec = 0) {
+        if (!window.AppState || !day) return;
+        if (!Array.isArray(AppState.workoutDays)) AppState.workoutDays = [];
+        if (!AppState.workoutDays.includes(day)) {
+            AppState.workoutDays.push(day);
+        }
+        if (!AppState.dailyHistory || typeof AppState.dailyHistory !== "object") {
+            AppState.dailyHistory = {};
+        }
+        const prev = AppState.dailyHistory[day] || {};
+        const nextDur = Math.max(0, Math.round((Number(prev.workoutSec) || 0) + Math.max(0, Number(addDurationSec) || 0)));
+        AppState.dailyHistory[day] = Object.assign({}, prev, {
+            workout: true,
+            workoutSec: nextDur
+        });
+    }
+
     function markExerciseStatus(dayKey, exId, status, extraObj) {
         if (!window.assertVaultUnlocked || !window.assertVaultUnlocked()) return;
         const st = ensureState();
-        const logs = getTodayLogsMap();
+        const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+        const customMeta = window.getWorkoutLogWhenAndDuration
+            ? window.getWorkoutLogWhenAndDuration({ clearAfter: false })
+            : null;
+        const isCustomDate = Boolean(customMeta && customMeta.hasCustomDateOrTime);
+        const targetDay = isCustomDate ? customMeta.when.day : today;
+        const evWhen = isCustomDate ? customMeta.when : null;
+        const days = buildProgramDays(getCurrentWeek(), getPullOrderLabel());
+        const dayObj = days.find(d => d.key === dayKey);
+        const exObj = dayObj ? dayObj.exercises.find(e => e.id === exId) : null;
+        const exTitle = exObj ? exObj.title : exId;
+        if (!st.logsByDate[targetDay] || typeof st.logsByDate[targetDay] !== "object") {
+            st.logsByDate[targetDay] = {};
+        }
+        const logs = isCustomDate ? st.logsByDate[targetDay] : getTodayLogsMap();
         const prev = logs[exId];
         logs[exId] = Object.assign({
             status,
-            ts: Date.now(),
+            ts: evWhen ? evWhen.ts : Date.now(),
+            time: evWhen ? evWhen.time : new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }),
             dayKey,
+            title: exTitle,
             week: getCurrentWeek()
         }, extraObj || {});
         if (window.logEvent) {
+            const factStr = String(extraObj?.fact || "").trim();
+            const statusSuffix = status === "done" ? "✓" : (status === "partial" ? "≈ частично" : "⏭ пропущено");
+            const detailParts = [statusSuffix];
+            if (factStr) detailParts.push(factStr);
+            if (Number(extraObj?.pain) > 0) detailParts.push(`боль ${Math.round(Number(extraObj.pain))}/10`);
             window.logEvent("custom_exercise", {
                 source: "sab_kav",
                 exerciseId: exId,
+                name: exTitle,
+                detail: detailParts.join(" · "),
                 dayKey,
                 status,
-                fact: extraObj?.fact || "",
+                fact: factStr,
                 pain: extraObj?.pain ?? null,
-                note: extraObj?.note || ""
-            });
+                note: extraObj?.note || "",
+                time: evWhen ? evWhen.time : undefined
+            }, evWhen);
+        }
+
+        if (status === "done" || status === "partial") {
+            if (isCustomDate) {
+                ensureWorkoutDayMarked(targetDay, 0);
+            } else {
+                ensureWorkoutDayMarked(today, 0);
+            }
+            const activeCount = Object.values(logs).filter(v => v && (v.status === "done" || v.status === "partial")).length;
+            if (AppState.dailyHistory && AppState.dailyHistory[targetDay]) {
+                AppState.dailyHistory[targetDay].workoutExCount = Math.max(
+                    Number(AppState.dailyHistory[targetDay].workoutExCount) || 0,
+                    activeCount
+                );
+            }
         }
 
         if ((dayKey === "day_a" || dayKey === "day_fri") && status === "done" && !prev && (exId === "kav_pullup_par_17" || exId === "kav_pos_4_scap" || exId === "kav_pos_1_top")) {
-            const alreadyCountedToday = st._lastDayACountedDate === (window.todayKey ? window.todayKey() : "");
+            const alreadyCountedToday = st._lastDayACountedDate === targetDay;
             if (!alreadyCountedToday && Object.keys(logs).filter(k => (logs[k].dayKey === "day_a" || logs[k].dayKey === "day_fri") && logs[k].status === "done").length >= 3) {
                 st.workoutSessionCount = Number(st.workoutSessionCount || 0) + 1;
-                st._lastDayACountedDate = window.todayKey ? window.todayKey() : "";
+                st._lastDayACountedDate = targetDay;
                 window.showToast && window.showToast(`🔥 Спина и турник засчитаны! Следующий порядок: ${getPullOrderLabel()}`);
             }
         }
 
         if (status === "done" || status === "skipped") {
-            const days = buildProgramDays(getCurrentWeek(), getPullOrderLabel());
-            const day = days.find(d => d.key === dayKey);
-            if (day) {
-                const idx = day.exercises.findIndex(e => e.id === exId);
-                const next = day.exercises.slice(idx + 1).find(e => !logs[e.id] || logs[e.id].status !== "done");
+            if (dayObj) {
+                const idx = dayObj.exercises.findIndex(e => e.id === exId);
+                const next = dayObj.exercises.slice(idx + 1).find(e => !logs[e.id] || logs[e.id].status !== "done");
                 openExKey = next ? next.id : null;
             }
         }
         stopExStopwatch();
+        if (status === "done" || status === "partial") {
+            if (window.calculateRecoveryScore) window.calculateRecoveryScore();
+            if (window.renderHeatmap) window.renderHeatmap();
+            if (window.renderDailyStatsLog) window.renderDailyStatsLog();
+            if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+            if (isCustomDate && customMeta?.label && window.showToast) {
+                window.showToast(`🕒 Записано за ${customMeta.label}: ${exTitle}`);
+            }
+        }
         window.saveUIState && window.saveUIState();
         window.renderSabProgramUI();
     }

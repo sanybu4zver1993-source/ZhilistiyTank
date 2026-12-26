@@ -25,9 +25,9 @@
         android:layout_marginTop="2dp"
         android:layout_marginBottom="6dp"
         android:ellipsize="end"
-        android:maxLines="2"
+        android:maxLines="4"
         android:textColor="#DCE2EB"
-        android:textSize="12sp" />
+        android:textSize="12.5sp" />
 
     <ImageView
         android:id="@+id/reward_notif_image"

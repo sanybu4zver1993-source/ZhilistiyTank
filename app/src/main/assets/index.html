@@ -229,7 +229,10 @@
         <header>
             <div class="header-top">
                 <button type="button" id="btnChatBackToMenu" class="btn btn-outline btn-sm" onclick="showModule('dashboard')" title="Назад в меню">← Меню</button>
-                <h1 data-i18n="app_title">Дневник</h1>
+                <div class="flex align-center gap-2" style="min-width:0; flex:1; justify-content:center;">
+                    <h1 data-i18n="app_title">Дневник</h1>
+                    <span id="liveHeaderClock" class="badge-pill text-xs font-bold" style="font-variant-numeric:tabular-nums; white-space:nowrap; flex-shrink:0;" title="Текущее время">—:—</span>
+                </div>
                 <button class="btn btn-outline btn-sm" style="width:auto;" onclick="lockToStealth()" data-i18n="lock_hide_btn" data-i18n-title="lock_hide_btn" title="Скрыть">🔒 Скрыть</button>
             </div>
             <div class="status-bar" id="statusBar">
@@ -1148,6 +1151,12 @@
                         </div>
                         <div id="workoutOverloadHintBox" class="card bg-dark text-xs text-primary" style="display:none; padding:8px; border-color:rgba(3,218,198,0.35);"></div>
                         <div class="text-xs text-warning">⚠️ Локти ~45° на жимах/отжиманиях.</div>
+                        <div style="display:grid; grid-template-columns:1.25fr 0.9fr 0.85fr; gap:6px; align-items:end;">
+                            <input type="date" id="workoutLogDateInput" aria-label="Дата тренировки" title="Дата тренировки (пусто = сегодня)" style="min-height:48px;">
+                            <input type="time" id="workoutLogTimeInput" aria-label="Время тренировки" title="Время тренировки (пусто = сейчас)" style="min-height:48px;">
+                            <input type="number" id="workoutLogDurationMin" min="1" max="300" placeholder="мин" aria-label="Длительность тренировки в минутах" title="Длительность в минутах (необязательно)" style="min-height:48px;">
+                        </div>
+                        <div class="text-xs text-muted">🕒 Дата / время / мин — если отмечаешь тренировку позже (пусто = сейчас).</div>
                         <button type="button" id="btnLogJeffComplex" class="btn btn-primary btn-sm" onclick="logJeffComplexDoneUI()">🦴 Комплекс Джеффа (суглобы + сколиоз + пресс)</button>
                         <div class="grid-2 gap-2">
                             <button class="btn btn-outline btn-sm" onclick="addRep('light')">+ Подход (лёгкий)</button>
