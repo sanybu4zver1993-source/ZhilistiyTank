@@ -7643,5 +7643,150 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(monText.contains("exMediaCount"))
     org.junit.Assert.assertTrue(monText.contains("restoredExMedia"))
   }
+
+  @Test
+  fun exerciseVideos_rangeServing_monolithRoundTrip_andDatedVitamins_work() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prevIter = MonolithBackupManager.testKdfIterationsOverride
+    MonolithBackupManager.testKdfIterationsOverride = 12_000
+    val exMediaDir = java.io.File(context.noBackupFilesDir, "ex_media").apply { mkdirs() }
+    val sampleExVideo = java.io.File(exMediaDir, "ex_barbell_test.mp4")
+    val payloadVideoBytes = ByteArray(32) { idx -> (idx + 1).toByte() }
+    try {
+      sampleExVideo.writeBytes(payloadVideoBytes)
+
+      // 1. Range-aware serving of /exmedia/ .mp4 files for WebView <video>
+      val vidUri = android.net.Uri.parse("https://appassets.androidplatform.net/exmedia/ex_barbell_test.mp4?v=123")
+      val fullResp = MainActivity.serveExerciseMediaRequest(context, vidUri, emptyMap())
+      assertEquals(200, fullResp.statusCode)
+      assertEquals("video/mp4", fullResp.mimeType)
+      assertEquals("bytes", fullResp.responseHeaders["Accept-Ranges"])
+      org.junit.Assert.assertArrayEquals(payloadVideoBytes, fullResp.data.use { it.readBytes() })
+
+      val partialResp = MainActivity.serveExerciseMediaRequest(context, vidUri, mapOf("range" to "bytes=4-15"))
+      assertEquals(206, partialResp.statusCode)
+      assertEquals("video/mp4", partialResp.mimeType)
+      assertEquals("bytes 4-15/32", partialResp.responseHeaders["Content-Range"])
+      assertEquals("12", partialResp.responseHeaders["Content-Length"])
+      org.junit.Assert.assertArrayEquals(payloadVideoBytes.copyOfRange(4, 16), partialResp.data.use { it.readBytes() })
+
+      val suffixOpenResp = MainActivity.serveExerciseMediaRequest(context, vidUri, mapOf("Range" to "bytes=20-"))
+      assertEquals(206, suffixOpenResp.statusCode)
+      assertEquals("bytes 20-31/32", suffixOpenResp.responseHeaders["Content-Range"])
+      org.junit.Assert.assertArrayEquals(payloadVideoBytes.copyOfRange(20, 32), suffixOpenResp.data.use { it.readBytes() })
+
+      val badRangeResp = MainActivity.serveExerciseMediaRequest(context, vidUri, mapOf("Range" to "bytes=99-120"))
+      assertEquals(416, badRangeResp.statusCode)
+
+      val traversalResp = MainActivity.serveExerciseMediaRequest(
+        context,
+        android.net.Uri.parse("https://appassets.androidplatform.net/exmedia/../secret.mp4"),
+        emptyMap()
+      )
+      assertEquals(403, traversalResp.statusCode)
+
+      // 2. .tankmon archive exports & restores both ex_media video and dated/today/jar vitamins in vault JSON
+      val vaultStateJson = org.json.JSONObject().apply {
+        put("supps", org.json.JSONObject().put("magnesium", true).put("supp_adam", false))
+        put("suppTakenCounts", org.json.JSONObject().put("magnesium", 2).put("supp_adam", 0))
+        put("suppTakenTimes", org.json.JSONObject().put("magnesium", "21:15"))
+        put("suppJars", org.json.JSONObject().apply {
+          put("magnesium", org.json.JSONObject().put("activeJarIndex", 1).put("jars", org.json.JSONArray(listOf(15, 60, 60))))
+          put("supp_adam", org.json.JSONObject().put("activeJarIndex", 0).put("jars", org.json.JSONArray(listOf(90))))
+        })
+        put("suppsInventory", org.json.JSONObject().put("magnesium", 135).put("supp_adam", 90))
+        put("customExercises", org.json.JSONArray().apply {
+          put(org.json.JSONObject().put("id", "ex_barbell_test").put("name", "Штанга").put("sets", "4").put("reps", "10")
+            .put("mediaFile", "ex_barbell_test.mp4").put("mediaMime", "video/mp4"))
+        })
+        put("dailyHistory", org.json.JSONObject().put("2026-12-20", org.json.JSONObject().apply {
+          put("suppsCount", 3)
+          put("suppItems", org.json.JSONArray().apply {
+            put(org.json.JSONObject().put("key", "magnesium").put("label", "Магний B6").put("count", 2).put("time", "21:15"))
+            put(org.json.JSONObject().put("key", "vitd3").put("label", "Витамин D3").put("count", 1).put("time", "09:05"))
+          })
+        }))
+        put("events", org.json.JSONArray().apply {
+          put(org.json.JSONObject().apply {
+            put("id", "ev_supp_20")
+            put("type", "supp_taken")
+            put("occurred_at", "2026-12-20T09:05:00+02:00")
+            put("payload", org.json.JSONObject().put("key", "vitd3").put("label", "Витамин D3").put("count", 1).put("time", "09:05"))
+          })
+        })
+      }.toString().toByteArray(Charsets.UTF_8)
+
+      val archiveOut = java.io.ByteArrayOutputStream()
+      val expRes = MonolithBackupManager.exportMonolithArchive(context, "StrongPass_2026!", vaultStateJson, archiveOut)
+      org.junit.Assert.assertTrue(expRes.getBoolean("ok"))
+      assertEquals(1, expRes.getInt("exMediaCount"))
+
+      // Delete original video, then verify import restores both exact video bytes & dated/jar vitamin JSON
+      sampleExVideo.delete()
+      org.junit.Assert.assertFalse(sampleExVideo.exists())
+
+      var restoredVaultJson = ""
+      val impRes = MonolithBackupManager.importMonolithArchive(
+        context,
+        "StrongPass_2026!",
+        java.io.ByteArrayInputStream(archiveOut.toByteArray())
+      ) { rawBytes ->
+        restoredVaultJson = String(rawBytes, Charsets.UTF_8)
+        org.json.JSONObject().put("ok", true)
+      }
+      org.junit.Assert.assertTrue(impRes.getBoolean("ok"))
+      assertEquals(1, impRes.getInt("restoredExMedia"))
+      org.junit.Assert.assertTrue(sampleExVideo.exists())
+      org.junit.Assert.assertArrayEquals(payloadVideoBytes, sampleExVideo.readBytes())
+
+      val restoredObj = org.json.JSONObject(restoredVaultJson)
+      assertEquals(true, restoredObj.getJSONObject("supps").getBoolean("magnesium"))
+      assertEquals(2, restoredObj.getJSONObject("suppTakenCounts").getInt("magnesium"))
+      assertEquals("21:15", restoredObj.getJSONObject("suppTakenTimes").getString("magnesium"))
+      val restoredMagJars = restoredObj.getJSONObject("suppJars").getJSONObject("magnesium")
+      assertEquals(1, restoredMagJars.getInt("activeJarIndex"))
+      assertEquals(3, restoredMagJars.getJSONArray("jars").length())
+      assertEquals(15, restoredMagJars.getJSONArray("jars").getInt(0))
+      assertEquals(60, restoredMagJars.getJSONArray("jars").getInt(1))
+      assertEquals(60, restoredMagJars.getJSONArray("jars").getInt(2))
+      assertEquals("ex_barbell_test.mp4", restoredObj.getJSONArray("customExercises").getJSONObject(0).getString("mediaFile"))
+
+      val dec20 = restoredObj.getJSONObject("dailyHistory").getJSONObject("2026-12-20")
+      assertEquals(3, dec20.getInt("suppsCount"))
+      val items = dec20.getJSONArray("suppItems")
+      assertEquals(2, items.length())
+      assertEquals("Магний B6", items.getJSONObject(0).getString("label"))
+      assertEquals("Витамин D3", items.getJSONObject(1).getString("label"))
+
+      // 3. UI & JS contracts (custom exercise video upload/preview + dated vitamins + multi-jar + mergeStateWithDefaults + zero "Фотограф"/duplicate IDs)
+      val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+      val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+      val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+      val secJs = context.assets.open("security_stego.js").bufferedReader().use { it.readText() }
+
+      org.junit.Assert.assertFalse(html.contains("Фотограф"))
+      org.junit.Assert.assertTrue(html.contains("id=\"suppLogDateInput\""))
+      val domIds = Regex("""\bid\s*=\s*"([^"]+)"""").findAll(html).map { it.groupValues[1] }.toList()
+      assertEquals(domIds.size, domIds.toSet().size)
+
+      org.junit.Assert.assertTrue(cnsJs.contains("data-ex-media="))
+      org.junit.Assert.assertTrue(cnsJs.contains("getSelectedSuppLogDay"))
+      org.junit.Assert.assertTrue(cnsJs.contains("openSuppJarsModal"))
+      org.junit.Assert.assertTrue(cnsJs.contains("attachJarEditorWidget"))
+      org.junit.Assert.assertTrue(cnsJs.contains("adjustSuppJarStock"))
+      org.junit.Assert.assertTrue(cnsJs.contains("data-supp-jars="))
+      org.junit.Assert.assertTrue(appJs.contains("suppJars: {}"))
+      org.junit.Assert.assertTrue(appJs.contains("window.collectSuppSummaryForDay"))
+      org.junit.Assert.assertTrue(appJs.contains("window.syncSuppDailyHistorySnapshot"))
+      org.junit.Assert.assertTrue(appJs.contains("suppItems: archivedSuppItems"))
+      org.junit.Assert.assertTrue(appJs.contains("window.renderCustomExercisesUI"))
+      org.junit.Assert.assertTrue(secJs.contains("renderCustomExercisesUI"))
+      org.junit.Assert.assertTrue(secJs.contains("mergeStateWithDefaults"))
+      org.junit.Assert.assertFalse(secJs.contains("mergeVaultWithDefaults"))
+    } finally {
+      MonolithBackupManager.testKdfIterationsOverride = prevIter
+      sampleExVideo.delete()
+    }
+  }
 }
 

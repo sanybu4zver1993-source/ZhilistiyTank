@@ -1243,22 +1243,75 @@ window.renderCustomExercisesUI = () => {
     }
     box.innerHTML = list.map(ex => {
         const meta = `${ex.sets}×${escapeHtml(ex.reps || "10")}${ex.note ? " · " + escapeHtml(ex.note) : ""}`;
+        let customUrl = "";
+        try {
+            if (window.AndroidBridge && window.AndroidBridge.hasExerciseMedia && window.AndroidBridge.hasExerciseMedia(ex.id)) {
+                customUrl = window.AndroidBridge.getExerciseMediaUrl(ex.id) || "";
+            }
+        } catch (_) {}
+        let mediaBlock = "";
+        if (customUrl) {
+            const isVideo = /\.(mp4|webm|mov|m4v)(\?|$)/i.test(customUrl);
+            const mediaInner = isVideo
+                ? `<video src="${escapeHtml(customUrl)}" autoplay loop muted playsinline controls class="sab-media-img"></video>`
+                : `<img src="${escapeHtml(customUrl)}" alt="${escapeHtml(ex.name)}" class="sab-media-img">`;
+            mediaBlock = `
+                <div class="sab-media-box mt-1">
+                    <div class="sab-media-stage">${mediaInner}</div>
+                    <div class="sab-media-foot">
+                        <span class="text-xs text-muted">${isVideo ? "🎬 Видео (в бэкапе .tankmon)" : "🖼️ Фото/GIF (в бэкапе .tankmon)"}</span>
+                        <button type="button" class="btn btn-danger btn-xs sab-touch-btn" data-ex-media-clear="${escapeHtml(ex.id)}" aria-label="Удалить видео упражнения" title="Удалить видео/картинку">✕</button>
+                    </div>
+                </div>
+            `;
+        }
         return `
-            <div class="card bg-dark flex justify-between align-center gap-2" style="padding:8px 10px;">
-                <div style="flex:1; min-width:0;">
-                    <div class="text-sm font-bold" style="word-break:break-word;">${escapeHtml(ex.name)}</div>
-                    <div class="text-xs text-muted">${meta}</div>
+            <div class="card bg-dark flex-col gap-2" style="padding:8px 10px;">
+                <div class="flex justify-between align-center gap-2">
+                    <div style="flex:1; min-width:0;">
+                        <div class="text-sm font-bold" style="word-break:break-word;">${escapeHtml(ex.name)}</div>
+                        <div class="text-xs text-muted">${meta}</div>
+                    </div>
+                    <div class="flex gap-1 align-center" style="flex-shrink:0;">
+                        <button type="button" class="btn btn-outline btn-sm" style="width:48px; min-width:48px; min-height:48px; padding:0;" data-ex-media="${escapeHtml(ex.id)}" title="Прикрепить видео или картинку" aria-label="Прикрепить видео или картинку">🎬</button>
+                        <button type="button" class="btn btn-success btn-sm" style="width:48px; min-width:48px; min-height:48px; padding:0;" data-ex-log="${escapeHtml(ex.id)}" title="Зачесть выполнение" aria-label="Зачесть выполнение">✅</button>
+                        <button type="button" class="btn btn-outline btn-sm" style="width:48px; min-width:48px; min-height:48px; padding:0; color:var(--danger);" data-ex-del="${escapeHtml(ex.id)}" title="Удалить упражнение" aria-label="Удалить упражнение">✖</button>
+                    </div>
                 </div>
-                <div class="flex gap-1 align-center" style="flex-shrink:0;">
-                    <button type="button" class="btn btn-success btn-sm" style="width:48px; min-width:48px; min-height:48px; padding:0;" data-ex-log="${escapeHtml(ex.id)}" title="Зачесть выполнение">✅</button>
-                    <button type="button" class="btn btn-outline btn-sm" style="width:48px; min-width:48px; min-height:48px; padding:0; color:var(--danger);" data-ex-del="${escapeHtml(ex.id)}" title="Удалить упражнение">✖</button>
-                </div>
+                ${mediaBlock}
             </div>
         `;
     }).join("");
     if (!box.dataset.boundExList) {
         box.dataset.boundExList = "1";
         box.addEventListener("click", (e) => {
+            const mediaBtn = e.target.closest("[data-ex-media]");
+            if (mediaBtn) {
+                const exId = mediaBtn.dataset.exMedia || "";
+                try {
+                    if (window.AndroidBridge && window.AndroidBridge.pickExerciseMedia && exId) {
+                        window.AndroidBridge.pickExerciseMedia(exId);
+                    } else {
+                        showToast("Выбор видео/картинки доступен в Android-приложении");
+                    }
+                } catch (_) {
+                    showToast("Не удалось открыть выбор файла");
+                }
+                return;
+            }
+            const clearMediaBtn = e.target.closest("[data-ex-media-clear]");
+            if (clearMediaBtn) {
+                if (!window.assertVaultUnlocked()) return;
+                const exId = clearMediaBtn.dataset.exMediaClear || "";
+                try {
+                    if (window.AndroidBridge && window.AndroidBridge.clearExerciseMedia && exId) {
+                        window.AndroidBridge.clearExerciseMedia(exId);
+                    }
+                } catch (_) {}
+                window.renderCustomExercisesUI();
+                showToast("🗑 Видео/картинка упражнения удалена");
+                return;
+            }
             const logBtn = e.target.closest("[data-ex-log]");
             if (logBtn) {
                 window.logCustomExerciseUI(logBtn.dataset.exLog || "");
@@ -1304,6 +1357,11 @@ window.deleteCustomExerciseUI = (id) => {
     if (!window.assertVaultUnlocked()) return;
     if (!Array.isArray(AppState.customExercises)) return;
     AppState.customExercises = AppState.customExercises.filter(x => x.id !== id);
+    try {
+        if (window.AndroidBridge && window.AndroidBridge.clearExerciseMedia && id) {
+            window.AndroidBridge.clearExerciseMedia(id);
+        }
+    } catch (_) {}
     window.renderCustomExercisesUI();
     saveUIState();
     if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
@@ -2336,6 +2394,200 @@ function formatDosePerUnit(item) {
     return `${val} ${u}`;
 }
 
+function ensureSuppJarEntry(key) {
+    if (!AppState.suppJars || typeof AppState.suppJars !== "object") AppState.suppJars = {};
+    if (!AppState.suppsInventory || typeof AppState.suppsInventory !== "object") AppState.suppsInventory = {};
+    const cur = AppState.suppJars[key];
+    if (!cur || typeof cur !== "object" || !Array.isArray(cur.jars) || cur.jars.length === 0) {
+        const seedQty = Math.max(0, Math.round(Number(AppState.suppsInventory[key]) || 0));
+        AppState.suppJars[key] = { activeJarIndex: 0, jars: [seedQty] };
+    } else {
+        cur.jars = cur.jars.slice(0, 20).map(v => Math.max(0, Math.round(Number(v) || 0)));
+        if (cur.jars.length === 0) cur.jars = [0];
+        cur.activeJarIndex = Math.max(0, Math.min(cur.jars.length - 1, Math.round(Number(cur.activeJarIndex) || 0)));
+    }
+    const entry = AppState.suppJars[key];
+    AppState.suppsInventory[key] = entry.jars.reduce((s, v) => s + v, 0);
+    return entry;
+}
+
+window.getSuppTotalStock = (key) => {
+    const entry = ensureSuppJarEntry(key);
+    return entry.jars.reduce((s, v) => s + Math.max(0, Math.round(Number(v) || 0)), 0);
+};
+
+window.adjustSuppJarStock = (key, delta) => {
+    const entry = ensureSuppJarEntry(key);
+    const step = Math.round(Number(delta) || 0);
+    if (step > 0) {
+        const idx = Math.max(0, Math.min(entry.jars.length - 1, entry.activeJarIndex));
+        entry.jars[idx] = Math.max(0, (Number(entry.jars[idx]) || 0) + step);
+    } else if (step < 0) {
+        let need = -step;
+        let idx = Math.max(0, Math.min(entry.jars.length - 1, entry.activeJarIndex));
+        const order = [idx];
+        for (let i = 0; i < entry.jars.length; i++) {
+            if (i !== idx) order.push(i);
+        }
+        order.forEach(jIdx => {
+            if (need <= 0) return;
+            const avail = Math.max(0, Math.round(Number(entry.jars[jIdx]) || 0));
+            const take = Math.min(avail, need);
+            entry.jars[jIdx] = avail - take;
+            need -= take;
+        });
+        if (entry.jars[entry.activeJarIndex] <= 0) {
+            const nextNonEmpty = entry.jars.findIndex(v => v > 0);
+            if (nextNonEmpty >= 0) entry.activeJarIndex = nextNonEmpty;
+        }
+    }
+    const total = entry.jars.reduce((s, v) => s + Math.max(0, Math.round(Number(v) || 0)), 0);
+    AppState.suppsInventory[key] = total;
+    return total;
+};
+
+function renderJarEditorMarkup(scopeAttr, jarState, unitLabel) {
+    const jars = (jarState && Array.isArray(jarState.jars) && jarState.jars.length > 0)
+        ? jarState.jars.map(v => Math.max(0, Math.round(Number(v) || 0)))
+        : [30];
+    const activeIdx = Math.max(0, Math.min(jars.length - 1, Math.round(Number(jarState?.activeJarIndex) || 0)));
+    const total = jars.reduce((s, v) => s + v, 0);
+    const activeQty = jars[activeIdx] ?? 0;
+    const u = escapeHtml(unitLabel || "шт");
+    const cWords = suppContainerWords(unitLabel);
+
+    const jarTabs = jars.map((qty, idx) => {
+        const isAct = idx === activeIdx;
+        return `<button type="button" class="btn ${isAct ? "btn-primary" : "btn-outline"} btn-xs" style="width:auto; min-width:48px; min-height:48px; padding:4px 10px;" data-jar-select="${idx}">${escapeHtml(cWords.nom)} ${idx + 1}: <b>${qty}</b></button>`;
+    }).join("");
+
+    return `
+        <div class="card bg-dark flex-col gap-2" style="padding:8px 10px; border-color:rgba(56,189,248,0.35);" ${scopeAttr}>
+            <div class="flex justify-between align-center gap-2" style="flex-wrap:wrap;">
+                <span class="text-xs font-bold">🫙 Банок: <span data-jar-count-label>${jars.length}</span> · Всего: <b class="text-success" data-jar-total-label>${total}</b> ${u}</span>
+                <div class="flex gap-1 align-center">
+                    <button type="button" class="btn btn-outline btn-xs" style="min-width:48px; min-height:48px;" data-jar-count-delta="-1" ${jars.length <= 1 ? "disabled" : ""} title="Убрать последнюю банку">−1 б.</button>
+                    <button type="button" class="btn btn-primary btn-xs" style="min-width:48px; min-height:48px;" data-jar-count-delta="1" ${jars.length >= 20 ? "disabled" : ""} title="Добавить ещё одну банку (+1)">+1 банка</button>
+                </div>
+            </div>
+            <div class="flex gap-1" style="flex-wrap:wrap;" data-jar-tabs-row>${jarTabs}</div>
+            <div class="input-group" style="margin:0;">
+                <label style="font-size:11px;" data-jar-active-label>Количество в ${escapeHtml(cWords.nom)} ${activeIdx + 1} (${u}):</label>
+                <input type="number" min="0" inputmode="numeric" data-jar-qty-input value="${activeQty}" onfocus="this.select()" style="min-height:48px;">
+            </div>
+        </div>
+    `;
+}
+
+function attachJarEditorWidget(rootEl, initialState, unitLabel, onStateChanged) {
+    if (!rootEl) return null;
+    const state = {
+        jars: (initialState && Array.isArray(initialState.jars) && initialState.jars.length > 0)
+            ? initialState.jars.slice(0, 20).map(v => Math.max(0, Math.round(Number(v) || 0)))
+            : [30],
+        activeJarIndex: 0
+    };
+    state.activeJarIndex = Math.max(0, Math.min(state.jars.length - 1, Math.round(Number(initialState?.activeJarIndex) || 0)));
+    const u = unitLabel || "шт";
+    const cWords = suppContainerWords(u);
+
+    const redraw = (focusInput = false) => {
+        const countEl = rootEl.querySelector("[data-jar-count-label]");
+        const totalEl = rootEl.querySelector("[data-jar-total-label]");
+        const tabsEl = rootEl.querySelector("[data-jar-tabs-row]");
+        const lblEl = rootEl.querySelector("[data-jar-active-label]");
+        const inpEl = rootEl.querySelector("[data-jar-qty-input]");
+        const minusBtn = rootEl.querySelector("[data-jar-count-delta='-1']");
+        const plusBtn = rootEl.querySelector("[data-jar-count-delta='1']");
+        const sum = state.jars.reduce((s, v) => s + v, 0);
+
+        if (countEl) countEl.textContent = String(state.jars.length);
+        if (totalEl) totalEl.textContent = String(sum);
+        if (minusBtn) minusBtn.disabled = state.jars.length <= 1;
+        if (plusBtn) plusBtn.disabled = state.jars.length >= 20;
+        if (lblEl) lblEl.textContent = `Количество в ${cWords.nom} ${state.activeJarIndex + 1} (${u}):`;
+        if (tabsEl) {
+            tabsEl.innerHTML = state.jars.map((qty, idx) => {
+                const isAct = idx === state.activeJarIndex;
+                return `<button type="button" class="btn ${isAct ? "btn-primary" : "btn-outline"} btn-xs" style="width:auto; min-width:48px; min-height:48px; padding:4px 10px;" data-jar-select="${idx}">${escapeHtml(cWords.nom)} ${idx + 1}: <b>${qty}</b></button>`;
+            }).join("");
+        }
+        if (inpEl) {
+            inpEl.value = String(state.jars[state.activeJarIndex] ?? 0);
+            if (focusInput) {
+                inpEl.focus();
+                inpEl.select();
+            }
+        }
+        if (typeof onStateChanged === "function") {
+            onStateChanged({
+                activeJarIndex: state.activeJarIndex,
+                jars: state.jars.slice(),
+                total: sum
+            });
+        }
+    };
+
+    rootEl.addEventListener("click", (e) => {
+        const deltaBtn = e.target.closest("[data-jar-count-delta]");
+        if (deltaBtn) {
+            e.preventDefault();
+            const d = safeParseInt(deltaBtn.dataset.jarCountDelta, 0);
+            if (d > 0 && state.jars.length < 20) {
+                // Adding a new jar: start at 0, select the new jar so counter zeroes immediately for typing
+                state.jars.push(0);
+                state.activeJarIndex = state.jars.length - 1;
+                redraw(true);
+            } else if (d < 0 && state.jars.length > 1) {
+                state.jars.pop();
+                if (state.activeJarIndex >= state.jars.length) {
+                    state.activeJarIndex = state.jars.length - 1;
+                }
+                redraw(false);
+            }
+            return;
+        }
+        const tabBtn = e.target.closest("[data-jar-select]");
+        if (tabBtn) {
+            e.preventDefault();
+            const nextIdx = safeParseInt(tabBtn.dataset.jarSelect, 0);
+            if (nextIdx >= 0 && nextIdx < state.jars.length) {
+                state.activeJarIndex = nextIdx;
+                redraw(false);
+            }
+        }
+    });
+
+    const inpEl = rootEl.querySelector("[data-jar-qty-input]");
+    if (inpEl) {
+        inpEl.addEventListener("input", () => {
+            const rawStr = String(inpEl.value || "").trim();
+            const val = rawStr === "" ? 0 : Math.max(0, safeParseInt(rawStr, 0));
+            state.jars[state.activeJarIndex] = val;
+            const total = state.jars.reduce((s, v) => s + v, 0);
+            const totalEl = rootEl.querySelector("[data-jar-total-label]");
+            if (totalEl) totalEl.textContent = String(total);
+            const curTab = rootEl.querySelector(`[data-jar-select='${state.activeJarIndex}'] b`);
+            if (curTab) curTab.textContent = String(val);
+            if (typeof onStateChanged === "function") {
+                onStateChanged({
+                    activeJarIndex: state.activeJarIndex,
+                    jars: state.jars.slice(),
+                    total
+                });
+            }
+        });
+    }
+
+    return {
+        getState: () => ({
+            activeJarIndex: state.activeJarIndex,
+            jars: state.jars.slice(),
+            total: state.jars.reduce((s, v) => s + v, 0)
+        })
+    };
+}
+
 function syncSuppFlagFromCount(key) {
     if (!AppState.suppTakenCounts) AppState.suppTakenCounts = {};
     if (!AppState.supps) AppState.supps = {};
@@ -2360,6 +2612,12 @@ function bindSuppsContainerDelegation(el) {
             const key = stepBtn.dataset.suppKey;
             const delta = safeParseInt(stepBtn.dataset.suppStep, 1);
             window.takeSuppDose(key, delta);
+            return;
+        }
+        const jarsBtn = e.target.closest("button[data-supp-jars]");
+        if (jarsBtn) {
+            e.preventDefault();
+            window.openSuppJarsModal(jarsBtn.dataset.suppJars);
             return;
         }
         const editBtn = e.target.closest("button[data-supp-edit]");
@@ -2390,6 +2648,45 @@ window.toggleArchiveSupplementDirect = (key) => {
     showToast(item.archived ? `📦 Скрыто в архив: ${item.label}` : `♻️ Возвращено в стек: ${item.label}`);
 };
 
+window.getSelectedSuppLogDay = () => {
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    const val = String(document.getElementById("suppLogDateInput")?.value || "").trim();
+    return /^\d{4}-\d{2}-\d{2}$/.test(val) ? val : today;
+};
+
+window.onSuppLogDateChanged = () => {
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    const chosen = window.getSelectedSuppLogDay();
+    const resetBtn = document.getElementById("btnResetSuppDate");
+    if (resetBtn) resetBtn.style.display = chosen !== today ? "inline-flex" : "none";
+    window.renderSupps();
+};
+
+window.resetSuppLogDateUI = () => {
+    const el = document.getElementById("suppLogDateInput");
+    if (el) el.value = "";
+    const resetBtn = document.getElementById("btnResetSuppDate");
+    if (resetBtn) resetBtn.style.display = "none";
+    window.renderSupps();
+};
+
+function getSuppDayMapForUI(targetDay) {
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    if (targetDay === today) {
+        return { isToday: true, counts: AppState.suppTakenCounts || {}, times: AppState.suppTakenTimes || {}, checked: AppState.supps || {} };
+    }
+    const summary = window.collectSuppSummaryForDay ? window.collectSuppSummaryForDay(targetDay) : { items: [] };
+    const counts = {};
+    const times = {};
+    const checked = {};
+    (summary.items || []).forEach(it => {
+        counts[it.key] = Math.max(0, Math.round(Number(it.count) || 0));
+        if (it.time) times[it.key] = it.time;
+        checked[it.key] = counts[it.key] > 0;
+    });
+    return { isToday: false, counts, times, checked };
+}
+
 window.renderSupps = () => {
     const container = document.getElementById("suppsContainer");
     const quick = document.getElementById("quickSuppsList");
@@ -2397,37 +2694,44 @@ window.renderSupps = () => {
     bindSuppsContainerDelegation(container);
     bindSuppsContainerDelegation(quick);
 
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    const targetDay = window.getSelectedSuppLogDay();
+    const isPastOrCustomDay = targetDay !== today;
+    const resetBtn = document.getElementById("btnResetSuppDate");
+    if (resetBtn) resetBtn.style.display = isPastOrCustomDay ? "inline-flex" : "none";
+
     const meta = AppState.suppMeta || window.DEFAULT_SUPP_META;
     const showArchived = Boolean(document.getElementById("showArchivedSuppsToggle")?.checked);
     const counts = AppState.suppTakenCounts || {};
+    const dayView = getSuppDayMapForUI(targetDay);
 
-    // Compute daily intake & warnings summary across active supplements
+    // Compute daily intake & warnings summary across active supplements (for selected day)
     if (summaryBar) {
         const activeKeys = Object.keys(meta).filter(k => meta[k] && !meta[k].archived);
-        let totalPillsToday = 0;
+        let totalPillsDay = 0;
         let totalDailyNorm = 0;
         let completedSupps = 0;
-        let totalMgToday = 0;
+        let totalMgDay = 0;
         const lowStockNames = [];
         const expiryWarns = [];
 
         activeKeys.forEach(k => {
             const it = meta[k];
             const daily = Math.max(1, Math.round(Number(it.dailyDose) || 1));
-            const taken = counts[k] !== undefined
-                ? Math.max(0, Math.round(Number(counts[k]) || 0))
-                : (AppState.supps?.[k] ? daily : 0);
-            totalPillsToday += taken;
+            const taken = dayView.counts[k] !== undefined
+                ? Math.max(0, Math.round(Number(dayView.counts[k]) || 0))
+                : (dayView.checked?.[k] ? daily : 0);
+            totalPillsDay += taken;
             totalDailyNorm += daily;
             if (taken >= daily) completedSupps += 1;
 
             const dVal = Number(it.doseMg) || 0;
             const dUnit = String(it.doseUnit || "мг").toLowerCase();
             if (taken > 0 && dVal > 0 && (dUnit === "мг" || dUnit === "mg")) {
-                totalMgToday += Math.round(taken * dVal);
+                totalMgDay += Math.round(taken * dVal);
             }
 
-            const stock = Math.max(0, Math.round(Number(AppState.suppsInventory?.[k]) || 0));
+            const stock = window.getSuppTotalStock(k);
             const daysLeft = Math.floor(stock / daily);
             if (stock === 0 || stock < 10 || daysLeft < 5) {
                 lowStockNames.push(`${it.label} (${stock})`);
@@ -2438,8 +2742,12 @@ window.renderSupps = () => {
             }
         });
 
-        const mgStr = totalMgToday > 0 ? ` · Актив: <b>${totalMgToday} мг</b>` : "";
-        let warnLine = "";
+        const mgStr = totalMgDay > 0 ? ` · Актив: <b>${totalMgDay} мг</b>` : "";
+        const dayTag = isPastOrCustomDay ? `за ${escapeHtml(targetDay)}` : "сегодня";
+        const dateModeWarn = isPastOrCustomDay
+            ? `<div class="text-primary mt-1 font-bold">📅 Отметка и просмотр за ${escapeHtml(targetDay)} (сохраняется в .tankmon)</div>`
+            : "";
+        let warnLine = dateModeWarn;
         if (expiryWarns.length > 0) {
             warnLine += `<div class="text-danger mt-1">⏰ Срок годности: ${escapeHtml(expiryWarns.slice(0, 3).join(", "))}</div>`;
         }
@@ -2447,10 +2755,10 @@ window.renderSupps = () => {
             warnLine += `<div class="text-warning mt-1">🪫 Мало / на исходе: ${escapeHtml(lowStockNames.slice(0, 4).join(", "))}</div>`;
         }
         const summaryTxt = totalDailyNorm === activeKeys.length
-            ? `💊 Принято сегодня: <b class="text-success">${completedSupps}/${activeKeys.length}</b>${mgStr}`
-            : `💊 Принято: <b class="text-success">${completedSupps}/${activeKeys.length}</b> поз. (${totalPillsToday}/${totalDailyNorm} доз)${mgStr}`;
+            ? `💊 Принято ${dayTag}: <b class="text-success">${completedSupps}/${activeKeys.length}</b>${mgStr}`
+            : `💊 Принято ${dayTag}: <b class="text-success">${completedSupps}/${activeKeys.length}</b> поз. (${totalPillsDay}/${totalDailyNorm} доз)${mgStr}`;
         summaryBar.innerHTML = `
-            <div class="card bg-dark text-xs" style="padding:8px 10px; border-color:rgba(3,218,198,0.35);">
+            <div class="card bg-dark text-xs" style="padding:8px 10px; border-color:${isPastOrCustomDay ? "rgba(56,189,248,0.55)" : "rgba(3,218,198,0.35)"};">
                 <div class="flex justify-between align-center flex-wrap gap-1">
                     <span>${summaryTxt}</span>
                 </div>
@@ -2459,100 +2767,108 @@ window.renderSupps = () => {
         `;
     }
 
-    const buildRows = (prefix, includeArchived, isQuickView) => Object.keys(meta)
-        .filter(key => includeArchived || !meta[key].archived)
-        .map(key => {
-            const item = meta[key];
-            const dailyDose = Math.max(1, Math.round(Number(item.dailyDose) || 1));
-            const takenCount = counts[key] !== undefined
-                ? Math.max(0, Math.round(Number(counts[key]) || 0))
-                : (AppState.supps?.[key] ? dailyDose : 0);
-            const isChecked = takenCount > 0;
-            const normMet = takenCount >= dailyDose;
-            const stock = Math.max(0, Math.round(Number(AppState.suppsInventory?.[key]) || 0));
-            const unit = item.unit || "шт";
-            const doseStr = formatDosePerUnit(item);
-            const totalTodayDoseVal = (Number(item.doseMg) || 0) * takenCount;
-            const takenTime = isChecked && AppState.suppTakenTimes?.[key]
-                ? `<span class="text-success font-bold text-xs">✓ ${escapeHtml(AppState.suppTakenTimes[key])}</span>`
-                : "";
-            const daysLeft = Math.max(0, Math.floor(stock / dailyDose));
-            const stockClass = (stock < 10 || daysLeft < 5) ? "text-danger font-bold" : "text-muted";
-            const cWords = suppContainerWords(unit);
-            const stockHtml = `<span class="${stockClass} text-xs">${cWords.nom}: ${stock} ${escapeHtml(unit)} (на ~${daysLeft} дн.)</span>`;
+    const buildRows = (prefix, includeArchived, isQuickView) => {
+        const viewCounts = isQuickView ? counts : dayView.counts;
+        const viewChecked = isQuickView ? AppState.supps : dayView.checked;
+        const viewTimes = isQuickView ? AppState.suppTakenTimes : dayView.times;
+        return Object.keys(meta)
+            .filter(key => includeArchived || !meta[key].archived)
+            .map(key => {
+                const item = meta[key];
+                const dailyDose = Math.max(1, Math.round(Number(item.dailyDose) || 1));
+                const takenCount = viewCounts[key] !== undefined
+                    ? Math.max(0, Math.round(Number(viewCounts[key]) || 0))
+                    : (viewChecked?.[key] ? dailyDose : 0);
+                const isChecked = takenCount > 0;
+                const normMet = takenCount >= dailyDose;
+                const jarEntry = ensureSuppJarEntry(key);
+                const jarCount = jarEntry.jars.length;
+                const stock = jarEntry.jars.reduce((s, v) => s + v, 0);
+                const unit = item.unit || "шт";
+                const doseStr = formatDosePerUnit(item);
+                const totalDayDoseVal = (Number(item.doseMg) || 0) * takenCount;
+                const takenTime = isChecked && viewTimes?.[key]
+                    ? `<span class="text-success font-bold text-xs">✓ ${escapeHtml(viewTimes[key])}</span>`
+                    : "";
+                const daysLeft = Math.max(0, Math.floor(stock / dailyDose));
+                const stockClass = (stock < 10 || daysLeft < 5) ? "text-danger font-bold" : "text-muted";
+                const jarBreakdown = jarCount > 1 ? ` (${jarCount} б.: ${jarEntry.jars.join("/")})` : "";
 
-            let expiryHtml = "";
-            if (item.expiresAt) {
-                const expDays = parseSuppExpiryDaysLeft(item.expiresAt);
-                if (expDays !== null && expDays < 0) {
-                    expiryHtml = `<span class="supp-badge-exp">🔴 Просрочен (${escapeHtml(item.expiresAt)})</span>`;
-                } else if (expDays !== null && expDays <= 14) {
-                    expiryHtml = `<span class="supp-badge-warn">🟠 До ${escapeHtml(item.expiresAt)} (ост. ${Math.max(0, expDays)} дн.)</span>`;
-                } else {
-                    expiryHtml = `<span class="text-xs text-muted">📅 до ${escapeHtml(item.expiresAt)}</span>`;
+                let expiryHtml = "";
+                if (item.expiresAt) {
+                    const expDays = parseSuppExpiryDaysLeft(item.expiresAt);
+                    if (expDays !== null && expDays < 0) {
+                        expiryHtml = `<span class="supp-badge-exp">🔴 Просрочен (${escapeHtml(item.expiresAt)})</span>`;
+                    } else if (expDays !== null && expDays <= 14) {
+                        expiryHtml = `<span class="supp-badge-warn">🟠 До ${escapeHtml(item.expiresAt)} (ост. ${Math.max(0, expDays)} дн.)</span>`;
+                    } else {
+                        expiryHtml = `<span class="text-xs text-muted">📅 до ${escapeHtml(item.expiresAt)}</span>`;
+                    }
                 }
-            }
-            const lotInfo = item.lot ? `<span class="text-xs text-muted">(${escapeHtml(item.lot)})</span>` : "";
-            const doseBadge = doseStr ? `<span class="badge-pill">${escapeHtml(doseStr)}</span>` : "";
-            const normBadge = normMet
-                ? `<span class="supp-badge-ok">✓ ${takenCount}/${dailyDose} ${escapeHtml(unit)}${totalTodayDoseVal > 0 ? ` · ${Math.round(totalTodayDoseVal)} ${escapeHtml(item.doseUnit || "мг")}` : ""}</span>`
-                : (takenCount > 0 ? `<span class="text-xs text-warning font-bold">Сегодня: ${takenCount}/${dailyDose} ${escapeHtml(unit)}</span>` : `<span class="text-xs text-muted">Не принято</span>`);
-            const archBadge = item.archived ? `<span class="badge-pill">архив</span>` : "";
-            const archClass = item.archived ? " supp-archived" : "";
+                const lotInfo = item.lot ? `<span class="text-xs text-muted">(${escapeHtml(item.lot)})</span>` : "";
+                const doseBadge = doseStr ? `<span class="badge-pill">${escapeHtml(doseStr)}</span>` : "";
+                const dayLabelWord = (!isQuickView && isPastOrCustomDay) ? targetDay.slice(5) : "Сегодня";
+                const normBadge = normMet
+                    ? `<span class="supp-badge-ok">✓ ${takenCount}/${dailyDose} ${escapeHtml(unit)}${totalDayDoseVal > 0 ? ` · ${Math.round(totalDayDoseVal)} ${escapeHtml(item.doseUnit || "мг")}` : ""}</span>`
+                    : (takenCount > 0 ? `<span class="text-xs text-warning font-bold">${escapeHtml(dayLabelWord)}: ${takenCount}/${dailyDose} ${escapeHtml(unit)}</span>` : `<span class="text-xs text-muted">Не принято</span>`);
+                const archBadge = item.archived ? `<span class="badge-pill">архив</span>` : "";
+                const archClass = item.archived ? " supp-archived" : "";
 
-            if (isQuickView) {
+                if (isQuickView) {
+                    return `
+                        <div class="supp-compact-card${archClass}" style="opacity:${normMet ? 0.72 : 1};">
+                            <div class="supp-compact-row">
+                                <label for="${prefix}_${escapeHtml(key)}" class="supp-compact-label">
+                                    <input type="checkbox" id="${prefix}_${escapeHtml(key)}" class="supp-checkbox-sm" data-supp-id="${escapeHtml(key)}" ${isChecked ? "checked" : ""}>
+                                    <span class="supp-compact-name">${escapeHtml(item.label)}</span>
+                                    ${doseBadge}
+                                </label>
+                                <div class="supp-compact-actions">
+                                    <button type="button" class="supp-stepper-btn" data-supp-step="+1" data-supp-key="${escapeHtml(key)}" title="+1 ${escapeHtml(unit)}">+1</button>
+                                    ${takenCount > 0 ? `<button type="button" class="supp-stepper-btn supp-stepper-minus" data-supp-step="-1" data-supp-key="${escapeHtml(key)}" title="-1 ${escapeHtml(unit)}">-1</button>` : ""}
+                                </div>
+                            </div>
+                            <div class="supp-compact-sub">
+                                <div class="supp-compact-meta">${normBadge} ${takenTime} · <span class="${stockClass}">Ост: ${stock}${escapeHtml(jarBreakdown)}</span></div>
+                            </div>
+                        </div>
+                    `;
+                }
+
                 return `
-                    <div class="supp-compact-card${archClass}" style="opacity:${normMet ? 0.72 : 1};">
+                    <div class="supp-compact-card supp-card${archClass}" style="opacity:${normMet ? 0.78 : (item.archived ? 0.55 : 1)};">
                         <div class="supp-compact-row">
                             <label for="${prefix}_${escapeHtml(key)}" class="supp-compact-label">
                                 <input type="checkbox" id="${prefix}_${escapeHtml(key)}" class="supp-checkbox-sm" data-supp-id="${escapeHtml(key)}" ${isChecked ? "checked" : ""}>
                                 <span class="supp-compact-name">${escapeHtml(item.label)}</span>
-                                ${doseBadge}
+                                ${doseBadge}${archBadge}
                             </label>
                             <div class="supp-compact-actions">
-                                <button type="button" class="supp-stepper-btn" data-supp-step="+1" data-supp-key="${escapeHtml(key)}" title="+1 ${escapeHtml(unit)}">+1</button>
-                                ${takenCount > 0 ? `<button type="button" class="supp-stepper-btn supp-stepper-minus" data-supp-step="-1" data-supp-key="${escapeHtml(key)}" title="-1 ${escapeHtml(unit)}">-1</button>` : ""}
+                                <button type="button" class="supp-icon-btn" data-supp-jars="${escapeHtml(key)}" title="Сколько банок (${jarCount})" aria-label="Банки и количество">${jarCount > 1 ? `🫙${jarCount}` : "🫙"}</button>
+                                <button type="button" class="supp-icon-btn" data-supp-edit="${escapeHtml(key)}" title="Редактировать БАД">✏️</button>
+                                <button type="button" class="supp-icon-btn" data-supp-archive="${escapeHtml(key)}" title="${item.archived ? "Вернуть из архива" : "Скрыть в архив"}">${item.archived ? "♻️" : "📦"}</button>
                             </div>
                         </div>
                         <div class="supp-compact-sub">
-                            <div class="supp-compact-meta">${normBadge} ${takenTime} · <span class="${stockClass}">Ост: ${stock}</span></div>
+                            <div class="supp-compact-meta">
+                                ${normBadge} ${takenTime} · <span class="${stockClass}">${stock} ${escapeHtml(unit)}${escapeHtml(jarBreakdown)}</span>
+                            </div>
+                            <div class="supp-compact-actions">
+                                <button type="button" class="supp-stepper-btn supp-stepper-minus" data-supp-step="-1" data-supp-key="${escapeHtml(key)}" ${takenCount <= 0 ? "disabled" : ""}>-1</button>
+                                <button type="button" class="supp-stepper-btn" data-supp-step="+1" data-supp-key="${escapeHtml(key)}">+1</button>
+                                <button type="button" class="supp-stepper-btn" data-supp-step="+2" data-supp-key="${escapeHtml(key)}">+2</button>
+                            </div>
                         </div>
+                        <details class="mt-1" style="padding-left:26px;">
+                            <summary class="text-xs text-muted" style="cursor:pointer;">Запас и срок (на ~${daysLeft} дн.) ▾</summary>
+                            <div class="text-xs text-muted mt-1" style="line-height:1.35;">
+                                <span class="${stockClass}">${stock} ${escapeHtml(unit)}${escapeHtml(jarBreakdown)} (на ~${daysLeft} дн.)</span> ${expiryHtml}${lotInfo}
+                            </div>
+                        </details>
                     </div>
                 `;
-            }
-
-            return `
-                <div class="supp-compact-card supp-card${archClass}" style="opacity:${normMet ? 0.78 : (item.archived ? 0.55 : 1)};">
-                    <div class="supp-compact-row">
-                        <label for="${prefix}_${escapeHtml(key)}" class="supp-compact-label">
-                            <input type="checkbox" id="${prefix}_${escapeHtml(key)}" class="supp-checkbox-sm" data-supp-id="${escapeHtml(key)}" ${isChecked ? "checked" : ""}>
-                            <span class="supp-compact-name">${escapeHtml(item.label)}</span>
-                            ${doseBadge}${archBadge}
-                        </label>
-                        <div class="supp-compact-actions">
-                            <button type="button" class="supp-icon-btn" data-supp-edit="${escapeHtml(key)}" title="Редактировать БАД">✏️</button>
-                            <button type="button" class="supp-icon-btn" data-supp-archive="${escapeHtml(key)}" title="${item.archived ? "Вернуть из архива" : "Скрыть в архив"}">${item.archived ? "♻️" : "📦"}</button>
-                        </div>
-                    </div>
-                    <div class="supp-compact-sub">
-                        <div class="supp-compact-meta">
-                            ${normBadge} ${takenTime}
-                        </div>
-                        <div class="supp-compact-actions">
-                            <button type="button" class="supp-stepper-btn supp-stepper-minus" data-supp-step="-1" data-supp-key="${escapeHtml(key)}" ${takenCount <= 0 ? "disabled" : ""}>-1</button>
-                            <button type="button" class="supp-stepper-btn" data-supp-step="+1" data-supp-key="${escapeHtml(key)}">+1</button>
-                            <button type="button" class="supp-stepper-btn" data-supp-step="+2" data-supp-key="${escapeHtml(key)}">+2</button>
-                        </div>
-                    </div>
-                    <details class="mt-1" style="padding-left:26px;">
-                        <summary class="text-xs text-muted" style="cursor:pointer;">Запас и срок ▾</summary>
-                        <div class="text-xs text-muted mt-1" style="line-height:1.35;">
-                            <span class="${stockClass}">${stock} ${escapeHtml(unit)} (на ~${daysLeft} дн.)</span> ${expiryHtml}${lotInfo}
-                        </div>
-                    </details>
-                </div>
-            `;
-        }).join("") || "<p class='text-xs text-muted'>Нет активных добавок. Нажми ➕ БАД или включи архив.</p>";
+            }).join("") || "<p class='text-xs text-muted'>Нет активных добавок. Нажми ➕ БАД или включи архив.</p>";
+    };
 
     if (container) container.innerHTML = buildRows("supp", showArchived, false);
     if (quick) {
@@ -2590,13 +2906,13 @@ window.renderSupps = () => {
                 const cur = AppState.suppTakenCounts?.[k] !== undefined
                     ? Math.max(0, Math.round(Number(AppState.suppTakenCounts[k]) || 0))
                     : (AppState.supps?.[k] ? daily : 0);
-                window.takeSuppDose(k, cur >= daily ? -cur : 1);
+                window.takeSuppDose(k, cur >= daily ? -cur : 1, { forceToday: true });
             });
         });
     }
 };
 
-window.takeSuppDose = (key, delta = 1) => {
+window.takeSuppDose = (key, delta = 1, opts = {}) => {
     if (!window.assertVaultUnlocked()) {
         window.renderSupps();
         return;
@@ -2606,71 +2922,84 @@ window.takeSuppDose = (key, delta = 1) => {
     if (!AppState.suppTakenTimes) AppState.suppTakenTimes = {};
     if (!AppState.suppTakenCounts) AppState.suppTakenCounts = {};
     const today = window.todayKey();
+    const targetDay = opts?.forceToday ? today : window.getSelectedSuppLogDay();
+    const isToday = targetDay === today;
     const item = AppState.suppMeta?.[key];
     const label = item?.label || key;
     const unit = item?.unit || "шт";
     const dailyDose = Math.max(1, Math.round(Number(item?.dailyDose) || 1));
-    const curCount = AppState.suppTakenCounts[key] !== undefined
-        ? Math.max(0, Math.round(Number(AppState.suppTakenCounts[key]) || 0))
-        : (AppState.supps?.[key] ? dailyDose : 0);
+    const dayView = getSuppDayMapForUI(targetDay);
+    const curCount = dayView.counts[key] !== undefined
+        ? Math.max(0, Math.round(Number(dayView.counts[key]) || 0))
+        : (dayView.checked?.[key] ? dailyDose : 0);
 
     const step = Math.round(Number(delta) || 0);
     if (step === 0) return;
     const cWords = suppContainerWords(unit);
+    const nowTime = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    const when = window.buildTimestampForDayTime
+        ? window.buildTimestampForDayTime(targetDay, nowTime)
+        : { day: targetDay, time: nowTime, ts: Date.now(), iso: new Date().toISOString() };
 
     if (step > 0) {
-        const avail = Math.max(0, Math.round(Number(AppState.suppsInventory?.[key]) || 0));
+        const avail = window.getSuppTotalStock(key);
         if (avail <= 0) {
-            showToast(`❌ ${label}: ${cWords.empty}! Пополни в ✏️ или ⚙️ Запасы.`);
+            showToast(`❌ ${label}: ${cWords.empty}! Пополни в 🫙 или ⚙️ Банки.`);
             window.renderSupps();
             return;
         }
         const actualAdd = Math.min(step, avail);
-        const nowTime = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-        AppState.suppTakenCounts[key] = curCount + actualAdd;
-        syncSuppFlagFromCount(key);
-        AppState.suppTakenTimes[key] = nowTime;
-        AppState.suppsInventory[key] = avail - actualAdd;
+        if (isToday) {
+            AppState.suppTakenCounts[key] = curCount + actualAdd;
+            syncSuppFlagFromCount(key);
+            AppState.suppTakenTimes[key] = when.time;
+        }
+        const newTotal = window.adjustSuppJarStock(key, -actualAdd);
 
         window.logEvent("supp_taken", {
             key,
             label,
-            time: nowTime,
+            time: when.time,
             count: actualAdd,
             doseMg: Number(item?.doseMg) || 0,
             doseUnit: item?.doseUnit || "мг",
-            remaining: AppState.suppsInventory[key]
-        });
+            remaining: newTotal
+        }, when);
 
-        const afterTotal = AppState.suppTakenCounts[key];
-        const leftDays = Math.floor(AppState.suppsInventory[key] / dailyDose);
-        if (AppState.suppsInventory[key] < 10 || leftDays < 5) {
-            showToast(`⚠️ ${label}: +${actualAdd} ${unit} (${afterTotal}/${dailyDose}). ${cWords.loc} мало: ${AppState.suppsInventory[key]} ${unit}`);
+        const afterTotal = curCount + actualAdd;
+        const dayPrefix = isToday ? "Сегодня" : targetDay.slice(5);
+        const leftDays = Math.floor(newTotal / dailyDose);
+        if (newTotal < 10 || leftDays < 5) {
+            showToast(`⚠️ ${label}: +${actualAdd} ${unit} (${dayPrefix} ${afterTotal}/${dailyDose}). ${cWords.loc} мало: ${newTotal} ${unit}`);
         } else {
-            showToast(`💊 ${label}: +${actualAdd} ${unit} · Сегодня ${afterTotal}/${dailyDose}`);
+            showToast(`💊 ${label}: +${actualAdd} ${unit} · ${dayPrefix} ${afterTotal}/${dailyDose}`);
         }
     } else {
         const actualSub = Math.min(Math.abs(step), curCount);
         if (actualSub <= 0) {
-            AppState.suppTakenCounts[key] = 0;
-            syncSuppFlagFromCount(key);
-            delete AppState.suppTakenTimes[key];
+            if (isToday) {
+                AppState.suppTakenCounts[key] = 0;
+                syncSuppFlagFromCount(key);
+                delete AppState.suppTakenTimes[key];
+            }
             window.renderSupps();
             return;
         }
-        AppState.suppTakenCounts[key] = curCount - actualSub;
-        const leftTaken = syncSuppFlagFromCount(key);
-        if (leftTaken <= 0) {
-            delete AppState.suppTakenTimes[key];
+        if (isToday) {
+            AppState.suppTakenCounts[key] = curCount - actualSub;
+            const leftTaken = syncSuppFlagFromCount(key);
+            if (leftTaken <= 0) {
+                delete AppState.suppTakenTimes[key];
+            }
         }
-        AppState.suppsInventory[key] = Math.max(0, Math.round(Number(AppState.suppsInventory?.[key]) || 0)) + actualSub;
+        window.adjustSuppJarStock(key, actualSub);
 
-        // Reduce/void matching today's supp_taken events cleanly
+        // Reduce/void matching targetDay supp_taken events cleanly
         let remToVoid = actualSub;
         const events = AppState.events || [];
         for (let i = events.length - 1; i >= 0 && remToVoid > 0; i--) {
             const e = events[i];
-            if (e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === today && e.payload?.key === key) {
+            if (e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === targetDay && e.payload?.key === key) {
                 const evCnt = Math.max(1, Math.round(Number(e.payload?.count) || 1));
                 if (evCnt <= remToVoid) {
                     e.voided = true;
@@ -2681,14 +3010,12 @@ window.takeSuppDose = (key, delta = 1) => {
                 }
             }
         }
-        if (AppState.dailyHistory && AppState.dailyHistory[today]) {
-            AppState.dailyHistory[today].suppsCount = (AppState.events || []).filter(
-                e => e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === today
-            ).reduce((s, e) => s + Math.max(1, Math.round(Number(e.payload?.count) || 1)), 0);
-        }
-        showToast(`↩️ ${label}: -${actualSub} ${unit} (возвращено ${cWords.into})`);
+        showToast(`↩️ ${label}: -${actualSub} ${unit} (${isToday ? "возвращено " + cWords.into : targetDay.slice(5)})`);
     }
 
+    if (window.syncSuppDailyHistorySnapshot) {
+        window.syncSuppDailyHistorySnapshot(targetDay);
+    }
     saveUIState();
     window.renderSupps();
     if (window.renderDailyStatsLog) window.renderDailyStatsLog();
@@ -2702,11 +3029,14 @@ window.toggleSupp = (key, checkedState) => {
     }
     if (window.checkDailyReset) window.checkDailyReset();
     if (!AppState.suppTakenCounts) AppState.suppTakenCounts = {};
+    const targetDay = window.getSelectedSuppLogDay();
+    const today = window.todayKey();
+    const dayView = getSuppDayMapForUI(targetDay);
     const item = AppState.suppMeta?.[key];
     const dailyDose = Math.max(1, Math.round(Number(item?.dailyDose) || 1));
-    const curCount = AppState.suppTakenCounts[key] !== undefined
-        ? Math.max(0, Math.round(Number(AppState.suppTakenCounts[key]) || 0))
-        : (AppState.supps?.[key] ? dailyDose : 0);
+    const curCount = dayView.counts[key] !== undefined
+        ? Math.max(0, Math.round(Number(dayView.counts[key]) || 0))
+        : (dayView.checked?.[key] ? dailyDose : 0);
 
     if (checkedState) {
         const needed = Math.max(1, dailyDose - curCount);
@@ -2715,13 +3045,17 @@ window.toggleSupp = (key, checkedState) => {
         if (curCount > 0) {
             window.takeSuppDose(key, -curCount);
         } else {
-            AppState.supps[key] = false;
-            delete AppState.suppTakenTimes?.[key];
-            saveUIState();
+            if (targetDay === today) {
+                AppState.supps[key] = false;
+                delete AppState.suppTakenTimes?.[key];
+                saveUIState();
+            }
             window.renderSupps();
         }
     }
 };
+
+let activeSuppFormJarController = null;
 
 function buildSuppFormHtml(existing) {
     const item = existing || {
@@ -2732,17 +3066,19 @@ function buildSuppFormHtml(existing) {
         dailyDose: 1,
         unit: "шт",
         stock: 30,
+        jarState: { activeJarIndex: 0, jars: [30] },
         expiresAt: "",
         lot: ""
     };
     const dUnit = item.doseUnit || "мг";
     const sUnit = item.unit || "шт";
+    const jarState = item.jarState || { activeJarIndex: 0, jars: [Math.max(0, Math.round(Number(item.stock ?? 30)))] };
     const mkOpt = (cur, val, lbl) => `<option value="${val}" ${cur === val ? "selected" : ""}>${lbl}</option>`;
     return `
         <div class="flex-col gap-2">
             <div class="input-group">
                 <label>Название добавки / препарата</label>
-                <input type="text" id="suppFormName" value="${escapeHtml(item.label || "")}" placeholder="Напр: Omega-3 NOW Ultra">
+                <input type="text" id="suppFormName" value="${escapeHtml(item.label || "")}" placeholder="Напр: NOW Adam / Магний B6">
             </div>
             <div class="grid-3 gap-2">
                 <div class="input-group">
@@ -2765,21 +3101,18 @@ function buildSuppFormHtml(existing) {
                     <input type="number" min="1" max="20" id="suppFormDailyDose" value="${escapeHtml(item.dailyDose ?? 1)}">
                 </div>
             </div>
-            <div class="grid-2 gap-2">
-                <div class="input-group">
-                    <label>Остаток (${escapeHtml(suppContainerWords(sUnit).loc)})</label>
-                    <input type="number" min="0" id="suppFormStock" value="${escapeHtml(item.stock ?? 30)}">
-                </div>
-                <div class="input-group">
-                    <label>Единица учёта</label>
-                    <select id="suppFormUnit">
-                        ${mkOpt(sUnit, "шт", "шт (табл/капс)")}
-                        ${mkOpt(sUnit, "капс", "капс")}
-                        ${mkOpt(sUnit, "порц", "порц (мерка)")}
-                        ${mkOpt(sUnit, "доз", "доз (приём)")}
-                        ${mkOpt(sUnit, "мл", "мл")}
-                    </select>
-                </div>
+            <div class="input-group">
+                <label>Единица учёта</label>
+                <select id="suppFormUnit">
+                    ${mkOpt(sUnit, "шт", "шт (табл/капс)")}
+                    ${mkOpt(sUnit, "капс", "капс")}
+                    ${mkOpt(sUnit, "порц", "порц (мерка)")}
+                    ${mkOpt(sUnit, "доз", "доз (приём)")}
+                    ${mkOpt(sUnit, "мл", "мл")}
+                </select>
+            </div>
+            <div id="suppFormJarsHost">
+                ${renderJarEditorMarkup('data-supp-form-jars="1"', jarState, sUnit)}
             </div>
             <div class="grid-2 gap-2">
                 <div class="input-group">
@@ -2795,12 +3128,47 @@ function buildSuppFormHtml(existing) {
     `;
 }
 
+window.openSuppJarsModal = (key) => {
+    if (!window.assertVaultUnlocked()) return;
+    const item = AppState.suppMeta?.[key];
+    if (!item) return;
+    const unit = item.unit || "шт";
+    const entry = ensureSuppJarEntry(key);
+    let workingState = { activeJarIndex: entry.activeJarIndex, jars: entry.jars.slice() };
+
+    window.openAppModal(`🫙 Банки: ${item.label}`, `
+        <div class="text-xs text-muted mb-2">Выбери количество банок (нажми <b>+1 банка</b> — счётчик новой обнулится под ввод), в каждой банке укажи своё количество:</div>
+        <div id="suppQuickJarsHost">${renderJarEditorMarkup('data-quick-jars="1"', workingState, unit)}</div>
+        <button type="button" id="btnSaveSuppQuickJars" class="btn btn-success mt-2">💾 Сохранить банки</button>
+    `);
+
+    const host = document.getElementById("suppQuickJarsHost");
+    const ctrl = attachJarEditorWidget(host, workingState, unit, (st) => {
+        workingState = { activeJarIndex: st.activeJarIndex, jars: st.jars };
+    });
+    document.getElementById("btnSaveSuppQuickJars")?.addEventListener("click", () => {
+        if (!window.assertVaultUnlocked()) return;
+        const st = ctrl ? ctrl.getState() : workingState;
+        if (!AppState.suppJars) AppState.suppJars = {};
+        AppState.suppJars[key] = { activeJarIndex: st.activeJarIndex, jars: st.jars.slice() };
+        AppState.suppsInventory[key] = st.jars.reduce((s, v) => s + v, 0);
+        saveUIState();
+        window.closeAppModal();
+        window.renderSupps();
+        if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+        showToast(`✅ ${item.label}: ${st.jars.length} б., всего ${AppState.suppsInventory[key]} ${unit}`);
+    });
+};
+
 window.openAddSupplementModal = () => {
     if (!window.assertVaultUnlocked()) return;
-    window.openAppModal("➕ Новый БАД в стек", `
-        ${buildSuppFormHtml(null)}
+    const initJars = { activeJarIndex: 0, jars: [30] };
+    window.openAppModal("➕ Новый БАД / Витамин в стек", `
+        ${buildSuppFormHtml({ id: "", label: "", doseMg: "", doseUnit: "мг", dailyDose: 1, unit: "шт", stock: 30, jarState: initJars, expiresAt: "", lot: "" })}
         <button class="btn btn-success mt-2" onclick="saveNewSupplementFromModal()">✅ Добавить в стек</button>
     `);
+    const host = document.getElementById("suppFormJarsHost");
+    activeSuppFormJarController = attachJarEditorWidget(host, initJars, "шт");
 };
 
 window.saveNewSupplementFromModal = () => {
@@ -2811,7 +3179,8 @@ window.saveNewSupplementFromModal = () => {
     const doseMg = Math.max(0, Number(document.getElementById("suppFormDoseMg")?.value) || 0);
     const doseUnit = (document.getElementById("suppFormDoseUnit")?.value || "мг").trim();
     const dailyDose = Math.max(1, safeParseInt(document.getElementById("suppFormDailyDose")?.value, 1));
-    const stock = Math.max(0, safeParseInt(document.getElementById("suppFormStock")?.value, 30));
+    const jarState = activeSuppFormJarController ? activeSuppFormJarController.getState() : { activeJarIndex: 0, jars: [30] };
+    const stock = jarState.jars.reduce((s, v) => s + Math.max(0, Math.round(Number(v) || 0)), 0);
     const unit = (document.getElementById("suppFormUnit")?.value || "шт").trim();
     const expiresAt = (document.getElementById("suppFormExpiresAt")?.value || "").trim();
     const lot = (document.getElementById("suppFormLot")?.value || "").trim();
@@ -2832,27 +3201,35 @@ window.saveNewSupplementFromModal = () => {
     AppState.supps[id] = false;
     if (!AppState.suppTakenCounts) AppState.suppTakenCounts = {};
     AppState.suppTakenCounts[id] = 0;
+    if (!AppState.suppJars) AppState.suppJars = {};
+    AppState.suppJars[id] = { activeJarIndex: jarState.activeJarIndex, jars: jarState.jars.slice() };
     AppState.suppsInventory[id] = stock;
-    window.logEvent("supp_added", { id, label, stock, doseMg, doseUnit, dailyDose, expiresAt });
+    window.logEvent("supp_added", { id, label, stock, jarsCount: jarState.jars.length, doseMg, doseUnit, dailyDose, expiresAt });
+    activeSuppFormJarController = null;
     saveUIState();
     window.closeAppModal();
     window.renderSupps();
     if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
-    showToast(`✅ Добавлено: ${rawName}`);
+    showToast(`✅ Добавлено: ${rawName} (${jarState.jars.length} б., ${stock} ${unit})`);
 };
 
 window.openEditSupplementModal = (key) => {
     if (!window.assertVaultUnlocked()) return;
     const item = AppState.suppMeta?.[key];
     if (!item) return;
+    const jarEntry = ensureSuppJarEntry(key);
+    const initJars = { activeJarIndex: jarEntry.activeJarIndex, jars: jarEntry.jars.slice() };
     window.openAppModal(`✏️ Настройка: ${item.label}`, `
-        ${buildSuppFormHtml({ ...item, stock: AppState.suppsInventory?.[key] ?? 0 })}
+        ${buildSuppFormHtml({ ...item, stock: window.getSuppTotalStock(key), jarState: initJars })}
         <div class="grid-2 gap-2 mt-2">
             <button type="button" id="btnArchiveSuppModal" class="btn btn-outline">${item.archived ? "♻️ Из архива" : "📦 В архив"}</button>
             <button type="button" id="btnSaveSuppModal" class="btn btn-success">💾 Сохранить</button>
         </div>
     `);
+    const host = document.getElementById("suppFormJarsHost");
+    activeSuppFormJarController = attachJarEditorWidget(host, initJars, item.unit || "шт");
     document.getElementById("btnArchiveSuppModal")?.addEventListener("click", () => {
+        activeSuppFormJarController = null;
         window.toggleArchiveSupplementDirect(key);
         window.closeAppModal();
     });
@@ -2875,7 +3252,14 @@ window.saveEditedSupplementFromModal = (key) => {
     item.unit = (document.getElementById("suppFormUnit")?.value || "шт").trim();
     item.expiresAt = (document.getElementById("suppFormExpiresAt")?.value || "").trim();
     item.lot = (document.getElementById("suppFormLot")?.value || "").trim();
-    AppState.suppsInventory[key] = Math.max(0, safeParseInt(document.getElementById("suppFormStock")?.value, 0));
+
+    if (activeSuppFormJarController) {
+        const jarState = activeSuppFormJarController.getState();
+        if (!AppState.suppJars) AppState.suppJars = {};
+        AppState.suppJars[key] = { activeJarIndex: jarState.activeJarIndex, jars: jarState.jars.slice() };
+        AppState.suppsInventory[key] = jarState.jars.reduce((s, v) => s + v, 0);
+    }
+    activeSuppFormJarController = null;
 
     saveUIState();
     window.closeAppModal();
@@ -2895,29 +3279,30 @@ window.toggleArchiveSupplementInModal = (key) => {
     window.openSuppsInventoryModal();
 };
 
+const activeBulkInvJarControllers = {};
+
 window.openSuppsInventoryModal = () => {
     if (!window.assertVaultUnlocked()) return;
     const meta = AppState.suppMeta || window.DEFAULT_SUPP_META;
+    Object.keys(activeBulkInvJarControllers).forEach(k => delete activeBulkInvJarControllers[k]);
     const rows = Object.keys(meta).map(key => {
         const item = meta[key];
         const archText = item.archived ? "♻️ Вернуть" : "📦 В архив";
+        const jarEntry = ensureSuppJarEntry(key);
         return `
             <div class="card bg-dark mb-1 supp-inv-row" data-inv-search="${escapeHtml((item.label || key).toLowerCase())}" style="padding:8px;">
                 <div class="flex justify-between align-center mb-1 gap-1">
                     <span class="text-xs font-bold">${escapeHtml(item.label)}</span>
                     <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px; padding:6px 10px;" data-action="toggle-archive-supp" data-supp-id="${escapeHtml(key)}">${archText}</button>
                 </div>
-                <div class="grid-2 gap-1 mb-1">
-                    <div class="input-group">
-                        <label style="font-size:10px;">Остаток (${escapeHtml(item.unit || "шт")})</label>
-                        <input type="number" style="min-height:48px;padding:6px 8px;font-size:13px;" data-inv-qty="${escapeHtml(key)}" value="${AppState.suppsInventory[key] ?? 0}">
-                    </div>
+                <div class="mb-1" data-inv-jar-host="${escapeHtml(key)}">
+                    ${renderJarEditorMarkup(`data-inv-jars-widget="${escapeHtml(key)}"`, jarEntry, item.unit || "шт")}
+                </div>
+                <div class="grid-3 gap-1">
                     <div class="input-group">
                         <label style="font-size:10px;">Норма / день</label>
                         <input type="number" min="1" max="20" style="min-height:48px;padding:6px 8px;font-size:13px;" data-inv-daily="${escapeHtml(key)}" value="${item.dailyDose ?? 1}">
                     </div>
-                </div>
-                <div class="grid-2 gap-1">
                     <div class="input-group">
                         <label style="font-size:10px;">Доза (${escapeHtml(item.doseUnit || "мг")})</label>
                         <input type="number" step="0.1" style="min-height:48px;padding:6px 8px;font-size:13px;" data-inv-mg="${escapeHtml(key)}" value="${item.doseMg ?? 0}">
@@ -2940,6 +3325,13 @@ window.openSuppsInventoryModal = () => {
 
     const listEl = document.getElementById("suppInventoryModalList");
     if (listEl) {
+        Object.keys(meta).forEach(key => {
+            const host = listEl.querySelector(`[data-inv-jar-host="${CSS.escape ? CSS.escape(key) : key}"]`);
+            if (host) {
+                const jarEntry = ensureSuppJarEntry(key);
+                activeBulkInvJarControllers[key] = attachJarEditorWidget(host, jarEntry, meta[key]?.unit || "шт");
+            }
+        });
         listEl.addEventListener("click", (e) => {
             const btn = e.target.closest("[data-action='toggle-archive-supp']");
             if (btn) window.toggleArchiveSupplementInModal(btn.dataset.suppId);
@@ -2958,11 +3350,16 @@ window.filterSuppInventoryModal = (q) => {
 window.saveSuppsInventoryModal = () => {
     if (!window.assertVaultUnlocked()) return;
     const meta = AppState.suppMeta || window.DEFAULT_SUPP_META;
+    if (!AppState.suppJars) AppState.suppJars = {};
     const modalBody = document.getElementById("appModalBody");
     if (modalBody) {
-        modalBody.querySelectorAll("input[data-inv-qty]").forEach(inp => {
-            const k = inp.dataset.invQty;
-            AppState.suppsInventory[k] = Math.max(0, safeParseInt(inp.value, 0));
+        Object.keys(activeBulkInvJarControllers).forEach(k => {
+            const ctrl = activeBulkInvJarControllers[k];
+            if (ctrl) {
+                const st = ctrl.getState();
+                AppState.suppJars[k] = { activeJarIndex: st.activeJarIndex, jars: st.jars.slice() };
+                AppState.suppsInventory[k] = st.jars.reduce((s, v) => s + v, 0);
+            }
         });
         modalBody.querySelectorAll("input[data-inv-daily]").forEach(inp => {
             const k = inp.dataset.invDaily;
@@ -2985,7 +3382,7 @@ window.saveSuppsInventoryModal = () => {
     window.closeAppModal();
     window.renderSupps();
     if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
-    showToast("✅ Остатки, дозировки и сроки БАДов обновлены!");
+    showToast("✅ Остатки во всех банках, дозировки и сроки БАДов обновлены!");
 };
 
 // --- SOS Protocols (Safe in Lockscreen Mode + Drift-Free NSDR + 432Hz Chime) ---

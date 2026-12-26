@@ -2185,6 +2185,10 @@ window.buildWeeklyFeaturePack = (opts = {}) => {
             const takenCount = counts[k] !== undefined
                 ? Math.max(0, Math.round(Number(counts[k]) || 0))
                 : (AppState.supps?.[k] ? dailyDose : 0);
+            const jarState = AppState.suppJars?.[k];
+            const jarList = (jarState && Array.isArray(jarState.jars) && jarState.jars.length > 0)
+                ? jarState.jars.map(x => Math.max(0, Math.round(Number(x) || 0)))
+                : [stock];
             return {
                 id: k,
                 label: m.label,
@@ -2193,6 +2197,8 @@ window.buildWeeklyFeaturePack = (opts = {}) => {
                 daily_dose: dailyDose,
                 unit: m.unit || "шт",
                 stock,
+                jars_count: jarList.length,
+                jars: jarList,
                 days_left_est: Math.floor(stock / dailyDose),
                 expires_at: m.expiresAt || "",
                 lot: m.lot || "",
@@ -2603,10 +2609,16 @@ window.executeTrainerActions = (actions) => {
             if (matchedKey && AppState.suppMeta?.[matchedKey]) {
                 const m = AppState.suppMeta[matchedKey];
                 label = m.label || matchedKey;
-                const curInv = Math.max(0, Math.round(Number(AppState.suppsInventory?.[matchedKey]) || 0));
+                const curInv = window.getSuppTotalStock
+                    ? window.getSuppTotalStock(matchedKey)
+                    : Math.max(0, Math.round(Number(AppState.suppsInventory?.[matchedKey]) || 0));
                 if (curInv > 0) {
                     actualCount = Math.min(reqCount, curInv);
-                    AppState.suppsInventory[matchedKey] = curInv - actualCount;
+                    if (window.adjustSuppJarStock) {
+                        window.adjustSuppJarStock(matchedKey, -actualCount);
+                    } else {
+                        AppState.suppsInventory[matchedKey] = curInv - actualCount;
+                    }
                 }
                 if (isToday) {
                     const prevCnt = AppState.suppTakenCounts[matchedKey] !== undefined
@@ -2631,6 +2643,9 @@ window.executeTrainerActions = (actions) => {
                 source: "trainer_ai",
                 remaining: matchedKey ? AppState.suppsInventory?.[matchedKey] : undefined
             }, when);
+            if (window.syncSuppDailyHistorySnapshot) {
+                window.syncSuppDailyHistorySnapshot(when.day);
+            }
             touchedSupps = true;
             const cntTag = actualCount > 1 ? ` ×${actualCount}` : "";
             loggedSummary.push(`${label}${cntTag} (${isToday ? when.time : `${when.day} ${when.time}`})`);

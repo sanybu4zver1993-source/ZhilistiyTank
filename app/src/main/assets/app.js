@@ -341,6 +341,7 @@ function createDefaultState() {
             multi: 30, b2: 30, c300: 30, gaviscon: 20, succinic: 30,
             collagen_chicken: 30, collagen_fish: 30, collagen_beef: 30
         },
+        suppJars: {},
         suppMeta: JSON.parse(JSON.stringify(window.DEFAULT_SUPP_META)),
         caffeineDoses: [],
         workoutDays: [],
@@ -682,6 +683,30 @@ window.mergeStateWithDefaults = (rawObj) => {
         }
     }
     merged.suppMeta = mergedMeta;
+
+    // Normalize per-vitamin multi-jar storage (suppJars) and keep suppsInventory synced to jar sum
+    const rawJars = (safeRaw.suppJars && typeof safeRaw.suppJars === "object" && !Array.isArray(safeRaw.suppJars))
+        ? safeRaw.suppJars
+        : {};
+    const normalizedJars = {};
+    const allSuppKeys = new Set([...Object.keys(mergedMeta), ...Object.keys(merged.suppsInventory || {}), ...Object.keys(rawJars)]);
+    allSuppKeys.forEach(k => {
+        if (!k || k === "__proto__" || k === "constructor" || k === "prototype") return;
+        const rawEntry = rawJars[k];
+        let jarsArr = [];
+        let activeIdx = 0;
+        if (rawEntry && typeof rawEntry === "object" && Array.isArray(rawEntry.jars) && rawEntry.jars.length > 0) {
+            jarsArr = rawEntry.jars.slice(0, 20).map(v => Math.max(0, Math.round(finiteOr(v, 0))));
+            activeIdx = Math.max(0, Math.min(jarsArr.length - 1, Math.round(finiteOr(rawEntry.activeJarIndex, 0))));
+        } else {
+            const fallbackQty = Math.max(0, Math.round(finiteOr(merged.suppsInventory?.[k], 30)));
+            jarsArr = [fallbackQty];
+            activeIdx = 0;
+        }
+        normalizedJars[k] = { activeJarIndex: activeIdx, jars: jarsArr };
+        merged.suppsInventory[k] = jarsArr.reduce((s, v) => s + v, 0);
+    });
+    merged.suppJars = normalizedJars;
 
     merged.dossier = safePlainAssign(Object.assign({}, def.dossier), merged.dossier);
     merged.dossier.waist = String(merged.dossier.waist || "").trim().slice(0, 20);
@@ -1065,6 +1090,140 @@ window.recomputeDay = (dayKey) => {
     }
 };
 
+function normalizeSuppItemsList(rawList) {
+    if (!Array.isArray(rawList)) return [];
+    const byKey = new Map();
+    rawList.forEach(item => {
+        if (!item || typeof item !== "object") return;
+        const label = String(item.label || item.key || "").trim().slice(0, 100);
+        const key = String(item.key || label).trim().slice(0, 64);
+        const count = Math.max(0, Math.round(Number(item.count) || 0));
+        if (!key || !label || count <= 0) return;
+        const prev = byKey.get(key);
+        const time = String(item.time || prev?.time || "").trim().slice(0, 16);
+        const doseMg = Math.max(0, Number(item.doseMg ?? prev?.doseMg) || 0);
+        const doseUnit = String(item.doseUnit || prev?.doseUnit || "мг").trim().slice(0, 16);
+        if (prev) {
+            prev.count += count;
+            if (item.time) prev.time = time;
+        } else {
+            byKey.set(key, { key, label, count, time, doseMg, doseUnit });
+        }
+    });
+    return Array.from(byKey.values());
+}
+
+function mergeSuppItemsLists(existingList, newList) {
+    const a = normalizeSuppItemsList(existingList);
+    const b = normalizeSuppItemsList(newList);
+    const merged = new Map();
+    a.forEach(it => merged.set(it.key, { ...it }));
+    b.forEach(it => {
+        const cur = merged.get(it.key);
+        if (!cur) {
+            merged.set(it.key, { ...it });
+        } else {
+            cur.count = Math.max(cur.count, it.count);
+            if (it.label) cur.label = it.label;
+            if (it.time) cur.time = it.time;
+            if (it.doseMg > 0) cur.doseMg = it.doseMg;
+            if (it.doseUnit) cur.doseUnit = it.doseUnit;
+        }
+    });
+    return Array.from(merged.values());
+}
+
+function collectSuppItemsFromEvents(eventsList) {
+    const byKey = new Map();
+    (eventsList || []).forEach(e => {
+        if (!e || e.voided || e.type !== "supp_taken") return;
+        const p = e.payload || {};
+        const label = String(p.label || p.key || "БАД").trim().slice(0, 100);
+        const key = String(p.key || label).trim().slice(0, 64);
+        const count = Math.max(1, Math.round(Number(p.count) || 1));
+        const time = String(p.time || new Date(e.occurred_at || Date.now()).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })).trim().slice(0, 16);
+        const metaItem = AppState.suppMeta?.[key];
+        const doseMg = Math.max(0, Number(p.doseMg ?? metaItem?.doseMg) || 0);
+        const doseUnit = String(p.doseUnit || metaItem?.doseUnit || "мг").trim().slice(0, 16);
+        const prev = byKey.get(key);
+        if (prev) {
+            prev.count += count;
+            if (time) prev.time = time;
+            if (label && prev.label === prev.key) prev.label = label;
+        } else {
+            byKey.set(key, { key, label, count, time, doseMg, doseUnit });
+        }
+    });
+    return Array.from(byKey.values());
+}
+
+function collectSuppItemsFromLiveState() {
+    const meta = AppState.suppMeta || {};
+    const counts = AppState.suppTakenCounts || {};
+    const times = AppState.suppTakenTimes || {};
+    const checked = AppState.supps || {};
+    const keys = new Set([...Object.keys(counts), ...Object.keys(checked)]);
+    const out = [];
+    keys.forEach(k => {
+        const item = meta[k];
+        const daily = Math.max(1, Math.round(Number(item?.dailyDose) || 1));
+        const cnt = counts[k] !== undefined
+            ? Math.max(0, Math.round(Number(counts[k]) || 0))
+            : (checked[k] ? daily : 0);
+        if (cnt <= 0) return;
+        out.push({
+            key: k,
+            label: String(item?.label || k).trim().slice(0, 100),
+            count: cnt,
+            time: String(times[k] || "").trim().slice(0, 16),
+            doseMg: Math.max(0, Number(item?.doseMg) || 0),
+            doseUnit: String(item?.doseUnit || "мг").trim().slice(0, 16)
+        });
+    });
+    return out;
+}
+
+window.collectSuppSummaryForDay = (dayKey) => {
+    if (!dayKey || !/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) {
+        return { totalCount: 0, items: [] };
+    }
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    const dayEvents = (AppState.events || []).filter(
+        e => e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === dayKey
+    );
+    const fromEvents = collectSuppItemsFromEvents(dayEvents);
+    const hist = (AppState.dailyHistory && AppState.dailyHistory[dayKey]) || {};
+    const fromHist = normalizeSuppItemsList(hist.suppItems);
+    let items = dayKey === today
+        ? mergeSuppItemsLists(fromEvents, collectSuppItemsFromLiveState())
+        : (fromEvents.length > 0 ? mergeSuppItemsLists(fromHist, fromEvents) : fromHist);
+    const itemsSum = items.reduce((s, it) => s + Math.max(0, it.count), 0);
+    const totalCount = Math.max(itemsSum, Math.max(0, Math.round(Number(hist.suppsCount) || 0)));
+    return { totalCount, items };
+};
+
+window.syncSuppDailyHistorySnapshot = (dayKey) => {
+    if (!dayKey || !/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) return;
+    if (!AppState.dailyHistory || typeof AppState.dailyHistory !== "object") {
+        AppState.dailyHistory = {};
+    }
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    const allDaySuppEvents = (AppState.events || []).filter(
+        e => e && e.type === "supp_taken" && window.localDayKey(e) === dayKey
+    );
+    const activeDayEvents = allDaySuppEvents.filter(e => !e.voided);
+    const fromEvents = collectSuppItemsFromEvents(activeDayEvents);
+    const cur = AppState.dailyHistory[dayKey] || {};
+    const items = dayKey === today
+        ? mergeSuppItemsLists(fromEvents, collectSuppItemsFromLiveState())
+        : (allDaySuppEvents.length > 0 ? fromEvents : normalizeSuppItemsList(cur.suppItems));
+    const suppsCount = items.reduce((s, it) => s + Math.max(0, it.count), 0);
+    AppState.dailyHistory[dayKey] = Object.assign({}, cur, {
+        suppsCount,
+        suppItems: items
+    });
+};
+
 function archiveEventsIntoDailyHistory(eventsList) {
     if (!Array.isArray(eventsList) || eventsList.length === 0) return;
     if (!AppState.dailyHistory) AppState.dailyHistory = {};
@@ -1078,7 +1237,7 @@ function archiveEventsIntoDailyHistory(eventsList) {
             perDay[day] = {
                 water: 0, kcal: 0, b: 0, f: 0, u: 0,
                 hasFoodEv: false,
-                suppsCount: 0, caffeineMg: 0, stressCount: 0,
+                suppsCount: 0, suppEvents: [], caffeineMg: 0, stressCount: 0,
                 sosCount: 0, workout: false, workoutSec: 0, workoutExCount: 0, sleepHrs: 0,
                 weight: null, lastMood: "", pvtMedianMs: null
             };
@@ -1095,6 +1254,7 @@ function archiveEventsIntoDailyHistory(eventsList) {
             d.u += Math.max(0, Number(p.U) || 0);
         } else if (e.type === "supp_taken") {
             d.suppsCount += Math.max(1, Math.round(Number(p.count) || 1));
+            d.suppEvents.push(e);
         } else if (e.type === "caffeine") {
             d.caffeineMg += Math.max(0, Number(p.mg) || 0);
         } else if (e.type === "stress") {
@@ -1123,6 +1283,8 @@ function archiveEventsIntoDailyHistory(eventsList) {
     Object.keys(perDay).forEach(day => {
         const cur = AppState.dailyHistory[day] || {};
         const d = perDay[day];
+        const archivedSuppItems = mergeSuppItemsLists(cur.suppItems, collectSuppItemsFromEvents(d.suppEvents));
+        const itemsSum = archivedSuppItems.reduce((s, it) => s + Math.max(0, it.count), 0);
         const mergedDay = {
             ...cur,
             water: Math.max(cur.water || 0, Math.round(d.water)),
@@ -1130,7 +1292,8 @@ function archiveEventsIntoDailyHistory(eventsList) {
             b: d.hasFoodEv ? Math.round(d.b) : (cur.b || 0),
             f: d.hasFoodEv ? Math.round(d.f) : (cur.f || 0),
             u: d.hasFoodEv ? Math.round(d.u) : (cur.u || 0),
-            suppsCount: Math.max(cur.suppsCount || 0, d.suppsCount),
+            suppsCount: Math.max(cur.suppsCount || 0, d.suppsCount, itemsSum),
+            suppItems: archivedSuppItems,
             caffeineMg: Math.max(cur.caffeineMg || 0, Math.round(d.caffeineMg)),
             stressCount: Math.max(cur.stressCount || 0, d.stressCount),
             sosCount: Math.max(cur.sosCount || 0, d.sosCount),
@@ -1470,8 +1633,10 @@ window.checkDailyReset = () => {
         archiveEventsIntoDailyHistory(prevAllEvents);
 
         const prevHist = AppState.dailyHistory[prevDay] || {};
+        const prevSuppItemsMerged = mergeSuppItemsLists(prevHist.suppItems, collectSuppItemsFromLiveState());
+        const suppsItemsSum = prevSuppItemsMerged.reduce((s, it) => s + Math.max(0, it.count), 0);
         const suppsCountsSum = Object.values(AppState.suppTakenCounts || {}).reduce((s, c) => s + Math.max(0, Math.round(Number(c) || 0)), 0);
-        const suppsCheckedCount = Math.max(suppsCountsSum, Object.values(AppState.supps || {}).filter(Boolean).length);
+        const suppsCheckedCount = Math.max(suppsItemsSum, suppsCountsSum, Object.values(AppState.supps || {}).filter(Boolean).length);
         AppState.dailyHistory[prevDay] = Object.assign({}, prevHist, {
             bb: AppState.bodyBattery,
             water: Math.max((prevHist.water || 0), (AppState.water || 0)),
@@ -1480,6 +1645,7 @@ window.checkDailyReset = () => {
             f: prevHasFoodEv ? (prevHist.f || 0) : Math.round(AppState.food?.totalF || 0),
             u: prevHasFoodEv ? (prevHist.u || 0) : Math.round(AppState.food?.totalU || 0),
             suppsCount: Math.max(prevHist.suppsCount || 0, suppsCheckedCount),
+            suppItems: prevSuppItemsMerged,
             workout: Boolean(prevHist.workout || (AppState.workoutDays || []).includes(prevDay))
         });
 
@@ -1621,6 +1787,7 @@ window.hydrateAllUI = () => {
     if (window.calculateRecoveryScore) window.calculateRecoveryScore();
     if (window.renderHeatmap) window.renderHeatmap();
     if (window.renderWorkoutPlanUI) window.renderWorkoutPlanUI();
+    if (window.renderCustomExercisesUI) window.renderCustomExercisesUI();
     if (window.renderSabCardUI) window.renderSabCardUI();
     if (window.renderPhaseEngineCardUI) window.renderPhaseEngineCardUI();
     if (window.loadApiKeysUI) window.loadApiKeysUI();
@@ -2712,8 +2879,12 @@ window.deleteTimelineEvent = (eventId) => {
     } else if (ev.type === "supp_taken") {
         const key = ev.payload?.key;
         const cnt = Math.max(1, Math.round(Number(ev.payload?.count) || 1));
-        if (key && AppState.suppsInventory && Number.isFinite(Number(AppState.suppsInventory[key]))) {
-            AppState.suppsInventory[key] += cnt;
+        if (key) {
+            if (window.adjustSuppJarStock) {
+                window.adjustSuppJarStock(key, cnt);
+            } else if (AppState.suppsInventory && Number.isFinite(Number(AppState.suppsInventory[key]))) {
+                AppState.suppsInventory[key] += cnt;
+            }
         }
         if (evDay === today && key) {
             if (!AppState.suppTakenCounts) AppState.suppTakenCounts = {};
@@ -2728,11 +2899,8 @@ window.deleteTimelineEvent = (eventId) => {
             }
             if (nextC <= 0 && AppState.suppTakenTimes) delete AppState.suppTakenTimes[key];
         }
-        if (AppState.dailyHistory && AppState.dailyHistory[evDay]) {
-            const remSupps = (AppState.events || [])
-                .filter(e => e && !e.voided && e.type === "supp_taken" && window.localDayKey(e) === evDay)
-                .reduce((s, e) => s + Math.max(1, Math.round(Number(e.payload?.count) || 1)), 0);
-            AppState.dailyHistory[evDay].suppsCount = remSupps;
+        if (window.syncSuppDailyHistorySnapshot) {
+            window.syncSuppDailyHistorySnapshot(evDay);
         }
         if (window.renderSupps) window.renderSupps();
     } else if (ev.type === "stress" || ev.type === "cns_recovery") {
@@ -2878,13 +3046,16 @@ window.renderDailyStatsLog = () => {
         ? (AppState.food?.totalKcal || 0)
         : (hasFoodEventsForDay ? foodKcalEvents : (hist.kcal || 0));
 
-    const suppEvents = dayEvents.filter(e => e.type === "supp_taken");
-    const suppEventsCountSum = suppEvents.reduce((s, e) => s + Math.max(1, Math.round(Number(e.payload?.count) || 1)), 0);
+    const suppSummary = window.collectSuppSummaryForDay ? window.collectSuppSummaryForDay(chosenDay) : { totalCount: 0, items: [] };
+    const suppEventsCountSum = dayEvents.filter(e => e.type === "supp_taken").reduce((s, e) => s + Math.max(1, Math.round(Number(e.payload?.count) || 1)), 0);
     const liveTakenSum = Object.values(AppState.suppTakenCounts || {}).reduce((s, c) => s + Math.max(0, Math.round(Number(c) || 0)), 0);
     const checkedSuppsFallback = Object.values(AppState.supps || {}).filter(Boolean).length;
     const suppsCount = chosenDay === today
-        ? Math.max(suppEventsCountSum, liveTakenSum, checkedSuppsFallback)
-        : Math.max(suppEventsCountSum, hist.suppsCount || 0);
+        ? Math.max(suppSummary.totalCount, suppEventsCountSum, liveTakenSum, checkedSuppsFallback)
+        : Math.max(suppSummary.totalCount, suppEventsCountSum, hist.suppsCount || 0);
+    const suppNamesSummary = suppSummary.items.length > 0
+        ? suppSummary.items.map(it => `${it.label}${it.count > 1 ? ` ×${it.count}` : ""}${it.time ? ` (${it.time})` : ""}`).join(", ")
+        : "";
     const sleepHrsLogs = (AppState.sleepLogs || []).filter(s => s.date === chosenDay).reduce((s, x) => s + (Number(x.hrs) || 0), 0);
     const sleepHrs = sleepHrsLogs > 0 ? sleepHrsLogs : (hist.sleepHrs || 0);
     const sabDayLogsObj = (AppState.sabProgramState?.logsByDate && AppState.sabProgramState.logsByDate[chosenDay]) || {};
@@ -2922,12 +3093,18 @@ window.renderDailyStatsLog = () => {
     sumEl.innerHTML = `
         <div class="card bg-dark" style="padding:8px;">
             <div>💧 Вода: <b>${Math.round(waterTotal)} мл</b> · 🍗 Еда: <b>${Math.round(foodTotalKcal)} ккал</b> (Б:${Math.round(foodB)} Ж:${Math.round(foodF)} У:${Math.round(foodU)})</div>
-            <div class="mt-1">💊 БАДы/фарма: <b>${suppsCount}</b> · 🛌 Сон: <b>${sleepHrs > 0 ? sleepHrs + " ч" : "—"}</b> · 🏋️ Трен: <b>${escapeHtml(workoutSummaryLabel)}</b>${lastMood ? ` · 🎭 <b>${escapeHtml(lastMood)}</b>` : ""}</div>
+            <div class="mt-1">💊 БАДы/витамины: <b>${suppsCount}</b> · 🛌 Сон: <b>${sleepHrs > 0 ? sleepHrs + " ч" : "—"}</b> · 🏋️ Трен: <b>${escapeHtml(workoutSummaryLabel)}</b>${lastMood ? ` · 🎭 <b>${escapeHtml(lastMood)}</b>` : ""}</div>
+            ${suppNamesSummary ? `<div class="mt-1 text-xs text-muted">💊 Принято за ${escapeHtml(chosenDay)}: <span class="text-main">${escapeHtml(suppNamesSummary)}</span></div>` : ""}
         </div>
     `;
 
     if (dayEvents.length === 0) {
-        listEl.innerHTML = `<div class="text-muted">За ${escapeHtml(chosenDay)} пока нет подробных событий с отметкой времени.</div>`;
+        const archivedNotes = [];
+        if (suppNamesSummary) archivedNotes.push(`💊 Витамины/БАДы: ${suppNamesSummary}`);
+        if (hadWorkout) archivedNotes.push(`🏋️ Тренировка: ${workoutSummaryLabel}`);
+        listEl.innerHTML = archivedNotes.length > 0
+            ? archivedNotes.map(line => `<div class="text-xs text-muted" style="padding:2px 0;">• ${escapeHtml(line)}</div>`).join("")
+            : `<div class="text-muted">За ${escapeHtml(chosenDay)} пока нет подробных событий с отметкой времени.</div>`;
         return;
     }
 
@@ -2941,7 +3118,11 @@ window.renderDailyStatsLog = () => {
             const notePart = e.payload?.note ? ` · <i>${escapeHtml(e.payload.note)}</i>` : "";
             desc = `🍗 ${escapeHtml(e.payload?.name || "Еда")} — ${Math.round(e.payload?.Kcal || 0)} ккал (Б:${Math.round(e.payload?.B || 0)} Ж:${Math.round(e.payload?.F || 0)} У:${Math.round(e.payload?.U || 0)})${notePart}`;
         } else if (e.type === "supp_taken") {
-            desc = `💊 ${escapeHtml(e.payload?.label || e.payload?.key || "БАД")}`;
+            const sCnt = Math.max(1, Math.round(Number(e.payload?.count) || 1));
+            const sDoseVal = Number(e.payload?.doseMg) || 0;
+            const sDoseUnit = String(e.payload?.doseUnit || "мг").trim();
+            const doseSuffix = sDoseVal > 0 ? ` (${Math.round(sDoseVal * sCnt)} ${escapeHtml(sDoseUnit)})` : "";
+            desc = `💊 ${escapeHtml(e.payload?.label || e.payload?.key || "БАД")}${sCnt > 1 ? ` ×${sCnt}` : ""}${doseSuffix}`;
         } else if (e.type === "caffeine") {
             desc = `☕ Кофеин: +${Math.round(e.payload?.mg || 0)} мг`;
         } else if (e.type === "sleep") {

@@ -1727,6 +1727,10 @@ window.applyImportedKeylessPreset = (rawInput) => {
             };
             if (AppState.supps[k] === undefined) AppState.supps[k] = false;
             if (AppState.suppsInventory[k] === undefined) AppState.suppsInventory[k] = 30;
+            if (!AppState.suppJars) AppState.suppJars = {};
+            if (!AppState.suppJars[k]) {
+                AppState.suppJars[k] = { activeJarIndex: 0, jars: [Math.max(0, Math.round(Number(AppState.suppsInventory[k]) || 0))] };
+            }
         });
         appliedParts.push("БАДы");
     }
@@ -1949,7 +1953,7 @@ window.onMonolithShareResult = (resStr) => {
             AppState.lastMonolithBackupMs = Date.now();
             if (window.markVaultDirty) window.markVaultDirty();
         }
-        const info = `✅ Свежий бэкап сделан сегодня · ${res.fileName || "архив"} (${res.totalKb || 0} КБ · фото ${res.photoCount || 0}, видео ${res.videoCount || 0}, клипы ${res.clipCount || 0}, упражнения ${res.exMediaCount || 0}) → ${where}`;
+        const info = `✅ Свежий бэкап сделан сегодня · ${res.fileName || "архив"} (${res.totalKb || 0} КБ · фото ${res.photoCount || 0}, видео ${res.videoCount || 0}, клипы ${res.clipCount || 0}, видео/фото упр. ${res.exMediaCount || 0}) → ${where}`;
         setMonolithStatus(`<span>${escapeHtml(info)}</span>`);
         showToast("✅ Подтверди загрузку в открывшемся окне!");
     } catch (_) {
@@ -1976,7 +1980,7 @@ window.onMonolithExportResult = (resStr) => {
             AppState.lastMonolithBackupMs = Date.now();
             if (window.markVaultDirty) window.markVaultDirty();
         }
-        const info = `✅ Свежий бэкап сделан сегодня (фото ${res.photoCount || 0}, видео ${res.videoCount || 0}, клипы ${res.clipCount || 0}, упражнения ${res.exMediaCount || 0}, ${res.totalKb || 0} КБ)`;
+        const info = `✅ Свежий бэкап сделан сегодня (фото ${res.photoCount || 0}, видео ${res.videoCount || 0}, клипы ${res.clipCount || 0}, видео/фото упр. ${res.exMediaCount || 0}, ${res.totalKb || 0} КБ)`;
         setMonolithStatus(`<span>${escapeHtml(info)}</span>`);
         showToast(info);
     } catch (_) {
@@ -2033,12 +2037,16 @@ window.onMonolithImportResult = (resStr) => {
         }
         if (res.stateJson) {
             const parsed = JSON.parse(res.stateJson);
-            window.AppState = window.mergeVaultWithDefaults ? window.mergeVaultWithDefaults(parsed) : parsed;
+            window.AppState = window.mergeStateWithDefaults ? window.mergeStateWithDefaults(parsed) : parsed;
+            if (window.checkDailyReset) window.checkDailyReset();
             if (window.markVaultSynced) window.markVaultSynced(null);
             if (window.hydrateAllUI) window.hydrateAllUI();
             if (window.renderSabProgramUI) window.renderSabProgramUI();
+            if (window.renderCustomExercisesUI) window.renderCustomExercisesUI();
+            if (window.renderSupps) window.renderSupps();
+            if (window.renderDailyStatsLog) window.renderDailyStatsLog();
         }
-        const info = `✅ Восстановлено из бэкапа: фото ${res.restoredPhotos || 0}, видео ${res.restoredVideos || 0}, клипы ${res.restoredClips || 0}, упражнения ${res.restoredExMedia || 0}`;
+        const info = `✅ Восстановлено из бэкапа: фото ${res.restoredPhotos || 0}, видео ${res.restoredVideos || 0}, клипы ${res.restoredClips || 0}, видео/фото упр. ${res.restoredExMedia || 0}`;
         setMonolithStatus(`<span class='text-success'>${escapeHtml(info)}</span>`);
         showToast(info);
     } catch (e) {

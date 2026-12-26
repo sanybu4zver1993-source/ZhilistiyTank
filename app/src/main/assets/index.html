@@ -1398,6 +1398,11 @@
                             <input type="checkbox" id="showArchivedSuppsToggle" class="checkbox" style="width:18px;height:18px;" onchange="renderSupps()">
                             Показать скрытые / архивные БАДы
                         </label>
+                        <div class="flex align-center gap-1" style="flex-wrap:wrap;">
+                            <label for="suppLogDateInput" class="text-xs text-muted" style="margin:0;">📅 Дата приёма:</label>
+                            <input type="date" id="suppLogDateInput" style="flex:1; min-width:135px; min-height:48px;" onchange="onSuppLogDateChanged && onSuppLogDateChanged()" aria-label="Дата отметки БАД">
+                            <button type="button" id="btnResetSuppDate" class="btn btn-outline btn-xs" style="width:auto; min-height:48px; display:none;" onclick="resetSuppLogDateUI && resetSuppLogDateUI()">Сегодня</button>
+                        </div>
                         <div id="suppsDailySummaryBar"></div>
                         <div id="suppsContainer" class="flex-col gap-2"></div>
                     </div>

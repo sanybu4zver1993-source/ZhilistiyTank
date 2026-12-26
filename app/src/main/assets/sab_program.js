@@ -771,11 +771,11 @@
         let mediaInner = "";
         let badgeTxt = "";
         if (customUrl) {
-            const isVideo = /\.(mp4|webm|mov)(\?|$)/i.test(customUrl);
+            const isVideo = /\.(mp4|webm|mov|m4v)(\?|$)/i.test(customUrl);
             mediaInner = isVideo
-                ? `<video src="${escapeHtml(customUrl)}" autoplay loop muted playsinline class="sab-media-img"></video>`
+                ? `<video src="${escapeHtml(customUrl)}" autoplay loop muted playsinline controls class="sab-media-img"></video>`
                 : `<img src="${escapeHtml(customUrl)}" alt="${escapeHtml(ex.title)}" class="sab-media-img">`;
-            badgeTxt = "Свой файл";
+            badgeTxt = isVideo ? "Своё видео (в .tankmon)" : "Свой файл (в .tankmon)";
         } else if (ex.mediaType === "webp" && MEDIA_WEBP_KEYS.has(ex.mediaKey)) {
             mediaInner = `<img id="sabActiveFrameImg" data-webp-key="${escapeHtml(ex.mediaKey)}" src="ex/${escapeHtml(ex.mediaKey)}_0.webp" alt="${escapeHtml(ex.title)}" class="sab-media-img">`;
             badgeTxt = "Анимация 2 кадра";
@@ -1219,7 +1219,12 @@
 
     window.onExerciseMediaUpdated = () => {
         window.renderSabProgramUI();
-        window.showToast && window.showToast("📎 Файл прикреплён!");
+        if (window.renderCustomExercisesUI) window.renderCustomExercisesUI();
+        window.showToast && window.showToast("🎬 Видео/файл прикреплён и попадёт в .tankmon!");
+    };
+
+    window.onExerciseMediaError = (msg) => {
+        window.showToast && window.showToast("❌ " + (msg || "Не удалось прикрепить файл"));
     };
 
     window.getSabProgramTodayContext = () => {

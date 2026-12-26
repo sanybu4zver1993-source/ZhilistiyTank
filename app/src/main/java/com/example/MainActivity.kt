@@ -712,11 +712,12 @@ class MainActivity : ComponentActivity() {
             if (safeId.isBlank()) return@registerForActivityResult
             imageExecutor.execute {
                 var tmpFile: File? = null
+                var errorMessage: String? = null
                 val ok = runCatching {
                     val dir = File(noBackupFilesDir, "ex_media").apply { mkdirs() }
                     val temp = File(dir, "$safeId.tmp")
                     tmpFile = temp
-                    val maxBytes = 12L * 1024L * 1024L
+                    val maxBytes = 25L * 1024L * 1024L
                     contentResolver.openInputStream(uri)?.use { input ->
                         FileOutputStream(temp).use { output ->
                             val buf = ByteArray(16 * 1024)
@@ -725,29 +726,44 @@ class MainActivity : ComponentActivity() {
                                 val r = input.read(buf)
                                 if (r <= 0) break
                                 total += r
-                                if (total > maxBytes) throw IllegalStateException("Файл слишком большой (макс 12 МБ)")
+                                if (total > maxBytes) {
+                                    errorMessage = "Файл больше 25 МБ — обрежь или сожми короткий ролик"
+                                    throw IllegalStateException(errorMessage)
+                                }
                                 output.write(buf, 0, r)
                             }
                             output.fd.sync()
                         }
-                    } ?: return@runCatching false
+                    } ?: run {
+                        errorMessage = "Не удалось прочитать выбранный файл"
+                        return@runCatching false
+                    }
 
                     val header = ByteArray(64)
                     val headerLen = temp.inputStream().use { it.read(header) }
-                    if (headerLen < 8) return@runCatching false
+                    if (headerLen < 8) {
+                        errorMessage = "Файл повреждён или слишком маленький"
+                        return@runCatching false
+                    }
                     val headAscii = String(header, 0, headerLen, Charsets.ISO_8859_1).trimStart().lowercase()
                     if (headAscii.startsWith("<svg") || headAscii.startsWith("<?xml") ||
                         headAscii.startsWith("<!doctype") || headAscii.startsWith("<html") ||
                         headAscii.contains("<svg")
                     ) {
+                        errorMessage = "Формат не поддерживается (нужно MP4/WebM видео или GIF/PNG/JPG/WebP)"
                         return@runCatching false
                     }
 
-                    val ext = detectSafeExerciseMediaExt(header, headerLen) ?: return@runCatching false
+                    val ext = detectSafeExerciseMediaExt(header, headerLen)
+                    if (ext == null) {
+                        errorMessage = "Неподдерживаемый формат: используй MP4, WebM, MOV, GIF, WebP, PNG или JPG"
+                        return@runCatching false
+                    }
                     if (ext == "webp" || ext == "gif" || ext == "png" || ext == "jpg") {
                         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeFile(temp.absolutePath, opts)
                         if (opts.outWidth <= 0 || opts.outHeight <= 0 || opts.outWidth > 4096 || opts.outHeight > 4096) {
+                            errorMessage = "Картинка повреждена или больше 4096×4096"
                             return@runCatching false
                         }
                     }
@@ -755,11 +771,20 @@ class MainActivity : ComponentActivity() {
                     dir.listFiles()?.filter { it.isFile && it.name.startsWith("${safeId}.") && it != temp }?.forEach { it.delete() }
                     val dest = File(dir, "$safeId.$ext")
                     temp.renameTo(dest)
-                }.getOrDefault(false)
+                }.getOrElse { err ->
+                    if (errorMessage == null) errorMessage = err.message ?: "Не удалось сохранить файл"
+                    false
+                }
                 if (!ok) {
                     runCatching { tmpFile?.delete() }
-                }
-                if (ok) {
+                    val quotedErr = JSONObject.quote(errorMessage ?: "Не удалось прикрепить видео/картинку")
+                    mainHandler.post {
+                        webViewRef?.evaluateJavascript(
+                            "window.onExerciseMediaError && window.onExerciseMediaError($quotedErr);",
+                            null
+                        )
+                    }
+                } else {
                     val quoted = JSONObject.quote(safeId)
                     mainHandler.post {
                         webViewRef?.evaluateJavascript(
@@ -937,6 +962,9 @@ class MainActivity : ComponentActivity() {
                                         return null
                                     }
                                     if (scheme == "https" && url.host == "appassets.androidplatform.net") {
+                                        if (url.path?.startsWith("/exmedia/") == true) {
+                                            return serveExerciseMediaRequest(ctx, url, request.requestHeaders)
+                                        }
                                         return assetLoader.shouldInterceptRequest(url)
                                     }
                                     return WebResourceResponse(
@@ -2118,6 +2146,131 @@ class MainActivity : ComponentActivity() {
                             putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, it)
                         }
                     }
+                }
+            }
+        }
+
+        internal fun serveExerciseMediaRequest(
+            context: Context,
+            url: Uri,
+            requestHeaders: Map<String, String>?
+        ): WebResourceResponse {
+            val rawRel = url.path?.removePrefix("/exmedia/")?.trimStart('/') ?: ""
+            if (rawRel.isBlank() || rawRel.contains("..") || rawRel.contains('/') || rawRel.contains('\\')) {
+                return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            }
+            val exMediaDir = File(context.noBackupFilesDir, "ex_media").apply { mkdirs() }
+            val targetFile = File(exMediaDir, rawRel)
+            val rootCanon = runCatching { exMediaDir.canonicalPath }.getOrNull().orEmpty()
+            val fileCanon = runCatching { targetFile.canonicalPath }.getOrNull().orEmpty()
+            if (rootCanon.isBlank() || !fileCanon.startsWith(rootCanon + File.separator)) {
+                return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            }
+            if (!targetFile.isFile || !targetFile.canRead()) {
+                return WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            }
+
+            val totalLen = targetFile.length()
+            val ext = targetFile.extension.lowercase()
+            val mimeType = when (ext) {
+                "mp4", "m4v" -> "video/mp4"
+                "webm" -> "video/webm"
+                "mov" -> "video/quicktime"
+                "webp" -> "image/webp"
+                "gif" -> "image/gif"
+                "png" -> "image/png"
+                "jpg", "jpeg" -> "image/jpeg"
+                else -> "application/octet-stream"
+            }
+
+            val rangeHeader = requestHeaders?.entries
+                ?.firstOrNull { it.key.equals("Range", ignoreCase = true) }
+                ?.value
+                ?.trim()
+
+            if (!rangeHeader.isNullOrBlank() && totalLen > 0L) {
+                val match = Regex("^bytes=(\\d*)-(\\d*)$", RegexOption.IGNORE_CASE).matchEntire(rangeHeader)
+                if (match == null) {
+                    return WebResourceResponse(
+                        "text/plain", "UTF-8", 416, "Range Not Satisfiable",
+                        mapOf("Content-Range" to "bytes */$totalLen", "Accept-Ranges" to "bytes"),
+                        ByteArrayInputStream(ByteArray(0))
+                    )
+                }
+                val startRaw = match.groupValues[1]
+                val endRaw = match.groupValues[2]
+                var start: Long
+                var end: Long
+                if (startRaw.isEmpty() && endRaw.isNotEmpty()) {
+                    val suffix = endRaw.toLongOrNull() ?: 0L
+                    if (suffix <= 0L) {
+                        return WebResourceResponse(
+                            "text/plain", "UTF-8", 416, "Range Not Satisfiable",
+                            mapOf("Content-Range" to "bytes */$totalLen", "Accept-Ranges" to "bytes"),
+                            ByteArrayInputStream(ByteArray(0))
+                        )
+                    }
+                    start = maxOf(0L, totalLen - suffix)
+                    end = totalLen - 1L
+                } else {
+                    start = startRaw.toLongOrNull() ?: 0L
+                    end = if (endRaw.isEmpty()) (totalLen - 1L) else minOf(totalLen - 1L, endRaw.toLongOrNull() ?: (totalLen - 1L))
+                }
+                if (start < 0L || start >= totalLen || start > end) {
+                    return WebResourceResponse(
+                        "text/plain", "UTF-8", 416, "Range Not Satisfiable",
+                        mapOf("Content-Range" to "bytes */$totalLen", "Accept-Ranges" to "bytes"),
+                        ByteArrayInputStream(ByteArray(0))
+                    )
+                }
+                val contentLen = end - start + 1L
+                val headers = mapOf(
+                    "Accept-Ranges" to "bytes",
+                    "Content-Range" to "bytes $start-$end/$totalLen",
+                    "Content-Length" to contentLen.toString(),
+                    "Cache-Control" to "no-store"
+                )
+                val rangedStream = createRangedFileStream(targetFile, start, contentLen)
+                return WebResourceResponse(mimeType, null, 206, "Partial Content", headers, rangedStream)
+            }
+
+            val headers = mapOf(
+                "Accept-Ranges" to "bytes",
+                "Content-Length" to totalLen.toString(),
+                "Cache-Control" to "no-store"
+            )
+            return WebResourceResponse(mimeType, null, 200, "OK", headers, java.io.FileInputStream(targetFile))
+        }
+
+        private fun createRangedFileStream(file: File, offset: Long, length: Long): java.io.InputStream {
+            val fis = java.io.FileInputStream(file)
+            var toSkip = offset
+            while (toSkip > 0L) {
+                val skipped = fis.skip(toSkip)
+                if (skipped > 0L) {
+                    toSkip -= skipped
+                } else {
+                    if (fis.read() == -1) break
+                    toSkip -= 1L
+                }
+            }
+            return object : java.io.InputStream() {
+                private var remaining = length
+                override fun read(): Int {
+                    if (remaining <= 0L) return -1
+                    val b = fis.read()
+                    if (b >= 0) remaining--
+                    return b
+                }
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    if (remaining <= 0L) return -1
+                    val maxRead = minOf(len.toLong(), remaining).toInt()
+                    val count = fis.read(b, off, maxRead)
+                    if (count > 0) remaining -= count
+                    return count
+                }
+                override fun close() {
+                    fis.close()
                 }
             }
         }
