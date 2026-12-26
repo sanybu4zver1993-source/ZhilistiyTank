@@ -2919,6 +2919,7 @@ window.renderDailyStatsLog = () => {
 // --- Food Totals (Single Source of Truth + Soft-Delete) ---
 window.commitFoodEntry = ({ name, b, f, u, kcal, note = "", extraMeta = null }) => {
     if (!window.assertVaultUnlocked()) return false;
+    window.lastCommittedFoodEventId = "";
     window.checkDailyReset();
     window.haptic(30);
     const cleanNote = String(note || "").trim();
@@ -2949,6 +2950,7 @@ window.commitFoodEntry = ({ name, b, f, u, kcal, note = "", extraMeta = null }) 
         if (extraMeta.photographerVerdict) payload.photographerVerdict = String(extraMeta.photographerVerdict).slice(0, 320);
     }
     const ev = window.logEvent("food", payload);
+    window.lastCommittedFoodEventId = ev?.id || "";
     const today = window.todayKey();
 
     AppState.food.totalB += pb;
@@ -2967,20 +2969,24 @@ window.commitFoodEntry = ({ name, b, f, u, kcal, note = "", extraMeta = null }) 
     });
 
     window.recomputeDay(today);
-    if (extraMeta && Array.isArray(extraMeta.potDeductions) && extraMeta.potDeductions.length > 0 && window.deductActivePotByType) {
-        extraMeta.potDeductions.forEach(d => {
-            if (d && d.potType && d.grams > 0) {
-                window.deductActivePotByType(d.potType, d.grams, false);
-            }
-        });
-    } else if (extraMeta && extraMeta.potType && extraMeta.gramsEst > 0 && window.deductActivePotByType) {
-        window.deductActivePotByType(extraMeta.potType, extraMeta.gramsEst, false);
-    } else if (window.deductActivePotMatchingFood) {
-        window.deductActivePotMatchingFood(cleanName, extraMeta?.gramsEst || 0, pk);
+    if (!extraMeta?.skipPotDeduction) {
+        if (extraMeta && Array.isArray(extraMeta.potDeductions) && extraMeta.potDeductions.length > 0 && window.deductActivePotByType) {
+            extraMeta.potDeductions.forEach(d => {
+                if (d && d.potType && d.grams > 0) {
+                    window.deductActivePotByType(d.potType, d.grams, false);
+                }
+            });
+        } else if (extraMeta && extraMeta.potType && extraMeta.gramsEst > 0 && window.deductActivePotByType) {
+            window.deductActivePotByType(extraMeta.potType, extraMeta.gramsEst, false);
+        } else if (window.deductActivePotMatchingFood) {
+            window.deductActivePotMatchingFood(cleanName, extraMeta?.gramsEst || 0, pk);
+        }
     }
     window.updateFoodUI();
     saveUIState();
-    showToast(`✅ Добавлено: ${cleanName} (+${pk} ккал)`);
+    if (!extraMeta?.silentToast) {
+        showToast(`✅ Добавлено: ${cleanName} (+${pk} ккал)`);
+    }
     return true;
 };
 

@@ -7299,6 +7299,13 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(styleCss.contains(".photo-result-full"))
     org.junit.Assert.assertTrue(styleCss.contains(".photo-composer-dock"))
     org.junit.Assert.assertTrue(aiJs.contains("document.getElementById(\"photoFollowUpInput\")?.value"))
+    org.junit.Assert.assertTrue(indexHtml.contains("id=\"photoSubmittedCommentChip\""))
+    org.junit.Assert.assertTrue(indexHtml.contains("id=\"btnUndoAutoPhotoFood\""))
+    org.junit.Assert.assertTrue(indexHtml.contains("id=\"photoComposerModeHint\""))
+    org.junit.Assert.assertTrue(aiJs.contains("function readCombinedPhotoComment("))
+    org.junit.Assert.assertTrue(aiJs.contains("function autoRecordOrUpdatePhotoFood("))
+    org.junit.Assert.assertTrue(aiJs.contains("window.undoAutoSavedPhotoFood ="))
+    org.junit.Assert.assertTrue(aiJs.contains("skipPotDeduction"))
   }
 
   @Test

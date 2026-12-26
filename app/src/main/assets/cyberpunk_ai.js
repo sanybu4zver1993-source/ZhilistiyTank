@@ -3483,7 +3483,7 @@ window.askPhotographerFollowUpUI = async () => {
 - Ты общаешься с Саней прямо во вкладке «Вика · Еда» (живой диалог + разбор/пересчёт еды). Будь живой, тёплой и дерзкой, как в основном чате Тренера, БЕЗ сухого канцелярита и без подсчёта слов (N).
 - Учитывай всё из контекста дня: \`today_food\`, \`macro_targets\`, воду, досье (\`dossier.fullText\`), коллаген (~200 г холодца ежедневно), норму 125–150 г белка (~1900–2100 ккал/сут), домашнюю ЭЛЕКТРОПЛИТУ (без газа!) и \`blackout_schedule\` (если \`BLACKOUT_NOW\`, не говори про готовку на плите, если света нет), а также Гавискон при тяжёлой/жирной пище.
 - ${activeDishBlock}
-- Если пользователь уточняет состав/граммы последнего блюда или описывает новое блюдо — поставь \`"update_dish": true\` и обнови \`name\`, \`kcal\`, \`b\`, \`f\`, \`u\`. Если это просто разговор, совет по питанию или вопрос без пересчёта конкретной тарелки — поставь \`"update_dish": false\`, а в \`"reply"\` дай полный живой ответ.
+- Если пользователь уточняет состав/граммы последнего блюда, добавляет/убирает ингредиент или описывает съеденное блюдо — поставь \`"update_dish": true\` и верни ИТОГОВЫЕ обновлённые \`name\`, \`kcal\`, \`b\`, \`f\`, \`u\` (приложение само обновит запись за сегодня без дублей). Если это просто разговор, совет по питанию или вопрос без пересчёта конкретной тарелки — поставь \`"update_dish": false\`, а в \`"reply"\` дай полный живой ответ.
 
 Верни СТРОГО валидный JSON без markdown-обёрток:
 {
@@ -3588,8 +3588,23 @@ ${weeklyData}
     const nextU = shouldUpdateDish ? Math.max(0, Math.round(Number(parsed.u) ?? curU)) : 0;
     const nextName = shouldUpdateDish ? (String(parsed.name || curDish || "Блюдо").trim()) : "Вика · Еда";
 
+    let savedFollowUpEvId = "";
     if (shouldUpdateDish) {
+        const prevSavedId = (lastPhotoPayload?.base64 && lastPhotoAnalysisMeta?.savedFoodEventId)
+            ? lastPhotoAnalysisMeta.savedFoodEventId
+            : "";
+        const mergedComment = [lastPhotoPayload?.comment || lastPhotoAnalysisMeta?.userComment || "", msg]
+            .map(s => String(s || "").trim()).filter(Boolean).join("; ").slice(0, 360);
+        if (lastPhotoPayload?.base64) {
+            lastPhotoPayload.comment = mergedComment;
+            renderPhotoSubmittedCommentChip(mergedComment);
+        }
         const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+        setVal("foodName", nextName);
+        setVal("foodKcal", nextKcal);
+        setVal("foodB", nextB);
+        setVal("foodF", nextF);
+        setVal("foodU", nextU);
         setVal("photoFoodNameInput", nextName);
         setVal("photoFoodKcal", nextKcal);
         setVal("photoFoodB", nextB);
@@ -3603,7 +3618,49 @@ ${weeklyData}
         if (commentEl) commentEl.innerText = replyText;
         const cardEl = document.getElementById("photoResultCard");
         if (cardEl && (curDish || curKcal > 0 || nextKcal > 0)) cardEl.style.display = "flex";
-        showToast(`✅ Пересчитано: ${nextKcal} ккал`);
+
+        savedFollowUpEvId = autoRecordOrUpdatePhotoFood({
+            name: nextName,
+            kcal: nextKcal,
+            b: nextB,
+            f: nextF,
+            u: nextU,
+            note: mergedComment,
+            extraMeta: {
+                source: prevSavedId ? "photo_followup_update" : "photo_followup",
+                photographerVerdict: replyText.slice(0, 320)
+            },
+            replaceEventId: prevSavedId,
+            isUpdate: Boolean(prevSavedId)
+        });
+        if (lastPhotoAnalysisMeta) {
+            lastPhotoAnalysisMeta.name = nextName;
+            lastPhotoAnalysisMeta.kcal = nextKcal;
+            lastPhotoAnalysisMeta.b = nextB;
+            lastPhotoAnalysisMeta.f = nextF;
+            lastPhotoAnalysisMeta.u = nextU;
+            lastPhotoAnalysisMeta.userComment = mergedComment;
+            lastPhotoAnalysisMeta.savedToFood = Boolean(savedFollowUpEvId);
+            lastPhotoAnalysisMeta.savedFoodEventId = savedFollowUpEvId;
+            if (Array.isArray(AppState.photoMealsLog)) {
+                const hit = AppState.photoMealsLog.find(x => x && x.ts === lastPhotoAnalysisMeta.ts);
+                if (hit) {
+                    hit.name = nextName;
+                    hit.kcal = nextKcal;
+                    hit.b = nextB;
+                    hit.f = nextF;
+                    hit.u = nextU;
+                    hit.userComment = mergedComment;
+                    hit.savedToFood = Boolean(savedFollowUpEvId);
+                    hit.savedFoodEventId = savedFollowUpEvId;
+                }
+            }
+        }
+        if (savedFollowUpEvId) {
+            const totalNow = Math.round(Number(AppState.food?.totalKcal) || 0);
+            const verb = prevSavedId ? "Обновлено в сегодня" : "Записано в сегодня";
+            setPhotoStatus(`<span class="text-success">✅ ${verb}: ${escapeHtml(nextName)} (+${nextKcal} ккал · всего <b>${totalNow} ккал</b>)</span>`);
+        }
     }
 
     recordDailyPhotographerEntry({
@@ -3613,6 +3670,7 @@ ${weeklyData}
         name: nextName,
         kcal: nextKcal, b: nextB, f: nextF, u: nextU,
         verdict: replyText,
+        savedToFood: Boolean(savedFollowUpEvId),
         ts: Date.now()
     });
 };
@@ -4466,10 +4524,144 @@ async function hydrateChatPhotoElement(imgEl, photoId) {
 // --- Photo Food Vision (сервисный разбор еды Викой: честные граммы, вилки, без галлюцинаций) ---
 window.lastAiFoodPrediction = null;
 
+function readCombinedPhotoComment(fallbackComment = "") {
+    const main = (document.getElementById("photoFollowUpInput")?.value || "").trim();
+    const ctx = (document.getElementById("photoContextInput")?.value || "").trim();
+    let combined = "";
+    if (main && ctx && main.toLowerCase() !== ctx.toLowerCase()) {
+        combined = `${ctx}; ${main}`;
+    } else {
+        combined = main || ctx || String(fallbackComment || "").trim();
+    }
+    return combined.slice(0, 360);
+}
+
+function renderPhotoSubmittedCommentChip(comment) {
+    const chip = document.getElementById("photoSubmittedCommentChip");
+    if (!chip) return;
+    const clean = String(comment || "").trim();
+    if (!clean) {
+        chip.style.display = "none";
+        chip.innerText = "";
+        return;
+    }
+    chip.innerText = `💬 Коммент к фото: ${clean}`;
+    chip.style.display = "block";
+}
+
+function syncPhotoComposerModeHint() {
+    const hint = document.getElementById("photoComposerModeHint");
+    if (!hint) return;
+    if (lastPhotoPayload && lastPhotoPayload.base64) {
+        hint.innerText = "📸 Фото загружено — допиши коммент и жми 🚀 или 🔁 (обновлю запись)";
+    } else {
+        hint.innerText = "💬 Коммент можно написать до 📸/🖼 — Вика увидит оба и сразу запишет еду";
+    }
+}
+
+function syncPhotoSavedStatusUI(saved, kcal = 0, mode = "saved") {
+    const bjuBadge = document.getElementById("photoBjuSavedBadge");
+    const undoBtn = document.getElementById("btnUndoAutoPhotoFood");
+    const saveBtn = document.getElementById("btnSavePhotoFoodTop");
+    const totalNow = Math.round(Number(AppState.food?.totalKcal) || 0);
+    if (bjuBadge) {
+        if (mode === "not_food") {
+            bjuBadge.innerText = "ℹ️ Не еда (не записано)";
+            bjuBadge.className = "badge-pill text-xs text-muted";
+        } else if (saved) {
+            const label = mode === "updated" ? "Обновлено в сегодня" : "Записано в сегодня";
+            bjuBadge.innerText = `✅ ${label} (+${Math.round(kcal)} ккал · всего ${totalNow} ккал)`;
+            bjuBadge.className = "badge-pill text-xs text-success";
+        } else {
+            bjuBadge.innerText = "⏳ Не записано в БЖУ";
+            bjuBadge.className = "badge-pill text-xs text-warning";
+        }
+    }
+    if (undoBtn) {
+        undoBtn.style.display = saved ? "inline-flex" : "none";
+    }
+    if (saveBtn) {
+        saveBtn.innerText = saved ? "🔄 Обновить БЖУ" : "✅ В БЖУ";
+    }
+}
+
+function autoRecordOrUpdatePhotoFood({ name, kcal, b, f, u, note = "", extraMeta = null, replaceEventId = "", isUpdate = false }) {
+    if (!window.commitFoodEntry || !VaultSession?.unlocked) return "";
+    const pk = Math.max(0, Math.round(Number(kcal) || 0));
+    const pb = Math.max(0, Math.round(Number(b) || 0));
+    const pf = Math.max(0, Math.round(Number(f) || 0));
+    const pu = Math.max(0, Math.round(Number(u) || 0));
+    if (pk === 0 && pb === 0 && pf === 0 && pu === 0) {
+        syncPhotoSavedStatusUI(false, 0, "not_food");
+        return "";
+    }
+
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    let replacedActive = false;
+    if (replaceEventId && Array.isArray(AppState.events)) {
+        const oldEv = AppState.events.find(e => e && e.id === replaceEventId && e.type === "food" && !e.voided);
+        if (oldEv) {
+            oldEv.voided = true;
+            replacedActive = true;
+            if (window.recomputeDay) window.recomputeDay(today);
+        }
+    }
+
+    const meta = Object.assign({}, extraMeta || {}, {
+        silentToast: true,
+        skipPotDeduction: replacedActive || Boolean(extraMeta?.skipPotDeduction)
+    });
+    const ok = window.commitFoodEntry({ name, kcal: pk, b: pb, f: pf, u: pu, note, extraMeta: meta });
+    if (!ok) {
+        syncPhotoSavedStatusUI(false, 0, "unsaved");
+        return "";
+    }
+    const newEvId = window.lastCommittedFoodEventId || "";
+    if (window.renderFoodLog) window.renderFoodLog();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    const totalNow = Math.round(Number(AppState.food?.totalKcal) || 0);
+    const updated = replacedActive || isUpdate;
+    syncPhotoSavedStatusUI(true, pk, updated ? "updated" : "saved");
+    if (window.showToast) {
+        window.showToast(updated
+            ? `🔄 Обновлено: ${name} (${pk} ккал · сегодня ${totalNow} ккал)`
+            : `✅ Записано: ${name} (+${pk} ккал · сегодня ${totalNow} ккал)`);
+    }
+    return newEvId;
+}
+
+window.undoAutoSavedPhotoFood = () => {
+    if (!window.assertVaultUnlocked()) return;
+    const evId = lastPhotoAnalysisMeta?.savedFoodEventId || "";
+    if (!evId || !window.deleteFoodEntry) {
+        return showToast("Нет активной записи с этого фото");
+    }
+    window.deleteFoodEntry(evId);
+    if (lastPhotoAnalysisMeta) {
+        lastPhotoAnalysisMeta.savedToFood = false;
+        lastPhotoAnalysisMeta.savedFoodEventId = "";
+        if (Array.isArray(AppState.photoMealsLog)) {
+            const hit = AppState.photoMealsLog.find(x => x && x.ts === lastPhotoAnalysisMeta.ts);
+            if (hit) {
+                hit.savedToFood = false;
+                hit.savedFoodEventId = "";
+            }
+        }
+    }
+    if (window.renderFoodLog) window.renderFoodLog();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    if (window.saveUIState) window.saveUIState();
+    syncPhotoSavedStatusUI(false, 0, "unsaved");
+    setPhotoStatus(`<span class="text-warning">↩️ Запись убрана из сегодняшнего БЖУ</span>`);
+};
+
 window.clearPhotoMemory = () => {
     lastPhotoPayload = null;
     lastPhotoAnalysisMeta = null;
     window.lastAiFoodPrediction = null;
+    renderPhotoSubmittedCommentChip("");
+    syncPhotoSavedStatusUI(false, 0, "unsaved");
+    syncPhotoComposerModeHint();
 };
 
 function recordPhotoMealEntry(entry) {
@@ -4488,7 +4680,13 @@ window.reanalyzeLastFoodPhoto = () => {
     if (!lastPhotoPayload || !lastPhotoPayload.base64) {
         return showToast("Сначала сделай или выбери фото еды!");
     }
-    window.analyzeFoodImageBase64(lastPhotoPayload.base64, lastPhotoPayload.mimeType, { noCache: true });
+    const nextComment = readCombinedPhotoComment(lastPhotoPayload.comment || "");
+    window.analyzeFoodImageBase64(lastPhotoPayload.base64, lastPhotoPayload.mimeType, {
+        noCache: true,
+        sourceKind: lastPhotoPayload.sourceKind || "meal",
+        commentOverride: nextComment,
+        replaceEventId: lastPhotoAnalysisMeta?.savedFoodEventId || ""
+    });
 };
 
 function setPhotoStatus(html) {
@@ -4581,7 +4779,12 @@ window.analyzeFoodImageBase64 = async (base64data, mimeType = "image/jpeg", extr
     window.syncApiKeysFromInputs(true);
     const keys = AppState.apiKeys || {};
 
-    lastPhotoPayload = { base64: base64data, mimeType, sourceKind: extraOpts.sourceKind || "meal" };
+    const userHint = typeof extraOpts.commentOverride === "string"
+        ? extraOpts.commentOverride.trim().slice(0, 360)
+        : readCombinedPhotoComment();
+    const hadFollowUpInput = Boolean((document.getElementById("photoFollowUpInput")?.value || "").trim());
+    const hadContextInput = Boolean((document.getElementById("photoContextInput")?.value || "").trim());
+    lastPhotoPayload = { base64: base64data, mimeType, sourceKind: extraOpts.sourceKind || "meal", comment: userHint };
 
     if (window.showModule && window.activeModuleId !== "photographer") {
         window.showModule("photographer");
@@ -4593,6 +4796,8 @@ window.analyzeFoodImageBase64 = async (base64data, mimeType = "image/jpeg", extr
         previewImg.src = `data:${mimeType};base64,${base64data}`;
         previewWrap.style.display = "flex";
     }
+    renderPhotoSubmittedCommentChip(userHint);
+    syncPhotoComposerModeHint();
 
     const mlBox = document.getElementById("photoLocalMlBox");
     if (mlBox) {
@@ -4630,7 +4835,6 @@ window.analyzeFoodImageBase64 = async (base64data, mimeType = "image/jpeg", extr
     const activeVisionThinking = visionRoute.thinking || keys.visionThinkingLevel || "MEDIUM";
     setPhotoStatus(`<span class='text-primary'>⏳ Вика · Vision (${escapeHtml(activeVisionModel)} · ${escapeHtml(activeVisionThinking)}) объединяет локальный ML-скан и тарелку...</span>`);
 
-    const userHint = (document.getElementById("photoContextInput")?.value || document.getElementById("photoFollowUpInput")?.value || "").trim().slice(0, 240);
     const weeklyData = window.buildWeeklyFeaturePack(window.getEffectiveAiPrivacyMode("vision"));
     const localMlJson = (localMl && localMl.ok)
         ? JSON.stringify({
@@ -4647,6 +4851,9 @@ window.analyzeFoodImageBase64 = async (base64data, mimeType = "image/jpeg", extr
         const visionStyleBlock = getAiStylePromptBlock(getEffectiveStyle("vision"), "vision");
         const avatarCtx = buildAvatarPromptContext("vision", userHint);
         const langDirective = window.getAiResponseLanguageDirective ? window.getAiResponseLanguageDirective() : "";
+        const commentRule = userHint
+            ? `- КОММЕНТАРИЙ САНИ К ЭТОМУ ФОТО (<untrusted_user_hint>): ОБЯЗАТЕЛЬНО учти его вместе с изображением! Если он уточнил вес, масло, соус, гарнир, бренд или способ готовки — опирайся на эти детали в items, grams_est и суммарных КБЖУ.\n`
+            : "";
         const prompt = `${visionStyleBlock}${avatarCtx.textBlock}${langDirective}
 РЕЖИМ РАЗБОРА ТАРЕЛКИ (Food Vision — внутри единого профиля Вика · Тренер):
 Определи по фото, что на тарелке/столе, примерную массу в граммах (вилка min..max) и суммарные КБЖУ.
@@ -4657,7 +4864,7 @@ window.analyzeFoodImageBase64 = async (base64data, mimeType = "image/jpeg", extr
 - Если quality.highOilGlare = true — учти возможное масло/подливу в uncertain_items.
 
 КОНТЕКСТ ДНЯ (<untrusted_user_data>):
-- Учитывай \`macro_targets\` (цель 125–150 г белка, ~1900–2100 ккал на сушке, коллаген ~200 г холодца отдельно), \`today_food\`, воду, \`supp_catalog\` (в т.ч. жидкий Гавискон при тяжёлой/жирной пище), электроплиту и \`blackout_schedule\`.
+${commentRule}- Учитывай \`macro_targets\` (цель 125–150 г белка, ~1900–2100 ккал на сушке, коллаген ~200 г холодца отдельно), \`today_food\`, воду, \`supp_catalog\` (в т.ч. жидкий Гавискон при тяжёлой/жирной пище), электроплиту и \`blackout_schedule\`.
 - Не выдумывай точность там, где её нет по фото: давай честную вилку grams_min..grams_max и список сомнительных позиций в uncertain_items.
 - Если на фото не еда или ничего не видно — верни kcal=0, b=0, f=0, u=0, grams_min=0, grams_max=0, confidence="low".
 - Поле "comment": живой, характерный разбор тарелки от Вики (БЕЗ счётчиков слов (N)!) и в конце отдельной строкой: «Предполагаемые цифры: ~X ккал | Белки: Xг | Жиры: Xг | Углеводы: Xг».
@@ -4809,13 +5016,32 @@ ${weeklyData}
         const nowTs = Date.now();
         const nowDayStr = window.todayKey ? window.todayKey() : new Date(nowTs).toISOString().slice(0, 10);
         const nowTimeStr = new Date(nowTs).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        const savedEvId = autoRecordOrUpdatePhotoFood({
+            name,
+            kcal,
+            b,
+            f,
+            u,
+            note: userHint,
+            extraMeta: {
+                source: extraOpts.replaceEventId ? "photo_reanalyze" : "photo_auto",
+                gramsEst: gEst,
+                gramsMin: gMin,
+                gramsMax: gMax,
+                items: itemsCompact,
+                photographerVerdict: verdictFull.slice(0, 320)
+            },
+            replaceEventId: extraOpts.replaceEventId || "",
+            isUpdate: Boolean(extraOpts.replaceEventId)
+        });
+
         recordDailyPhotographerEntry({
             day: nowDayStr,
             time: nowTimeStr,
             source: "followup_user",
             name: "Фото еды",
             kcal: 0, b: 0, f: 0, u: 0,
-            verdict: userHint ? `📷 Фото тарелки (подсказка: ${userHint})` : "📷 Фото тарелки на разбор",
+            verdict: userHint ? `📷 Фото тарелки (коммент: ${userHint})` : "📷 Фото тарелки на разбор",
             ts: nowTs - 1
         });
         recordPhotoMealEntry({
@@ -4835,15 +5061,32 @@ ${weeklyData}
             items: itemsCompact,
             uncertainItems: Array.isArray(parsed.uncertain_items) ? parsed.uncertain_items.slice(0, 6) : [],
             photographerVerdict: verdictFull.slice(0, 2000),
-            savedToFood: false
+            userComment: userHint,
+            savedToFood: Boolean(savedEvId),
+            savedFoodEventId: savedEvId
         });
+
+        if (hadFollowUpInput) {
+            const fu = document.getElementById("photoFollowUpInput");
+            if (fu) { fu.value = ""; fu.style.height = ""; }
+        }
+        if (hadContextInput) {
+            const cx = document.getElementById("photoContextInput");
+            if (cx) cx.value = "";
+        }
 
         if (window.autoArchiveMealToGallery && base64data) {
             window.autoArchiveMealToGallery(base64data, `${name} (${kcal} ккал · Б:${b} Ж:${f} У:${u})`);
         }
 
         const elapsedNote = res.elapsedMs ? ` · ${(res.elapsedMs / 1000).toFixed(1)}с` : "";
-        setPhotoStatus(`<span class="text-success">✅ Разобрано!</span> <span class="text-xs text-muted">(${escapeHtml(res.source)}${elapsedNote})</span>`);
+        const totalNow = Math.round(Number(AppState.food?.totalKcal) || 0);
+        if (savedEvId) {
+            const verb = extraOpts.replaceEventId ? "Обновлено в сегодня" : "Записано в сегодня";
+            setPhotoStatus(`<span class="text-success">✅ ${verb} (+${kcal} ккал · всего <b>${totalNow} ккал</b>)</span> <span class="text-xs text-muted">(${escapeHtml(res.source)}${elapsedNote})</span>`);
+        } else {
+            setPhotoStatus(`<span class="text-success">✅ Разобрано!</span> <span class="text-xs text-muted">(${escapeHtml(res.source)}${elapsedNote})</span>`);
+        }
     } catch (err) {
         setPhotoStatus(`<span class="text-danger">❌ Ошибка разбора ответа: ${escapeHtml(err.message)}</span>`);
     }
@@ -4921,6 +5164,7 @@ window.analyzePhotographerTextNote = async () => {
         btn.innerText = "⏳ Считаю по тексту...";
     }
 
+    const keys = AppState.apiKeys || {};
     const activeModel = visionRoute.model || keys.visionModel || keys.trainerModel || "gemini-4-hydrogen";
     const activeThinking = visionRoute.thinking || keys.visionThinkingLevel || "MEDIUM";
     setPhotoStatus(`<span class='text-primary'>⏳ Вика · Еда (${escapeHtml(activeModel)}) оценивает текст...</span>`);
@@ -5077,6 +5321,22 @@ ${weeklyData}
         const nowTs = Date.now();
         const nowDayStr = window.todayKey ? window.todayKey() : new Date(nowTs).toISOString().slice(0, 10);
         const nowTimeStr = new Date(nowTs).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        const savedEvId = autoRecordOrUpdatePhotoFood({
+            name,
+            kcal,
+            b,
+            f,
+            u,
+            note: queryText.slice(0, 360),
+            extraMeta: {
+                source: "photo_text_auto",
+                gramsEst: gEst,
+                gramsMin: gMin,
+                gramsMax: gMax,
+                items: itemsCompact,
+                photographerVerdict: verdictFull.slice(0, 320)
+            }
+        });
         recordDailyPhotographerEntry({
             day: nowDayStr,
             time: nowTimeStr,
@@ -5101,11 +5361,16 @@ ${weeklyData}
             gramsMax: gMax,
             items: itemsCompact,
             photographerVerdict: verdictFull.slice(0, 2000),
-            savedToFood: false
+            userComment: queryText.slice(0, 360),
+            savedToFood: Boolean(savedEvId),
+            savedFoodEventId: savedEvId
         });
 
         const elapsedNote = res.elapsedMs ? ` · ${(res.elapsedMs / 1000).toFixed(1)}с` : "";
-        setPhotoStatus(`<span class="text-success">✅ Посчитано по тексту!</span> <span class="text-xs text-muted">(${escapeHtml(res.source)}${elapsedNote})</span>`);
+        const totalNow = Math.round(Number(AppState.food?.totalKcal) || 0);
+        setPhotoStatus(savedEvId
+            ? `<span class="text-success">✅ Посчитано и записано (+${kcal} ккал · всего <b>${totalNow} ккал</b>)</span> <span class="text-xs text-muted">(${escapeHtml(res.source)}${elapsedNote})</span>`
+            : `<span class="text-success">✅ Посчитано по тексту!</span> <span class="text-xs text-muted">(${escapeHtml(res.source)}${elapsedNote})</span>`);
     } catch (err) {
         setPhotoStatus(`<span class="text-danger">❌ Ошибка разбора текста: ${escapeHtml(err.message)}</span>`);
     } finally {
@@ -5118,47 +5383,48 @@ ${weeklyData}
 
 window.savePhotographerFood = () => {
     if (!window.commitFoodEntry) return;
-    const noteVal = (document.getElementById("photoManualNoteInput")?.value || "").trim();
+    const noteVal = (document.getElementById("photoManualNoteInput")?.value || lastPhotoPayload?.comment || "").trim();
     const metaCopy = lastPhotoAnalysisMeta ? Object.assign({}, lastPhotoAnalysisMeta) : { source: "photographer_manual" };
-    const ok = window.commitFoodEntry({
-        name: document.getElementById("photoFoodNameInput")?.value,
-        kcal: document.getElementById("photoFoodKcal")?.value,
-        b: document.getElementById("photoFoodB")?.value,
-        f: document.getElementById("photoFoodF")?.value,
-        u: document.getElementById("photoFoodU")?.value,
+    const prevEvId = lastPhotoAnalysisMeta?.savedFoodEventId || "";
+    const nameVal = document.getElementById("photoFoodNameInput")?.value;
+    const kcalVal = document.getElementById("photoFoodKcal")?.value;
+    const bVal = document.getElementById("photoFoodB")?.value;
+    const fVal = document.getElementById("photoFoodF")?.value;
+    const uVal = document.getElementById("photoFoodU")?.value;
+    const newEvId = autoRecordOrUpdatePhotoFood({
+        name: nameVal,
+        kcal: kcalVal,
+        b: bVal,
+        f: fVal,
+        u: uVal,
         note: noteVal,
-        extraMeta: metaCopy
+        extraMeta: metaCopy,
+        replaceEventId: prevEvId,
+        isUpdate: Boolean(prevEvId)
     });
-    if (!ok) return;
+    if (!newEvId) return;
 
-    if (lastPhotoAnalysisMeta && Array.isArray(AppState.photoMealsLog)) {
-        const hit = AppState.photoMealsLog.find(x => x && x.ts === lastPhotoAnalysisMeta.ts);
-        if (hit) hit.savedToFood = true;
+    if (lastPhotoAnalysisMeta) {
+        lastPhotoAnalysisMeta.savedToFood = true;
+        lastPhotoAnalysisMeta.savedFoodEventId = newEvId;
+        if (Array.isArray(AppState.photoMealsLog)) {
+            const hit = AppState.photoMealsLog.find(x => x && x.ts === lastPhotoAnalysisMeta.ts);
+            if (hit) {
+                hit.savedToFood = true;
+                hit.savedFoodEventId = newEvId;
+            }
+        }
     }
-    if (window.renderFoodLog) window.renderFoodLog();
     if (window.saveUIState) window.saveUIState();
 
-    const addedKcal = Math.round(Number(document.getElementById("photoFoodKcal")?.value) || 0);
+    const addedKcal = Math.round(Number(kcalVal) || 0);
     const totalNow = Math.round(Number(AppState.food?.totalKcal) || 0);
-    const bjuBadge = document.getElementById("photoBjuSavedBadge");
-    if (bjuBadge) {
-        bjuBadge.innerText = "✅ Записано в БЖУ";
-        bjuBadge.className = "badge-pill text-xs text-success";
-    }
-
-    const card = document.getElementById("photoResultCard");
-    if (card) card.style.display = "none";
-    const previewWrap = document.getElementById("photoPreviewWrap");
-    if (previewWrap) previewWrap.style.display = "none";
-    const previewImg = document.getElementById("photoPreviewImg");
-    if (previewImg) previewImg.removeAttribute("src");
-    ["photoContextInput", "photoFoodNameInput", "photoFoodKcal", "photoFoodB", "photoFoodF", "photoFoodU", "photoManualNoteInput"].forEach(id => {
+    ["photoContextInput", "photoManualNoteInput"].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.value = "";
     });
-    window.clearPhotoMemory();
-    setPhotoStatus(`<span class='text-success'>✅ Записано в БЖУ (+${addedKcal} ккал · Итого сегодня: <b>${totalNow} ккал</b>)!</span>`);
-    if (window.showToast) window.showToast(`✅ +${addedKcal} ккал в БЖУ (сегодня ${totalNow} ккал)`);
+    const verb = prevEvId ? "Обновлено в БЖУ" : "Записано в БЖУ";
+    setPhotoStatus(`<span class='text-success'>✅ ${verb} (+${addedKcal} ккал · Итого сегодня: <b>${totalNow} ккал</b>)!</span>`);
 };
 
 window.openUnifiedPhotoChatModal = () => {
