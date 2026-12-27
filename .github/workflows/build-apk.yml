@@ -36,33 +36,58 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Prepare debug keystore
+      - name: Prepare release signing keystore
+        env:
+          SECRET_KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASS: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+          KS_PATH="${{ github.workspace }}/my-upload-key.jks"
+          if [ -n "$SECRET_KS_B64" ] && [ -n "$SECRET_STORE_PASS" ] && [ -n "$SECRET_KEY_PASS" ]; then
+            echo "$SECRET_KS_B64" | base64 -d > "$KS_PATH"
+            {
+              echo "KEYSTORE_PATH=$KS_PATH"
+              echo "STORE_PASSWORD=$SECRET_STORE_PASS"
+              echo "KEY_PASSWORD=$SECRET_KEY_PASS"
+              echo "RELEASE_KEY_MODE=Personal release keystore (GitHub Secrets)"
+            } >> "$GITHUB_ENV"
           else
-            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            CI_PASS="VeinyTankCI-$(openssl rand -hex 8)"
+            rm -f "$KS_PATH"
+            keytool -genkeypair -v -keystore "$KS_PATH" \
+              -storepass "$CI_PASS" -alias upload -keypass "$CI_PASS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=VeinyTank Release,O=VeinyTank,C=UA"
+            {
+              echo "KEYSTORE_PATH=$KS_PATH"
+              echo "STORE_PASSWORD=$CI_PASS"
+              echo "KEY_PASSWORD=$CI_PASS"
+              echo "RELEASE_KEY_MODE=Ephemeral CI upload key (add KEYSTORE_BASE64/STORE_PASSWORD/KEY_PASSWORD secrets for seamless updates)"
+            } >> "$GITHUB_ENV"
           fi
 
-      - name: Run unit tests & build Debug APK
-        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+      - name: Run unit tests & build Release APK
+        run: gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
 
-      - name: Prepare APK artifact
+      - name: Prepare Release APK artifact
         run: |
           mkdir -p release-apk
-          cp app/build/outputs/apk/debug/app-debug.apk release-apk/VeinyTank-v4.2.apk
+          test -f app/build/outputs/apk/release/app-release.apk
+          cp app/build/outputs/apk/release/app-release.apk release-apk/VeinyTank-v4.2-release.apk
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v6
         with:
-          name: VeinyTank-v4.2-APK
-          path: release-apk/VeinyTank-v4.2.apk
+          name: VeinyTank-v4.2-Release-APK
+          path: release-apk/VeinyTank-v4.2-release.apk
 
-      - name: Publish APK to GitHub Releases
+      - name: Publish Release APK to GitHub Releases
         uses: softprops/action-gh-release@v3
         with:
           tag_name: build-${{ github.run_number }}
-          name: VeinyTank v4.2 (#${{ github.run_number }})
-          body: "Автосборка APK из ветки main (Unit-тесты + Debug APK)."
-          files: release-apk/VeinyTank-v4.2.apk
+          name: VeinyTank v4.2 Release (#${{ github.run_number }})
+          body: |
+            Автосборка **Release APK** (R8 minify + shrinkResources) из ветки `main` + Unit-тесты.
+            Подпись: ${{ env.RELEASE_KEY_MODE }}
+          files: release-apk/VeinyTank-v4.2-release.apk
           make_latest: true

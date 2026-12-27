@@ -33,6 +33,9 @@
 -keep class com.example.TankNotificationListener { *; }
 -keep class com.example.TankAutomationReceiver { *; }
 -keep class com.example.TankAlarmReceiver { *; }
+-keep class com.example.RewardViewerActivity { *; }
+-keep class com.example.CoachQuickReplyActivity { *; }
+-keep class com.example.CoachReplyReceiver { *; }
 -keep class com.example.TankBootReceiver { *; }
 
 # Keep AndroidX / Compose / Coroutines essentials cleanly
