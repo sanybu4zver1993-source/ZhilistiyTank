@@ -1263,15 +1263,15 @@
                     <span class="badge-pill text-xs">${escapeHtml(ph.isDeload ? "Разгрузка −40%" : ph.label.split(":")[0])}</span>
                 </div>
                 <div class="flex-col gap-1" style="padding:6px 8px; border-radius:8px; background:rgba(56,189,248,0.08); border:1px solid rgba(56,189,248,0.28);">
-                    <div class="flex gap-1 align-center" style="flex-wrap:wrap;">
-                        <input type="date" id="sabLogDateInput" value="${escapeHtml(selectedDay)}" aria-label="Дата журнала тренировок" style="flex:1; min-width:130px; min-height:48px;" onchange="sabSetLogDate(this.value)">
+                    <input type="date" id="sabLogDateInput" value="${escapeHtml(selectedDay)}" aria-label="Дата журнала тренировок" style="width:100%; min-height:48px;" onchange="sabSetLogDate(this.value)">
+                    <div class="grid-2 gap-1">
                         <button type="button" class="btn ${isViewingToday ? "btn-primary" : "btn-outline"} btn-xs sab-touch-btn" onclick="sabSetLogDate('today')">Сегодня</button>
                         <button type="button" class="btn ${selectedDay === yesterday ? "btn-primary" : "btn-outline"} btn-xs sab-touch-btn" onclick="sabSetLogDate('yesterday')">Вчера</button>
                     </div>
                     <select id="sabSavedDatesSelect" aria-label="Выбрать сохранённую дату тренировки" style="width:100%; min-height:48px; font-size:12px;" onchange="sabSetLogDate(this.value)">
                         ${historyOptionsHtml}
                     </select>
-                    ${!isViewingToday ? `<div class="text-xs text-warning font-bold">🕒 Просмотр и запись за ${escapeHtml(selectedDay)} (попадёт в календарь и .tankmon)</div>` : ""}
+                    ${!isViewingToday ? `<div class="text-xs text-warning font-bold">🕒 Дата: ${escapeHtml(selectedDay)}</div>` : ""}
                 </div>
                 ${shoulderBlockedBanner}
                 <div class="sab-sw-bar">

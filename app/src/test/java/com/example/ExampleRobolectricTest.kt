@@ -827,8 +827,8 @@ class ExampleRobolectricTest {
       "quickFoodUnitChips", "quickFoodCalcPreview", "activePotsQuickBar",
       "btnSaveSmartFoodDirect", "btnClearSmartFood",
       "visionModuleKeyWarning", "visionKeyStatusHint", "btnAnalyzePhotoTextOffline",
-      "customTimerName", "customTimerWorkSec", "customTimerRestSec", "customTimerRounds", "customTimerStatus",
       "customExName", "customExSets", "customExReps", "customExNote", "customExercisesList",
+      "squatPlanCard", "btnLogSquatDone", "workoutArchiveDetails",
       "pvtSeriesBadge", "caffeineDrinkCalcBox", "hidePrivateDossierFromAi", "settingFlagSecure"
     ).forEach { requiredId ->
       org.junit.Assert.assertTrue("Missing required DOM id=$requiredId", counts.containsKey(requiredId))
@@ -3258,9 +3258,9 @@ class ExampleRobolectricTest {
       org.junit.Assert.assertFalse(aiJs.contains("Огулов"))
 
       val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
-      org.junit.Assert.assertTrue(html.contains("Гиробол 60с"))
-      org.junit.Assert.assertTrue(html.contains("logJeffComplexDoneUI()"))
-      org.junit.Assert.assertTrue(html.contains("Джефф 10м/10м×2"))
+      org.junit.Assert.assertFalse(html.contains("Гиробол 60с"))
+      org.junit.Assert.assertFalse(html.contains("id=\"btnLogJeffComplex\""))
+      org.junit.Assert.assertTrue(html.contains("Джефф: суглобы + сколиоз + пресс (каждый день)"))
       org.junit.Assert.assertTrue(html.contains("4–60с"))
       org.junit.Assert.assertFalse(html.contains("Огулов"))
 
@@ -6450,8 +6450,8 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(aiJs.contains("isHeavyModelForVoiceCall"))
     org.junit.Assert.assertTrue(aiJs.contains("pluralRu"))
     org.junit.Assert.assertTrue(aiJs.contains("gemini-3.5-transcribe / gemini-transcribe-1"))
-    org.junit.Assert.assertTrue(aiJs.contains("Устарел"))
-    org.junit.Assert.assertTrue(aiJs.contains("Актуально сейчас:"))
+    org.junit.Assert.assertTrue(aiJs.contains("устарел"))
+    org.junit.Assert.assertTrue(aiJs.contains("Сейчас: <b>ЦНС"))
     org.junit.Assert.assertTrue(aiJs.contains("openRestrictedAppSettingsUI"))
     org.junit.Assert.assertTrue(aiJs.contains("Полный день (9 пушей: 09–23)"))
     org.junit.Assert.assertFalse(
@@ -6565,9 +6565,9 @@ class ExampleRobolectricTest {
       "potModeDetails",
       "manualFoodFieldsDetails",
       "photoManualEntryCard",
-      "customTimerDetails",
       "customExAddDetails",
       "squatPlanTextDetails",
+      "workoutArchiveDetails",
       "caffeineCalcAcc"
     ).forEach { id ->
       org.junit.Assert.assertTrue("Missing Part 3 accordion id: $id", html.contains("<details id=\"$id\""))
@@ -6678,10 +6678,9 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(html.contains("<details id=\"hourlyStatsDetails\""))
     org.junit.Assert.assertTrue(html.contains("Восстановление ЦНС"))
 
-    // 6. Stop timer disabled by default and toggled in JS
-    org.junit.Assert.assertTrue(html.contains("id=\"btnStopIsoTimer\" class=\"btn btn-danger btn-sm\" disabled"))
-    org.junit.Assert.assertTrue(cnsJs.contains("stopBtn.disabled = false"))
-    org.junit.Assert.assertTrue(cnsJs.contains("stopBtn.disabled = true"))
+    // 6. Legacy timer block removed in Part 2 cleanup
+    org.junit.Assert.assertFalse(html.contains("id=\"btnStopIsoTimer\""))
+    org.junit.Assert.assertFalse(html.contains("id=\"customTimerDetails\""))
 
     // 7. Reward photo capped & supplement names wrap
     org.junit.Assert.assertTrue(css.contains("max-height: 220px;"))
@@ -7960,6 +7959,186 @@ class ExampleRobolectricTest {
     } finally {
       MonolithBackupManager.testKdfIterationsOverride = prevIter
     }
+  }
+
+  @Test
+  fun part1HeaderBriefingAndPhotoDedupe_contracts_work() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val css = context.assets.open("style.css").bufferedReader().use { it.readText() }
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+
+    // Header overlap fix & compact scroll collapse
+    org.junit.Assert.assertTrue(html.contains("id=\"btnToggleHeaderStatus\""))
+    org.junit.Assert.assertTrue(html.contains("class=\"header-title-group\""))
+    org.junit.Assert.assertTrue(css.contains("body.chat-immersive-mode header h1"))
+    org.junit.Assert.assertTrue(css.contains("body.header-compact .status-bar"))
+    org.junit.Assert.assertTrue(appJs.contains("window.toggleHeaderStatusBarUI"))
+    org.junit.Assert.assertTrue(appJs.contains("bindHeaderScrollCollapse()"))
+
+    // Empty air quality badge hidden until real numeric value arrives
+    org.junit.Assert.assertTrue(html.contains("id=\"airQualityBadge\" onclick=\"refreshEnvironmentTelemetry(true)\" style=\"cursor:pointer; display:none;\""))
+    org.junit.Assert.assertTrue(appJs.contains("badge.style.display = \"none\""))
+
+    // Human-readable air alert cache note (no raw system-private-dns-or-vpn dump)
+    org.junit.Assert.assertTrue(appJs.contains("Кэш от \${cacheHm} (сеть/DNS недоступны)"))
+    org.junit.Assert.assertFalse(appJs.contains("const viaNote = wrapper.via ? ` (${'$'}{escapeHtml(wrapper.via)})`"))
+
+    // Express Briefing compact label & provider-change/day staleness handling
+    org.junit.Assert.assertTrue(aiJs.contains("function compactBriefingSourceLabel("))
+    org.junit.Assert.assertTrue(aiJs.contains("пул сменён"))
+    org.junit.Assert.assertTrue(aiJs.contains("const sameDay = Boolean("))
+
+    // Photo chat double-reply prevention + savedToFood preservation
+    org.junit.Assert.assertTrue(aiJs.contains("let _photoFollowUpBusy = false;"))
+    org.junit.Assert.assertTrue(aiJs.contains("const isReplacingPhoto = Boolean("))
+    org.junit.Assert.assertTrue(aiJs.contains("savedToFood: Boolean(pmEntry.savedToFood)"))
+  }
+
+  @Test
+  fun part2WaterAndWorkoutCleanup_contracts_work() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+    val sabJs = context.assets.open("sab_program.js").bufferedReader().use { it.readText() }
+
+    val waterStart = html.indexOf("id=\"module-water\"")
+    val waterEnd = html.indexOf("id=\"module-workout\"")
+    org.junit.Assert.assertTrue(waterStart >= 0 && waterEnd > waterStart)
+    val waterSection = html.substring(waterStart, waterEnd)
+    org.junit.Assert.assertFalse(waterSection.contains("Осанка"))
+    org.junit.Assert.assertFalse(waterSection.contains("Экран"))
+    org.junit.Assert.assertTrue(waterSection.contains("id=\"vikaWaterQuipBox\""))
+
+    val workoutEnd = html.indexOf("<!-- 6.", waterEnd).let { if (it > waterEnd) it else html.length }
+    val workoutSection = html.substring(waterEnd, workoutEnd)
+    org.junit.Assert.assertFalse(workoutSection.contains("Старый таймер"))
+    org.junit.Assert.assertFalse(workoutSection.contains("id=\"customTimerDetails\""))
+    org.junit.Assert.assertFalse(workoutSection.contains("id=\"btnLogJeffComplex\""))
+    org.junit.Assert.assertFalse(workoutSection.contains("id=\"btnToggleSquatPacer\""))
+    org.junit.Assert.assertFalse(workoutSection.contains("Старт присед 3-3-1-3"))
+    org.junit.Assert.assertTrue(workoutSection.contains("id=\"btnLogSquatDone\""))
+    org.junit.Assert.assertTrue(workoutSection.contains("id=\"workoutLogDateInput\" aria-label=\"Дата тренировки\" title=\"Дата тренировки (пусто = сегодня)\" style=\"width:100%; min-height:48px;\""))
+    org.junit.Assert.assertTrue(workoutSection.contains("Локти ~45°"))
+
+    val archiveIdx = workoutSection.indexOf("id=\"workoutArchiveDetails\"")
+    val phaseIdx = workoutSection.indexOf("id=\"phaseEngineCard\"")
+    val sabIdx = workoutSection.indexOf("id=\"sabEquipmentCard\"")
+    org.junit.Assert.assertTrue(archiveIdx in 0 until phaseIdx && phaseIdx < sabIdx)
+
+    val squatDetailsIdx = workoutSection.indexOf("id=\"squatPlanTextDetails\"")
+    val squatMediaIdx = workoutSection.indexOf("id=\"squatMediaPreviewBox\"")
+    org.junit.Assert.assertTrue(squatDetailsIdx in 0 until squatMediaIdx)
+
+    // Custom exercise cards: 2-row layout, non-green Отметить button, tag sync
+    org.junit.Assert.assertTrue(cnsJs.contains("""class="btn btn-primary btn-sm" style="flex:1; min-height:48px;" data-ex-log="""))
+    org.junit.Assert.assertTrue(cnsJs.contains("""aria-label="Отметить выполнение">Отметить</button>"""))
+    org.junit.Assert.assertFalse(cnsJs.contains("""class="btn btn-success btn-sm" style="flex:1; min-height:48px;" data-ex-log="""))
+    org.junit.Assert.assertTrue(cnsJs.contains("matchedTag === \"jeff\" ? \"jeff_complex\" : (matchedTag === \"moriarty\" ? \"moriarty\" : \"custom_exercise\")"))
+    org.junit.Assert.assertTrue(cnsJs.contains("lowName.includes(\"микулин\")"))
+
+    // SAB date picker spans full width
+    org.junit.Assert.assertTrue(sabJs.contains("""id="sabLogDateInput" value="${'$'}{escapeHtml(selectedDay)}" aria-label="Дата журнала тренировок" style="width:100%; min-height:48px;""""))
+
+    // DOM contract matches simplified squat card
+    org.junit.Assert.assertTrue(appJs.contains(""""squatPlanCard", "btnLogSquatDone""""))
+  }
+
+  @Test
+  fun part3SuppsCnsAndBjuFixes_contracts_work() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val css = context.assets.open("style.css").bufferedReader().use { it.readText() }
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+    val foodJs = context.assets.open("food_pots.js").bufferedReader().use { it.readText() }
+
+    // 1. Supplements: negative daysLeft clamped, stock sanitized >= 0
+    org.junit.Assert.assertTrue(appJs.contains("merged.suppsInventory[k] = Math.max(0, Math.round(finiteOr(merged.suppsInventory[k], 0)))"))
+    org.junit.Assert.assertTrue(cnsJs.contains("const daysLeft = Math.max(0, Math.floor(stock / daily))"))
+    org.junit.Assert.assertTrue(cnsJs.contains("закончился · 0 дн."))
+
+    // 2. Supplements: 2-row card layout without 1-letter wraps
+    org.junit.Assert.assertTrue(css.contains(".supp-compact-actions-row"))
+    org.junit.Assert.assertTrue(css.contains("overflow-wrap: normal;"))
+    org.junit.Assert.assertTrue(cnsJs.contains("class=\"supp-compact-actions-row\""))
+
+    // 3. Supplements: full-width date inputs (main + modal)
+    org.junit.Assert.assertTrue(html.contains("id=\"suppLogDateInput\" style=\"width:100%; min-width:0; min-height:48px;\""))
+    org.junit.Assert.assertTrue(cnsJs.contains("id=\"suppFormExpiresAt\" style=\"width:100%; min-height:48px;\""))
+
+    // 4. Supplements: homemade chicken collagen preset alongside fish & veal
+    org.junit.Assert.assertTrue(appJs.contains("Домашний холодец (~200 г/день)"))
+    org.junit.Assert.assertTrue(cnsJs.contains("id=\"suppCollagenPresetsRow\""))
+    org.junit.Assert.assertTrue(cnsJs.contains("chicken_collagen"))
+    org.junit.Assert.assertTrue(cnsJs.contains("fish_collagen"))
+    org.junit.Assert.assertTrue(cnsJs.contains("beef_collagen"))
+
+    // 5. CNS & Sleep: dark color-scheme & crisp time/date inputs + restore defaults on tab open
+    org.junit.Assert.assertTrue(css.contains("color-scheme: dark;"))
+    org.junit.Assert.assertTrue(css.contains("::-webkit-calendar-picker-indicator"))
+    org.junit.Assert.assertTrue(appJs.contains("if (bedEl && !bedEl.value) bedEl.value = \"23:30\";"))
+    org.junit.Assert.assertTrue(appJs.contains("if (wakeEl && !wakeEl.value) wakeEl.value = \"07:00\";"))
+
+    // 6. Hourly stats / timeline rows wrap cleanly without clipping against delete button
+    org.junit.Assert.assertTrue(css.contains("min-width: 48px;\n    flex-shrink: 0;"))
+    org.junit.Assert.assertTrue(appJs.contains("style=\"flex:1; min-width:0; overflow-wrap:anywhere; word-break:break-word; line-height:1.35;\"><span class=\"text-primary font-bold\">[${'$'}{escapeHtml(tm)}]</span>"))
+
+    // 7. BJU MEGA-VARKA pot badge never truncates
+    org.junit.Assert.assertTrue(foodJs.contains("<span class=\"badge-pill\" style=\"flex-shrink:0; white-space:nowrap;\">${'$'}{rem} / ${'$'}{tot} г</span>"))
+  }
+
+  @Test
+  fun part4CascadeTtsDossierAudioAndMouthUi_contracts_work() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    val vikaMgrFile = java.io.File("src/main/java/com/example/VikaCallManager.kt").let {
+      if (it.exists()) it else java.io.File("app/src/main/java/com/example/VikaCallManager.kt")
+    }
+    val vikaMgr = vikaMgrFile.readText()
+
+    // 1. Unified AI cascade card (#1 -> #2 -> #3) without breaking existing accordion IDs
+    val cascadeIdx = html.indexOf("id=\"aiUnifiedCascadeCard\"")
+    val gemIdx = html.indexOf("id=\"settingsAccGemini\"")
+    val resIdx = html.indexOf("id=\"settingsAccReserve\"")
+    val poolIdx = html.indexOf("id=\"settingsAccPool\"")
+    org.junit.Assert.assertTrue(cascadeIdx in 0 until gemIdx && gemIdx < resIdx && resIdx < poolIdx)
+    org.junit.Assert.assertTrue(html.contains("#1 · Google Gemini"))
+    org.junit.Assert.assertTrue(html.contains("#2 · OpenAI-резерв"))
+    org.junit.Assert.assertTrue(html.contains("#3 · Мульти-пул"))
+
+    // 2. Dossier AES-256 badges moved out of summary into body below headings
+    val rewardSummary = html.substring(
+      html.indexOf("id=\"rewardGalleryCard\""),
+      html.indexOf("</summary>", html.indexOf("id=\"rewardGalleryCard\""))
+    )
+    val gallerySummary = html.substring(
+      html.indexOf("id=\"personalDossierGalleryCard\""),
+      html.indexOf("</summary>", html.indexOf("id=\"personalDossierGalleryCard\""))
+    )
+    org.junit.Assert.assertFalse(rewardSummary.contains("AES-256"))
+    org.junit.Assert.assertFalse(gallerySummary.contains("AES-256"))
+
+    // 3. Motivation (18+) compact slot labels
+    org.junit.Assert.assertTrue(aiJs.contains("const shortSlotTag = isVid ? `Вид #\${idx + 1}` : (item.role === \"vision\" ? `Еда #\${idx + 1}` : `#\${idx + 1}`);"))
+
+    // 4. Offline audio bank: strip leading numeric/category prefix and wrap across lines
+    org.junit.Assert.assertTrue(aiJs.contains("const cleanClipName = rawClipName"))
+    org.junit.Assert.assertTrue(aiJs.contains(".replace(/^\\d{1,2}_[A-Za-z]+_/, \"\")"))
+
+    // 5. Mouth calibration toast placed at bottom
+    org.junit.Assert.assertTrue(appJs.contains("window.showToast = (msg, opts) =>"))
+    org.junit.Assert.assertTrue(appJs.contains("bottom:calc(env(safe-area-inset-bottom, 0px) + 76px);"))
+    org.junit.Assert.assertTrue(aiJs.contains("Точка рта сохранена: X \${Math.round(clamped.x * 100)}% · Y \${Math.round(clamped.y * 100)}%`, \"bottom\""))
+    org.junit.Assert.assertTrue(aiJs.contains("Точка рта сброшена на верхнюю часть кадра (50%, 24%)\", \"bottom\""))
+
+    // 6. Gemini 3.8 TTS WAV RIFF detection + HTTP 400 cooldown fallback
+    org.junit.Assert.assertTrue(vikaMgr.contains("val isAlreadyWav = pcmBytes.size >= 12"))
+    org.junit.Assert.assertTrue(vikaMgr.contains("if (lastStatus == 400 || lastStatus == 403 || lastStatus == 404)"))
   }
 }
 

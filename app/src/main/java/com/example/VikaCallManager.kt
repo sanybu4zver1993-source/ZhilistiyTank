@@ -1957,7 +1957,16 @@ object VikaCallManager {
             val pcmBytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: continue
             if (pcmBytes.size < 64) continue
             val outFile = File(ctx.cacheDir, "vika_gemini_tts_${nowMs}.wav")
-            writePcm16MonoToWavFile(pcmBytes, 24_000, outFile)
+            val isAlreadyWav = pcmBytes.size >= 12 &&
+                pcmBytes[0] == 'R'.code.toByte() && pcmBytes[1] == 'I'.code.toByte() &&
+                pcmBytes[2] == 'F'.code.toByte() && pcmBytes[3] == 'F'.code.toByte() &&
+                pcmBytes[8] == 'W'.code.toByte() && pcmBytes[9] == 'A'.code.toByte() &&
+                pcmBytes[10] == 'V'.code.toByte() && pcmBytes[11] == 'E'.code.toByte()
+            if (isAlreadyWav) {
+                outFile.writeBytes(pcmBytes)
+            } else {
+                writePcm16MonoToWavFile(pcmBytes, 24_000, outFile)
+            }
             recordTargetSuccess(scope, "google", key)
             recordGeminiTtsSuccess(ctx, nowMs)
             lastWinningGeminiTtsModel = ttsModel
@@ -1971,7 +1980,7 @@ object VikaCallManager {
         if (saw429) {
             return GeminiTtsResult(ok = false, reason = "rate_limit_429", statusCode = 429, switchedToFallback = true)
         }
-        if (lastStatus == 403 || lastStatus == 404) {
+        if (lastStatus == 400 || lastStatus == 403 || lastStatus == 404) {
             markGeminiTtsCooldownMs(ctx, "http_$lastStatus", CALL_TTS_HTTP_COOLDOWN_MS, nowMs)
         } else if (lastStatus == 0) {
             val streak = geminiTtsTimeoutStreak.incrementAndGet()

@@ -1488,9 +1488,9 @@ window.renderActivePotsQuickBar = () => {
 
         return `
             <div class="pot-quick-card" style="border-color:${borderCol};">
-                <div class="flex justify-between align-center gap-1 mb-1">
-                    <span class="text-xs font-bold" style="color:${borderCol};">${badgeIcon} ${escapeHtml(pot.name)}</span>
-                    <span class="badge-pill">${rem} / ${tot} г</span>
+                <div class="flex justify-between align-center gap-2 mb-1">
+                    <span class="text-xs font-bold" style="color:${borderCol}; flex:1; min-width:0; overflow-wrap:anywhere; line-height:1.3;">${badgeIcon} ${escapeHtml(pot.name)}</span>
+                    <span class="badge-pill" style="flex-shrink:0; white-space:nowrap;">${rem} / ${tot} г</span>
                 </div>
                 <div class="text-xs text-muted mb-1">На 100г (готовая): <b>${Math.round(pot.k100 || 0)} ккал</b> · Б${(pot.b100 || 0).toFixed(1)} Ж${(pot.f100 || 0).toFixed(1)} У${(pot.u100 || 0).toFixed(1)}</div>
                 ${dryWarnHtml}

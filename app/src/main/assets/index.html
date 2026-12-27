@@ -44,7 +44,7 @@
             } catch (_) {}
             if (window.AIRouter) window.AIRouter.cache = {};
             if (window.createDefaultState) window.AppState = window.createDefaultState();
-            document.body.classList.remove('lockscreen-sos-mode', 'chat-immersive-mode');
+            document.body.classList.remove('lockscreen-sos-mode', 'chat-immersive-mode', 'header-compact');
             if (window.closeAppModal) window.closeAppModal();
             if (window.wipeRuntimeSensitiveDom) window.wipeRuntimeSensitiveDom();
             const appBox = document.getElementById('appContainer');
@@ -226,23 +226,26 @@
     </div>
 
     <div id="appContainer" class="app-container" style="display:none;">
-        <header>
+        <header id="appHeader">
             <div class="header-top">
                 <button type="button" id="btnChatBackToMenu" class="btn btn-outline btn-sm" onclick="showModule('dashboard')" title="Назад в меню">← Меню</button>
-                <div class="flex align-center gap-2" style="min-width:0; flex:1; justify-content:center;">
+                <div class="header-title-group">
                     <h1 data-i18n="app_title">Дневник</h1>
-                    <span id="liveHeaderClock" class="badge-pill text-xs font-bold" style="font-variant-numeric:tabular-nums; white-space:nowrap; flex-shrink:0;" title="Текущее время">—:—</span>
+                    <span id="liveHeaderClock" class="badge-pill text-xs font-bold header-clock-pill" title="Текущее время">—:—</span>
                 </div>
-                <button class="btn btn-outline btn-sm" style="width:auto;" onclick="lockToStealth()" data-i18n="lock_hide_btn" data-i18n-title="lock_hide_btn" title="Скрыть">🔒 Скрыть</button>
+                <div class="header-actions-group">
+                    <button type="button" id="btnToggleHeaderStatus" class="btn btn-outline btn-sm header-compact-btn" onclick="toggleHeaderStatusBarUI()" aria-expanded="true" aria-label="Свернуть или развернуть сводку" title="Сводка">▴</button>
+                    <button class="btn btn-outline btn-sm header-lock-btn" onclick="lockToStealth()" data-i18n="lock_hide_btn" data-i18n-title="lock_hide_btn" title="Скрыть">🔒 Скрыть</button>
+                </div>
             </div>
             <div class="status-bar" id="statusBar">
                 <span id="batteryStatus">🔋 ЦНС: --</span>
-                <button id="airAlertStatus" class="alert-pill" onclick="refreshAirAlerts(true)">📡 Радар тревог...</button>
+                <button id="airAlertStatus" class="alert-pill" onclick="refreshAirAlerts(true)">📡 Радар...</button>
                 <span id="weatherStatus" onclick="refreshEnvironmentTelemetry(true)" style="cursor:pointer;">🌤 Город...</span>
-                <span id="uvStatusBadge" onclick="refreshEnvironmentTelemetry(true)" style="cursor:pointer;" title="Солнечная активность (УФ-индекс · Open-Meteo)">☀️ УФ: —</span>
-                <span id="kpStatusBadge" onclick="refreshEnvironmentTelemetry(true)" style="cursor:pointer;" title="Магнитные бури (NOAA SWPC)">🧲 Бури: —</span>
-                <span id="airQualityBadge" onclick="refreshEnvironmentTelemetry(true)" style="cursor:pointer;" title="Качество воздуха (EAQI, PM2.5, CO · Open-Meteo)">🌫 Воздух: —</span>
-                <span id="blackoutStatusBadge" onclick="showModule('dashboard')" style="cursor:pointer;" title="График отключений света">⚡ Свет: —</span>
+                <span id="uvStatusBadge" onclick="refreshEnvironmentTelemetry(true)" style="cursor:pointer;" title="УФ-индекс (Open-Meteo)">☀️ УФ: —</span>
+                <span id="kpStatusBadge" onclick="refreshEnvironmentTelemetry(true)" style="cursor:pointer;" title="Магнитные бури (NOAA)">🧲 Бури: —</span>
+                <span id="airQualityBadge" onclick="refreshEnvironmentTelemetry(true)" style="cursor:pointer; display:none;" title="Качество воздуха (EAQI · Open-Meteo)"></span>
+                <span id="blackoutStatusBadge" onclick="showModule('dashboard')" style="cursor:pointer;" title="График света">⚡ Свет: —</span>
             </div>
         </header>
 
@@ -260,7 +263,7 @@
                 <button class="nav-btn" data-mod="chat" data-i18n="nav_chat" onclick="showModule('chat')">💬 Тренер</button>
                 <button class="nav-btn" data-mod="stegano" data-i18n="nav_stegano" onclick="showModule('stegano')">🧱 Монолит</button>
                 <button class="nav-btn" data-mod="settings" data-i18n="nav_settings" onclick="showModule('settings')">⚙️ Настройки</button>
-                <button class="nav-btn bg-danger nav-span-full" data-mod="sos" data-i18n="nav_sos" onclick="showModule('sos')">🆘 SOS Протоколы (Паника / Срыв / Отхода)</button>
+                <button class="nav-btn bg-danger nav-span-full" data-mod="sos" data-i18n="nav_sos" onclick="showModule('sos')">🆘 SOS Протоколы</button>
             </nav>
 
             <div id="modulesContainer">
@@ -347,24 +350,24 @@
                         </div>
                         <div class="flex gap-2 mb-1 align-center">
                             <select id="briefingModeSelect" style="flex:1;" onchange="renderLastBriefingUI()">
-                                <option value="morning">☀️ Старт утра (Микулин + Джефф)</option>
-                                <option value="workout">🏋️ Перед треней (ЦНС + снаряд)</option>
-                                <option value="blackout">⚡ Режим блэкаут (свет + еда)</option>
-                                <option value="evening">🌙 Вечерний чек (БЖУ + сон)</option>
+                                <option value="morning">☀️ Утро</option>
+                                <option value="workout">🏋️ Перед треней</option>
+                                <option value="blackout">⚡ Блэкаут</option>
+                                <option value="evening">🌙 Вечер</option>
                             </select>
                             <label class="flex align-center gap-1 text-xs text-muted" style="cursor:pointer; flex-shrink:0; min-height:48px;">
                                 <input type="checkbox" id="briefingAutoSpeakToggle" class="checkbox" style="width:18px;height:18px;" checked>
                                 <span>🔊 Вслух</span>
                             </label>
                         </div>
-                        <div id="briefingPreviewBox" class="card bg-dark text-xs text-muted mb-2" style="padding:8px; line-height:1.45; white-space:pre-wrap;">Нажми «🔊 Озвучить (0 ток.)» или «🤖 AI-брифинг».</div>
+                        <div id="briefingPreviewBox" class="card bg-dark text-xs text-muted mb-2" style="padding:8px; line-height:1.4; white-space:pre-wrap;">Жми «Озвучить» или «AI-брифинг».</div>
                         <div class="grid-2 gap-1 mb-1">
-                            <button type="button" id="btnSpeakOfflineBrief" class="btn btn-primary btn-sm" onclick="generateLocalBriefingUI(true)">🔊 Озвучить (0 ток.)</button>
+                            <button type="button" id="btnSpeakOfflineBrief" class="btn btn-primary btn-sm" onclick="generateLocalBriefingUI(true)">🔊 Озвучить</button>
                             <button type="button" id="btnGenerateAiBrief" class="btn btn-outline btn-sm" onclick="generateAiBriefingUI()">🤖 AI-брифинг</button>
                         </div>
                         <div class="grid-2 gap-1">
-                            <button type="button" id="btnCallWithBriefing" class="btn btn-success btn-sm" onclick="triggerBriefingCallUI()">📞 В звонок</button>
-                            <button type="button" id="btnStopBriefSpeech" class="btn btn-outline btn-sm" onclick="stopVikaSpeechUI()">⏹ Стоп голос</button>
+                            <button type="button" id="btnCallWithBriefing" class="btn btn-success btn-sm" onclick="triggerBriefingCallUI()">📞 Звонок</button>
+                            <button type="button" id="btnStopBriefSpeech" class="btn btn-outline btn-sm" onclick="stopVikaSpeechUI()">⏹ Стоп</button>
                         </div>
                     </div>
 
@@ -409,7 +412,6 @@
                             <span class="settings-acc-right"><span class="settings-acc-chevron" aria-hidden="true">▾</span></span>
                         </summary>
                         <div class="settings-acc-body">
-                            <div class="text-xs text-muted mb-1">Подсвечены дни с записанной активностью (числа месяца).</div>
                             <div class="heatmap-grid" id="heatmapGrid"></div>
                         </div>
                     </details>
@@ -577,12 +579,12 @@
                         <summary class="settings-acc-summary">
                             <span class="settings-acc-title">🎭 Мотивация от Вики (18+)</span>
                             <span class="settings-acc-right">
-                                <span class="badge-pill text-xs">AES-256 · 0 облака</span>
                                 <button type="button" class="help-dot-btn" onclick="event.preventDefault(); event.stopPropagation(); openHelpTopic('dossier_rewards')" aria-label="Справка по наградам">?</button>
                                 <span class="settings-acc-chevron" aria-hidden="true">▾</span>
                             </span>
                         </summary>
                         <div class="settings-acc-body">
+                        <div class="flex align-center gap-1"><span class="badge-pill text-xs">AES-256 · 0 облака</span></div>
                         <div class="grid-2 gap-2">
                             <div class="input-group">
                                 <label>Кому бонус</label>
@@ -624,12 +626,12 @@
                         <summary class="settings-acc-summary">
                             <span class="settings-acc-title" data-i18n="gallery_title">📸 Личная крипто-галерея</span>
                             <span class="settings-acc-right">
-                                <span class="badge-pill text-xs">AES-256</span>
                                 <button type="button" class="help-dot-btn" onclick="event.preventDefault(); event.stopPropagation(); openHelpTopic('dossier_gallery')" aria-label="Справка по галерее">?</button>
                                 <span class="settings-acc-chevron" aria-hidden="true">▾</span>
                             </span>
                         </summary>
                         <div class="settings-acc-body">
+                        <div class="flex align-center gap-1"><span class="badge-pill text-xs">AES-256 · 0 облака</span></div>
 
                         <div class="grid-2 gap-2">
                             <div class="input-group"><label>Вес к фото (кг, опц.)</label><input type="number" step="0.1" id="galleryWeightInput" placeholder="Напр: 78.2"></div>
@@ -954,9 +956,9 @@
                     </div>
 
                     <div id="photoSessionInlineCard" class="card photo-composer-dock" style="border-color:rgba(0,229,255,0.35);">
-                        <div id="photoComposerModeHint" class="text-xs text-muted" style="margin-bottom:4px; line-height:1.25;">💬 Коммент можно написать до 📸/🖼 — Вика увидит оба и сразу запишет еду</div>
+                        <div id="photoComposerModeHint" class="text-xs text-muted" style="margin-bottom:4px; line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">💬 Напиши коммент до 📸 или после</div>
                         <div class="chat-composer">
-                            <textarea id="photoFollowUpInput" rows="1" placeholder="Комментарий к фото или вопрос Вике..." style="width:100%; min-height:46px; max-height:110px; resize:none;"></textarea>
+                            <textarea id="photoFollowUpInput" rows="1" placeholder="Коммент к фото или вопрос..." style="width:100%; min-height:46px; max-height:110px; resize:none;"></textarea>
                             <div class="chat-composer-actions">
                                 <button type="button" id="btnCameraFood" class="btn btn-outline btn-sm compact-icon-btn" onclick="takeFoodCameraPhoto()" title="Сфоткать еду">📸</button>
                                 <button type="button" id="btnGalleryFood" class="btn btn-outline btn-sm compact-icon-btn" onclick="pickFoodPhoto()" title="Выбрать фото из галереи">🖼</button>
@@ -981,11 +983,6 @@
                         <p class="font-bold text-xl" style="margin:0;"><span id="waterLevel">0</span> / <span id="waterNormDisplay">3000</span> мл</p>
                         <p id="waterRemainingSummary" class="text-xs text-success font-bold" style="margin:0;">Осталось: 3000 мл</p>
                         <div id="vikaWaterQuipBox" class="card bg-dark text-xs text-main" role="button" tabindex="0" onclick="rotateVikaWaterQuipUI('water', true)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();rotateVikaWaterQuipUI('water', true);}" style="padding:10px; min-height:48px; display:flex; align-items:center; justify-content:center; text-align:center; border-color:rgba(52,152,219,0.45); line-height:1.4; cursor:pointer;"></div>
-                        <div class="grid-3 gap-1" style="display:grid; grid-template-columns:repeat(3,1fr); gap:6px;">
-                            <button type="button" class="btn btn-outline btn-sm" style="min-height:48px; padding:4px 6px; font-size:11px;" onclick="rotateVikaWaterQuipUI('water', true)">💧 Вода</button>
-                            <button type="button" class="btn btn-outline btn-sm" style="min-height:48px; padding:4px 6px; font-size:11px;" onclick="rotateVikaWaterQuipUI('posture', true)">🦴 Осанка</button>
-                            <button type="button" class="btn btn-outline btn-sm" style="min-height:48px; padding:4px 6px; font-size:11px;" onclick="rotateVikaWaterQuipUI('break', true)">👀 Экран</button>
-                        </div>
 
                         <div class="flex gap-2 mt-1">
                             <input type="number" id="customWaterInput" placeholder="Объём (мл)" min="1" max="5000" style="flex:1; min-width:0;">
@@ -1107,66 +1104,23 @@
                 <div id="module-workout" class="module">
                     <h2>🏋️ Тренировки и Турник</h2>
                     <div id="sabProgramAccordionRoot" class="flex-col gap-2 mb-2"></div>
-                    <details class="card settings-acc mb-2">
-                        <summary class="settings-acc-summary text-primary">
-                            <span class="settings-acc-title">⏱ Старый таймер (по желанию)</span>
-                            <span class="settings-acc-chevron" aria-hidden="true">▾</span>
-                        </summary>
-                        <div class="settings-acc-body flex-col gap-2 text-center">
-                        <p id="workoutModeTitle" class="font-bold">Режим: НОРМА</p>
-                        <div id="isoTimerDisplay" style="font-size:44px; font-family:monospace; font-weight:800; color:var(--primary);">00:00</div>
-                        <div class="grid-3 gap-2">
-                            <button class="btn btn-primary btn-sm" id="iso30btn" onclick="startIsoTimer(45, 'expander')">Эспандер 45с</button>
-                            <button class="btn btn-primary btn-sm" id="iso60btn" onclick="startIsoTimer(60, 'gyroball')">Гиробол 60с</button>
-                            <button class="btn btn-primary btn-sm" id="isoDbbtn" onclick="startIsoTimer(30, 'dumbbells')">Гантели 30с</button>
-                        </div>
-                        <button id="btnStopIsoTimer" class="btn btn-danger btn-sm" disabled onclick="stopIsoTimer()">Стоп таймер</button>
-
-                        <details id="customTimerDetails" class="settings-subacc text-left mt-1">
-                            <summary class="settings-acc-summary text-primary">
-                                <span class="settings-acc-title">⏱ Свой интервальный таймер</span>
-                                <span class="settings-acc-chevron" aria-hidden="true">▾</span>
-                            </summary>
-                            <div class="settings-subacc-body">
-                                <div class="preset-chip-row">
-                                    <button type="button" class="preset-chip" onclick="applyCustomTimerPreset(45, 60, 3, 'Эспандер')">Эспандер 45/60×3</button>
-                                    <button type="button" class="preset-chip" onclick="applyCustomTimerPreset(30, 30, 5, 'Интервал')">Интервал 30/30×5</button>
-                                    <button type="button" class="preset-chip" onclick="applyCustomTimerPreset(60, 90, 4, 'Планка / Статика')">Статика 60/90×4</button>
-                                    <button type="button" class="preset-chip" onclick="applyCustomTimerPreset(600, 600, 2, 'Джефф: сколиоз + пресс')">🦴 Джефф 10м/10м×2</button>
-                                </div>
-                                <div class="input-group">
-                                    <label>Название таймера</label>
-                                    <input type="text" id="customTimerName" placeholder="Свой подход">
-                                </div>
-                                <div class="grid-3 gap-2">
-                                    <div class="input-group"><label>Работа (с)</label><input type="number" id="customTimerWorkSec" min="5" max="3600" placeholder="45"></div>
-                                    <div class="input-group"><label>Отдых (с)</label><input type="number" id="customTimerRestSec" min="0" max="600" placeholder="60"></div>
-                                    <div class="input-group"><label>Подходы</label><input type="number" id="customTimerRounds" min="1" max="30" placeholder="3"></div>
-                                </div>
-                                <button type="button" class="btn btn-success btn-sm" onclick="startCustomIntervalTimer()">▶ Старт свой таймер</button>
-                                <div id="customTimerStatus" class="text-xs text-primary font-bold text-center"></div>
-                            </div>
-                        </details>
-                        </div>
-                    </details>
 
                     <div id="workoutBlock2" class="card flex-col gap-2 mb-2">
                         <div class="card-head">
-                            <h3>Быстрая фиксация нагрузки</h3>
+                            <h3>Быстрая запись</h3>
                             <button type="button" class="help-dot-btn" onclick="openHelpTopic('workout')" aria-label="Справка по нагрузке">?</button>
                         </div>
                         <div id="workoutOverloadHintBox" class="card bg-dark text-xs text-primary" style="display:none; padding:8px; border-color:rgba(3,218,198,0.35);"></div>
                         <div class="text-xs text-warning">⚠️ Локти ~45° на жимах/отжиманиях.</div>
-                        <div style="display:grid; grid-template-columns:1.25fr 0.9fr 0.85fr; gap:6px; align-items:end;">
-                            <input type="date" id="workoutLogDateInput" aria-label="Дата тренировки" title="Дата тренировки (пусто = сегодня)" style="min-height:48px;">
-                            <input type="time" id="workoutLogTimeInput" aria-label="Время тренировки" title="Время тренировки (пусто = сейчас)" style="min-height:48px;">
-                            <input type="number" id="workoutLogDurationMin" min="1" max="300" placeholder="мин" aria-label="Длительность тренировки в минутах" title="Длительность в минутах (необязательно)" style="min-height:48px;">
+                        <input type="date" id="workoutLogDateInput" aria-label="Дата тренировки" title="Дата тренировки (пусто = сегодня)" style="width:100%; min-height:48px;">
+                        <div class="grid-2 gap-2" style="align-items:center;">
+                            <input type="time" id="workoutLogTimeInput" aria-label="Время тренировки" title="Время тренировки (пусто = сейчас)" style="width:100%; min-height:48px;">
+                            <input type="number" id="workoutLogDurationMin" min="1" max="300" placeholder="мин" aria-label="Длительность тренировки в минутах" title="Длительность в минутах" style="width:100%; min-height:48px;">
                         </div>
-                        <div class="text-xs text-muted">🕒 Дата / время / мин — если отмечаешь тренировку позже (пусто = сейчас).</div>
-                        <button type="button" id="btnLogJeffComplex" class="btn btn-primary btn-sm" onclick="logJeffComplexDoneUI()">🦴 Комплекс Джеффа (суглобы + сколиоз + пресс)</button>
+                        <div class="text-xs text-muted">🕒 Пусто = текущая дата/время</div>
                         <div class="grid-2 gap-2">
-                            <button class="btn btn-outline btn-sm" onclick="addRep('light')">+ Подход (лёгкий)</button>
-                            <button class="btn btn-success btn-sm" onclick="completeWorkout()">✅ Закрыть тренировку</button>
+                            <button class="btn btn-outline btn-sm" onclick="addRep('light')">+ Подход</button>
+                            <button class="btn btn-success btn-sm" onclick="completeWorkout()">✅ Закрыть день</button>
                         </div>
                     </div>
 
@@ -1221,95 +1175,30 @@
                         <div id="customExercisesList" class="flex-col gap-2"></div>
                     </div>
 
-                    <details id="sabEquipmentCard" class="card settings-acc mb-2" style="border-color:rgba(56,189,248,0.45);">
-                        <summary class="settings-acc-summary" style="color:#38bdf8;">
-                            <span class="settings-acc-title">🏗️ SAB 5-в-1 (В2) · Установлено</span>
-                            <span class="settings-acc-right">
-                                <span class="badge-pill text-xs">24.12.2026</span>
-                                <span class="settings-acc-chevron" aria-hidden="true">▾</span>
-                            </span>
-                        </summary>
-                        <div class="settings-acc-body flex-col gap-2 text-xs">
-                            <div class="card bg-dark flex-col gap-1" style="padding:8px; border-color:rgba(56,189,248,0.3);">
-                                <div class="font-bold text-success">✅ Покупка «Турник на стену» — Установлено (24.12.2026)</div>
-                                <div><b>Габариты:</b> перекладина <b>215 см</b> (до потолка 249 см — запас <b>+34 см</b>), вылет 48 см, длина 92 см, Ø26 мм (34 мм неопрен), параллельный хват <b>17 см</b>.</div>
-                                <div><b>Брусья и пресс:</b> ширина 60 см, вылет 75 см, адаптивная спинка и подлокотники (бетонная стена).</div>
-                                <div class="text-warning font-bold">⚠️ Центральный крюк — НЕ под тяжёлый мешок! Длинной петли/резинки нет (есть только короткие мини-резинки на колени и пальцы).</div>
-                                <div class="text-muted"><b>Профиль:</b> 33 г · 173 см · ~98 кг (креатин) / ~93 кг сухой · цель 82 кг · травма плеча · нет снимка позвоночника.</div>
-                            </div>
-                            <div class="grid-2 gap-2">
-                                <button type="button" id="btnSeedSabExercises" class="btn btn-primary btn-sm" onclick="addSabPresetExercisesUI()">➕ Вписать SAB (не трогая старые)</button>
-                                <button type="button" id="btnSabShoulderAlert" class="btn btn-outline btn-sm" onclick="toggleSabShoulderAlertUI()">🩹 Болит плечо?</button>
-                            </div>
-                            <div id="sabShoulderAlertBox" class="card bg-dark text-warning" style="display:none; padding:8px; border-color:rgba(255,193,7,0.45); line-height:1.35;"></div>
-
-                            <details class="settings-subacc">
-                                <summary class="settings-acc-summary text-primary">
-                                    <span class="settings-acc-title">📐 Советы Джеффа Кавальера + запреты</span>
-                                    <span class="settings-acc-chevron" aria-hidden="true">▾</span>
-                                </summary>
-                                <div class="settings-subacc-body flex-col gap-1" style="line-height:1.4;">
-                                    <div>• <b>Подтягивания (узкий хват за внутренние ручки и обратный на бицепс):</b> висишь на прямых руках, плечи опусти от ушей, сведи лопатки и держи. Не болтайся как сопля — ноги чуть вперёд, пресс и жопу напряги, мизинец и безымянный сжимай. До потолка +34 см — без рывка головой вверх.</div>
-                                    <div>• <b>Старт и рост:</b> вставай со стула БЕЗ прыжка → подержи верх (≥5 с) → медленно опускайся вниз, не падай камнем (4–5 с) → малые чистые подходы без отказа (потом по чуть-чуть в течение дня).</div>
-                                    <div>• <b>Брусья SAB:</b> плечи вниз-назад, локти ближе к корпусу, не глубже прямого угла. При боли в плече &gt; 2 из 10 — только упор (просто замри и держи) или жим на полу.</div>
-                                    <div>• <b>Пресс в упоре SAB:</b> подкрути таз вперёд, как будто задницу под себя поджимаешь, не просто ногами махай! Плечи держи вниз.</div>
-                                    <div class="text-danger"><b>🚫 Что НЕ делать никогда:</b> обратные отжимания от дивана или стула, тяга к подбородку, жим из-за головы, разводка с выворотом как из чайника льёшь, кубинский жим.</div>
-                                </div>
-                            </details>
-
-                            <details id="sabMaxTrackerDetails" class="settings-subacc">
-                                <summary class="settings-acc-summary text-success">
-                                    <span class="settings-acc-title">📈 Максимумы SAB (раз в 4 недели)</span>
-                                    <span class="settings-acc-chevron" aria-hidden="true">▾</span>
-                                </summary>
-                                <div class="settings-subacc-body flex-col gap-2">
-                                    <div class="grid-2 gap-2">
-                                        <div class="input-group"><label>Параллельные (раз)</label><input type="number" id="sabMaxPullupsPar" min="0" max="100" placeholder="0"></div>
-                                        <div class="input-group"><label>Вис активный (сек)</label><input type="number" id="sabMaxHangSec" min="0" max="600" placeholder="15"></div>
-                                        <div class="input-group"><label>Упор на брусьях (сек)</label><input type="number" id="sabMaxDipHoldSec" min="0" max="600" placeholder="20"></div>
-                                        <div class="input-group"><label>Брусья ≤90° (0 боли, раз)</label><input type="number" id="sabMaxDips90" min="0" max="100" placeholder="0"></div>
-                                    </div>
-                                    <div class="flex gap-2 align-end">
-                                        <div class="input-group" style="flex:1;"><label>Колени в упоре SAB (раз)</label><input type="number" id="sabMaxKneeRaises" min="0" max="100" placeholder="10"></div>
-                                        <button type="button" class="btn btn-success btn-sm" style="width:auto; min-height:48px; flex-shrink:0;" onclick="saveSabMaxRecordUI()">💾 Записать</button>
-                                    </div>
-                                    <div id="sabMaxRecordsList" class="flex-col gap-1 text-muted"></div>
-                                </div>
-                            </details>
-                        </div>
-                    </details>
-
                     <div id="squatPlanCard" class="card flex-col gap-2 mb-2" style="border-color:rgba(3,218,198,0.4);">
                         <div class="flex justify-between align-center gap-2">
-                            <h3 style="margin:0; min-width:0; flex:1;">🦵 Приседания (Неумывакин-гибрид · каждый день)</h3>
+                            <h3 style="margin:0; min-width:0; flex:1;">🦵 Приседания (каждый день)</h3>
                             <span id="squatWeekLabel" class="badge-pill" style="flex-shrink:0; white-space:nowrap;">Неделя 1</span>
                         </div>
-                        <div class="card bg-dark flex-col gap-2 text-center" style="padding:10px; border-color:rgba(0,229,255,0.35);">
-                            <div id="squatPacerTargetText" class="text-xs text-primary font-bold">Цель: 3 × 10 (полглубины) · Каждый день · Темп 3-3-1-3 · Отдых 2 мин</div>
-                            <div id="squatPacerDisplay" style="font-size:17px; font-family:monospace; font-weight:800; color:var(--text-main);">ГОТОВ · 3-3-1-3</div>
-                            <div class="flex gap-2">
-                                <button type="button" id="btnToggleSquatPacer" class="btn btn-primary btn-sm" style="flex:1;" onclick="toggleSquatPacer()">▶ Старт присед 3-3-1-3</button>
-                                <button type="button" id="btnSkipSquatRest" class="btn btn-outline btn-sm" style="width:auto; display:none;" onclick="skipSquatRest()">⏭ Пропустить отдых</button>
-                            </div>
-                        </div>
-                        <div id="squatMediaPreviewBox"></div>
-                        <div class="grid-3 gap-2">
-                            <button type="button" class="btn btn-outline btn-sm" onclick="adjustSquatWeek(-1)">−1 нед</button>
-                            <button type="button" class="btn btn-outline btn-sm" onclick="adjustSquatWeek(1)">+1 нед</button>
-                            <button type="button" class="btn btn-success btn-sm" onclick="logSquatWorkout()">✓ Зачесть</button>
-                        </div>
+                        <div id="squatPacerTargetText" class="text-xs text-primary font-bold">Цель: 3 × 10 · Темп 3-3-1-3</div>
+                        <button type="button" id="btnLogSquatDone" class="btn btn-primary btn-sm" onclick="logSquatWorkout()">Отметить приседания</button>
                         <details id="squatPlanTextDetails" class="settings-subacc">
-                            <summary class="settings-acc-summary text-primary">
-                                <span class="settings-acc-title">📋 План приседаний и сплит Пн–Вс</span>
+                            <summary class="settings-acc-summary text-muted">
+                                <span class="settings-acc-title">⚙️ Неделя, гифка и план</span>
                                 <span class="settings-acc-chevron" aria-hidden="true">▾</span>
                             </summary>
-                            <div class="settings-subacc-body">
-                                <div class="input-group">
-                                    <label>План приседаний</label>
-                                    <textarea id="squatPlanTextarea" rows="6" style="font-size:12px; line-height:1.35;"></textarea>
+                            <div class="settings-subacc-body flex-col gap-2">
+                                <div id="squatMediaPreviewBox"></div>
+                                <div class="grid-2 gap-2">
+                                    <button type="button" class="btn btn-outline btn-sm" onclick="adjustSquatWeek(-1)">−1 нед</button>
+                                    <button type="button" class="btn btn-outline btn-sm" onclick="adjustSquatWeek(1)">+1 нед</button>
                                 </div>
                                 <div class="input-group">
-                                    <label>Сплит по дням недели (Пн–Вс)</label>
+                                    <label>План приседаний</label>
+                                    <textarea id="squatPlanTextarea" rows="5" style="font-size:12px; line-height:1.35;"></textarea>
+                                </div>
+                                <div class="input-group">
+                                    <label>Сплит Пн–Вс</label>
                                     <textarea id="weeklyWorkoutTextarea" rows="4" style="font-size:12px; line-height:1.35;"></textarea>
                                 </div>
                                 <div class="grid-2 gap-2">
@@ -1322,21 +1211,87 @@
 
                     <div id="workoutBlock3" style="display:none;"></div>
 
-                    <div id="phaseEngineCard" class="card flex-col gap-2" style="border-color:rgba(0,229,255,0.4);">
-                        <div class="card-head">
-                            <h3 style="margin:0; color:#38bdf8;">🎧 Частоты</h3>
-                            <div class="card-head-actions">
-                                <span class="badge-pill text-xs">8 режимов</span>
-                                <button type="button" class="help-dot-btn" onclick="openHelpTopic('workout')" aria-label="Справка по частотам">?</button>
-                            </div>
+                    <details id="workoutArchiveDetails" class="card settings-acc mb-2" style="border-color:rgba(148,163,184,0.3);">
+                        <summary class="settings-acc-summary text-muted">
+                            <span class="settings-acc-title">📦 Архив и доп. модули</span>
+                            <span class="settings-acc-chevron" aria-hidden="true">▾</span>
+                        </summary>
+                        <div class="settings-acc-body flex-col gap-2">
+                            <details id="phaseEngineCard" class="card settings-subacc" style="border-color:rgba(0,229,255,0.35);">
+                                <summary class="settings-acc-summary" style="color:#38bdf8;">
+                                    <span class="settings-acc-title">🎧 Частоты (8 режимов)</span>
+                                    <span class="settings-acc-right">
+                                        <button type="button" class="help-dot-btn" onclick="event.preventDefault(); event.stopPropagation(); openHelpTopic('workout')" aria-label="Справка по частотам">?</button>
+                                        <span class="settings-acc-chevron" aria-hidden="true">▾</span>
+                                    </span>
+                                </summary>
+                                <div class="settings-subacc-body flex-col gap-2">
+                                    <div id="phaseEngineNowBox" class="card bg-dark flex-col gap-1" style="padding:8px; border-color:rgba(0,229,255,0.3);"></div>
+                                    <button type="button" class="btn btn-success btn-sm" onclick="triggerPhaseEngineComboUI()">🎧 Частотный звонок</button>
+                                    <details>
+                                        <summary class="text-xs font-bold text-primary" style="cursor:pointer; min-height:48px; display:flex; align-items:center;">📖 Все 8 протоколов ▾</summary>
+                                        <div id="phaseEnginePassportList" class="flex-col gap-2 mt-2"></div>
+                                    </details>
+                                </div>
+                            </details>
+
+                            <details id="sabEquipmentCard" class="card settings-subacc" style="border-color:rgba(56,189,248,0.35);">
+                                <summary class="settings-acc-summary" style="color:#38bdf8;">
+                                    <span class="settings-acc-title">🏗️ SAB 5-в-1 · Архив</span>
+                                    <span class="settings-acc-right">
+                                        <span class="badge-pill text-xs">24.12.2026</span>
+                                        <span class="settings-acc-chevron" aria-hidden="true">▾</span>
+                                    </span>
+                                </summary>
+                                <div class="settings-subacc-body flex-col gap-2 text-xs">
+                                    <div class="card bg-dark flex-col gap-1" style="padding:8px; border-color:rgba(56,189,248,0.3);">
+                                        <div class="font-bold text-success">✅ Турник SAB 5-в-1 установлен (24.12.2026)</div>
+                                        <div><b>Габариты:</b> 215 см (+34 см до потолка), хват 17 см, брусья 60 см.</div>
+                                        <div class="text-warning font-bold">⚠️ Крюк НЕ под тяжёлый мешок. Длинной петли нет.</div>
+                                        <div class="text-muted">33 г · 173 см · ~98 кг · травма плеча.</div>
+                                    </div>
+                                    <div class="grid-2 gap-2">
+                                        <button type="button" id="btnSeedSabExercises" class="btn btn-primary btn-sm" onclick="addSabPresetExercisesUI()">➕ Вписать SAB</button>
+                                        <button type="button" id="btnSabShoulderAlert" class="btn btn-outline btn-sm" onclick="toggleSabShoulderAlertUI()">🩹 Плечо?</button>
+                                    </div>
+                                    <div id="sabShoulderAlertBox" class="card bg-dark text-warning" style="display:none; padding:8px; border-color:rgba(255,193,7,0.45); line-height:1.35;"></div>
+
+                                    <details class="settings-subacc">
+                                        <summary class="settings-acc-summary text-primary">
+                                            <span class="settings-acc-title">📐 Советы и запреты</span>
+                                            <span class="settings-acc-chevron" aria-hidden="true">▾</span>
+                                        </summary>
+                                        <div class="settings-subacc-body flex-col gap-1" style="line-height:1.4;">
+                                            <div>• <b>Подтягивания:</b> плечи вниз от ушей, сведи лопатки, без рывка.</div>
+                                            <div>• <b>Брусья SAB:</b> до 90° (при боли &gt; 2/10 — только упор).</div>
+                                            <div>• <b>Пресс:</b> подкрути таз вперёд.</div>
+                                            <div class="text-danger"><b>🚫 Нельзя:</b> обратные отжимания, тяга к подбородку, жим из-за головы, кубинский жим.</div>
+                                        </div>
+                                    </details>
+
+                                    <details id="sabMaxTrackerDetails" class="settings-subacc">
+                                        <summary class="settings-acc-summary text-success">
+                                            <span class="settings-acc-title">📈 Максимумы SAB</span>
+                                            <span class="settings-acc-chevron" aria-hidden="true">▾</span>
+                                        </summary>
+                                        <div class="settings-subacc-body flex-col gap-2">
+                                            <div class="grid-2 gap-2">
+                                                <div class="input-group"><label>Параллельные (раз)</label><input type="number" id="sabMaxPullupsPar" min="0" max="100" placeholder="0"></div>
+                                                <div class="input-group"><label>Вис активный (сек)</label><input type="number" id="sabMaxHangSec" min="0" max="600" placeholder="15"></div>
+                                                <div class="input-group"><label>Упор на брусьях (сек)</label><input type="number" id="sabMaxDipHoldSec" min="0" max="600" placeholder="20"></div>
+                                                <div class="input-group"><label>Брусья ≤90° (раз)</label><input type="number" id="sabMaxDips90" min="0" max="100" placeholder="0"></div>
+                                            </div>
+                                            <div class="flex gap-2 align-end">
+                                                <div class="input-group" style="flex:1;"><label>Колени в упоре (раз)</label><input type="number" id="sabMaxKneeRaises" min="0" max="100" placeholder="10"></div>
+                                                <button type="button" class="btn btn-success btn-sm" style="width:auto; min-height:48px; flex-shrink:0;" onclick="saveSabMaxRecordUI()">💾</button>
+                                            </div>
+                                            <div id="sabMaxRecordsList" class="flex-col gap-1 text-muted"></div>
+                                        </div>
+                                    </details>
+                                </div>
+                            </details>
                         </div>
-                        <div id="phaseEngineNowBox" class="card bg-dark flex-col gap-1" style="padding:8px; border-color:rgba(0,229,255,0.3);"></div>
-                        <button type="button" class="btn btn-success btn-sm" onclick="triggerPhaseEngineComboUI()">🎧 Частотный звонок (8 слотов + тест)</button>
-                        <details>
-                            <summary class="text-xs font-bold text-primary" style="cursor:pointer; min-height:48px; display:flex; align-items:center;">📖 Открыть все 8 протоколов ▾</summary>
-                            <div id="phaseEnginePassportList" class="flex-col gap-2 mt-2"></div>
-                        </details>
-                    </div>
+                    </details>
                 </div>
 
                 <!-- 7. БИОМЕТРИЯ (PVT) -->
@@ -1408,10 +1363,12 @@
                             <input type="checkbox" id="showArchivedSuppsToggle" class="checkbox" style="width:18px;height:18px;" onchange="renderSupps()">
                             Показать скрытые / архивные БАДы
                         </label>
-                        <div class="flex align-center gap-1" style="flex-wrap:wrap;">
-                            <label for="suppLogDateInput" class="text-xs text-muted" style="margin:0;">📅 Дата приёма:</label>
-                            <input type="date" id="suppLogDateInput" style="flex:1; min-width:135px; min-height:48px;" onchange="onSuppLogDateChanged && onSuppLogDateChanged()" aria-label="Дата отметки БАД">
-                            <button type="button" id="btnResetSuppDate" class="btn btn-outline btn-xs" style="width:auto; min-height:48px; display:none;" onclick="resetSuppLogDateUI && resetSuppLogDateUI()">Сегодня</button>
+                        <div class="flex-col gap-1">
+                            <div class="flex justify-between align-center gap-2">
+                                <label for="suppLogDateInput" class="text-xs text-muted" style="margin:0;">📅 Дата приёма:</label>
+                                <button type="button" id="btnResetSuppDate" class="btn btn-outline btn-xs" style="width:auto; min-height:48px; display:none;" onclick="resetSuppLogDateUI && resetSuppLogDateUI()">Сегодня</button>
+                            </div>
+                            <input type="date" id="suppLogDateInput" style="width:100%; min-width:0; min-height:48px;" onchange="onSuppLogDateChanged && onSuppLogDateChanged()" aria-label="Дата отметки БАД">
                         </div>
                         <div id="suppsDailySummaryBar"></div>
                         <div id="suppsContainer" class="flex-col gap-2"></div>
@@ -1532,9 +1489,16 @@
                         </div>
                     </details>
 
-                    <details id="settingsAccGemini" class="card settings-acc mb-2">
+                    <div id="aiUnifiedCascadeCard" class="card flex-col gap-2 mb-2" style="border-color:rgba(187,134,252,0.45); padding:10px;">
+                        <div class="flex justify-between align-center gap-2">
+                            <h3 style="margin:0; font-size:14.5px;">🧠 Каскад ИИ: #1 → #2 → #3</h3>
+                            <button type="button" class="help-dot-btn" onclick="openHelpTopic('settings_keys')" aria-label="Справка по каскаду ИИ">?</button>
+                        </div>
+                        <div class="text-xs text-muted" style="line-height:1.35;">Авто-переход при лимите/сбое: <b>#1 Gemini</b> → <b>#2 OpenAI-резерв</b> → <b>#3 Мульти-пул</b>.</div>
+
+                    <details id="settingsAccGemini" class="card settings-acc" style="margin:0;">
                         <summary class="settings-acc-summary">
-                            <span class="settings-acc-title">🤖 Google Gemini (ключи и модели)</span>
+                            <span class="settings-acc-title">#1 · Google Gemini (основной)</span>
                             <span class="settings-acc-right">
                                 <button type="button" class="help-dot-btn" onclick="event.preventDefault(); event.stopPropagation(); openHelpTopic('settings_keys')" aria-label="Справка по ключам Gemini">?</button>
                                 <span class="settings-acc-chevron" aria-hidden="true">▾</span>
@@ -1627,9 +1591,9 @@
                         </div>
                     </details>
 
-                    <details id="settingsAccReserve" class="card settings-acc mb-2" style="border-color:rgba(56,189,248,0.35);">
+                    <details id="settingsAccReserve" class="card settings-acc" style="margin:0; border-color:rgba(56,189,248,0.35);">
                         <summary class="settings-acc-summary">
-                            <span class="settings-acc-title" style="color:#38bdf8;">🛰 OpenAI-резерв (Тренер и Фото)</span>
+                            <span class="settings-acc-title" style="color:#38bdf8;">#2 · OpenAI-резерв (второй эшелон)</span>
                             <span class="settings-acc-right">
                                 <button type="button" class="help-dot-btn" onclick="event.preventDefault(); event.stopPropagation(); openHelpTopic('ai_reserve')" aria-label="Справка по OpenAI резерву">?</button>
                                 <span class="settings-acc-chevron" aria-hidden="true">▾</span>
@@ -1730,9 +1694,9 @@
                         </div>
                     </details>
 
-                    <details id="settingsAccPool" class="card settings-acc mb-2" style="border-color:rgba(16,185,129,0.4);">
+                    <details id="settingsAccPool" class="card settings-acc" style="margin:0; border-color:rgba(16,185,129,0.4);">
                         <summary class="settings-acc-summary">
-                            <span class="settings-acc-title text-success">🌐 Мульти-пул провайдеров (Каскад)</span>
+                            <span class="settings-acc-title text-success">#3 · Мульти-пул (авто-каскад)</span>
                             <span class="settings-acc-right">
                                 <button type="button" class="help-dot-btn" onclick="event.preventDefault(); event.stopPropagation(); openHelpTopic('ai_pool')" aria-label="Справка по мульти-пулу">?</button>
                                 <span class="settings-acc-chevron" aria-hidden="true">▾</span>
@@ -1858,6 +1822,7 @@
                             <div id="aiPoolListBox" class="flex-col gap-2 mt-1"></div>
                         </div>
                     </details>
+                    </div>
 
                     <details id="settingsAccNetworkStyle" class="card settings-acc mb-2">
                         <summary class="settings-acc-summary">

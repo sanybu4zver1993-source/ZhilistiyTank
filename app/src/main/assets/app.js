@@ -46,13 +46,17 @@ window.escapeHtml = (s) => String(s)
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 
-window.showToast = (msg) => {
+window.showToast = (msg, opts) => {
     const existing = document.getElementById("vtActiveToast");
     if (existing) existing.remove();
+    const isBottom = opts === "bottom" || Boolean(opts && typeof opts === "object" && opts.position === "bottom");
+    const posCss = isBottom
+        ? "top:auto;bottom:calc(env(safe-area-inset-bottom, 0px) + 76px);"
+        : "top:calc(env(safe-area-inset-top, 0px) + 58px);bottom:auto;";
     const t = document.createElement("div");
     t.id = "vtActiveToast";
     t.innerText = msg;
-    t.style.cssText = "position:fixed;top:calc(env(safe-area-inset-top, 0px) + 58px);bottom:auto;left:50%;transform:translateX(-50%);background:rgba(187,134,252,0.96);color:#000;padding:9px 15px;border-radius:10px;font-weight:700;font-size:12.5px;line-height:1.3;z-index:10000;box-shadow:0 6px 18px rgba(0,0,0,0.65);text-align:center;max-width:min(92vw, 380px);pointer-events:none;word-break:break-word;";
+    t.style.cssText = `position:fixed;${posCss}left:50%;transform:translateX(-50%);background:rgba(187,134,252,0.96);color:#000;padding:9px 15px;border-radius:10px;font-weight:700;font-size:12.5px;line-height:1.3;z-index:10000;box-shadow:0 6px 18px rgba(0,0,0,0.65);text-align:center;max-width:min(92vw, 380px);pointer-events:none;word-break:break-word;`;
     document.body.appendChild(t);
     window.haptic(25);
     setTimeout(() => { if (t.parentNode) t.remove(); }, 2500);
@@ -124,7 +128,7 @@ window.DEFAULT_SUPP_META = {
     c300: { id: "c300", label: "🍊 Витамин C", doseMg: 300, doseUnit: "мг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
     gaviscon: { id: "gaviscon", label: "🧴 Гавискон (жидкость)", doseMg: 15, doseUnit: "мл", dailyDose: 1, unit: "доз", expiresAt: "", lot: "", archived: false },
     succinic: { id: "succinic", label: "💊 Янтарная кислота", doseMg: 50, doseUnit: "мг", dailyDose: 1, unit: "шт", expiresAt: "", lot: "", archived: false },
-    collagen_chicken: { id: "collagen_chicken", label: "🐔 Коллаген куриный", doseMg: 10, doseUnit: "г", dailyDose: 1, unit: "порц", expiresAt: "", lot: "", archived: false },
+    collagen_chicken: { id: "collagen_chicken", label: "🐔 Коллаген куриный", doseMg: 10, doseUnit: "г", dailyDose: 1, unit: "порц", expiresAt: "", lot: "Домашний холодец (~200 г/день)", archived: false },
     collagen_fish: { id: "collagen_fish", label: "🐟 Коллаген рыбный", doseMg: 10, doseUnit: "г", dailyDose: 1, unit: "порц", expiresAt: "", lot: "", archived: false },
     collagen_beef: { id: "collagen_beef", label: "🐄 Коллаген телячий", doseMg: 10, doseUnit: "г", dailyDose: 1, unit: "порц", expiresAt: "", lot: "", archived: false }
 };
@@ -616,6 +620,9 @@ window.mergeStateWithDefaults = (rawObj) => {
         }
     });
     merged.suppsInventory = safePlainAssign(Object.assign({}, def.suppsInventory), merged.suppsInventory);
+    Object.keys(merged.suppsInventory).forEach(k => {
+        merged.suppsInventory[k] = Math.max(0, Math.round(finiteOr(merged.suppsInventory[k], 0)));
+    });
 
     const mergedMeta = Object.assign({}, def.suppMeta);
     if (safeRaw.suppMeta && typeof safeRaw.suppMeta === "object" && !Array.isArray(safeRaw.suppMeta)) {
@@ -2426,12 +2433,22 @@ window.showModule = (id) => {
     window.activeModuleId = id;
     const isImmersiveChat = id === "chat" || id === "photographer";
     document.body.classList.toggle("chat-immersive-mode", isImmersiveChat);
+    if (isImmersiveChat) {
+        document.body.classList.remove("header-compact");
+    } else if (window.syncHeaderCompactForScroll) {
+        window.syncHeaderCompactForScroll();
+    }
     document.querySelectorAll(".module").forEach(el => el.classList.remove("active"));
     target.classList.add("active");
     document.querySelectorAll(".nav-btn").forEach(btn => {
         btn.classList.toggle("active-nav", btn.getAttribute("data-mod") === id);
     });
     if (id === "sleep" && window.renderCnsDashboard) {
+        const bedEl = document.getElementById("sleepBedTime");
+        const wakeEl = document.getElementById("sleepWakeTime");
+        if (bedEl && !bedEl.value) bedEl.value = "23:30";
+        if (wakeEl && !wakeEl.value) wakeEl.value = "07:00";
+        if (window.recalcSleepHoursFromTimes) window.recalcSleepHoursFromTimes(false);
         setTimeout(() => {
             window.renderCnsDashboard();
             if (window.renderCnsInsights) window.renderCnsInsights();
@@ -3157,8 +3174,8 @@ window.renderTodayWaterLog = () => {
         entries.slice(-14).reverse().map(e => {
             const tm = e.payload?.time || new Date(e.occurred_at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
             const src = e.payload?.source === "trainer_ai" ? " · Тренер" : (e.payload?.source === "qs_tile" ? " · Шторка" : "");
-            return `<div class="flex justify-between align-center gap-1" style="padding:2px 0;">
-                <span>• [${escapeHtml(tm)}] <b>+${Math.round(e.payload?.ml || 0)} мл</b>${escapeHtml(src)}</span>
+            return `<div class="flex justify-between align-center gap-2" style="padding:2px 0;">
+                <span style="flex:1; min-width:0; overflow-wrap:anywhere; word-break:break-word; line-height:1.35;">• [${escapeHtml(tm)}] <b>+${Math.round(e.payload?.ml || 0)} мл</b>${escapeHtml(src)}</span>
                 <button type="button" class="timeline-del-btn" title="Удалить запись" data-del-event-id="${escapeHtml(e.id || "")}">✖</button>
             </div>`;
         }).join("");
@@ -3359,7 +3376,7 @@ window.renderDailyStatsLog = () => {
             return "";
         }
         return `<div class="p-2 card bg-dark flex justify-between align-center gap-2" style="padding:6px 8px;">
-            <span style="flex:1;"><span class="text-primary font-bold">[${escapeHtml(tm)}]</span> ${desc}${byAi}</span>
+            <span style="flex:1; min-width:0; overflow-wrap:anywhere; word-break:break-word; line-height:1.35;"><span class="text-primary font-bold">[${escapeHtml(tm)}]</span> ${desc}${byAi}</span>
             <button type="button" class="timeline-del-btn" title="Удалить запись" data-del-event-id="${escapeHtml(e.id || "")}">✖</button>
         </div>`;
     }).filter(Boolean).join("");
@@ -3661,8 +3678,8 @@ window.updateFoodUI = () => {
             list.innerHTML = items.slice(startIdx).reverse().map((i, revPos) => {
                 const realIdx = items.length - 1 - revPos;
                 const noteHtml = i.note ? ` · <i>${escapeHtml(i.note)}</i>` : "";
-                return `<div class="flex justify-between align-center gap-1" style="padding:2px 0;">
-                    <span style="flex:1;">• [${escapeHtml(i.time || "")}] <b>${escapeHtml(i.name)}</b> — ${i.k} ккал (Б:${i.b} Ж:${i.f} У:${i.u})${noteHtml}</span>
+                return `<div class="flex justify-between align-center gap-2" style="padding:2px 0;">
+                    <span style="flex:1; min-width:0; overflow-wrap:anywhere; word-break:break-word; line-height:1.35;">• [${escapeHtml(i.time || "")}] <b>${escapeHtml(i.name)}</b> — ${i.k} ккал (Б:${i.b} Ж:${i.f} У:${i.u})${noteHtml}</span>
                     <button type="button" class="timeline-del-btn" title="Удалить запись" data-del-food-id="${escapeHtml(i.eventId || "")}" data-del-food-idx="${realIdx}">✖</button>
                 </div>`;
             }).join("");
@@ -4218,14 +4235,31 @@ window.onAirAlertsLoaded = (wrapperStr) => {
         pill.className = "alert-pill " + (isActive ? "alert-active" : "alert-safe");
         pill.innerText = isActive ? "🚨 ТРЕВОГА" : "🟢 Отбой";
 
+        const rawVia = String(wrapper.via || "");
+        const rawViaLow = rawVia.toLowerCase();
+        const isCachedOrDnsFallback = /cached|private-dns|dns-failed|offline|timeout|fallback/i.test(rawViaLow) || Boolean(wrapper.fromCache);
+        const nowHmFallback = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        const cacheHm = (changed && changed !== "—") ? changed.slice(-5) : nowHmFallback;
+        const sumBadge = document.getElementById("airAlertSummaryBadge");
+        if (sumBadge) {
+            sumBadge.innerText = isActive ? "Тревога" : (isCachedOrDnsFallback ? `Кэш ${cacheHm}` : "Отбой");
+            sumBadge.className = "badge text-xs " + (isActive ? "text-danger" : (isCachedOrDnsFallback ? "text-warning" : "text-success"));
+        }
+
         const threatLine = threatText ? ` · ${escapeHtml(threatText)}` : "";
-        const viaNote = wrapper.via ? ` (${escapeHtml(wrapper.via)})` : "";
-        const sourceLine = sourceTag ? ` · ${escapeHtml(sourceTag)}${viaNote}` : "";
+        let sourceHuman = "";
+        if (isCachedOrDnsFallback) {
+            sourceHuman = `Кэш от ${cacheHm} (сеть/DNS недоступны)`;
+        } else if (sourceTag) {
+            const cleanSrc = sourceTag === "siren.pp.ua" ? "Радар UA" : (sourceTag === "ubilling.net.ua" ? "Резерв UA" : sourceTag);
+            sourceHuman = cleanSrc;
+        }
+        const sourceLine = sourceHuman ? ` · ${escapeHtml(sourceHuman)}` : "";
         const noteLine = extraNote ? `<br><span class="text-xs text-warning">${escapeHtml(extraNote)}</span>` : "";
 
         detail.innerHTML = isActive
             ? `<span class="text-danger font-bold">АКТИВНА ТРЕВОГА: ${escapeHtml(scopeLabel)}${threatLine}</span><br><span class="text-xs text-muted">Обновлено: ${escapeHtml(changed)}${sourceLine}</span>${noteLine}`
-            : `<span class="text-success font-bold">Тишина: ${escapeHtml(scopeLabel)}</span><br><span class="text-xs text-muted">Проверено: ${escapeHtml(changed)}${sourceLine}</span>${noteLine}`;
+            : `<span class="text-success font-bold">Тишина: ${escapeHtml(scopeLabel)}</span><br><span class="text-xs text-muted">${isCachedOrDnsFallback ? escapeHtml(sourceHuman) : `Проверено: ${escapeHtml(changed)}${sourceLine}`}</span>${noteLine}`;
 
         const wasClearBefore = (airAlertState === "CLEAR_CONFIRMED") ||
             (airAlertState === "STALE" && lastAirAlertBeforeOffline === false);
@@ -4254,16 +4288,25 @@ window.onAirAlertsLoaded = (wrapperStr) => {
         const hadKnownState = airAlertState === "ACTIVE" || airAlertState === "CLEAR_CONFIRMED" || airAlertState === "STALE";
         airAlertState = hadKnownState ? "STALE" : "OFFLINE_UNKNOWN";
         lastAirAlertActive = null;
+        const sumBadge = document.getElementById("airAlertSummaryBadge");
+        const offHm = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        if (sumBadge) {
+            sumBadge.innerText = hadKnownState ? "Кэш" : "Оффлайн";
+            sumBadge.className = "badge text-xs text-warning";
+        }
         if (pill) {
             pill.className = hadKnownState ? "alert-pill text-warning" : "alert-pill";
             pill.innerText = hadKnownState ? "📡 Устарело" : "📡 Оффлайн";
         }
         if (detail) {
-            const reason = err?.message ? ` (${escapeHtml(err.message)})` : "";
-            const staleHint = hadKnownState
-                ? `<br><span class="text-xs text-warning">Последний статус неактуален из-за обрыва сети.</span>`
-                : "";
-            detail.innerHTML = `<span class="text-danger">Радар тревог недоступен${reason}.</span>${staleHint}<br><span class="text-xs text-muted">Проверь в ⚙️ Настройки → 🌐 Проверка связи.</span>`;
+            const rawErr = String(err?.message || "");
+            const cleanReason = /dns|resolve|host|timeout|network|offline|cached|vpn/i.test(rawErr)
+                ? "сеть/DNS недоступны"
+                : (rawErr ? escapeHtml(rawErr.slice(0, 60)) : "нет связи");
+            const statusText = hadKnownState
+                ? `Кэш от ${offHm} (${cleanReason})`
+                : `Радар недоступен (${cleanReason}).`;
+            detail.innerHTML = `<span class="text-warning">${statusText}</span>`;
         }
     }
 };
@@ -4791,7 +4834,7 @@ window.refreshAirQuality = (manual = false) => {
     const city = getCityInfo();
     if (!city.hasCity) {
         const badge = document.getElementById("airQualityBadge");
-        if (badge) { badge.innerText = "🌫 Воздух: —"; badge.className = "text-muted"; }
+        if (badge) { badge.innerText = ""; badge.className = "text-muted"; badge.style.display = "none"; }
         const det = document.getElementById("airQualityDetailBox");
         if (det) det.innerHTML = `<span class="text-muted">Укажи город в <b>🗃 Досье</b> для оценки качества воздуха.</span>`;
         return;
@@ -4799,9 +4842,15 @@ window.refreshAirQuality = (manual = false) => {
     const now = Date.now();
     if (!manual && lastAirQualityDetailHtml && lastAirQualityCity === city.cityName && (now - lastAirQualityFetchMs) < AIR_QUALITY_CACHE_TTL_MS) {
         const badge = document.getElementById("airQualityBadge");
-        if (badge && lastAirQualityBadgeText) {
-            badge.innerText = lastAirQualityBadgeText;
-            badge.className = lastAirQualityBadgeClass;
+        if (badge) {
+            if (lastAirQualityBadgeText) {
+                badge.innerText = lastAirQualityBadgeText;
+                badge.className = lastAirQualityBadgeClass;
+                badge.style.display = "";
+            } else {
+                badge.innerText = "";
+                badge.style.display = "none";
+            }
         }
         const det = document.getElementById("airQualityDetailBox");
         if (det) det.innerHTML = lastAirQualityDetailHtml;
@@ -4831,13 +4880,19 @@ window.onAirQualityLoaded = (wrapperStr) => {
         const errEsc = escapeHtml(reasonText || "оффлайн");
         if (lastAirQualityDetailHtml && lastAirQualityFetchMs > 0) {
             const ageMin = Math.max(1, Math.round((Date.now() - lastAirQualityFetchMs) / 60000));
-            if (badge && lastAirQualityBadgeText) {
-                badge.innerText = `${lastAirQualityBadgeText} · оффлайн`;
-                badge.className = "text-warning";
+            if (badge) {
+                if (lastAirQualityBadgeText) {
+                    badge.innerText = `${lastAirQualityBadgeText} · кэш`;
+                    badge.className = "text-warning";
+                    badge.style.display = "";
+                } else {
+                    badge.innerText = "";
+                    badge.style.display = "none";
+                }
             }
             if (det) det.innerHTML = `<div class="text-xs text-warning mb-1">⚠️ Воздух из кэша (${ageMin} мин назад · ${errEsc}):</div>${lastAirQualityDetailHtml}`;
         } else {
-            if (badge) { badge.innerText = "🌫 Воздух: оффлайн"; badge.className = "text-warning"; }
+            if (badge) { badge.innerText = ""; badge.className = "text-muted"; badge.style.display = "none"; }
             if (det) det.innerHTML = `<span class="text-danger">Воздух недоступен (${errEsc}).</span>`;
         }
     };
@@ -4866,7 +4921,7 @@ window.onAirQualityLoaded = (wrapperStr) => {
         const city = getCityInfo();
         if (!city.hasCity) return;
 
-        const badgeText = eaqi !== null ? `🌫 Воздух ${eaqi}` : "🌫 Воздух: —";
+        const badgeText = eaqi !== null ? `🌫 Воздух ${eaqi}` : "";
         const badgeClass = eaqi !== null ? info.cls : "text-muted";
         const updatedHm = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
         const modelTimeRaw = typeof cur.time === "string" && cur.time.length >= 16 ? cur.time.slice(11, 16) : updatedHm;
@@ -4907,8 +4962,14 @@ window.onAirQualityLoaded = (wrapperStr) => {
 
         const badge = document.getElementById("airQualityBadge");
         if (badge) {
-            badge.innerText = badgeText;
-            badge.className = badgeClass;
+            if (badgeText) {
+                badge.innerText = badgeText;
+                badge.className = badgeClass;
+                badge.style.display = "";
+            } else {
+                badge.innerText = "";
+                badge.style.display = "none";
+            }
         }
         const det = document.getElementById("airQualityDetailBox");
         if (det) det.innerHTML = detailHtml;
@@ -5566,7 +5627,7 @@ window.verifyDomContract = () => {
         "visionStyleSelect", "trainerStyleSelect", "settingsAiStyleSelect", "settingsLangSelect",
         "squatPlanTextarea", "weeklyWorkoutTextarea", "coachPushEnabledToggle",
         "coachScheduleModeSelect", "chatPhotoAttachBar", "btnPhotoChat",
-        "squatPacerDisplay", "btnToggleSquatPacer",
+        "squatPlanCard", "btnLogSquatDone",
         "blackoutStatusBadge", "blackoutCard", "blackoutDetailBox",
         "proIntegrationsDetails", "automationCapabilitiesBox", "macrosListContainer",
         "citySearchInput", "citySearchResults", "onboardingWizardModal",
@@ -5692,9 +5753,64 @@ window.updateLiveHeaderClock = () => {
         timeText = now.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", hour12: false });
         fullText = now.toLocaleString("ru-RU");
     }
-    el.textContent = `🕒 ${timeText}`;
+    el.textContent = timeText;
     el.title = fullText;
 };
+
+let _headerManualCompact = null;
+
+window.setHeaderCompactUI = (isCompact) => {
+    const compact = Boolean(isCompact) && !document.body.classList.contains("chat-immersive-mode");
+    document.body.classList.toggle("header-compact", compact);
+    const btn = document.getElementById("btnToggleHeaderStatus");
+    if (btn) {
+        btn.textContent = compact ? "▾" : "▴";
+        btn.setAttribute("aria-expanded", compact ? "false" : "true");
+    }
+};
+
+window.toggleHeaderStatusBarUI = () => {
+    const next = !document.body.classList.contains("header-compact");
+    _headerManualCompact = next;
+    window.setHeaderCompactUI(next);
+};
+
+window.syncHeaderCompactForScroll = () => {
+    if (document.body.classList.contains("chat-immersive-mode")) {
+        document.body.classList.remove("header-compact");
+        return;
+    }
+    const mainEl = document.getElementById("mainContent");
+    const y = mainEl ? mainEl.scrollTop : 0;
+    if (_headerManualCompact === true) {
+        window.setHeaderCompactUI(true);
+        return;
+    }
+    if (y > 44) {
+        window.setHeaderCompactUI(true);
+    } else if (y < 12) {
+        _headerManualCompact = null;
+        window.setHeaderCompactUI(false);
+    }
+};
+
+function bindHeaderScrollCollapse() {
+    const mainEl = document.getElementById("mainContent");
+    if (!mainEl || mainEl.dataset.boundHeaderCollapse) return;
+    mainEl.dataset.boundHeaderCollapse = "1";
+    mainEl.addEventListener("scroll", () => {
+        if (document.body.classList.contains("chat-immersive-mode")) return;
+        const y = mainEl.scrollTop;
+        if (_headerManualCompact === true && y < 6) {
+            _headerManualCompact = null;
+        }
+        if (y > 44) {
+            window.setHeaderCompactUI(true);
+        } else if (y < 12 && _headerManualCompact !== true) {
+            window.setHeaderCompactUI(false);
+        }
+    }, { passive: true });
+}
 
 window.startLiveHeaderClock = () => {
     window.updateLiveHeaderClock();
@@ -5706,6 +5822,7 @@ window.startLiveHeaderClock = () => {
 
 document.addEventListener("DOMContentLoaded", () => {
     window.verifyDomContract();
+    bindHeaderScrollCollapse();
     if (window.startLiveHeaderClock) window.startLiveHeaderClock();
     if (window.initStealthGate) window.initStealthGate();
 });

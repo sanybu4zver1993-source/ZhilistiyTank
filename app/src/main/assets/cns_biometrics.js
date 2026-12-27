@@ -1277,17 +1277,15 @@ window.renderCustomExercisesUI = () => {
             `;
         }
         return `
-            <div class="card bg-dark flex-col gap-2" style="padding:8px 10px;">
-                <div class="flex justify-between align-center gap-2">
-                    <div style="flex:1; min-width:0;">
-                        <div class="text-sm font-bold" style="word-break:break-word;">${escapeHtml(ex.name)}</div>
-                        <div class="text-xs text-muted">${meta}</div>
-                    </div>
-                    <div class="flex gap-1 align-center" style="flex-shrink:0;">
-                        <button type="button" class="btn btn-outline btn-sm" style="width:48px; min-width:48px; min-height:48px; padding:0;" data-ex-media="${escapeHtml(ex.id)}" title="Прикрепить видео или картинку" aria-label="Прикрепить видео или картинку">🎬</button>
-                        <button type="button" class="btn btn-success btn-sm" style="width:48px; min-width:48px; min-height:48px; padding:0;" data-ex-log="${escapeHtml(ex.id)}" title="Зачесть выполнение" aria-label="Зачесть выполнение">✅</button>
-                        <button type="button" class="btn btn-outline btn-sm" style="width:48px; min-width:48px; min-height:48px; padding:0; color:var(--danger);" data-ex-del="${escapeHtml(ex.id)}" title="Удалить упражнение" aria-label="Удалить упражнение">✖</button>
-                    </div>
+            <div class="card bg-dark flex-col gap-2" style="padding:10px;">
+                <div style="width:100%; min-width:0;">
+                    <div class="text-sm font-bold" style="word-break:break-word; line-height:1.3;">${escapeHtml(ex.name)}</div>
+                    <div class="text-xs text-muted mt-1" style="word-break:break-word;">${meta}</div>
+                </div>
+                <div class="flex gap-2 align-center" style="width:100%;">
+                    <button type="button" class="btn btn-outline btn-sm" style="flex:0 0 48px; width:48px; min-width:48px; min-height:48px; padding:0;" data-ex-media="${escapeHtml(ex.id)}" title="Видео или GIF" aria-label="Прикрепить видео или картинку">🎬</button>
+                    <button type="button" class="btn btn-primary btn-sm" style="flex:1; min-height:48px;" data-ex-log="${escapeHtml(ex.id)}" title="Отметить выполнение" aria-label="Отметить выполнение">Отметить</button>
+                    <button type="button" class="btn btn-outline btn-sm" style="flex:0 0 48px; width:48px; min-width:48px; min-height:48px; padding:0; color:var(--danger);" data-ex-del="${escapeHtml(ex.id)}" title="Удалить упражнение" aria-label="Удалить упражнение">✕</button>
                 </div>
                 ${mediaBlock}
             </div>
@@ -1453,16 +1451,38 @@ window.logCustomExerciseUI = (id) => {
     markWorkoutDayAndDuration(targetDay, meta.durationSec, { partial: false, addExCount: 1 });
     const detail = `${ex.sets}×${ex.reps || "10"}`;
     const durNote = meta.durationMin > 0 ? ` · ${meta.durationMin} мин` : "";
+    const lowName = String(ex.name || "").toLowerCase();
+    const matchedTag = (lowName.includes("джефф") || lowName.includes("jeff"))
+        ? "jeff"
+        : ((lowName.includes("мориарти") || lowName.includes("moriarty")) ? "moriarty" : ((lowName.includes("микулин") || lowName.includes("mikulin")) ? "mikulin" : ""));
+    if (matchedTag && meta.isToday) {
+        const todayKeyStr = window.todayKey();
+        if (!AppState.dailyComment || AppState.dailyComment.day !== todayKeyStr) {
+            AppState.dailyComment = {
+                day: todayKeyStr,
+                text: "",
+                doneTags: [],
+                updatedAtTime: meta.when.time || "",
+                skipCompleted: AppState.dailyComment?.skipCompleted !== false
+            };
+        }
+        if (!Array.isArray(AppState.dailyComment.doneTags)) AppState.dailyComment.doneTags = [];
+        if (!AppState.dailyComment.doneTags.includes(matchedTag)) {
+            AppState.dailyComment.doneTags.push(matchedTag);
+            AppState.dailyComment.updatedAtTime = meta.when.time || new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        }
+    }
     window.logEvent("custom_exercise", { id: ex.id, name: ex.name, detail, time: meta.when.time }, meta.when);
     window.logEvent("workout", {
         date: targetDay,
         time: meta.when.time,
         durationSec: meta.durationSec,
-        kind: "custom_exercise",
+        kind: matchedTag === "jeff" ? "jeff_complex" : (matchedTag === "moriarty" ? "moriarty" : "custom_exercise"),
         note: `${ex.name} (${detail})${durNote}`
     }, meta.when);
     window.calculateRecoveryScore();
     window.renderHeatmap();
+    if (matchedTag && window.renderDailyCommentUI) window.renderDailyCommentUI(true);
     if (window.renderDailyStatsLog) window.renderDailyStatsLog();
     if (window.renderSabProgramUI) window.renderSabProgramUI();
     if (window.markVaultDirty) window.markVaultDirty("workout");
@@ -1619,7 +1639,7 @@ window.renderWorkoutPlanUI = () => {
     const isDeload = (AppState.bodyBattery ?? 85) <= 20;
     const t = getSquatTargetForWeek(wp.currentWeek, isDeload);
     if (targetEl) {
-        targetEl.innerText = `Цель: ${t.sets} × ${t.reps} (${t.depth}) · Каждый день · Темп 3-3-1-3 · Отдых 2 мин`;
+        targetEl.innerText = `Цель: ${t.sets} × ${t.reps} (${t.depth}) · Темп 3-3-1-3`;
     }
 
     const squatMediaBox = document.getElementById("squatMediaPreviewBox");
@@ -2823,8 +2843,8 @@ window.renderSupps = () => {
                 totalMgDay += Math.round(taken * dVal);
             }
 
-            const stock = window.getSuppTotalStock(k);
-            const daysLeft = Math.floor(stock / daily);
+            const stock = Math.max(0, Math.round(Number(window.getSuppTotalStock(k)) || 0));
+            const daysLeft = Math.max(0, Math.floor(stock / daily));
             if (stock === 0 || stock < 10 || daysLeft < 5) {
                 lowStockNames.push(`${it.label} (${stock})`);
             }
@@ -2875,7 +2895,7 @@ window.renderSupps = () => {
                 const normMet = takenCount >= dailyDose;
                 const jarEntry = ensureSuppJarEntry(key);
                 const jarCount = jarEntry.jars.length;
-                const stock = jarEntry.jars.reduce((s, v) => s + v, 0);
+                const stock = Math.max(0, jarEntry.jars.reduce((s, v) => s + Math.max(0, Math.round(Number(v) || 0)), 0));
                 const unit = item.unit || "шт";
                 const doseStr = formatDosePerUnit(item);
                 const totalDayDoseVal = (Number(item.doseMg) || 0) * takenCount;
@@ -2883,6 +2903,7 @@ window.renderSupps = () => {
                     ? `<span class="text-success font-bold text-xs">✓ ${escapeHtml(viewTimes[key])}</span>`
                     : "";
                 const daysLeft = Math.max(0, Math.floor(stock / dailyDose));
+                const daysLeftText = stock <= 0 ? "закончился · 0 дн." : `на ~${daysLeft} дн.`;
                 const stockClass = (stock < 10 || daysLeft < 5) ? "text-danger font-bold" : "text-muted";
                 const jarBreakdown = jarCount > 1 ? ` (${jarCount} б.: ${jarEntry.jars.join("/")})` : "";
 
@@ -2935,26 +2956,28 @@ window.renderSupps = () => {
                                 <span class="supp-compact-name">${escapeHtml(item.label)}</span>
                                 ${doseBadge}${archBadge}
                             </label>
+                        </div>
+                        <div class="supp-compact-sub">
+                            <div class="supp-compact-meta">
+                                ${normBadge} ${takenTime} · <span class="${stockClass}">${stock} ${escapeHtml(unit)}${escapeHtml(jarBreakdown)}</span>
+                            </div>
+                        </div>
+                        <div class="supp-compact-actions-row">
+                            <div class="supp-compact-actions">
+                                <button type="button" class="supp-stepper-btn supp-stepper-minus" data-supp-step="-1" data-supp-key="${escapeHtml(key)}" ${takenCount <= 0 ? "disabled" : ""}>-1</button>
+                                <button type="button" class="supp-stepper-btn" data-supp-step="+1" data-supp-key="${escapeHtml(key)}">+1</button>
+                                <button type="button" class="supp-stepper-btn" data-supp-step="+2" data-supp-key="${escapeHtml(key)}">+2</button>
+                            </div>
                             <div class="supp-compact-actions">
                                 <button type="button" class="supp-icon-btn" data-supp-jars="${escapeHtml(key)}" title="Сколько банок (${jarCount})" aria-label="Банки и количество">${jarCount > 1 ? `🫙${jarCount}` : "🫙"}</button>
                                 <button type="button" class="supp-icon-btn" data-supp-edit="${escapeHtml(key)}" title="Редактировать БАД">✏️</button>
                                 <button type="button" class="supp-icon-btn" data-supp-archive="${escapeHtml(key)}" title="${item.archived ? "Вернуть из архива" : "Скрыть в архив"}">${item.archived ? "♻️" : "📦"}</button>
                             </div>
                         </div>
-                        <div class="supp-compact-sub">
-                            <div class="supp-compact-meta">
-                                ${normBadge} ${takenTime} · <span class="${stockClass}">${stock} ${escapeHtml(unit)}${escapeHtml(jarBreakdown)}</span>
-                            </div>
-                            <div class="supp-compact-actions">
-                                <button type="button" class="supp-stepper-btn supp-stepper-minus" data-supp-step="-1" data-supp-key="${escapeHtml(key)}" ${takenCount <= 0 ? "disabled" : ""}>-1</button>
-                                <button type="button" class="supp-stepper-btn" data-supp-step="+1" data-supp-key="${escapeHtml(key)}">+1</button>
-                                <button type="button" class="supp-stepper-btn" data-supp-step="+2" data-supp-key="${escapeHtml(key)}">+2</button>
-                            </div>
-                        </div>
-                        <details class="mt-1" style="padding-left:26px;">
-                            <summary class="text-xs text-muted" style="cursor:pointer;">Запас и срок (на ~${daysLeft} дн.) ▾</summary>
+                        <details class="mt-1" style="padding-left:4px;">
+                            <summary class="text-xs text-muted" style="cursor:pointer;">Запас и срок (${daysLeftText}) ▾</summary>
                             <div class="text-xs text-muted mt-1" style="line-height:1.35;">
-                                <span class="${stockClass}">${stock} ${escapeHtml(unit)}${escapeHtml(jarBreakdown)} (на ~${daysLeft} дн.)</span> ${expiryHtml}${lotInfo}
+                                <span class="${stockClass}">${stock} ${escapeHtml(unit)}${escapeHtml(jarBreakdown)} (${daysLeftText})</span> ${expiryHtml}${lotInfo}
                             </div>
                         </details>
                     </div>
@@ -3206,15 +3229,13 @@ function buildSuppFormHtml(existing) {
             <div id="suppFormJarsHost">
                 ${renderJarEditorMarkup('data-supp-form-jars="1"', jarState, sUnit)}
             </div>
-            <div class="grid-2 gap-2">
-                <div class="input-group">
-                    <label>Принять до / Срок годности</label>
-                    <input type="date" id="suppFormExpiresAt" value="${escapeHtml(/^\d{4}-\d{2}-\d{2}$/.test(item.expiresAt || "") ? item.expiresAt : "")}">
-                </div>
-                <div class="input-group">
-                    <label>Заметка / серия (опц.)</label>
-                    <input type="text" id="suppFormLot" value="${escapeHtml(item.lot || "")}" placeholder="После еды / курс 30д">
-                </div>
+            <div class="input-group">
+                <label>Принять до / Срок годности</label>
+                <input type="date" id="suppFormExpiresAt" style="width:100%; min-height:48px;" value="${escapeHtml(/^\d{4}-\d{2}-\d{2}$/.test(item.expiresAt || "") ? item.expiresAt : "")}">
+            </div>
+            <div class="input-group">
+                <label>Заметка / серия (опц.)</label>
+                <input type="text" id="suppFormLot" value="${escapeHtml(item.lot || "")}" placeholder="После еды / курс 30д">
             </div>
         </div>
     `;
@@ -3252,10 +3273,36 @@ window.openSuppJarsModal = (key) => {
     });
 };
 
+window.applySuppPresetInModal = (presetKey) => {
+    const presets = {
+        chicken_collagen: { name: "🐔 Коллаген куриный (домашний)", doseMg: 200, doseUnit: "г", dailyDose: 1, unit: "порц", lot: "Домашний холодец (~15–25 г белка, 70–150 ккал)" },
+        fish_collagen: { name: "🐟 Коллаген рыбный", doseMg: 10, doseUnit: "г", dailyDose: 1, unit: "порц", lot: "С витамином C" },
+        beef_collagen: { name: "🐄 Коллаген телячий", doseMg: 10, doseUnit: "г", dailyDose: 1, unit: "порц", lot: "С витамином C" }
+    };
+    const p = presets[presetKey];
+    if (!p) return;
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = String(v); };
+    setVal("suppFormName", p.name);
+    setVal("suppFormDoseMg", p.doseMg);
+    setVal("suppFormDoseUnit", p.doseUnit);
+    setVal("suppFormDailyDose", p.dailyDose);
+    setVal("suppFormUnit", p.unit);
+    setVal("suppFormLot", p.lot);
+    showToast(`⚡ Подставлено: ${p.name}`);
+};
+
 window.openAddSupplementModal = () => {
     if (!window.assertVaultUnlocked()) return;
     const initJars = { activeJarIndex: 0, jars: [30] };
     window.openAppModal("➕ Новый БАД / Витамин в стек", `
+        <div class="mb-2">
+            <div class="text-xs text-muted mb-1">⚡ Быстрый выбор коллагена:</div>
+            <div class="flex gap-1 flex-wrap" id="suppCollagenPresetsRow">
+                <button type="button" class="preset-chip" style="min-height:48px;" onclick="applySuppPresetInModal('chicken_collagen')">🐔 Куриный (домашний)</button>
+                <button type="button" class="preset-chip" style="min-height:48px;" onclick="applySuppPresetInModal('fish_collagen')">🐟 Рыбный</button>
+                <button type="button" class="preset-chip" style="min-height:48px;" onclick="applySuppPresetInModal('beef_collagen')">🐄 Телячий</button>
+            </div>
+        </div>
         ${buildSuppFormHtml({ id: "", label: "", doseMg: "", doseUnit: "мг", dailyDose: 1, unit: "шт", stock: 30, jarState: initJars, expiresAt: "", lot: "" })}
         <button class="btn btn-success mt-2" onclick="saveNewSupplementFromModal()">✅ Добавить в стек</button>
     `);

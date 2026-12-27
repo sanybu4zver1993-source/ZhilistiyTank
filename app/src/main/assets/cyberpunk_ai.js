@@ -3335,6 +3335,8 @@ function recordDailyPhotographerEntry(pmEntry) {
         uncertainItems: Array.isArray(pmEntry.uncertainItems) ? pmEntry.uncertainItems.slice(0, 6) : [],
         gramsRange: (pmEntry.gramsMin > 0 && pmEntry.gramsMax > 0) ? `${pmEntry.gramsMin}-${pmEntry.gramsMax} г` : "",
         verdict: String(pmEntry.photographerVerdict || pmEntry.verdict || "").slice(0, 2000),
+        savedToFood: Boolean(pmEntry.savedToFood),
+        savedFoodEventId: String(pmEntry.savedFoodEventId || ""),
         ts: pmEntry.ts || Date.now()
     });
     if (log.photographer.length > 80) {
@@ -3465,14 +3467,18 @@ window.clearPhotoSessionChatUI = () => {
     window.confirmClearPhotoSessionChatUI();
 };
 
+let _photoFollowUpBusy = false;
+
 window.askPhotographerFollowUpUI = async () => {
     if (!window.assertVaultUnlocked()) return;
+    if (_photoFollowUpBusy) return;
     const reqGen = VaultSession.gen;
     window.syncApiKeysFromInputs(true);
     const inp = document.getElementById("photoFollowUpInput");
     const btn = document.getElementById("btnPhotoFollowUp");
     const msg = (inp?.value || "").trim();
     if (!msg) return showToast("Напиши Вике сообщение, вопрос по еде или уточнение к тарелке!");
+    _photoFollowUpBusy = true;
 
     const nowTs = Date.now();
     const today = window.todayKey ? window.todayKey() : new Date(nowTs).toISOString().slice(0, 10);
@@ -3585,6 +3591,7 @@ ${weeklyData}
     } catch (e) {
         res = { ok: false, error: e?.message || "Ошибка сети" };
     } finally {
+        _photoFollowUpBusy = false;
         if (btn) { btn.disabled = false; btn.innerText = "🚀 Отправить"; }
     }
     if (!VaultSession.unlocked || VaultSession.gen !== reqGen) return;
@@ -3711,14 +3718,50 @@ ${weeklyData}
         }
     }
 
+    const entryDay = mealWhenInfo.hasExplicitWhen ? mealWhen.day : today;
+    const entryTime = mealWhenInfo.hasExplicitWhen ? mealWhen.time : new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    const entryVerdict = mealWhenTag ? `${replyText}\n🕒 Время приёма: ${mealWhenTag}` : replyText;
+    const isReplacingPhoto = Boolean(shouldUpdateDish && lastPhotoAnalysisMeta && String(parsed.dish_action || "").trim().toLowerCase() !== "add" && lastPhotoPayload?.base64 && lastPhotoAnalysisMeta?.savedFoodEventId);
+
+    if (isReplacingPhoto) {
+        const logNow = ensureTodayDailyChatLog();
+        const prevIdx = (logNow.photographer || []).findLastIndex(p =>
+            p && p.source === "photo" && (
+                (lastPhotoAnalysisMeta.savedFoodEventId && p.savedFoodEventId === lastPhotoAnalysisMeta.savedFoodEventId) ||
+                (lastPhotoAnalysisMeta.ts && Math.abs(Number(p.ts || 0) - Number(lastPhotoAnalysisMeta.ts)) < 15000)
+            )
+        );
+        if (prevIdx !== -1) {
+            logNow.photographer[prevIdx] = {
+                ...logNow.photographer[prevIdx],
+                day: entryDay,
+                time: entryTime,
+                name: nextName,
+                kcal: nextKcal,
+                b: nextB,
+                f: nextF,
+                u: nextU,
+                verdict: entryVerdict,
+                savedToFood: Boolean(savedFollowUpEvId),
+                savedFoodEventId: savedFollowUpEvId || logNow.photographer[prevIdx].savedFoodEventId || "",
+                ts: Date.now()
+            };
+            if (window.renderPhotographerSessionLogUI) window.renderPhotographerSessionLogUI();
+            if (window.flushVaultNow) window.flushVaultNow();
+            else if (window.saveUIState) window.saveUIState();
+            return;
+        }
+    }
+
     recordDailyPhotographerEntry({
-        day: mealWhenInfo.hasExplicitWhen ? mealWhen.day : today,
-        time: mealWhenInfo.hasExplicitWhen ? mealWhen.time : new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }),
+        day: entryDay,
+        time: entryTime,
         source: "followup_ai",
         name: nextName,
         kcal: nextKcal, b: nextB, f: nextF, u: nextU,
-        verdict: mealWhenTag ? `${replyText}\n🕒 Время приёма: ${mealWhenTag}` : replyText,
+        verdict: entryVerdict,
         savedToFood: Boolean(savedFollowUpEvId),
+        savedFoodEventId: savedFollowUpEvId || "",
         ts: Date.now()
     });
 };
@@ -4601,9 +4644,9 @@ function syncPhotoComposerModeHint() {
     const hint = document.getElementById("photoComposerModeHint");
     if (!hint) return;
     if (lastPhotoPayload && lastPhotoPayload.base64) {
-        hint.innerText = "📸 Фото загружено — допиши коммент и жми 🚀 или 🔁 (обновлю запись)";
+        hint.innerText = "📸 Фото готово — допиши коммент и жми 🚀";
     } else {
-        hint.innerText = "💬 Коммент можно написать до 📸/🖼 — Вика увидит оба и сразу запишет еду";
+        hint.innerText = "💬 Напиши коммент до 📸 или после";
     }
 }
 
@@ -8989,7 +9032,7 @@ window.renderRewardGalleryUI = () => {
     }
 
     const toQueue = [];
-    grid.innerHTML = list.map(item => {
+    grid.innerHTML = list.map((item, idx) => {
         const safeId = escapeHtml(item.id || "");
         const cachedSrc = galleryThumbCache.map[item.id];
         if (!cachedSrc && item.id) toQueue.push(item.id);
@@ -8999,7 +9042,8 @@ window.renderRewardGalleryUI = () => {
         const durSec = isVid && Number(item.durationMs) > 0 ? ` ${Math.round(Number(item.durationMs) / 1000)}с` : "";
         const cycleBadge = `<span class="gallery-seen-badge ${isSeen ? "seen" : ""}">${isSeen ? "✓ был" : "🔥 новый"}${durSec}</span>`;
         const tagCount = Array.isArray(item.tags) ? item.tags.length : 0;
-        const cap = item.note ? escapeHtml(item.note) : `${isVid ? "Видео" : (item.role === "vision" ? "Вика · Еда" : "Вика")} · ${tagCount} тег(а)`;
+        const shortSlotTag = isVid ? `Вид #${idx + 1}` : (item.role === "vision" ? `Еда #${idx + 1}` : `#${idx + 1}`);
+        const cap = item.note ? escapeHtml(item.note) : `${shortSlotTag}${tagCount > 0 ? ` · ${tagCount}т` : ""}`;
         return `
             <div class="gallery-card" data-reward-id="${safeId}" onclick="openRewardViewerModal('${safeId}')">
                 <span class="gallery-kind-badge">${roleBadge}</span>
@@ -10119,10 +10163,17 @@ function renderVikaClipsUI(clips) {
         const safeId = escapeHtml(c.id || "");
         const catTxt = catLabels[c.category] || c.category || "general";
         const kb = Math.max(1, Math.round((Number(c.sizeBytes) || 0) / 1024));
+        const rawClipName = String(c.displayName || c.name || c.fileName || "clip.ogg");
+        const cleanClipName = rawClipName
+            .replace(/^\d{1,2}_[A-Za-z]+_/, "")
+            .replace(/\.(ogg|mp3|wav|m4a)$/i, "")
+            .replace(/_/g, " ")
+            .trim() || rawClipName;
         return `
-            <div class="flex align-center justify-between gap-2 card" style="padding:6px 8px;">
-                <div class="text-xs" style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                    <b>${escapeHtml(catTxt)}</b> · ${escapeHtml(c.displayName || c.name || c.fileName || "clip.ogg")} <span class="text-muted">(${kb} КБ)</span>
+            <div class="flex align-center justify-between gap-2 card" style="padding:7px 9px;">
+                <div class="text-xs" style="flex:1; min-width:0; line-height:1.3;">
+                    <div class="text-muted"><b>${escapeHtml(catTxt)}</b> · ${kb} КБ</div>
+                    <div class="text-main font-bold" style="overflow-wrap:anywhere; word-break:break-word; margin-top:2px;">${escapeHtml(cleanClipName)}</div>
                 </div>
                 <div class="flex gap-1" style="flex-shrink:0;">
                     <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px;" onclick="previewVikaClipUI('${safeId}')">▶</button>
@@ -10302,14 +10353,14 @@ window.onVikaMouthPreviewTap = (ev) => {
     const clamped = clampVikaMouthCoords(relX, relY);
     window.updateVikaMouthPreviewMarkerUI(clamped.x, clamped.y);
     window.saveVikaCallConfigUI(true);
-    showToast(`🎯 Точка рта сохранена: X ${Math.round(clamped.x * 100)}% · Y ${Math.round(clamped.y * 100)}%`);
+    showToast(`🎯 Точка рта сохранена: X ${Math.round(clamped.x * 100)}% · Y ${Math.round(clamped.y * 100)}%`, "bottom");
 };
 
 window.resetVikaMouthPosUI = () => {
     if (!window.assertVaultUnlocked()) return;
     window.updateVikaMouthPreviewMarkerUI(0.50, 0.24);
     window.saveVikaCallConfigUI(true);
-    showToast("🎯 Точка рта сброшена на верхнюю часть кадра (50%, 24%)");
+    showToast("🎯 Точка рта сброшена на верхнюю часть кадра (50%, 24%)", "bottom");
 };
 
 window.renderVikaVideoLoopStatus = (cfgOrLoop) => {
@@ -10827,12 +10878,29 @@ function composeLocalBriefingText(mode) {
     ].filter(Boolean).join(" ").trim();
 }
 
+function compactBriefingSourceLabel(rawSource) {
+    const s = String(rawSource || "").trim();
+    if (!s) return "Оффлайн";
+    if (/оффлайн|offline|0\s*ток/i.test(s)) return "Оффлайн";
+    const bracket = s.match(/^\[([^\]]+)\]/);
+    if (bracket && bracket[1]) return bracket[1].trim().slice(0, 18);
+    if (/gemini/i.test(s)) return "Gemini";
+    if (/groq/i.test(s)) return "Groq";
+    if (/openrouter/i.test(s)) return "OpenRouter";
+    if (/nvidia/i.test(s)) return "NVIDIA";
+    if (/cloudflare/i.test(s)) return "Cloudflare";
+    if (/mistral/i.test(s)) return "Mistral";
+    if (/termux/i.test(s)) return "Termux";
+    return s.split("·")[0].trim().slice(0, 18) || "AI";
+}
+
 window.renderLastBriefingUI = () => {
     const box = document.getElementById("briefingPreviewBox");
     if (!box) return;
     const saved = AppState.lastBriefing;
     const selectedMode = document.getElementById("briefingModeSelect")?.value || "morning";
-    if (saved && saved.text && (!saved.mode || saved.mode === selectedMode || !document.getElementById("briefingModeSelect"))) {
+    const sameDay = Boolean(saved && saved.ts && new Date(Number(saved.ts)).toDateString() === new Date().toDateString());
+    if (saved && saved.text && sameDay && (!saved.mode || saved.mode === selectedMode || !document.getElementById("briefingModeSelect"))) {
         const dtStr = saved.ts ? new Date(saved.ts).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) : "";
         const live = buildBriefingTelemetryObj();
         const ageMs = saved.ts ? (Date.now() - Number(saved.ts)) : Infinity;
@@ -10840,14 +10908,26 @@ window.renderLastBriefingUI = () => {
         const waterMatch = String(saved.text).match(/вода[^0-9]{0,8}(\d{1,5})\s*(?:\/|из)\s*(\d{1,5})/i);
         const cnsDrifted = Boolean(cnsMatch && Number(cnsMatch[1]) !== Number(live.cns));
         const waterDrifted = Boolean(waterMatch && Number(waterMatch[1]) !== Number(live.waterMl));
-        const isStale = ageMs > 45 * 60 * 1000 || cnsDrifted || waterDrifted;
-        const staleTag = isStale
-            ? ` <span class="badge-pill" style="border-color:var(--warning); color:var(--warning); font-size:10px;">Устарел${dtStr ? ` (${dtStr})` : ""}</span>`
-            : "";
+        const shortSrc = compactBriefingSourceLabel(saved.source);
+        const activeRoute = window.getActiveAiRouteSummary ? window.getActiveAiRouteSummary("trainer") : null;
+        const activeModelLow = String(activeRoute?.model || "").toLowerCase();
+        const savedSrcLow = String(saved.source || "").toLowerCase();
+        const providerChanged = Boolean(
+            shortSrc !== "Оффлайн" &&
+            activeRoute?.hasAny &&
+            activeModelLow &&
+            ((/groq/i.test(savedSrcLow) && /gemini/i.test(activeModelLow)) ||
+             (/gemini/i.test(savedSrcLow) && !/gemini/i.test(activeModelLow)))
+        );
+        const isStale = ageMs > 45 * 60 * 1000 || cnsDrifted || waterDrifted || providerChanged;
+        const metaText = isStale
+            ? `Кэш ${dtStr || "ранее"} · ${providerChanged ? `пул сменён` : `устарел`}`
+            : `${shortSrc}${dtStr ? ` · ${dtStr}` : ""}`;
+        const metaCls = isStale ? "text-warning" : "text-muted";
         const liveLine = isStale
-            ? `<div class="text-xs text-primary mt-1">Актуально сейчас: <b>ЦНС ${live.cns}/100</b> · вода <b>${live.waterMl}/${live.waterNorm} мл</b> · ккал <b>${live.kcal}</b></div>`
+            ? `<div class="text-xs text-primary mt-1">Сейчас: <b>ЦНС ${live.cns}</b> · <b>${live.waterMl}/${live.waterNorm} мл</b> · <b>${live.kcal} ккал</b></div>`
             : "";
-        box.innerHTML = `<div class="text-xs text-muted mb-1">[${escapeHtml(saved.source || "Оффлайн")}${dtStr ? ` · ${escapeHtml(dtStr)}` : ""}]${staleTag}</div><div>${escapeHtml(saved.text)}</div>${liveLine}`;
+        box.innerHTML = `<div class="text-xs ${metaCls} mb-1" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(metaText)}</div><div>${escapeHtml(saved.text)}</div>${liveLine}`;
         box.className = "card bg-dark text-xs text-main mb-2";
     } else {
         box.innerText = composeLocalBriefingText(selectedMode);
