@@ -7311,8 +7311,8 @@ class ExampleRobolectricTest {
     val sabJs = java.io.File("src/main/assets/sab_program.js").let { if (it.exists()) it.readText() else java.io.File("app/src/main/assets/sab_program.js").readText() }
     val appJs = java.io.File("src/main/assets/app.js").let { if (it.exists()) it.readText() else java.io.File("app/src/main/assets/app.js").readText() }
     org.junit.Assert.assertTrue(sabJs.contains("function ensureWorkoutDayMarked("))
-    org.junit.Assert.assertTrue(sabJs.contains("ensureWorkoutDayMarked(day, durSec)"))
-    org.junit.Assert.assertTrue(sabJs.contains("ensureWorkoutDayMarked(today, 0)"))
+    org.junit.Assert.assertTrue(sabJs.contains("ensureWorkoutDayMarked(day, durSec"))
+    org.junit.Assert.assertTrue(sabJs.contains("ensureWorkoutDayMarked(targetDay, 0"))
     org.junit.Assert.assertTrue(sabJs.contains("name: exTitle"))
     org.junit.Assert.assertTrue(appJs.contains("workoutSecTotal"))
     org.junit.Assert.assertTrue(appJs.contains("workoutExCount"))
@@ -7842,6 +7842,124 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(html.contains("Мориарти: дыхание и медитация (каждый день)"))
     org.junit.Assert.assertTrue(MainActivity.MAX_EXERCISE_MEDIA_BYTES >= 100L * 1024L * 1024L)
     org.junit.Assert.assertTrue(MainActivity.MAX_EXERCISE_VIDEO_DURATION_MS >= 60_000L)
+  }
+
+  @Test
+  fun dailyCommentAndDatedPartialWorkouts_surviveMonolithRestore() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prevIter = MonolithBackupManager.testKdfIterationsOverride
+    MonolithBackupManager.testKdfIterationsOverride = 1_000
+    try {
+      // 1. Round-trip .tankmon archive containing today's dailyComment + yesterday's archived comment + 35-day-old & yesterday partial/full workouts
+      val vaultStateJson = org.json.JSONObject().apply {
+        put("lastResetDate", "2026-12-27")
+        put("dailyComment", org.json.JSONObject().apply {
+          put("day", "2026-12-27")
+          put("text", "[04:40] Встал; [04:45] Микулин 120")
+          put("doneTags", org.json.JSONArray(listOf("wake", "water", "mikulin")))
+          put("updatedAtTime", "04:45")
+          put("skipCompleted", true)
+        })
+        put("workoutDays", org.json.JSONArray(listOf("2026-11-22", "2026-12-26")))
+        put("dailyHistory", org.json.JSONObject().apply {
+          put("2026-11-22", org.json.JSONObject().apply {
+            put("workout", true)
+            put("workoutPartial", false)
+            put("workoutSec", 1840)
+            put("workoutExCount", 5)
+          })
+          put("2026-12-26", org.json.JSONObject().apply {
+            put("workout", true)
+            put("workoutPartial", true)
+            put("workoutSec", 600)
+            put("workoutExCount", 2)
+            put("comment", org.json.JSONObject().apply {
+              put("text", "[07:10] Встал; [07:20] Вода")
+              put("doneTags", org.json.JSONArray(listOf("wake", "water", "collagen")))
+              put("updatedAtTime", "07:20")
+            })
+          })
+        })
+        put("sabProgramState", org.json.JSONObject().apply {
+          put("splitMode", "weekdays")
+          put("logsByDate", org.json.JSONObject().apply {
+            put("2026-11-22", org.json.JSONObject().put("kav_daily_squat", org.json.JSONObject().put("status", "done").put("title", "Приседания")))
+            put("2026-12-26", org.json.JSONObject().put("kav_daily_jeff", org.json.JSONObject().put("status", "partial").put("fact", "1 круг").put("title", "Джефф")))
+          })
+          put("sessionLogs", org.json.JSONArray().put(
+            org.json.JSONObject().put("id", "s1").put("date", "2026-11-22").put("durationSec", 1840)
+          ))
+        })
+      }.toString().toByteArray(Charsets.UTF_8)
+
+      val archiveOut = java.io.ByteArrayOutputStream()
+      val expRes = MonolithBackupManager.exportMonolithArchive(context, "StrongPass_2026!", vaultStateJson, archiveOut)
+      org.junit.Assert.assertTrue(expRes.getBoolean("ok"))
+
+      var restoredVaultJson = ""
+      val impRes = MonolithBackupManager.importMonolithArchive(
+        context,
+        "StrongPass_2026!",
+        java.io.ByteArrayInputStream(archiveOut.toByteArray())
+      ) { rawBytes ->
+        restoredVaultJson = String(rawBytes, Charsets.UTF_8)
+        org.json.JSONObject().put("ok", true)
+      }
+      org.junit.Assert.assertTrue(impRes.getBoolean("ok"))
+
+      val restored = org.json.JSONObject(restoredVaultJson)
+      val dc = restored.getJSONObject("dailyComment")
+      assertEquals("2026-12-27", dc.getString("day"))
+      assertEquals(3, dc.getJSONArray("doneTags").length())
+      assertEquals("wake", dc.getJSONArray("doneTags").getString(0))
+      assertEquals("mikulin", dc.getJSONArray("doneTags").getString(2))
+      org.junit.Assert.assertTrue(dc.getString("text").contains("Микулин 120"))
+
+      val dec26 = restored.getJSONObject("dailyHistory").getJSONObject("2026-12-26")
+      assertEquals(true, dec26.getBoolean("workoutPartial"))
+      assertEquals(3, dec26.getJSONObject("comment").getJSONArray("doneTags").length())
+      val logsNov = restored.getJSONObject("sabProgramState").getJSONObject("logsByDate").getJSONObject("2026-11-22")
+      assertEquals("done", logsNov.getJSONObject("kav_daily_squat").getString("status"))
+      val logsDec26 = restored.getJSONObject("sabProgramState").getJSONObject("logsByDate").getJSONObject("2026-12-26")
+      assertEquals("partial", logsDec26.getJSONObject("kav_daily_jeff").getString("status"))
+
+      // 2. Verify JS & HTML regression fixes for immediate vault flush, comment archival/date-switching, dated/partial workouts, and DOM hygiene
+      val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+      val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+      val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+      val sabJs = context.assets.open("sab_program.js").bufferedReader().use { it.readText() }
+      val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+      val secJs = context.assets.open("security_stego.js").bufferedReader().use { it.readText() }
+
+      org.junit.Assert.assertFalse(html.contains("Фотограф"))
+      val domIds = Regex("""\bid\s*=\s*"([^"]+)"""").findAll(html).map { it.groupValues[1] }.toList()
+      assertEquals(domIds.size, domIds.toSet().size)
+      org.junit.Assert.assertTrue(html.contains("id=\"dailyCommentDateInput\""))
+      org.junit.Assert.assertTrue(html.contains("id=\"dailyCommentYesterdayHint\""))
+
+      // Must NOT silently skip direct flushVaultNow() calls when __dirtyVaultSections is empty
+      org.junit.Assert.assertFalse(appJs.contains("window.__dirtyVaultSections.size === 0"))
+      org.junit.Assert.assertTrue(appJs.contains("window.archiveCommentEntryIntoDailyHistory"))
+      org.junit.Assert.assertTrue(appJs.contains("window.reconcileWorkoutHistoryFromState"))
+      org.junit.Assert.assertTrue(appJs.contains("window.syncDailyCommentDraftBeforeFlush"))
+
+      org.junit.Assert.assertTrue(aiJs.contains("window.getSelectedDailyCommentDay"))
+      org.junit.Assert.assertTrue(aiJs.contains("window.setDailyCommentDateUI"))
+      org.junit.Assert.assertTrue(aiJs.contains("window.flushVaultNow(true)"))
+
+      org.junit.Assert.assertTrue(sabJs.contains("id=\"sabLogDateInput\""))
+      org.junit.Assert.assertTrue(sabJs.contains("id=\"sabSavedDatesSelect\""))
+      org.junit.Assert.assertTrue(sabJs.contains("window.sabSetLogDate"))
+      org.junit.Assert.assertTrue(sabJs.contains("getCycleKeyForDate"))
+
+      org.junit.Assert.assertFalse(cnsJs.contains("renderDailyDoneChips"))
+      org.junit.Assert.assertTrue(cnsJs.contains("partial_rep"))
+      org.junit.Assert.assertTrue(cnsJs.contains("workoutPartial"))
+      org.junit.Assert.assertTrue(secJs.contains("syncDailyCommentDraftBeforeFlush"))
+      org.junit.Assert.assertTrue(secJs.contains("reconcileWorkoutHistoryFromState"))
+    } finally {
+      MonolithBackupManager.testKdfIterationsOverride = prevIter
+    }
   }
 }
 

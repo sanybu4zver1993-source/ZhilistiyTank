@@ -896,9 +896,25 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.shownRewardIds = Array.isArray(safeRaw.shownRewardIds)
         ? safeRaw.shownRewardIds.filter(id => typeof id === "string" && id.trim().length > 0).slice(-120)
         : [];
-    if (merged.dailyComment && Array.isArray(merged.dailyComment.doneTags)) {
-        merged.dailyComment.doneTags = merged.dailyComment.doneTags.map(t => t === "buteyko" ? "moriarty" : t);
-    }
+    const rawDc = (safeRaw.dailyComment && typeof safeRaw.dailyComment === "object" && !Array.isArray(safeRaw.dailyComment))
+        ? safeRaw.dailyComment
+        : {};
+    const rawDcDay = /^\d{4}-\d{2}-\d{2}$/.test(String(rawDc.day || "")) ? String(rawDc.day) : today;
+    const normDcTags = Array.isArray(rawDc.doneTags)
+        ? Array.from(new Set(
+            rawDc.doneTags
+                .map(t => String(t || "").trim())
+                .map(t => t === "buteyko" ? "moriarty" : t)
+                .filter(Boolean)
+        )).slice(0, 32)
+        : [];
+    merged.dailyComment = {
+        day: rawDcDay,
+        text: String(rawDc.text || "").slice(0, 1500),
+        doneTags: normDcTags,
+        updatedAtTime: String(rawDc.updatedAtTime || "").slice(0, 16),
+        skipCompleted: rawDc.skipCompleted !== false
+    };
     const rawPol = (safeRaw.galleryAiPolicy && typeof safeRaw.galleryAiPolicy === "object") ? safeRaw.galleryAiPolicy : {};
     merged.galleryAiPolicy = {
         autoArchiveMeals: rawPol.autoArchiveMeals !== false,
@@ -1078,6 +1094,9 @@ window.mergeStateWithDefaults = (rawObj) => {
             source: String(rawBr.source || "").slice(0, 80)
         }
         : null;
+    if (window.reconcileWorkoutHistoryFromState) {
+        window.reconcileWorkoutHistoryFromState(merged);
+    }
     return merged;
 };
 
@@ -1286,7 +1305,8 @@ function archiveEventsIntoDailyHistory(eventsList) {
                 water: 0, kcal: 0, b: 0, f: 0, u: 0,
                 hasFoodEv: false,
                 suppsCount: 0, suppEvents: [], caffeineMg: 0, stressCount: 0,
-                sosCount: 0, workout: false, workoutSec: 0, workoutExCount: 0, sleepHrs: 0,
+                sosCount: 0, workout: false, workoutFull: false, workoutPartial: false,
+                workoutSec: 0, workoutExCount: 0, sleepHrs: 0,
                 weight: null, lastMood: "", pvtMedianMs: null
             };
         }
@@ -1311,12 +1331,20 @@ function archiveEventsIntoDailyHistory(eventsList) {
             d.sosCount += 1;
         } else if (e.type === "workout") {
             d.workout = true;
+            if (p.partial) d.workoutPartial = true;
+            else d.workoutFull = true;
             d.workoutSec += Math.max(0, Math.round(Number(p.durationSec) || 0));
         } else if (e.type === "custom_exercise") {
             if (p.status !== "skipped") {
                 d.workoutExCount += 1;
                 d.workout = true;
+                if (p.status === "partial") d.workoutPartial = true;
+                else d.workoutFull = true;
             }
+        } else if (e.type === "isometric_rep") {
+            d.workout = true;
+            d.workoutPartial = true;
+            d.workoutExCount += 1;
         } else if (e.type === "sleep") {
             d.sleepHrs += Math.max(0, Number(p.hrs) || 0);
         } else if (e.type === "weight" && Number(p.weightKg) > 0) {
@@ -1333,6 +1361,8 @@ function archiveEventsIntoDailyHistory(eventsList) {
         const d = perDay[day];
         const archivedSuppItems = mergeSuppItemsLists(cur.suppItems, collectSuppItemsFromEvents(d.suppEvents));
         const itemsSum = archivedSuppItems.reduce((s, it) => s + Math.max(0, it.count), 0);
+        const hasFull = Boolean(d.workoutFull || (cur.workout && !cur.workoutPartial));
+        const hasPartial = Boolean(!hasFull && (d.workoutPartial || cur.workoutPartial));
         const mergedDay = {
             ...cur,
             water: Math.max(cur.water || 0, Math.round(d.water)),
@@ -1346,6 +1376,7 @@ function archiveEventsIntoDailyHistory(eventsList) {
             stressCount: Math.max(cur.stressCount || 0, d.stressCount),
             sosCount: Math.max(cur.sosCount || 0, d.sosCount),
             workout: Boolean(cur.workout || d.workout),
+            workoutPartial: hasPartial,
             workoutSec: Math.max(Number(cur.workoutSec) || 0, Math.round(d.workoutSec || 0)),
             workoutExCount: Math.max(Number(cur.workoutExCount) || 0, Math.round(d.workoutExCount || 0))
         };
@@ -1356,6 +1387,71 @@ function archiveEventsIntoDailyHistory(eventsList) {
         AppState.dailyHistory[day] = mergedDay;
     });
 }
+
+window.reconcileWorkoutHistoryFromState = (st = AppState) => {
+    if (!st || typeof st !== "object") return;
+    if (!Array.isArray(st.workoutDays)) st.workoutDays = [];
+    if (!st.dailyHistory || typeof st.dailyHistory !== "object") st.dailyHistory = {};
+    const woSet = new Set(st.workoutDays.filter(d => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ""))));
+
+    const markDay = (day, { exCount = 0, sec = 0, isPartial = false, isFull = false } = {}) => {
+        if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+        woSet.add(day);
+        const cur = st.dailyHistory[day] || {};
+        const nextFull = Boolean(isFull || (cur.workout && !cur.workoutPartial));
+        const nextPartial = Boolean(!nextFull && (isPartial || cur.workoutPartial));
+        st.dailyHistory[day] = Object.assign({}, cur, {
+            workout: true,
+            workoutPartial: nextPartial,
+            workoutSec: Math.max(Number(cur.workoutSec) || 0, Math.round(Number(sec) || 0)),
+            workoutExCount: Math.max(Number(cur.workoutExCount) || 0, Math.round(Number(exCount) || 0))
+        });
+    };
+
+    const logsByDate = st.sabProgramState?.logsByDate || {};
+    Object.keys(logsByDate).forEach(day => {
+        const entries = Object.values(logsByDate[day] || {});
+        const doneEntries = entries.filter(x => x && x.status === "done");
+        const partEntries = entries.filter(x => x && x.status === "partial");
+        const total = doneEntries.length + partEntries.length;
+        if (total > 0) {
+            markDay(day, {
+                exCount: total,
+                isPartial: doneEntries.length === 0 && partEntries.length > 0,
+                isFull: doneEntries.length > 0
+            });
+        }
+    });
+
+    (st.sabProgramState?.sessionLogs || []).forEach(s => {
+        if (s && s.date) {
+            markDay(s.date, { sec: s.durationSec || 0, isFull: true });
+        }
+    });
+
+    (st.events || []).forEach(e => {
+        if (!e || e.voided) return;
+        const d = window.localDayKey ? window.localDayKey(e) : (e.day || "");
+        if (!d) return;
+        if (e.type === "workout") {
+            markDay(d, {
+                sec: e.payload?.durationSec || 0,
+                isPartial: Boolean(e.payload?.partial),
+                isFull: !e.payload?.partial
+            });
+        } else if (e.type === "custom_exercise" && e.payload?.status !== "skipped") {
+            markDay(d, {
+                exCount: 1,
+                isPartial: e.payload?.status === "partial",
+                isFull: e.payload?.status !== "partial"
+            });
+        } else if (e.type === "isometric_rep") {
+            markDay(d, { exCount: 1, isPartial: true });
+        }
+    });
+
+    st.workoutDays = Array.from(woSet).sort();
+};
 
 window.compactAppState = () => {
     const nowDt = new Date();
@@ -1496,15 +1592,15 @@ window.flushVaultNow = (force = false) => {
         clearTimeout(saveTimer);
         saveTimer = null;
     }
+    if (window.syncDailyCommentDraftBeforeFlush) {
+        window.syncDailyCommentDraftBeforeFlush();
+    }
     const eventsLen = Array.isArray(AppState.events) ? AppState.events.length : 0;
     const dueByAge = (Date.now() - __lastCompactionAtMs) >= 300000;
     if (force || eventsLen > 4500 || (__compactionDirty && dueByAge)) {
         window.compactAppState();
     }
     const hasWaterAckBatch = queuedNativeWaterAckIds.length > 0;
-    if (!force && !hasWaterAckBatch && lastSyncedVaultJson !== null && window.__dirtyVaultSections.size === 0) {
-        return;
-    }
     const payload = JSON.stringify(AppState);
     window.__dirtyVaultSections.clear();
     const inFlightSame = pendingVaultSaves.length > 0 && pendingVaultSaves[pendingVaultSaves.length - 1]?.payload === payload;
@@ -1666,6 +1762,34 @@ window.addEventListener("pagehide", () => {
     window.flushVaultNow();
 });
 
+function archiveCommentEntryIntoDailyHistory(dc) {
+    if (!dc || typeof dc !== "object") return;
+    const dcDay = /^\d{4}-\d{2}-\d{2}$/.test(String(dc.day || "")) ? String(dc.day) : "";
+    if (!dcDay) return;
+    const txt = String(dc.text || "").trim().slice(0, 1500);
+    const tags = Array.isArray(dc.doneTags)
+        ? Array.from(new Set(dc.doneTags.map(t => String(t || "").trim()).filter(Boolean))).slice(0, 32)
+        : [];
+    if (!txt && tags.length === 0) return;
+    if (!AppState.dailyHistory || typeof AppState.dailyHistory !== "object") AppState.dailyHistory = {};
+    const curDayObj = AppState.dailyHistory[dcDay] || {};
+    const prevComment = (curDayObj.comment && typeof curDayObj.comment === "object") ? curDayObj.comment : {};
+    const prevTags = Array.isArray(prevComment.doneTags) ? prevComment.doneTags : [];
+    const mergedTags = Array.from(new Set([...prevTags, ...tags])).slice(0, 32);
+    const prevText = String(prevComment.text || "").trim();
+    const mergedText = txt
+        ? (prevText && prevText !== txt && !prevText.includes(txt) && !txt.includes(prevText) ? `${prevText}\n${txt}`.slice(0, 1500) : (txt.length >= prevText.length ? txt : prevText))
+        : prevText;
+    AppState.dailyHistory[dcDay] = Object.assign({}, curDayObj, {
+        comment: {
+            text: mergedText,
+            doneTags: mergedTags,
+            updatedAtTime: String(dc.updatedAtTime || prevComment.updatedAtTime || "").slice(0, 16)
+        }
+    });
+}
+window.archiveCommentEntryIntoDailyHistory = archiveCommentEntryIntoDailyHistory;
+
 window.checkDailyReset = () => {
     const today = window.todayKey();
     const chatRetentionMs = 48 * 60 * 60 * 1000;
@@ -1679,6 +1803,7 @@ window.checkDailyReset = () => {
         const prevAllEvents = (AppState.events || []).filter(e => window.localDayKey(e) === prevDay);
         const prevHasFoodEv = prevAllEvents.some(e => e.type === "food");
         archiveEventsIntoDailyHistory(prevAllEvents);
+        archiveCommentEntryIntoDailyHistory(AppState.dailyComment);
 
         const prevHist = AppState.dailyHistory[prevDay] || {};
         const prevSuppItemsMerged = mergeSuppItemsLists(prevHist.suppItems, collectSuppItemsFromLiveState());
@@ -1728,6 +1853,9 @@ window.checkDailyReset = () => {
             };
         }
         if (!AppState.dailyComment || AppState.dailyComment.day !== today) {
+            if (AppState.dailyComment && AppState.dailyComment.day) {
+                archiveCommentEntryIntoDailyHistory(AppState.dailyComment);
+            }
             const prevSkipPref = AppState.dailyComment?.skipCompleted !== false;
             AppState.dailyComment = {
                 day: today,
@@ -1875,7 +2003,7 @@ window.hydrateAllUI = () => {
     } catch (_) {}
     if (window.refreshBlackoutUI) window.refreshBlackoutUI(false);
     if (window.renderLastBriefingUI) window.renderLastBriefingUI();
-    if (window.renderDailyCommentUI) window.renderDailyCommentUI();
+    if (window.renderDailyCommentUI) window.renderDailyCommentUI(true);
     if (window.refreshAutomationStatusUI) window.refreshAutomationStatusUI();
     if (window.renderQuickMacrosUI) window.renderQuickMacrosUI();
 
@@ -3058,8 +3186,11 @@ window.renderDailyStatsLog = () => {
     });
     (AppState.sabProgramState?.sessionLogs || []).forEach(s => { if (s?.date) daySet.add(s.date); });
     Object.keys(AppState.dailyHistory || {}).forEach(d => { if (d) daySet.add(d); });
+    if (AppState.dailyComment?.day && /^\d{4}-\d{2}-\d{2}$/.test(AppState.dailyComment.day)) {
+        daySet.add(AppState.dailyComment.day);
+    }
 
-    const days = Array.from(daySet).sort().reverse().slice(0, 365);
+    const days = Array.from(daySet).sort().reverse().slice(0, 1100);
     const prevSelected = sel.value;
     const chosenDay = days.includes(prevSelected) ? prevSelected : today;
 
@@ -3131,9 +3262,29 @@ window.renderDailyStatsLog = () => {
     const woDetails = [];
     if (workoutSecTotal > 0) woDetails.push(fmtDurShort(workoutSecTotal));
     if (workoutExCount > 0) woDetails.push(`${workoutExCount} упр.`);
+    const sabHasDone = sabActiveEntries.some(x => x.status === "done");
+    const sabHasOnlyPart = sabActiveEntries.length > 0 && !sabHasDone;
+    const isPartialDay = Boolean(hadWorkout && ((hist.workoutPartial && !sabHasDone) || sabHasOnlyPart) && !dayEvents.some(e => e.type === "workout" && !e.payload?.partial));
+    const workoutPrefix = isPartialDay ? "≈ Частично" : "Да";
     const workoutSummaryLabel = hadWorkout
-        ? (woDetails.length > 0 ? `Да (${woDetails.join(" · ")})` : "Да")
+        ? (woDetails.length > 0 ? `${workoutPrefix} (${woDetails.join(" · ")})` : workoutPrefix)
         : "Нет";
+
+    const dayCommentObj = chosenDay === today
+        ? (AppState.dailyComment?.day === today ? AppState.dailyComment : null)
+        : (hist.comment || null);
+    const commentTagsArr = Array.isArray(dayCommentObj?.doneTags) ? dayCommentObj.doneTags : [];
+    const commentTextStr = String(dayCommentObj?.text || "").trim();
+    const commentLabelsMap = { wake: "☀️ Встал", water: "💧 Вода", mikulin: "🦵 Микулин", collagen: "💊 Коллаген+C", shower: "🚿 Душ 20м", breakfast: "🍳 Завтрак", lunch: "🍗 Обед", dinner: "🥗 Ужин", jeff: "🦴 Джефф", moriarty: "🌬️ Мориарти", workout: "🏋️ Треня" };
+    const commentTagsLine = commentTagsArr.map(t => commentLabelsMap[t] || t).join(", ");
+    const sabExLines = Object.entries(sabDayLogsObj || {})
+        .filter(([, v]) => v && (v.status === "done" || v.status === "partial"))
+        .map(([k, v]) => {
+            const stTag = v.status === "done" ? "✓" : "≈";
+            const nm = String(v.title || k);
+            const factPart = v.fact ? ` (${v.fact})` : "";
+            return `${stTag} ${nm}${factPart}`;
+        });
 
     const moodEvents = dayEvents.filter(e => e.type === "mood");
     const lastMood = moodEvents.length > 0 ? moodEvents[moodEvents.length - 1].payload?.mood : (hist.lastMood || "");
@@ -3143,6 +3294,8 @@ window.renderDailyStatsLog = () => {
             <div>💧 Вода: <b>${Math.round(waterTotal)} мл</b> · 🍗 Еда: <b>${Math.round(foodTotalKcal)} ккал</b> (Б:${Math.round(foodB)} Ж:${Math.round(foodF)} У:${Math.round(foodU)})</div>
             <div class="mt-1">💊 БАДы/витамины: <b>${suppsCount}</b> · 🛌 Сон: <b>${sleepHrs > 0 ? sleepHrs + " ч" : "—"}</b> · 🏋️ Трен: <b>${escapeHtml(workoutSummaryLabel)}</b>${lastMood ? ` · 🎭 <b>${escapeHtml(lastMood)}</b>` : ""}</div>
             ${suppNamesSummary ? `<div class="mt-1 text-xs text-muted">💊 Принято за ${escapeHtml(chosenDay)}: <span class="text-main">${escapeHtml(suppNamesSummary)}</span></div>` : ""}
+            ${(commentTagsLine || commentTextStr) ? `<div class="mt-1 text-xs text-muted">📝 Этапы/заметка: ${commentTagsLine ? `<span class="text-main">${escapeHtml(commentTagsLine)}</span>` : ""}${commentTagsLine && commentTextStr ? " · " : ""}${commentTextStr ? `<span>${escapeHtml(commentTextStr.slice(0, 180))}</span>` : ""}</div>` : ""}
+            ${sabExLines.length > 0 ? `<div class="mt-1 text-xs text-muted">🏗️ Программа (${sabExLines.length}): <span class="text-main">${escapeHtml(sabExLines.join(" · "))}</span></div>` : ""}
         </div>
     `;
 
@@ -3150,6 +3303,10 @@ window.renderDailyStatsLog = () => {
         const archivedNotes = [];
         if (suppNamesSummary) archivedNotes.push(`💊 Витамины/БАДы: ${suppNamesSummary}`);
         if (hadWorkout) archivedNotes.push(`🏋️ Тренировка: ${workoutSummaryLabel}`);
+        sabExLines.forEach(line => archivedNotes.push(`🏗️ ${line}`));
+        if (commentTagsLine || commentTextStr) {
+            archivedNotes.push(`📝 Этапы: ${[commentTagsLine, commentTextStr].filter(Boolean).join(" · ")}`);
+        }
         listEl.innerHTML = archivedNotes.length > 0
             ? archivedNotes.map(line => `<div class="text-xs text-muted" style="padding:2px 0;">• ${escapeHtml(line)}</div>`).join("")
             : `<div class="text-muted">За ${escapeHtml(chosenDay)} пока нет подробных событий с отметкой времени.</div>`;

@@ -104,9 +104,23 @@
         return "day_rest";                     // Воскресенье — Отдых и восстановление
     }
 
-    function getTodayCycleKey() {
+    function localEpochDayForDateStr(dayStr) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(String(dayStr || ""))) {
+            const p = String(dayStr).split("-").map(Number);
+            const utc = Date.UTC(p[0], p[1] - 1, p[2]);
+            return Math.floor(utc / 86400000);
+        }
+        return localEpochDayNow();
+    }
+
+    function getCycleKeyForDate(dayStr) {
         const split = getSplitMode();
         if (split === "weekdays") {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(String(dayStr || ""))) {
+                const p = String(dayStr).split("-").map(Number);
+                const dt = new Date(p[0], p[1] - 1, p[2], 12, 0, 0, 0);
+                return getTodayWeekdayKey(dt.getDay());
+            }
             return getTodayWeekdayKey();
         }
         let anchor = 0;
@@ -116,13 +130,18 @@
                 anchor = Number(parsed.cycleAnchorDayEpoch) || 0;
             }
         } catch (_) {}
-        const todayEpoch = localEpochDayNow();
-        if (anchor <= 0) anchor = todayEpoch;
-        const delta = todayEpoch - anchor;
+        const targetEpoch = localEpochDayForDateStr(dayStr);
+        if (anchor <= 0) anchor = localEpochDayNow();
+        const delta = targetEpoch - anchor;
         const isRest = ((delta % 2) + 2) % 2 !== 0;
         if (isRest) return "day_rest";
         const step = (((Math.floor(delta / 2)) % 3) + 3) % 3;
         return step === 0 ? "day_b" : (step === 1 ? "day_c" : "day_a");
+    }
+
+    function getTodayCycleKey() {
+        const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+        return getCycleKeyForDate(today);
     }
 
     function resolveInitialOpenDayKey(days, logs, todayCycleKey) {
@@ -653,14 +672,47 @@
         `;
     }
 
-    function getTodayLogsMap() {
+    let sabSelectedLogDay = "";
+
+    window.getSelectedSabLogDay = () => {
+        const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(sabSelectedLogDay)) return sabSelectedLogDay;
+        const quickDate = String(document.getElementById("workoutLogDateInput")?.value || "").trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(quickDate)) return quickDate;
+        return today;
+    };
+
+    window.sabSetLogDate = (dayVal) => {
+        const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+        const clean = String(dayVal || "").trim();
+        if (clean === "yesterday") {
+            sabSelectedLogDay = window.addDaysToDayKey ? window.addDaysToDayKey(today, -1) : today;
+        } else if (clean === "today" || !/^\d{4}-\d{2}-\d{2}$/.test(clean) || clean === today) {
+            sabSelectedLogDay = "";
+        } else {
+            sabSelectedLogDay = clean;
+        }
+        const targetDay = window.getSelectedSabLogDay();
+        openDayKey = getCycleKeyForDate(targetDay);
+        openExKey = null;
+        window.renderSabProgramUI();
+    };
+
+    function getLogsMapForDate(dayKey, create = true) {
         const st = ensureState();
         if (!st) return {};
-        const day = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+        const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+        const day = /^\d{4}-\d{2}-\d{2}$/.test(String(dayKey || "")) ? String(dayKey) : today;
         if (!st.logsByDate[day] || typeof st.logsByDate[day] !== "object") {
+            if (!create) return {};
             st.logsByDate[day] = {};
         }
         return st.logsByDate[day];
+    }
+
+    function getTodayLogsMap() {
+        const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+        return getLogsMapForDate(today, true);
     }
 
     function statusPillHtml(entry) {
@@ -736,12 +788,16 @@
             const customMeta = window.getWorkoutLogWhenAndDuration
                 ? window.getWorkoutLogWhenAndDuration({ clearAfter: true })
                 : null;
+            const sabPickedDay = window.getSelectedSabLogDay ? window.getSelectedSabLogDay() : "";
+            const todayNow = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
             const useCustomWhen = Boolean(customMeta && customMeta.hasCustomDateOrTime);
             const durSec = (customMeta && customMeta.durationSec > 0) ? customMeta.durationSec : swDurSec;
             const st = ensureState();
-            const day = useCustomWhen ? customMeta.when.day : (window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10));
-            const evWhen = useCustomWhen ? customMeta.when : null;
-            const activeDayKey = openDayKey || getTodayCycleKey();
+            const day = useCustomWhen ? customMeta.when.day : (sabPickedDay || todayNow);
+            const evWhen = useCustomWhen
+                ? customMeta.when
+                : (day !== todayNow && window.buildTimestampForDayTime ? window.buildTimestampForDayTime(day, null) : null);
+            const activeDayKey = openDayKey || getCycleKeyForDate(day);
             const days = buildProgramDays(getCurrentWeek(), getPullOrderLabel());
             const activeDayObj = days.find(d => d.key === activeDayKey);
             const dayTitle = activeDayObj ? activeDayObj.title : activeDayKey;
@@ -756,8 +812,8 @@
                 durationSec: durSec,
                 ts: evWhen ? evWhen.ts : Date.now()
             });
-            if (st.sessionLogs.length > 365) st.sessionLogs = st.sessionLogs.slice(-365);
-            ensureWorkoutDayMarked(day, durSec);
+            if (st.sessionLogs.length > 730) st.sessionLogs = st.sessionLogs.slice(-730);
+            ensureWorkoutDayMarked(day, durSec, { isPartial: false });
             if (window.logEvent) {
                 window.logEvent("workout", {
                     source: "sab_stopwatch",
@@ -773,9 +829,11 @@
             if (window.calculateRecoveryScore) window.calculateRecoveryScore();
             if (window.renderHeatmap) window.renderHeatmap();
             if (window.renderDailyStatsLog) window.renderDailyStatsLog();
-            window.saveUIState && window.saveUIState();
+            if (window.markVaultDirty) window.markVaultDirty("workout");
+            if (window.flushVaultNow) window.flushVaultNow(true);
+            else window.saveUIState && window.saveUIState("workout");
             if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
-            const tag = (useCustomWhen && customMeta.label) ? ` [${customMeta.label}]` : "";
+            const tag = (useCustomWhen && customMeta.label) ? ` [${customMeta.label}]` : (day !== todayNow ? ` [${day}]` : "");
             window.showToast && window.showToast(`✅ Тренировка записана: ${formatClock(durSec)}${tag}`);
             window.renderSabProgramUI();
         }
@@ -849,7 +907,7 @@
         window.renderSabProgramUI();
     };
 
-    function ensureWorkoutDayMarked(day, addDurationSec = 0) {
+    function ensureWorkoutDayMarked(day, addDurationSec = 0, opts = {}) {
         if (!window.AppState || !day) return;
         if (!Array.isArray(AppState.workoutDays)) AppState.workoutDays = [];
         if (!AppState.workoutDays.includes(day)) {
@@ -860,8 +918,11 @@
         }
         const prev = AppState.dailyHistory[day] || {};
         const nextDur = Math.max(0, Math.round((Number(prev.workoutSec) || 0) + Math.max(0, Number(addDurationSec) || 0)));
+        const hasFullPrev = Boolean(prev.workout && !prev.workoutPartial);
+        const nextPartial = !hasFullPrev && Boolean(opts?.isPartial);
         AppState.dailyHistory[day] = Object.assign({}, prev, {
             workout: true,
+            workoutPartial: nextPartial,
             workoutSec: nextDur
         });
     }
@@ -873,17 +934,18 @@
         const customMeta = window.getWorkoutLogWhenAndDuration
             ? window.getWorkoutLogWhenAndDuration({ clearAfter: false })
             : null;
-        const isCustomDate = Boolean(customMeta && customMeta.hasCustomDateOrTime);
-        const targetDay = isCustomDate ? customMeta.when.day : today;
-        const evWhen = isCustomDate ? customMeta.when : null;
+        const hasExplicitQuickInput = Boolean(customMeta && customMeta.hasCustomDateOrTime);
+        const sabDay = window.getSelectedSabLogDay ? window.getSelectedSabLogDay() : today;
+        const targetDay = hasExplicitQuickInput ? customMeta.when.day : sabDay;
+        const isDifferentDay = targetDay !== today;
+        const evWhen = hasExplicitQuickInput
+            ? customMeta.when
+            : (isDifferentDay && window.buildTimestampForDayTime ? window.buildTimestampForDayTime(targetDay, null) : null);
         const days = buildProgramDays(getCurrentWeek(), getPullOrderLabel());
         const dayObj = days.find(d => d.key === dayKey);
         const exObj = dayObj ? dayObj.exercises.find(e => e.id === exId) : null;
         const exTitle = exObj ? exObj.title : exId;
-        if (!st.logsByDate[targetDay] || typeof st.logsByDate[targetDay] !== "object") {
-            st.logsByDate[targetDay] = {};
-        }
-        const logs = isCustomDate ? st.logsByDate[targetDay] : getTodayLogsMap();
+        const logs = getLogsMapForDate(targetDay, true);
         const prev = logs[exId];
         logs[exId] = Object.assign({
             status,
@@ -914,19 +976,16 @@
         }
 
         if (status === "done" || status === "partial") {
-            if (isCustomDate) {
-                ensureWorkoutDayMarked(targetDay, 0);
-            } else {
-                ensureWorkoutDayMarked(today, 0);
-            }
-            const activeCount = Object.values(logs).filter(v => v && (v.status === "done" || v.status === "partial")).length;
+            const activeEntries = Object.values(logs).filter(v => v && (v.status === "done" || v.status === "partial"));
+            const hasDone = activeEntries.some(v => v.status === "done");
+            ensureWorkoutDayMarked(targetDay, 0, { isPartial: !hasDone });
             if (AppState.dailyHistory && AppState.dailyHistory[targetDay]) {
                 AppState.dailyHistory[targetDay].workoutExCount = Math.max(
                     Number(AppState.dailyHistory[targetDay].workoutExCount) || 0,
-                    activeCount
+                    activeEntries.length
                 );
             }
-            if (!isCustomDate && (exId === "kav_daily_jeff" || exId === "kav_daily_moriarty")) {
+            if (!isDifferentDay && (exId === "kav_daily_jeff" || exId === "kav_daily_moriarty")) {
                 const tag = exId === "kav_daily_jeff" ? "jeff" : "moriarty";
                 if (!AppState.dailyComment || AppState.dailyComment.day !== today) {
                     AppState.dailyComment = {
@@ -965,11 +1024,13 @@
             if (window.renderHeatmap) window.renderHeatmap();
             if (window.renderDailyStatsLog) window.renderDailyStatsLog();
             if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
-            if (isCustomDate && customMeta?.label && window.showToast) {
-                window.showToast(`🕒 Записано за ${customMeta.label}: ${exTitle}`);
+            if (isDifferentDay && window.showToast) {
+                window.showToast(`🕒 Записано за ${targetDay}: ${exTitle}`);
             }
         }
-        window.saveUIState && window.saveUIState();
+        if (window.markVaultDirty) window.markVaultDirty("workout");
+        if (window.flushVaultNow) window.flushVaultNow(true);
+        else window.saveUIState && window.saveUIState("workout");
         window.renderSabProgramUI();
     }
 
@@ -1144,18 +1205,46 @@
         const st = ensureState();
         if (!st) return;
 
+        const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+        const yesterday = window.addDaysToDayKey ? window.addDaysToDayKey(today, -1) : today;
+        const selectedDay = window.getSelectedSabLogDay ? window.getSelectedSabLogDay() : today;
+        const isViewingToday = selectedDay === today;
+
         const week = getCurrentWeek();
         const ph = getPhaseInfo(week);
         const order = getPullOrderLabel();
         const split = getSplitMode();
-        const todayCycleKey = getTodayCycleKey();
+        const selectedCycleKey = getCycleKeyForDate(selectedDay);
         const days = buildProgramDays(week, order);
-        const logs = getTodayLogsMap();
+        const logs = getLogsMapForDate(selectedDay, false);
         if (openDayKey === null || !days.some(d => d.key === openDayKey)) {
-            openDayKey = resolveInitialOpenDayKey(days, logs, todayCycleKey);
+            openDayKey = resolveInitialOpenDayKey(days, logs, selectedCycleKey);
         }
         const lastSess = st.sessionLogs.length ? st.sessionLogs[st.sessionLogs.length - 1] : null;
         const lastSessTxt = lastSess ? `Последняя: ${formatClock(lastSess.durationSec)} (${lastSess.date})` : "Пока нет замеров";
+
+        const savedDateSet = new Set([today]);
+        Object.keys(st.logsByDate || {}).forEach(d => {
+            const m = st.logsByDate[d];
+            if (d && m && Object.keys(m).length > 0) savedDateSet.add(d);
+        });
+        (st.sessionLogs || []).forEach(s => { if (s?.date) savedDateSet.add(s.date); });
+        (AppState.workoutDays || []).forEach(d => { if (d) savedDateSet.add(d); });
+        Object.keys(AppState.dailyHistory || {}).forEach(d => {
+            if (AppState.dailyHistory[d]?.workout) savedDateSet.add(d);
+        });
+        savedDateSet.add(selectedDay);
+        const savedDatesSorted = Array.from(savedDateSet).sort().reverse().slice(0, 180);
+        const historyOptionsHtml = savedDatesSorted.map(d => {
+            const dayLogs = st.logsByDate?.[d] || {};
+            const exList = Object.values(dayLogs).filter(v => v && (v.status === "done" || v.status === "partial"));
+            const hist = AppState.dailyHistory?.[d] || {};
+            const exCnt = Math.max(exList.length, Number(hist.workoutExCount) || 0);
+            const hasDone = exList.some(v => v.status === "done") || (hist.workout && !hist.workoutPartial);
+            const statusTag = exCnt > 0 ? (hasDone ? `✓ ${exCnt} упр.` : `≈ ${exCnt} част.`) : (hist.workout || (AppState.workoutDays || []).includes(d) ? (hist.workoutPartial ? "≈ частично" : "✓ треня") : "пусто");
+            const prefix = d === today ? `${d} (сегодня)` : (d === yesterday ? `${d} (вчера)` : d);
+            return `<option value="${escapeHtml(d)}" ${d === selectedDay ? "selected" : ""}>${escapeHtml(`${prefix} · ${statusTag}`)}</option>`;
+        }).join("");
 
         const shoulderBlockedBanner = st.shoulderPainBlocked ? `
             <div class="card bg-dark text-danger flex-col gap-1" style="padding:8px; border-color:var(--danger); line-height:1.35;">
@@ -1173,6 +1262,17 @@
                     </div>
                     <span class="badge-pill text-xs">${escapeHtml(ph.isDeload ? "Разгрузка −40%" : ph.label.split(":")[0])}</span>
                 </div>
+                <div class="flex-col gap-1" style="padding:6px 8px; border-radius:8px; background:rgba(56,189,248,0.08); border:1px solid rgba(56,189,248,0.28);">
+                    <div class="flex gap-1 align-center" style="flex-wrap:wrap;">
+                        <input type="date" id="sabLogDateInput" value="${escapeHtml(selectedDay)}" aria-label="Дата журнала тренировок" style="flex:1; min-width:130px; min-height:48px;" onchange="sabSetLogDate(this.value)">
+                        <button type="button" class="btn ${isViewingToday ? "btn-primary" : "btn-outline"} btn-xs sab-touch-btn" onclick="sabSetLogDate('today')">Сегодня</button>
+                        <button type="button" class="btn ${selectedDay === yesterday ? "btn-primary" : "btn-outline"} btn-xs sab-touch-btn" onclick="sabSetLogDate('yesterday')">Вчера</button>
+                    </div>
+                    <select id="sabSavedDatesSelect" aria-label="Выбрать сохранённую дату тренировки" style="width:100%; min-height:48px; font-size:12px;" onchange="sabSetLogDate(this.value)">
+                        ${historyOptionsHtml}
+                    </select>
+                    ${!isViewingToday ? `<div class="text-xs text-warning font-bold">🕒 Просмотр и запись за ${escapeHtml(selectedDay)} (попадёт в календарь и .tankmon)</div>` : ""}
+                </div>
                 ${shoulderBlockedBanner}
                 <div class="sab-sw-bar">
                     <div>
@@ -1187,14 +1287,15 @@
                 <div class="grid-2 gap-1">
                     <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabAdjustProgramWeek(-1)">−1 нед</button>
                     <button type="button" class="btn btn-outline btn-xs sab-touch-btn" ${st.shoulderPainBlocked ? "disabled" : ""} onclick="sabAdjustProgramWeek(1)">${st.shoulderPainBlocked ? "🔒 +1 нед (плечо)" : "+1 нед"}</button>
-                    ${split === "eod" ? `<button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabShiftCyclePlusOne()">Сдвинуть +1 день</button>` : `<button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="toggleSabDayAccordion('${escapeHtml(todayCycleKey)}')">Открыть сегодня</button>`}
+                    ${split === "eod" ? `<button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabShiftCyclePlusOne()">Сдвинуть +1 день</button>` : `<button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="toggleSabDayAccordion('${escapeHtml(selectedCycleKey)}')">Открыть день даты</button>`}
                     <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabToggleSplitMode()">${split === "eod" ? "📅 По дням (Пн–Вс)" : "🔁 Через день"}</button>
                 </div>
             </div>
         `;
 
         const daysHtml = days.map(day => {
-            const isToday = day.key === todayCycleKey;
+            const isToday = day.key === selectedCycleKey;
+            const dayBadgeLabel = isViewingToday ? "СЕГОДНЯ" : selectedDay.slice(5);
             const isOpen = openDayKey === day.key;
             const doneCount = day.exercises.filter(e => logs[e.id]?.status === "done" || logs[e.id]?.status === "partial").length;
             const chev = isOpen ? "▾" : "▸";
@@ -1255,7 +1356,7 @@
                 <div class="sab-day-card ${isToday ? "is-today" : ""}">
                     <button type="button" class="sab-day-head" onclick="toggleSabDayAccordion('${escapeHtml(day.key)}')">
                         <div class="sab-day-meta">
-                            <div class="sab-day-title">${chev} ${escapeHtml(day.title)} ${isToday ? `<span class="sab-today-badge">СЕГОДНЯ</span>` : ""}</div>
+                            <div class="sab-day-title">${chev} ${escapeHtml(day.title)} ${isToday ? `<span class="sab-today-badge">${escapeHtml(dayBadgeLabel)}</span>` : ""}</div>
                             <div class="text-xs text-muted">${escapeHtml(day.subtitle)} · ${doneCount}/${day.exercises.length}</div>
                         </div>
                     </button>

@@ -316,9 +316,15 @@
                                 <button type="button" class="help-dot-btn" onclick="openHelpTopic('daily_comment')" aria-label="Справка по комментарию дня">?</button>
                             </div>
                         </div>
+                        <div class="flex gap-1 align-center mb-2" style="flex-wrap:wrap;">
+                            <input type="date" id="dailyCommentDateInput" aria-label="Дата этапов и комментария" style="flex:1; min-width:130px; min-height:48px;" onchange="onDailyCommentDateChanged && onDailyCommentDateChanged(this.value)">
+                            <button type="button" id="btnDailyCommentToday" class="btn btn-outline btn-xs" style="min-height:48px; padding:0 10px;" onclick="setDailyCommentDateUI && setDailyCommentDateUI('today')">Сегодня</button>
+                            <button type="button" id="btnDailyCommentYesterday" class="btn btn-outline btn-xs" style="min-height:48px; padding:0 10px;" onclick="setDailyCommentDateUI && setDailyCommentDateUI('yesterday')">Вчера</button>
+                        </div>
+                        <div id="dailyCommentYesterdayHint" class="text-xs text-primary mb-2" style="display:none; padding:6px 8px; border-radius:8px; background:rgba(3,218,198,0.1); border:1px solid rgba(3,218,198,0.35);"></div>
                         <div id="dailyDoneChips" class="chip-grid-3 mb-2"></div>
                         <div class="input-group mb-1">
-                            <textarea id="dailyUserCommentInput" class="daily-comment-tall" rows="3" maxlength="1500" oninput="autoGrowDailyComment(this)" placeholder="Напиши или надиктуй 🎤: подъём, комплексы, самочувствие..."></textarea>
+                            <textarea id="dailyUserCommentInput" class="daily-comment-tall" rows="3" maxlength="1500" oninput="onDailyCommentTextInput ? onDailyCommentTextInput(this) : autoGrowDailyComment(this)" placeholder="Напиши или надиктуй 🎤: подъём, комплексы, самочувствие..."></textarea>
                         </div>
                         <label class="flex align-center gap-2 text-xs text-muted mb-2" style="cursor:pointer; min-height:48px;">
                             <input type="checkbox" id="dailySkipDoneToggle" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="toggleDailySkipCompletedUI(this.checked)">

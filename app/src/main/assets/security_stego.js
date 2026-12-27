@@ -1912,6 +1912,8 @@ window.exportMonolithBackupUI = () => {
     if (!window.AndroidBridge || !window.AndroidBridge.exportMonolithBackupAsync) {
         return showToast("Доступно в Android APK");
     }
+    if (window.syncDailyCommentDraftBeforeFlush) window.syncDailyCommentDraftBeforeFlush();
+    if (window.reconcileWorkoutHistoryFromState && window.AppState) window.reconcileWorkoutHistoryFromState(AppState);
     if (window.flushVaultNow) window.flushVaultNow(true);
     setMonolithStatus("<span class='text-primary'>⏳ Выбери папку в Проводнике для сохранения бэкапа...</span>");
     window.AndroidBridge.exportMonolithBackupAsync(pass, "onMonolithExportResult");
@@ -1927,6 +1929,8 @@ window.shareMonolithBackupUI = (preferProton = false) => {
     if (!window.AndroidBridge || !window.AndroidBridge.shareMonolithBackupAsync) {
         return showToast("Доступно в Android APK");
     }
+    if (window.syncDailyCommentDraftBeforeFlush) window.syncDailyCommentDraftBeforeFlush();
+    if (window.reconcileWorkoutHistoryFromState && window.AppState) window.reconcileWorkoutHistoryFromState(AppState);
     if (window.flushVaultNow) window.flushVaultNow(true);
     setMonolithBusy(true);
     setMonolithStatus(preferProton
@@ -2039,12 +2043,15 @@ window.onMonolithImportResult = (resStr) => {
             const parsed = JSON.parse(res.stateJson);
             window.AppState = window.mergeStateWithDefaults ? window.mergeStateWithDefaults(parsed) : parsed;
             if (window.checkDailyReset) window.checkDailyReset();
+            if (window.reconcileWorkoutHistoryFromState && window.AppState) window.reconcileWorkoutHistoryFromState(AppState);
             if (window.markVaultSynced) window.markVaultSynced(null);
             if (window.hydrateAllUI) window.hydrateAllUI();
+            if (window.renderDailyCommentUI) window.renderDailyCommentUI(true);
             if (window.renderSabProgramUI) window.renderSabProgramUI();
             if (window.renderCustomExercisesUI) window.renderCustomExercisesUI();
             if (window.renderSupps) window.renderSupps();
             if (window.renderDailyStatsLog) window.renderDailyStatsLog();
+            if (window.flushVaultNow) window.flushVaultNow(true);
         }
         const info = `✅ Восстановлено из бэкапа: фото ${res.restoredPhotos || 0}, видео ${res.restoredVideos || 0}, клипы ${res.restoredClips || 0}, видео/фото упр. ${res.restoredExMedia || 0}`;
         setMonolithStatus(`<span class='text-success'>${escapeHtml(info)}</span>`);

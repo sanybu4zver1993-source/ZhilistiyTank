@@ -7688,6 +7688,9 @@ const DAILY_DONE_CHIPS = [
 function ensureTodayDailyCommentObj() {
     const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
     if (!AppState.dailyComment || AppState.dailyComment.day !== today) {
+        if (AppState.dailyComment && AppState.dailyComment.day && window.archiveCommentEntryIntoDailyHistory) {
+            window.archiveCommentEntryIntoDailyHistory(AppState.dailyComment);
+        }
         const keepSkip = AppState.dailyComment?.skipCompleted !== false;
         AppState.dailyComment = {
             day: today,
@@ -7705,37 +7708,171 @@ function ensureTodayDailyCommentObj() {
     return AppState.dailyComment;
 }
 
-window.renderDailyCommentUI = () => {
-    const dc = ensureTodayDailyCommentObj();
+window.getSelectedDailyCommentDay = () => {
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    const dateEl = document.getElementById("dailyCommentDateInput");
+    const val = String(dateEl?.value || "").trim();
+    return /^\d{4}-\d{2}-\d{2}$/.test(val) ? val : today;
+};
+
+function getDailyCommentEntryForDay(dayKey, createIfMissing = false) {
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    if (!dayKey || dayKey === today) {
+        return ensureTodayDailyCommentObj();
+    }
+    if (!AppState.dailyHistory || typeof AppState.dailyHistory !== "object") {
+        AppState.dailyHistory = {};
+    }
+    const histDay = AppState.dailyHistory[dayKey];
+    const existing = histDay && histDay.comment && typeof histDay.comment === "object" ? histDay.comment : null;
+    if (!existing && !createIfMissing) {
+        return { day: dayKey, text: "", doneTags: [], updatedAtTime: "" };
+    }
+    if (!AppState.dailyHistory[dayKey]) AppState.dailyHistory[dayKey] = {};
+    if (!AppState.dailyHistory[dayKey].comment || typeof AppState.dailyHistory[dayKey].comment !== "object") {
+        AppState.dailyHistory[dayKey].comment = { text: "", doneTags: [], updatedAtTime: "" };
+    }
+    const c = AppState.dailyHistory[dayKey].comment;
+    if (!Array.isArray(c.doneTags)) c.doneTags = [];
+    else c.doneTags = c.doneTags.map(t => t === "buteyko" ? "moriarty" : t);
+    return {
+        day: dayKey,
+        get text() { return String(c.text || ""); },
+        set text(v) { c.text = String(v || "").slice(0, 1500); },
+        doneTags: c.doneTags,
+        get updatedAtTime() { return String(c.updatedAtTime || ""); },
+        set updatedAtTime(v) { c.updatedAtTime = String(v || "").slice(0, 16); }
+    };
+}
+
+window.syncDailyCommentDraftBeforeFlush = () => {
+    if (!window.VaultSession?.unlocked || !window.AppState) return;
+    const inp = document.getElementById("dailyUserCommentInput");
+    if (!inp) return;
+    const draft = String(inp.value || "").slice(0, 1500);
+    const chosenDay = window.getSelectedDailyCommentDay();
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    if (chosenDay === today) {
+        const dc = ensureTodayDailyCommentObj();
+        if (draft !== (dc.text || "")) {
+            dc.text = draft;
+            if (draft.trim() && !dc.updatedAtTime) {
+                dc.updatedAtTime = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+            }
+        }
+    } else if (draft.trim()) {
+        const dc = getDailyCommentEntryForDay(chosenDay, true);
+        if (draft !== (dc.text || "")) {
+            dc.text = draft;
+            if (!dc.updatedAtTime) {
+                dc.updatedAtTime = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+            }
+        }
+    }
+};
+
+window.onDailyCommentTextInput = (el) => {
+    if (window.autoGrowDailyComment) window.autoGrowDailyComment(el);
+    if (!window.VaultSession?.unlocked || !window.AppState) return;
+    window.syncDailyCommentDraftBeforeFlush();
+    if (window.saveUIState) window.saveUIState("daily_comment");
+};
+
+window.onDailyCommentDateChanged = (dayVal) => {
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    const dateEl = document.getElementById("dailyCommentDateInput");
+    if (dateEl) {
+        dateEl.value = /^\d{4}-\d{2}-\d{2}$/.test(String(dayVal || "").trim()) ? String(dayVal).trim() : today;
+    }
+    window.renderDailyCommentUI(true);
+};
+
+window.setDailyCommentDateUI = (target) => {
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    let nextDay = today;
+    if (target === "yesterday") {
+        nextDay = window.addDaysToDayKey ? window.addDaysToDayKey(today, -1) : today;
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(String(target || ""))) {
+        nextDay = String(target);
+    }
+    window.onDailyCommentDateChanged(nextDay);
+};
+
+window.renderDailyCommentUI = (forceInputSync = false) => {
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    const yesterday = window.addDaysToDayKey ? window.addDaysToDayKey(today, -1) : today;
+    const dateEl = document.getElementById("dailyCommentDateInput");
+    if (dateEl && !/^\d{4}-\d{2}-\d{2}$/.test(String(dateEl.value || "").trim())) {
+        dateEl.value = today;
+    }
+    const chosenDay = window.getSelectedDailyCommentDay();
+    const isToday = chosenDay === today;
+    const btnToday = document.getElementById("btnDailyCommentToday");
+    const btnYest = document.getElementById("btnDailyCommentYesterday");
+    if (btnToday) btnToday.className = isToday ? "btn btn-primary btn-xs" : "btn btn-outline btn-xs";
+    if (btnYest) btnYest.className = chosenDay === yesterday ? "btn btn-primary btn-xs" : "btn btn-outline btn-xs";
+
+    const todayDc = ensureTodayDailyCommentObj();
+    const dc = isToday ? todayDc : getDailyCommentEntryForDay(chosenDay, false);
     const chipsBox = document.getElementById("dailyDoneChips");
     const inp = document.getElementById("dailyUserCommentInput");
     const badge = document.getElementById("dailyCommentStatusBadge");
     const skipCb = document.getElementById("dailySkipDoneToggle");
+    const yestHintEl = document.getElementById("dailyCommentYesterdayHint");
 
     if (chipsBox) {
         chipsBox.innerHTML = DAILY_DONE_CHIPS.map(ch => {
-            const active = dc.doneTags.includes(ch.key);
+            const active = Array.isArray(dc.doneTags) && dc.doneTags.includes(ch.key);
             const cls = active ? "btn btn-success btn-sm daily-stage-btn" : "btn btn-outline btn-sm daily-stage-btn";
             return `<button type="button" class="${cls}" onclick="toggleDailyDoneTag('${ch.key}')">${active ? "✅ " : ""}${escapeHtml(ch.label)}</button>`;
         }).join("");
     }
-    if (inp && document.activeElement !== inp) {
+    if (inp && (forceInputSync || document.activeElement !== inp)) {
         inp.value = dc.text || "";
         if (window.autoGrowDailyComment) window.autoGrowDailyComment(inp);
     }
     if (skipCb) {
-        skipCb.checked = dc.skipCompleted !== false;
+        skipCb.checked = todayDc.skipCompleted !== false;
     }
     if (badge) {
-        const tagCount = dc.doneTags.length;
+        const tagCount = Array.isArray(dc.doneTags) ? dc.doneTags.length : 0;
         const hasTxt = Boolean((dc.text || "").trim());
+        const dayPrefix = isToday ? "" : `${chosenDay.slice(5)} · `;
         if (tagCount === 0 && !hasTxt) {
-            badge.innerText = "Пусто";
+            badge.innerText = isToday ? "Пусто" : `${chosenDay.slice(5)} · Пусто`;
             badge.className = "badge-pill text-xs";
         } else {
             const tm = dc.updatedAtTime ? ` · ${dc.updatedAtTime}` : "";
-            badge.innerText = `✅ ${tagCount}${hasTxt ? " + текст" : ""}${tm}`;
+            badge.innerText = `✅ ${dayPrefix}${tagCount}${hasTxt ? " + текст" : ""}${tm}`;
             badge.className = "badge-pill text-xs text-success";
+        }
+    }
+    if (yestHintEl) {
+        const todayEmpty = (!todayDc.doneTags || todayDc.doneTags.length === 0) && !(todayDc.text || "").trim();
+        let peekDay = "";
+        let peekComment = null;
+        if (isToday && todayEmpty && AppState.dailyHistory) {
+            const sortedArchiveDays = Object.keys(AppState.dailyHistory)
+                .filter(d => d < today && AppState.dailyHistory[d]?.comment && ((AppState.dailyHistory[d].comment.doneTags || []).length > 0 || String(AppState.dailyHistory[d].comment.text || "").trim()))
+                .sort()
+                .reverse();
+            if (sortedArchiveDays.length > 0) {
+                peekDay = sortedArchiveDays[0];
+                peekComment = AppState.dailyHistory[peekDay].comment;
+            }
+        }
+        if (peekDay && peekComment) {
+            const pCount = (peekComment.doneTags || []).length;
+            const pTxt = String(peekComment.text || "").trim();
+            const labelDay = peekDay === yesterday ? `вчера (${peekDay.slice(5)})` : peekDay;
+            yestHintEl.style.display = "flex";
+            yestHintEl.style.justifyContent = "space-between";
+            yestHintEl.style.alignItems = "center";
+            yestHintEl.style.gap = "8px";
+            yestHintEl.innerHTML = `<span style="flex:1;">🕒 В бэкапе за <b>${escapeHtml(labelDay)}</b>: ${pCount} этапов${pTxt ? " + текст" : ""}</span><button type="button" class="btn btn-outline btn-xs" style="min-height:48px; padding:0 10px; flex-shrink:0;" onclick="setDailyCommentDateUI('${escapeHtml(peekDay)}')">Открыть</button>`;
+        } else {
+            yestHintEl.style.display = "none";
+            yestHintEl.innerHTML = "";
         }
     }
 };
@@ -7770,7 +7907,10 @@ function maybeArmDelayedRewardFromComment(dc) {
 
 window.toggleDailyDoneTag = (tagKey) => {
     if (!window.assertVaultUnlocked()) return;
-    const dc = ensureTodayDailyCommentObj();
+    const chosenDay = window.getSelectedDailyCommentDay();
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    const isToday = chosenDay === today;
+    const dc = getDailyCommentEntryForDay(chosenDay, true);
     const idx = dc.doneTags.indexOf(tagKey);
     const nowTime = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
     if (idx >= 0) {
@@ -7788,11 +7928,13 @@ window.toggleDailyDoneTag = (tagKey) => {
         }
     }
     dc.updatedAtTime = nowTime;
-    window.renderDailyCommentUI();
-    if (window.flushVaultNow) window.flushVaultNow();
-    else if (window.saveUIState) window.saveUIState();
-    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
-    if (idx < 0 && maybeArmDelayedRewardFromComment(dc)) {
+    window.renderDailyCommentUI(true);
+    if (window.renderDailyStatsLog) window.renderDailyStatsLog();
+    if (window.markVaultDirty) window.markVaultDirty("daily_comment");
+    if (window.flushVaultNow) window.flushVaultNow(true);
+    else if (window.saveUIState) window.saveUIState("daily_comment");
+    if (isToday && window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    if (isToday && idx < 0 && maybeArmDelayedRewardFromComment(dc)) {
         const dSec = Math.round(Number(AppState.coachPush?.rewardDelaySec) || 150);
         showToast(`🎁 Отмечено! Вика пришлёт бонус-фото через ~${dSec} сек`);
     }
@@ -7802,8 +7944,9 @@ window.toggleDailySkipCompletedUI = (checked) => {
     if (!window.assertVaultUnlocked()) return;
     const dc = ensureTodayDailyCommentObj();
     dc.skipCompleted = Boolean(checked);
-    if (window.flushVaultNow) window.flushVaultNow();
-    else if (window.saveUIState) window.saveUIState();
+    if (window.markVaultDirty) window.markVaultDirty("daily_comment");
+    if (window.flushVaultNow) window.flushVaultNow(true);
+    else if (window.saveUIState) window.saveUIState("daily_comment");
     if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     showToast(dc.skipCompleted
         ? "⚡ Экономия токенов ВКЛ: выполненные этапы пуш не повторяет"
@@ -7812,36 +7955,52 @@ window.toggleDailySkipCompletedUI = (checked) => {
 
 window.saveDailyCommentUI = (silent = false) => {
     if (!window.assertVaultUnlocked()) return;
-    const dc = ensureTodayDailyCommentObj();
+    const chosenDay = window.getSelectedDailyCommentDay();
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    const isToday = chosenDay === today;
+    const dc = getDailyCommentEntryForDay(chosenDay, true);
     const inp = document.getElementById("dailyUserCommentInput");
     dc.text = (inp ? inp.value : dc.text || "").trim().slice(0, 1500);
     dc.updatedAtTime = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-    window.renderDailyCommentUI();
-    if (window.flushVaultNow) window.flushVaultNow();
-    else if (window.saveUIState) window.saveUIState();
-    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
-    const armedReward = maybeArmDelayedRewardFromComment(dc);
+    window.renderDailyCommentUI(true);
+    if (window.renderDailyStatsLog) window.renderDailyStatsLog();
+    if (window.markVaultDirty) window.markVaultDirty("daily_comment");
+    if (window.flushVaultNow) window.flushVaultNow(true);
+    else if (window.saveUIState) window.saveUIState("daily_comment");
+    if (isToday && window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    const armedReward = isToday ? maybeArmDelayedRewardFromComment(dc) : false;
     if (!silent) {
         const dSec = Math.round(Number(AppState.coachPush?.rewardDelaySec) || 150);
         showToast(armedReward
             ? `💾 Коммент сохранён · Бонус-фото от Вики придёт через ${dSec}с!`
-            : "💾 Коммент сохранён — Вика учтёт время и шаги перед следующим пушем!");
+            : (isToday
+                ? "💾 Коммент сохранён — Вика учтёт время и шаги перед следующим пушем!"
+                : `💾 Этапы и заметка сохранены за ${chosenDay}!`));
     }
 };
 
 window.clearDailyCommentUI = () => {
     if (!window.assertVaultUnlocked()) return;
-    const dc = ensureTodayDailyCommentObj();
-    dc.text = "";
-    dc.doneTags = [];
-    dc.updatedAtTime = "";
+    const chosenDay = window.getSelectedDailyCommentDay();
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    const isToday = chosenDay === today;
+    const dc = getDailyCommentEntryForDay(chosenDay, false);
+    if (isToday) {
+        dc.text = "";
+        dc.doneTags = [];
+        dc.updatedAtTime = "";
+    } else if (AppState.dailyHistory && AppState.dailyHistory[chosenDay]) {
+        delete AppState.dailyHistory[chosenDay].comment;
+    }
     const inp = document.getElementById("dailyUserCommentInput");
     if (inp) inp.value = "";
-    window.renderDailyCommentUI();
-    if (window.flushVaultNow) window.flushVaultNow();
-    else if (window.saveUIState) window.saveUIState();
-    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
-    showToast("🧹 Дневной коммент очищен");
+    window.renderDailyCommentUI(true);
+    if (window.renderDailyStatsLog) window.renderDailyStatsLog();
+    if (window.markVaultDirty) window.markVaultDirty("daily_comment");
+    if (window.flushVaultNow) window.flushVaultNow(true);
+    else if (window.saveUIState) window.saveUIState("daily_comment");
+    if (isToday && window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+    showToast(isToday ? "🧹 Дневной коммент очищен" : `🧹 Коммент за ${chosenDay} очищен`);
 };
 
 window.previewCoachSoundUI = (isBlackout = false) => {
