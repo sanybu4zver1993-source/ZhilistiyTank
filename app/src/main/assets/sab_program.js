@@ -10,223 +10,21 @@
         "bicep_curl", "bar_row", "plank", "cat_stretch", "forearm_stretch"
     ]);
 
-    // Общая рамка потолка (+34 см), турника SAB (215 см + 2 внутренние ручки 17 см) и устойчивого стула.
-    function sabBarAndChairChrome(showChair = true) {
-        return `
-            <line x1="8" y1="9" x2="232" y2="9" stroke="#475569" stroke-width="2" stroke-dasharray="5 4"/>
-            <text x="12" y="19" fill="#64748b" font-size="8.5" font-weight="700">Потолок (+34 см запас)</text>
-            <rect x="26" y="30" width="188" height="7" rx="3.5" fill="#38bdf8"/>
-            <rect x="98" y="30" width="7" height="16" rx="3" fill="#0ea5e9"/>
-            <rect x="135" y="30" width="7" height="16" rx="3" fill="#0ea5e9"/>
-            <line x1="20" y1="128" x2="220" y2="128" stroke="#334155" stroke-width="2"/>
-            ${showChair ? `
-                <rect x="138" y="96" width="52" height="7" rx="2" fill="#94a3b8"/>
-                <line x1="145" y1="103" x2="145" y2="128" stroke="#64748b" stroke-width="3.5"/>
-                <line x1="183" y1="103" x2="183" y2="128" stroke="#64748b" stroke-width="3.5"/>
-                <text x="150" y="119" fill="#cbd5e1" font-size="8.5" font-weight="700">СТУЛ</text>
-            ` : ""}
-        `;
-    }
-
-    // Наглядные 2-фазные SVG-анимации: «ЗАМРИ И ДЕРЖИ» -> «МЕДЛЕННО ВНИЗ»
-    function buildInlineSvg(svgKey) {
-        switch (svgKey) {
-            case "kav_pos_1_top":
-                return `<svg viewBox="0 0 240 152" class="sab-svg" role="img" aria-label="Позиция 1: подбородок над трубой со стулом">
-                    ${sabBarAndChairChrome(true)}
-                    <g class="sab-phase-move-1">
-                        <!-- Голова над трубой -->
-                        <circle cx="120" cy="24" r="9.5" fill="#f1f5f9" stroke="#38bdf8" stroke-width="1.5"/>
-                        <!-- Руки согнуты, кисти на 2 внутренних ручках -->
-                        <path d="M104 42 L94 46 L101 38" fill="none" stroke="#e2e8f0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-                        <path d="M136 42 L146 46 L139 38" fill="none" stroke="#e2e8f0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-                        <!-- Плечи/лопатки/корпус -->
-                        <line x1="103" y1="42" x2="137" y2="42" stroke="#22c55e" stroke-width="6" stroke-linecap="round"/>
-                        <line x1="120" y1="42" x2="120" y2="78" stroke="#22c55e" stroke-width="8" stroke-linecap="round"/>
-                        <!-- Ноги чуть вперёд, носочек на стуле -->
-                        <path d="M120 78 L142 86 L154 96" fill="none" stroke="#38bdf8" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
-                        <path d="M118 78 L112 104 L106 122" fill="none" stroke="#7dd3fc" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-                    </g>
-                    <!-- Стрелка медленно вниз -->
-                    <line x1="36" y1="42" x2="36" y2="86" stroke="#f59e0b" stroke-width="3" class="sab-arrow-down"/>
-                    <polygon points="31,82 41,82 36,92" fill="#f59e0b" class="sab-arrow-down"/>
-                    <g class="sab-phase-label-hold">
-                        <rect x="8" y="133" width="224" height="17" rx="5" fill="#14532d"/>
-                        <text x="120" y="145" text-anchor="middle" fill="#86efac" font-size="9.5" font-weight="800">ФАЗА 1: ЗАМРИ И ДЕРЖИ (носочек на стуле)</text>
-                    </g>
-                    <g class="sab-phase-label-down">
-                        <rect x="8" y="133" width="224" height="17" rx="5" fill="#78350f"/>
-                        <text x="120" y="145" text-anchor="middle" fill="#fcd34d" font-size="9.5" font-weight="800">ФАЗА 2: МЕДЛЕННО ВНИЗ (4–5 сек)</text>
-                    </g>
-                </svg>`;
-            case "kav_pos_2_crown":
-                return `<svg viewBox="0 0 240 152" class="sab-svg" role="img" aria-label="Позиция 2: темя снизу у трубы">
-                    ${sabBarAndChairChrome(true)}
-                    <g class="sab-phase-move-2">
-                        <!-- Темя прямо под трубой -->
-                        <circle cx="120" cy="48" r="9.5" fill="#f1f5f9" stroke="#38bdf8" stroke-width="1.5"/>
-                        <path d="M103 62 L92 52 L101 38" fill="none" stroke="#e2e8f0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-                        <path d="M137 62 L148 52 L139 38" fill="none" stroke="#e2e8f0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-                        <line x1="103" y1="62" x2="137" y2="62" stroke="#22c55e" stroke-width="6" stroke-linecap="round"/>
-                        <line x1="120" y1="62" x2="120" y2="92" stroke="#22c55e" stroke-width="8" stroke-linecap="round"/>
-                        <path d="M120 92 L146 95 L158 96" fill="none" stroke="#38bdf8" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
-                        <path d="M118 92 L108 112 L102 125" fill="none" stroke="#7dd3fc" stroke-width="5" stroke-linecap="round"/>
-                    </g>
-                    <line x1="36" y1="48" x2="36" y2="88" stroke="#f59e0b" stroke-width="3" class="sab-arrow-down"/>
-                    <polygon points="31,84 41,84 36,94" fill="#f59e0b" class="sab-arrow-down"/>
-                    <g class="sab-phase-label-hold">
-                        <rect x="8" y="133" width="224" height="17" rx="5" fill="#14532d"/>
-                        <text x="120" y="145" text-anchor="middle" fill="#86efac" font-size="9.5" font-weight="800">ФАЗА 1: ТЕМЯ У ТРУБЫ — ЗАМРИ</text>
-                    </g>
-                    <g class="sab-phase-label-down">
-                        <rect x="8" y="133" width="224" height="17" rx="5" fill="#78350f"/>
-                        <text x="120" y="145" text-anchor="middle" fill="#fcd34d" font-size="9.5" font-weight="800">ФАЗА 2: ПЛАВНО ВНИЗ, НЕ ПАДАЙ</text>
-                    </g>
-                </svg>`;
-            case "kav_pos_3_mid":
-                return `<svg viewBox="0 0 240 152" class="sab-svg" role="img" aria-label="Позиция 3: середина, локти слегка согнуты">
-                    ${sabBarAndChairChrome(true)}
-                    <g class="sab-phase-move-3">
-                        <circle cx="120" cy="60" r="9.5" fill="#f1f5f9" stroke="#f59e0b" stroke-width="1.8"/>
-                        <path d="M103 73 L96 54 L101 38" fill="none" stroke="#e2e8f0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-                        <path d="M137 73 L144 54 L139 38" fill="none" stroke="#e2e8f0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-                        <line x1="103" y1="73" x2="137" y2="73" stroke="#22c55e" stroke-width="6" stroke-linecap="round"/>
-                        <line x1="120" y1="73" x2="120" y2="100" stroke="#22c55e" stroke-width="8" stroke-linecap="round"/>
-                        <path d="M120 100 L144 98 L156 96" fill="none" stroke="#38bdf8" stroke-width="5.5" stroke-linecap="round"/>
-                        <path d="M118 100 L108 118 L104 125" fill="none" stroke="#7dd3fc" stroke-width="5" stroke-linecap="round"/>
-                    </g>
-                    <text x="16" y="66" fill="#fbbf24" font-size="8.5" font-weight="800">Тяжёлая</text>
-                    <text x="16" y="76" fill="#fbbf24" font-size="8.5" font-weight="800">точка!</text>
-                    <g class="sab-phase-label-hold">
-                        <rect x="8" y="133" width="224" height="17" rx="5" fill="#14532d"/>
-                        <text x="120" y="145" text-anchor="middle" fill="#86efac" font-size="9.5" font-weight="800">ФАЗА 1: СЕРЕДИНА — ПРЕСС И ЖОПУ НАПРЯГИ</text>
-                    </g>
-                    <g class="sab-phase-label-down">
-                        <rect x="8" y="133" width="224" height="17" rx="5" fill="#78350f"/>
-                        <text x="120" y="145" text-anchor="middle" fill="#fcd34d" font-size="9.5" font-weight="800">ФАЗА 2: МЕДЛЕННО ДО ПРЯМЫХ РУК</text>
-                    </g>
-                </svg>`;
-            case "kav_pos_4_scap":
-                return `<svg viewBox="0 0 240 152" class="sab-svg" role="img" aria-label="Позиция 4: вис на прямых руках, плечи вниз от ушей">
-                    ${sabBarAndChairChrome(false)}
-                    <!-- Кисти зафиксированы -->
-                    <line x1="101" y1="38" x2="101" y2="70" stroke="#e2e8f0" stroke-width="5" stroke-linecap="round"/>
-                    <line x1="139" y1="38" x2="139" y2="70" stroke="#e2e8f0" stroke-width="5" stroke-linecap="round"/>
-                    <g class="sab-phase-scap-drop">
-                        <circle cx="120" cy="62" r="9.5" fill="#f1f5f9" stroke="#22c55e" stroke-width="1.8"/>
-                        <line x1="101" y1="74" x2="139" y2="74" stroke="#22c55e" stroke-width="6.5" stroke-linecap="round"/>
-                        <line x1="120" y1="74" x2="120" y2="104" stroke="#22c55e" stroke-width="8" stroke-linecap="round"/>
-                        <path d="M118 104 L110 124" fill="none" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
-                        <path d="M122 104 L132 124" fill="none" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
-                    </g>
-                    <!-- Стрелки плечи ВНИЗ от ушей -->
-                    <line x1="76" y1="54" x2="76" y2="80" stroke="#22c55e" stroke-width="3.5"/>
-                    <polygon points="71,77 81,77 76,86" fill="#22c55e"/>
-                    <line x1="164" y1="54" x2="164" y2="80" stroke="#22c55e" stroke-width="3.5"/>
-                    <polygon points="159,77 169,77 164,86" fill="#22c55e"/>
-                    <g class="sab-phase-label-hold">
-                        <rect x="8" y="133" width="224" height="17" rx="5" fill="#14532d"/>
-                        <text x="120" y="145" text-anchor="middle" fill="#86efac" font-size="9.5" font-weight="800">ФАЗА 1: ПЛЕЧИ ВНИЗ ОТ УШЕЙ — ДЕРЖИ</text>
-                    </g>
-                    <g class="sab-phase-label-down">
-                        <rect x="8" y="133" width="224" height="17" rx="5" fill="#78350f"/>
-                        <text x="120" y="145" text-anchor="middle" fill="#fcd34d" font-size="9.5" font-weight="800">ФАЗА 2: МЯГКО ОТПУСТИ ПЛЕЧИ ВВЕРХ</text>
-                    </g>
-                </svg>`;
-            case "cornix":
-                return `<svg viewBox="0 0 240 146" class="sab-svg" role="img" aria-label="Схема: кистевой эспандер Корникс">
-                    <g transform="translate(120,66)">
-                        <g class="sab-anim-squeeze-l"><rect x="-46" y="-34" width="16" height="68" rx="7" fill="#38bdf8" transform="rotate(-14 -38 0)"/></g>
-                        <g class="sab-anim-squeeze-r"><rect x="30" y="-34" width="16" height="68" rx="7" fill="#38bdf8" transform="rotate(14 38 0)"/></g>
-                        <circle cx="0" cy="-34" r="15" fill="none" stroke="#f59e0b" stroke-width="6.5"/>
-                        <path d="M-70 0 L-52 0" stroke="#22c55e" stroke-width="3.5"/><polygon points="-55,-5 -55,5 -46,0" fill="#22c55e"/>
-                        <path d="M70 0 L52 0" stroke="#22c55e" stroke-width="3.5"/><polygon points="55,-5 55,5 46,0" fill="#22c55e"/>
-                        <text x="0" y="6" text-anchor="middle" fill="#f1f5f9" font-size="11" font-weight="800">1-2-3</text>
-                    </g>
-                    <rect x="8" y="122" width="224" height="19" rx="5" fill="#0f172a"/>
-                    <text x="120" y="135" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-weight="700">Сжал 1с → держи 2с → отпускай 3с</text>
-                </svg>`;
-            case "extensor":
-                return `<svg viewBox="0 0 240 146" class="sab-svg" role="img" aria-label="Схема: резинка-паутинка для пальцев">
-                    <g transform="translate(120,62)">
-                        <g class="sab-anim-expand">
-                            <ellipse cx="0" cy="0" rx="40" ry="28" fill="none" stroke="#a855f7" stroke-width="5.5"/>
-                            <circle cx="-32" cy="-14" r="7" fill="#f1f5f9"/><circle cx="0" cy="-28" r="7" fill="#f1f5f9"/>
-                            <circle cx="32" cy="-14" r="7" fill="#f1f5f9"/><circle cx="-22" cy="22" r="7" fill="#f1f5f9"/>
-                            <circle cx="22" cy="22" r="7" fill="#f1f5f9"/>
-                        </g>
-                    </g>
-                    <rect x="8" y="122" width="224" height="19" rx="5" fill="#0f172a"/>
-                    <text x="120" y="135" text-anchor="middle" fill="#d8b4fe" font-size="9.5" font-weight="700">Широко раскрой пальцы → плавно сведи</text>
-                </svg>`;
-            case "donut":
-                return `<svg viewBox="0 0 240 146" class="sab-svg" role="img" aria-label="Схема: кольцо-пончик на хват">
-                    <g transform="translate(120,62)">
-                        <ellipse cx="0" cy="0" rx="38" ry="32" fill="none" stroke="#22c55e" stroke-width="15" class="sab-anim-donut"/>
-                        <path d="M-74 0 L-52 0" stroke="#f59e0b" stroke-width="3.5"/><polygon points="-55,-5 -55,5 -46,0" fill="#f59e0b"/>
-                        <path d="M74 0 L52 0" stroke="#f59e0b" stroke-width="3.5"/><polygon points="55,-5 55,5 46,0" fill="#f59e0b"/>
-                    </g>
-                    <rect x="8" y="122" width="224" height="19" rx="5" fill="#0f172a"/>
-                    <text x="120" y="135" text-anchor="middle" fill="#86efac" font-size="9.5" font-weight="700">Сожми кольцо и просто замри и держи</text>
-                </svg>`;
-            case "gyroball":
-                return `<svg viewBox="0 0 240 146" class="sab-svg" role="img" aria-label="Схема: шар-гиробол, вращение кистью">
-                    <g transform="translate(120,60)">
-                        <circle cx="0" cy="0" r="35" fill="#0f172a" stroke="#38bdf8" stroke-width="4.5"/>
-                        <g class="sab-anim-spin">
-                            <ellipse cx="0" cy="0" rx="24" ry="11" fill="none" stroke="#22c55e" stroke-width="4.5"/>
-                            <circle cx="24" cy="0" r="4.5" fill="#f59e0b"/>
-                        </g>
-                        <path d="M44 -14 A46 46 0 0 1 44 14" fill="none" stroke="#f59e0b" stroke-width="3"/>
-                        <polygon points="39,12 49,12 44,21" fill="#f59e0b"/>
-                    </g>
-                    <rect x="8" y="122" width="224" height="19" rx="5" fill="#0f172a"/>
-                    <text x="120" y="135" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-weight="700">Крути кистью по кругу в самом конце</text>
-                </svg>`;
-            case "wall_sit":
-                return `<svg viewBox="0 0 240 146" class="sab-svg" role="img" aria-label="Схема: стульчик у стены">
-                    <line x1="68" y1="12" x2="68" y2="116" stroke="#64748b" stroke-width="7"/>
-                    <line x1="42" y1="116" x2="205" y2="116" stroke="#334155" stroke-width="3"/>
-                    <g class="sab-anim-pulse">
-                        <circle cx="84" cy="36" r="10" fill="#f1f5f9"/>
-                        <line x1="82" y1="46" x2="82" y2="80" stroke="#22c55e" stroke-width="8" stroke-linecap="round"/>
-                        <line x1="82" y1="80" x2="130" y2="80" stroke="#38bdf8" stroke-width="8" stroke-linecap="round"/>
-                        <line x1="130" y1="80" x2="130" y2="112" stroke="#38bdf8" stroke-width="7" stroke-linecap="round"/>
-                    </g>
-                    <text x="150" y="64" fill="#fbbf24" font-size="11" font-weight="800">90°</text>
-                    <text x="148" y="79" fill="#86efac" font-size="10" font-weight="700">ДЕРЖИ</text>
-                    <rect x="8" y="122" width="224" height="19" rx="5" fill="#0f172a"/>
-                    <text x="120" y="135" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-weight="700">Спина к стене, колени 90° — замри</text>
-                </svg>`;
-            case "lsit_bent":
-                return `<svg viewBox="0 0 240 146" class="sab-svg" role="img" aria-label="Схема: колени на весу в упоре (пресс)">
-                    <rect x="38" y="18" width="12" height="92" rx="5" fill="#64748b"/>
-                    <rect x="38" y="58" width="66" height="9" rx="4" fill="#38bdf8"/>
-                    <circle cx="72" cy="28" r="10" fill="#f1f5f9"/>
-                    <line x1="72" y1="38" x2="72" y2="80" stroke="#22c55e" stroke-width="8" stroke-linecap="round"/>
-                    <g class="sab-anim-tuck">
-                        <path d="M72 80 L124 68 L138 92" fill="none" stroke="#f59e0b" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
-                    </g>
-                    <path d="M150 86 L150 56" stroke="#22c55e" stroke-width="3"/><polygon points="145,59 155,59 150,50" fill="#22c55e"/>
-                    <rect x="8" y="122" width="224" height="19" rx="5" fill="#0f172a"/>
-                    <text x="120" y="135" text-anchor="middle" fill="#86efac" font-size="9.5" font-weight="700">Подкрути таз вперёд и держи колени</text>
-                </svg>`;
-            case "forearm_hang":
-                return `<svg viewBox="0 0 240 146" class="sab-svg" role="img" aria-label="Схема: удержание предплечий на турнике">
-                    <rect x="24" y="24" width="192" height="9.5" rx="4.5" fill="#38bdf8"/>
-                    <g class="sab-anim-scap">
-                        <line x1="84" y1="28" x2="84" y2="98" stroke="#e2e8f0" stroke-width="11" stroke-linecap="round"/>
-                        <line x1="156" y1="28" x2="156" y2="98" stroke="#e2e8f0" stroke-width="11" stroke-linecap="round"/>
-                        <rect x="70" y="17" width="28" height="20" rx="6" fill="#22c55e"/>
-                        <rect x="142" y="17" width="28" height="20" rx="6" fill="#22c55e"/>
-                    </g>
-                    <rect x="8" y="122" width="224" height="19" rx="5" fill="#0f172a"/>
-                    <text x="120" y="135" text-anchor="middle" fill="#86efac" font-size="9.5" font-weight="700">Сжимай трубу плотно, мизинец включён</text>
-                </svg>`;
-            default:
-                return "";
-        }
-    }
+    // Все упражнения с живыми картинками/GIF в assets/ex/ (пользовательские видео из .tankmon всегда главнее!)
+    const MEDIA_ASSET_FILES = new Set([
+        "pullup_narrow.gif",
+        "pullup_chin.gif",
+        "pullup_real.gif",
+        "scap_hang.gif",
+        "dip_bars.gif",
+        "wall_sit.gif",
+        "lsit_knee.gif",
+        "walk_real.gif",
+        "grip_cornix.jpg",
+        "finger_extensor.jpg",
+        "grip_donut.jpg",
+        "gyroball.gif"
+    ]);
 
     function deloadSets(base) {
         return Math.max(1, Math.round(Math.max(1, Number(base) || 1) * 0.6));
@@ -353,8 +151,8 @@
                 title: "1. Верхняя точка (подбородок над трубой)",
                 target: deload ? "1–2 раза × 3–5 с удержания" : (isM1Early ? "2 раза × 5 с" : "2–3 раза × 6–8 с"),
                 timedSec: 5,
-                mediaType: "svg",
-                mediaKey: "kav_pos_1_top",
+                mediaType: "asset",
+                mediaFile: "pullup_narrow.gif",
                 cue: "Встань на устойчивый стул, подбородок выше трубы — замри и держи. Если пока тяжело 5 секунд: слегка помогай себе носочком, стоя на стуле, снимай часть веса.",
                 painSwap: "Если плечо ноет сильнее 2 из 10 — скидывай на мягкий вис или тягу к животу в наклоне с гантелями/палкой."
             },
@@ -363,8 +161,8 @@
                 title: "2. Голова/темя снизу у перекладины",
                 target: deload ? "1–2 раза × 3–5 с" : "2 раза × 5 с",
                 timedSec: 5,
-                mediaType: "svg",
-                mediaKey: "kav_pos_2_crown",
+                mediaType: "asset",
+                mediaFile: "pullup_chin.gif",
                 cue: "Опустись чуть ниже, чтобы темя было возле трубы, потом плавно вниз. До потолка 34 см — не дёргай головой вверх!",
                 painSwap: "Болит плечо — не терпи, переключись на тягу к животу в наклоне с палкой или гантелями."
             },
@@ -373,8 +171,8 @@
                 title: "3. Середина (локти слегка согнуты)",
                 target: deload ? "1–2 раза × 3–5 с" : "2 раза × 5–6 с",
                 timedSec: 5,
-                mediaType: "svg",
-                mediaKey: "kav_pos_3_mid",
+                mediaType: "asset",
+                mediaFile: "pullup_real.gif",
                 cue: "Самая тяжёлая точка старта! Не болтайся как сопля — ноги чуть вперёд, пресс и жопу напряги, держи и плавно вниз.",
                 painSwap: "При боли в плече > 2 из 10 — пропусти и сделай тягу к животу в наклоне."
             },
@@ -383,15 +181,50 @@
                 title: "4. Вис на прямых руках (плечи вниз от ушей)",
                 target: deload ? "1–2 раза × 8–10 с" : (isM1Early ? "2 раза × 10–15 с" : (isM2 ? "2–3 раза × 20–30 с" : "3 раза × 30–45 с")),
                 timedSec: isM3 ? 45 : (isM2 ? 25 : 15),
-                mediaType: "svg",
-                mediaKey: "kav_pos_4_scap",
+                mediaType: "asset",
+                mediaFile: "scap_hang.gif",
                 cue: "Висишь на прямых руках, плечи опускаешь вниз от ушей и сводишь лопатки — держи, потом мягко отпускаешь.",
                 painSwap: "Тянет плечо — слегка подставь ноги на стул и сними часть веса."
             }
         ];
         const orderedChair = orderLabel === "4→3→2→1" ? [...chairPositions].reverse() : chairPositions;
 
+        const dailySquatEx = {
+            id: "kav_old_squat_3313",
+            altMediaId: "squat_neumyvakin",
+            title: "Приседания (Неумывакин-гибрид · каждый день)",
+            target: deload ? "2×8 плавно (каждый день, по самочувствию)" : (isM1Early ? "3×10 до колен · 3-3-1-3 (каждый день)" : (isM1Late ? "4×10 (каждый день)" : "5×10–12 (каждый день)")),
+            timedSec: 0,
+            mediaType: "webp",
+            mediaKey: "squat_bw",
+            cue: "Выполнимо каждый день! Стопы вместе, руки на опоре на уровне пупка, отклон назад, голени вперёд не уходят. Темп: 3 с вниз — 3 с пауза — 1 с вверх — 3 с пауза.",
+            painSwap: "Ноет колено или мало сил — уменьшай глубину и темп, держись за опору."
+        };
+
+        const dailyJeffEx = {
+            id: "kav_daily_jeff",
+            title: "Джефф: суглобы + сколиоз + пресс (каждый день)",
+            target: "5–10 мин суглобы + сколиоз → 10 мин пауза → 10 мин пресс",
+            timedSec: 600,
+            mediaType: "custom_only",
+            cue: "Ежедневный блок Джеффа. Прикрепи своё короткое видео или GIF кнопкой ниже (поддерживаются ролики до 60 сек / 100 МБ).",
+            painSwap: "Тянет спину или плечо — снижай амплитуду, без резких движений."
+        };
+
+        const dailyMoriartyEx = {
+            id: "kav_daily_moriarty",
+            title: "Мориарти: дыхание и медитация (каждый день)",
+            target: "10–15 мин спокойно (после паузы 20 мин)",
+            timedSec: 600,
+            mediaType: "custom_only",
+            cue: "Ежедневное спокойное дыхание и медитация по протоколу Мориарти перед коллагеном и душем. Можешь прикрепить свой видео-разбор или GIF (до 60 сек).",
+            painSwap: "Кружится голова — дыши естественно через нос без длинных задержек."
+        };
+
         const dayAExercises = [
+            dailySquatEx,
+            dailyJeffEx,
+            dailyMoriartyEx,
             ...orderedChair,
             {
                 id: "kav_pullup_par_17",
@@ -438,8 +271,8 @@
                 title: "Предплечья на турнике (укрепление хвата)",
                 target: deload ? "1×15 с" : "2×20–30 с",
                 timedSec: 25,
-                mediaType: "svg",
-                mediaKey: "forearm_hang",
+                mediaType: "asset",
+                mediaFile: "scap_hang.gif",
                 cue: "Сжимай перекладину всей ладонью с мизинцем. Ставь строго в самом конце тяги!",
                 painSwap: "Устали кисти — скидывай на резинку-паутинку."
             }] : []),
@@ -458,8 +291,8 @@
                 title: "Хват (строго в конце!): кистевой эспандер Корникс ~32 кг",
                 target: deload ? "1×12 на руку" : "2×15–20 на руку (1-2-3)",
                 timedSec: 0,
-                mediaType: "svg",
-                mediaKey: "cornix",
+                mediaType: "asset",
+                mediaFile: "grip_cornix.jpg",
                 cue: "Делай только после турника! Правая рука чуть легче, без боли в костяшках.",
                 painSwap: "Ноет кисть — снизь усилие или отдохни."
             },
@@ -468,8 +301,8 @@
                 title: "Хват (в конце): резинка-паутинка (разгибание пальцев)",
                 target: deload ? "2×15" : "3×20–25 на руку",
                 timedSec: 0,
-                mediaType: "svg",
-                mediaKey: "extensor",
+                mediaType: "asset",
+                mediaFile: "finger_extensor.jpg",
                 cue: "Широко раскрывай пальцы (короткая мини-резинка на пальцы тоже подходит), потом плавно своди.",
                 painSwap: "Безопасное движение — просто уменьши число повторов."
             },
@@ -478,8 +311,8 @@
                 title: "Хват (в конце): кольцо-пончик ~30 кг (замри и держи)",
                 target: deload ? "2×15 с" : "3×20–30 с (≤2 раз в неделю)",
                 timedSec: 25,
-                mediaType: "svg",
-                mediaKey: "donut",
+                mediaType: "asset",
+                mediaFile: "grip_donut.jpg",
                 cue: "Сжал и просто замри и держи. Не жми максимум каждый день — давай связкам 2–3 дня отдыха.",
                 painSwap: "Тянет предплечье — оставь только паутинку."
             },
@@ -488,8 +321,8 @@
                 title: "Хват для давления: Корникс ~10 кг (замри и держи)",
                 target: "4×2 мин по очереди (3 р/нед после замеров)",
                 timedSec: 120,
-                mediaType: "svg",
-                mediaKey: "cornix",
+                mediaType: "asset",
+                mediaFile: "grip_cornix.jpg",
                 cue: "Мягкое усилие ~30% (10 кг). Дыши ровно, не задерживай дыхание!",
                 painSwap: "Устала кисть — сократи до 60–90 с."
             }] : []),
@@ -498,8 +331,8 @@
                 title: "Хват (самый финал): шар-гиробол",
                 target: deload ? "2×45 с" : "3×60–90 с на руку",
                 timedSec: 60,
-                mediaType: "svg",
-                mediaKey: "gyroball",
+                mediaType: "asset",
+                mediaFile: "gyroball.gif",
                 cue: "Крути кистью по кругу в самом конце тренировки, когда турник уже закрыт!",
                 painSwap: "Жжёт кисть раньше времени — останови секундомер и запиши факт."
             },
@@ -516,6 +349,9 @@
         ];
 
         const dayBExercises = [
+            dailySquatEx,
+            dailyJeffEx,
+            dailyMoriartyEx,
             {
                 id: "kav_old_pushup",
                 title: "Отжимания от пола",
@@ -541,8 +377,8 @@
                 title: "Упор на брусьях (просто замри и держи)",
                 target: deload ? "2×10–15 с" : (isM1Early ? "2–3×15–20 с" : "3×25–35 с"),
                 timedSec: 20,
-                mediaType: "svg",
-                mediaKey: "kav_pos_4_scap",
+                mediaType: "asset",
+                mediaFile: "dip_bars.gif",
                 cue: "Брусья 60 см. Плечи опусти от ушей, шею не втягивай, корпус плотный — замри и держи.",
                 painSwap: "Если даже в упоре больно — убери брусья, делай жим на полу."
             },
@@ -569,16 +405,9 @@
         ];
 
         const dayCExercises = [
-            {
-                id: "kav_old_squat_3313",
-                title: "Приседания в медленном темпе 3-3-1-3",
-                target: deload ? "2×8 плавно" : (isM1Early ? "3×10 до колен" : (isM1Late ? "4×10" : "5×10–12")),
-                timedSec: 0,
-                mediaType: "webp",
-                mediaKey: "squat_bw",
-                cue: "3 сек вниз — 3 пауза — 1 вверх — 3 наверху. Без ударов в коленях, дыхание спокойное.",
-                painSwap: "Ноет колено — уменьшай глубину и темп, держись за опору."
-            },
+            dailySquatEx,
+            dailyJeffEx,
+            dailyMoriartyEx,
             {
                 id: "kav_old_glute_bridge",
                 title: "Подъём таза лёжа на полу",
@@ -614,8 +443,8 @@
                 title: "Стульчик у стены",
                 target: deload ? "2×20 с" : "3×30–45 с",
                 timedSec: 30,
-                mediaType: "svg",
-                mediaKey: "wall_sit",
+                mediaType: "asset",
+                mediaFile: "wall_sit.gif",
                 cue: "Спина плотно прижата к стене, колени ~90°, просто замри и держи.",
                 painSwap: "Если тяжело — присядь чуть выше."
             },
@@ -643,8 +472,8 @@
                 title: "Колени на весу в упоре (пресс)",
                 target: deload ? "1×10 с" : "2×12–20 с",
                 timedSec: 15,
-                mediaType: "svg",
-                mediaKey: "lsit_bent",
+                mediaType: "asset",
+                mediaFile: "lsit_knee.gif",
                 cue: "Подкрути таз вперёд, колени подтяни и держи на весу, поясницу не прогибай.",
                 painSwap: "Держи столько, сколько выходит без боли в спине."
             }] : []),
@@ -671,13 +500,16 @@
         ];
 
         const dayRestExercises = [
+            dailySquatEx,
+            dailyJeffEx,
+            dailyMoriartyEx,
             {
                 id: "kav_rest_walk",
                 title: "Спокойная ходьба 15 минут + сон и белок",
                 target: "15 мин пешком",
                 timedSec: 900,
-                mediaType: "svg",
-                mediaKey: "kav_pos_4_scap",
+                mediaType: "asset",
+                mediaFile: "walk_real.gif",
                 cue: "Сегодня законный отдых! Не лезь на турник, лучше выспись, добери белок и разомни ноги ходьбой.",
                 painSwap: "Нет сил идти далеко — просто потянись дома и попей воды."
             },
@@ -694,13 +526,13 @@
         ];
 
         return [
-            { key: "day_b", title: "Понедельник — Грудь, плечи и отжимания", subtitle: "отжимания · жим на полу · упор на брусьях · брусья до 90° при 0 боли", exercises: dayBExercises },
-            { key: "day_c", title: "Вторник — Ноги, приседания и пресс", subtitle: "приседания 3-3-1-3 · подъём таза · наклон с гантелями · стульчик · пресс", exercises: dayCExercises },
-            { key: "day_wed_rest", title: "Среда — Отдых и лёгкая разминка", subtitle: "сон · белок 125–150 г · ходьба 15 минут · лёгкая осанка", exercises: dayRestExercises },
-            { key: "day_a", title: `Четверг — Спина, турник и кисти (${orderLabel})`, subtitle: "4 ступени со стулом · подтягивания · тяга к животу · кисти в конце", exercises: dayAExercises },
-            { key: "day_fri", title: `Пятница — Спина, турник и кисти (добивка, ${orderLabel})`, subtitle: "турник / добивка спины и кистей · все сегодняшние отметки видны здесь", exercises: dayAExercises },
-            { key: "day_sat_rest", title: "Суббота — Отдых и разминка спины", subtitle: "прогиб спины на четвереньках · лёгкая ходьба · восстановление", exercises: dayRestExercises },
-            { key: "day_rest", title: "Воскресенье — Отдых и восстановление", subtitle: "сон · белок 125–150 г · замер талии · восстановление связок", exercises: dayRestExercises }
+            { key: "day_b", title: "Понедельник — Грудь, плечи и отжимания", subtitle: "приседания 3-3-1-3 · отжимания · жим на полу · упор на брусьях", exercises: dayBExercises },
+            { key: "day_c", title: "Вторник — Ноги, приседания и пресс", subtitle: "приседания 3-3-1-3 (каждый день) · подъём таза · стульчик · пресс", exercises: dayCExercises },
+            { key: "day_wed_rest", title: "Среда — Отдых + приседания", subtitle: "приседания 3-3-1-3 · сон · белок 125–150 г · ходьба 15 минут", exercises: dayRestExercises },
+            { key: "day_a", title: `Четверг — Спина, турник и кисти (${orderLabel})`, subtitle: "приседания 3-3-1-3 · 4 ступени со стулом · подтягивания · кисти в конце", exercises: dayAExercises },
+            { key: "day_fri", title: `Пятница — Спина, турник и кисти (добивка, ${orderLabel})`, subtitle: "приседания 3-3-1-3 · турник / добивка спины и кистей", exercises: dayAExercises },
+            { key: "day_sat_rest", title: "Суббота — Отдых, разминка и приседания", subtitle: "приседания 3-3-1-3 · прогиб спины на четвереньках · лёгкая ходьба", exercises: dayRestExercises },
+            { key: "day_rest", title: "Воскресенье — Отдых + приседания", subtitle: "приседания 3-3-1-3 · сон · белок · замер талии · восстановление связок", exercises: dayRestExercises }
         ];
     }
 
@@ -760,13 +592,32 @@
         exSwRunningId = null;
     }
 
-    function renderMediaHtml(ex) {
+    function resolveExerciseMediaEntry(ex) {
+        const candidates = [ex.id, ex.altMediaId].filter(Boolean);
         let customUrl = "";
+        let customOwnerId = "";
         try {
-            if (window.AndroidBridge && window.AndroidBridge.hasExerciseMedia && window.AndroidBridge.hasExerciseMedia(ex.id)) {
-                customUrl = window.AndroidBridge.getExerciseMediaUrl(ex.id) || "";
+            if (window.AndroidBridge && window.AndroidBridge.hasExerciseMedia) {
+                for (const cid of candidates) {
+                    if (window.AndroidBridge.hasExerciseMedia(cid)) {
+                        const u = window.AndroidBridge.getExerciseMediaUrl(cid) || "";
+                        if (u) {
+                            customUrl = u;
+                            customOwnerId = cid;
+                            break;
+                        }
+                    }
+                }
             }
         } catch (_) {}
+        return {
+            customUrl,
+            customOwnerId: customOwnerId || ex.altMediaId || ex.id
+        };
+    }
+
+    function renderMediaHtml(ex) {
+        const { customUrl, customOwnerId } = resolveExerciseMediaEntry(ex);
 
         let mediaInner = "";
         let badgeTxt = "";
@@ -778,10 +629,13 @@
             badgeTxt = isVideo ? "Своё видео (в .tankmon)" : "Свой файл (в .tankmon)";
         } else if (ex.mediaType === "webp" && MEDIA_WEBP_KEYS.has(ex.mediaKey)) {
             mediaInner = `<img id="sabActiveFrameImg" data-webp-key="${escapeHtml(ex.mediaKey)}" src="ex/${escapeHtml(ex.mediaKey)}_0.webp" alt="${escapeHtml(ex.title)}" class="sab-media-img">`;
-            badgeTxt = "Анимация 2 кадра";
+            badgeTxt = "Анимация 2 кадра (можно свой файл)";
+        } else if (ex.mediaType === "asset" && ex.mediaFile && MEDIA_ASSET_FILES.has(ex.mediaFile)) {
+            mediaInner = `<img src="ex/${escapeHtml(ex.mediaFile)}" alt="${escapeHtml(ex.title)}" class="sab-media-img">`;
+            badgeTxt = /\.gif$/i.test(ex.mediaFile) ? "Гиф-показ (можно свой файл)" : "Фото-показ (можно свой файл)";
         } else {
-            mediaInner = buildInlineSvg(ex.mediaKey);
-            badgeTxt = "Схема 2 фазы (можно свой файл)";
+            mediaInner = `<div class="text-xs text-muted" style="padding:14px; text-align:center;">🎬 Прикрепи своё видео или GIF (до 60 сек / 100 МБ) кнопкой ниже</div>`;
+            badgeTxt = "Своё видео/GIF (до 60 сек · в .tankmon)";
         }
 
         const hasCustom = Boolean(customUrl);
@@ -791,8 +645,8 @@
                 <div class="sab-media-foot">
                     <span class="text-xs text-muted">${badgeTxt}</span>
                     <div class="flex gap-1">
-                        <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabPickCustomMedia('${escapeHtml(ex.id)}')">📎 Свой файл</button>
-                        ${hasCustom ? `<button type="button" class="btn btn-danger btn-xs sab-touch-btn" onclick="sabClearCustomMedia('${escapeHtml(ex.id)}')" aria-label="Сбросить свой файл">✕</button>` : ""}
+                        <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabPickCustomMedia('${escapeHtml(customOwnerId)}')">📎 Свой файл</button>
+                        ${hasCustom ? `<button type="button" class="btn btn-danger btn-xs sab-touch-btn" onclick="sabClearCustomMedia('${escapeHtml(customOwnerId)}')" aria-label="Сбросить свой файл">✕</button>` : ""}
                     </div>
                 </div>
             </div>
@@ -1072,6 +926,21 @@
                     activeCount
                 );
             }
+            if (!isCustomDate && (exId === "kav_daily_jeff" || exId === "kav_daily_moriarty")) {
+                const tag = exId === "kav_daily_jeff" ? "jeff" : "moriarty";
+                if (!AppState.dailyComment || AppState.dailyComment.day !== today) {
+                    AppState.dailyComment = {
+                        day: today,
+                        text: "",
+                        doneTags: [],
+                        updatedAtTime: "",
+                        skipCompleted: AppState.dailyComment?.skipCompleted !== false
+                    };
+                }
+                if (!Array.isArray(AppState.dailyComment.doneTags)) AppState.dailyComment.doneTags = [];
+                if (!AppState.dailyComment.doneTags.includes(tag)) AppState.dailyComment.doneTags.push(tag);
+                if (window.renderDailyCommentUI) window.renderDailyCommentUI();
+            }
         }
 
         if ((dayKey === "day_a" || dayKey === "day_fri") && status === "done" && !prev && (exId === "kav_pullup_par_17" || exId === "kav_pos_4_scap" || exId === "kav_pos_1_top")) {
@@ -1214,13 +1083,16 @@
             }
         } catch (_) {}
         window.renderSabProgramUI();
-        window.showToast && window.showToast("↩ Возвращена встроенная анимация/схема");
+        if (window.renderWorkoutPlanUI) window.renderWorkoutPlanUI();
+        if (window.renderCustomExercisesUI) window.renderCustomExercisesUI();
+        window.showToast && window.showToast("↩ Возвращена встроенная анимация/гифка");
     };
 
     window.onExerciseMediaUpdated = () => {
         window.renderSabProgramUI();
+        if (window.renderWorkoutPlanUI) window.renderWorkoutPlanUI();
         if (window.renderCustomExercisesUI) window.renderCustomExercisesUI();
-        window.showToast && window.showToast("🎬 Видео/файл прикреплён и попадёт в .tankmon!");
+        window.showToast && window.showToast("🎬 Видео/гифка прикреплена и попадёт в .tankmon!");
     };
 
     window.onExerciseMediaError = (msg) => {

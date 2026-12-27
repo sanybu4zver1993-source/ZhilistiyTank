@@ -6958,7 +6958,7 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(sabJs.contains("Колени на весу в упоре (пресс)"))
     org.junit.Assert.assertTrue(sabJs.contains("Тяга к животу в наклоне"))
 
-    // 5. Core UX features + 2-phase chair SVGs
+    // 5. Core UX features + real GIF/photo chair & grip media (replacing stick-figure SVGs)
     org.junit.Assert.assertTrue(sabJs.contains("sabGlobalSwClock"))
     org.junit.Assert.assertTrue(sabJs.contains("Разгрузочная неделя (−40% подходов"))
     org.junit.Assert.assertTrue(sabJs.contains("1→2→3→4"))
@@ -6968,9 +6968,8 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(sabJs.contains("Пропустил / Заменить"))
     org.junit.Assert.assertTrue(sabJs.contains("pickExerciseMedia"))
     org.junit.Assert.assertTrue(sabJs.contains("shiftVikaWorkoutCyclePlusOne"))
-    org.junit.Assert.assertTrue(sabJs.contains("ФАЗА 1:"))
-    org.junit.Assert.assertTrue(sabJs.contains("ФАЗА 2:"))
-    org.junit.Assert.assertTrue(sabJs.contains("СТУЛ"))
+    org.junit.Assert.assertTrue(sabJs.contains("MEDIA_ASSET_FILES"))
+    org.junit.Assert.assertTrue(sabJs.contains("стул"))
 
     // 6. Free Open-Meteo Air Quality telemetry + smart comfort metrics
     org.junit.Assert.assertTrue(html.contains("id=\"airQualityBadge\""))
@@ -7787,6 +7786,62 @@ class ExampleRobolectricTest {
       MonolithBackupManager.testKdfIterationsOverride = prevIter
       sampleExVideo.delete()
     }
+  }
+
+  @Test
+  fun dailySquatsAndRealExerciseMedia_replaceStickFigures_preserveUserMedia() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+    val sabJs = context.assets.open("sab_program.js").bufferedReader().use { it.readText() }
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+
+    // 1. Zero stick-figure / vector SVG "коляки-маляки" remain in sab_program.js
+    org.junit.Assert.assertFalse("sab_program.js must not contain vector stick-figure SVGs", sabJs.contains("<svg"))
+    org.junit.Assert.assertFalse(sabJs.contains("<circle cx="))
+    org.junit.Assert.assertFalse(sabJs.contains("mediaType: \"svg\""))
+
+    // 2. Every bundled mediaFile referenced in sab_program.js exists inside assets/ex/
+    val referencedAssets = Regex("""mediaFile:\s*"([^"]+)"""").findAll(sabJs).map { it.groupValues[1] }.toSet()
+    org.junit.Assert.assertTrue("Expected real GIF/photo assets in sab_program.js", referencedAssets.size >= 10)
+    val exAssetFiles = (context.assets.list("ex") ?: emptyArray()).toSet()
+    referencedAssets.forEach { fileName ->
+      org.junit.Assert.assertTrue("Missing asset ex/$fileName", exAssetFiles.contains(fileName))
+    }
+
+    // 3. User's .tankmon custom exercise media always overrides fallback demo GIF/photo
+    val customPriorityIdx = sabJs.indexOf("window.AndroidBridge.hasExerciseMedia")
+    val fallbackAssetIdx = sabJs.indexOf("ex.mediaType === \"asset\"")
+    org.junit.Assert.assertTrue(customPriorityIdx > 0 && fallbackAssetIdx > customPriorityIdx)
+
+    // 4. Daily Neumyvakin squats available across every day + dedicated GIF upload slot in squatPlanCard
+    org.junit.Assert.assertTrue(appJs.contains("ДНИ: Каждый день"))
+    org.junit.Assert.assertTrue(appJs.contains("id: \"sab_squat_daily\""))
+    org.junit.Assert.assertTrue(sabJs.contains("const dailySquatEx ="))
+    org.junit.Assert.assertTrue(sabJs.contains("altMediaId: \"squat_neumyvakin\""))
+    org.junit.Assert.assertTrue(html.contains("id=\"squatMediaPreviewBox\""))
+    org.junit.Assert.assertTrue(html.contains("white-space:nowrap;"))
+    org.junit.Assert.assertTrue(cnsJs.contains("squatMediaPreviewBox"))
+    org.junit.Assert.assertTrue(cnsJs.contains("sabPickCustomMedia"))
+    org.junit.Assert.assertFalse(html.contains("Фотограф"))
+
+    // 5. Jeff, Moriarty, and Trenya removed from dailyDoneChips; Jeff & Moriarty moved into daily workouts with custom video slots; 30-60s (100MB) cap supported
+    val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+    val chipsBlock = aiJs.substringAfter("const DAILY_DONE_CHIPS = [").substringBefore("];")
+    org.junit.Assert.assertFalse("Джефф button must be removed from dailyDoneChips", chipsBlock.contains("🦴 Джефф"))
+    org.junit.Assert.assertFalse("Мориарти button must be removed from dailyDoneChips", chipsBlock.contains("🌬️ Мориарти"))
+    org.junit.Assert.assertFalse("Треня button must be removed from dailyDoneChips", chipsBlock.contains("🏋️ Треня"))
+    org.junit.Assert.assertTrue(chipsBlock.contains("☀️ Встал"))
+    org.junit.Assert.assertTrue(chipsBlock.contains("🦵 Микулин"))
+    org.junit.Assert.assertTrue(sabJs.contains("const dailyJeffEx ="))
+    org.junit.Assert.assertTrue(sabJs.contains("const dailyMoriartyEx ="))
+    org.junit.Assert.assertTrue(appJs.contains("id: \"kav_daily_jeff\""))
+    org.junit.Assert.assertTrue(appJs.contains("id: \"kav_daily_moriarty\""))
+    org.junit.Assert.assertTrue(appJs.contains("dailyJeffMoriartySeededV1"))
+    org.junit.Assert.assertTrue(html.contains("Джефф: суглобы + сколиоз + пресс (каждый день)"))
+    org.junit.Assert.assertTrue(html.contains("Мориарти: дыхание и медитация (каждый день)"))
+    org.junit.Assert.assertTrue(MainActivity.MAX_EXERCISE_MEDIA_BYTES >= 100L * 1024L * 1024L)
+    org.junit.Assert.assertTrue(MainActivity.MAX_EXERCISE_VIDEO_DURATION_MS >= 60_000L)
   }
 }
 

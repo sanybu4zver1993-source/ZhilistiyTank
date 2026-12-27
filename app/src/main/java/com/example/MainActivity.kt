@@ -717,7 +717,7 @@ class MainActivity : ComponentActivity() {
                     val dir = File(noBackupFilesDir, "ex_media").apply { mkdirs() }
                     val temp = File(dir, "$safeId.tmp")
                     tmpFile = temp
-                    val maxBytes = 25L * 1024L * 1024L
+                    val maxBytes = MAX_EXERCISE_MEDIA_BYTES
                     contentResolver.openInputStream(uri)?.use { input ->
                         FileOutputStream(temp).use { output ->
                             val buf = ByteArray(16 * 1024)
@@ -727,7 +727,7 @@ class MainActivity : ComponentActivity() {
                                 if (r <= 0) break
                                 total += r
                                 if (total > maxBytes) {
-                                    errorMessage = "Файл больше 25 МБ — обрежь или сожми короткий ролик"
+                                    errorMessage = "Файл больше 100 МБ — обрежь или сожми ролик"
                                     throw IllegalStateException(errorMessage)
                                 }
                                 output.write(buf, 0, r)
@@ -764,6 +764,13 @@ class MainActivity : ComponentActivity() {
                         BitmapFactory.decodeFile(temp.absolutePath, opts)
                         if (opts.outWidth <= 0 || opts.outHeight <= 0 || opts.outWidth > 4096 || opts.outHeight > 4096) {
                             errorMessage = "Картинка повреждена или больше 4096×4096"
+                            return@runCatching false
+                        }
+                    } else if (ext == "mp4" || ext == "webm") {
+                        val durationMs = extractExerciseVideoDurationMs(temp)
+                        if (durationMs > MAX_EXERCISE_VIDEO_DURATION_MS) {
+                            val sec = durationMs / 1000L
+                            errorMessage = "Видео ${sec} сек длиннее 65 сек — обрежь ролик до 60 сек"
                             return@runCatching false
                         }
                     }
@@ -2046,6 +2053,21 @@ class MainActivity : ComponentActivity() {
                 return false
             }
             return (nowElapsedMs - backgroundedAtMs) >= autoLockSec * 1000L
+        }
+
+        internal const val MAX_EXERCISE_MEDIA_BYTES = 100L * 1024L * 1024L
+        internal const val MAX_EXERCISE_VIDEO_DURATION_MS = 65_000L
+
+        internal fun extractExerciseVideoDurationMs(file: File): Long {
+            return runCatching {
+                val mmr = android.media.MediaMetadataRetriever()
+                try {
+                    mmr.setDataSource(file.absolutePath)
+                    mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                } finally {
+                    runCatching { mmr.release() }
+                }
+            }.getOrDefault(0L)
         }
 
         internal const val BACKUP_SHARE_DIR_NAME = "backup_share"

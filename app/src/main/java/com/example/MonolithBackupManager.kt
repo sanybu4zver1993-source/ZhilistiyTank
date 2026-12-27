@@ -52,7 +52,7 @@ object MonolithBackupManager {
     private const val STAGING_ROOT_NAME = "monolith_backup_staging"
     private const val MAX_ZIP_ENTRIES = 2_000
     private const val MAX_SINGLE_ENTRY_BYTES = 256L * 1024L * 1024L // 256 MB cap per video/media
-    private const val MAX_TOTAL_EXTRACT_BYTES = 512L * 1024L * 1024L // 512 MB cap total
+    private const val MAX_TOTAL_EXTRACT_BYTES = 1024L * 1024L * 1024L // 1 GB cap total
 
     private val SAFE_FILE_NAME_REGEX = Regex("^[a-zA-Z0-9._-]{1,128}$")
     private val SAFE_ID_REGEX = Regex("^[a-zA-Z0-9_-]{3,64}$")

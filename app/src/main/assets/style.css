@@ -2351,6 +2351,7 @@ html, body, #app-shell, .main-content, .module {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
 }
 

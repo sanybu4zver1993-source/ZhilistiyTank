@@ -7678,13 +7678,10 @@ const DAILY_DONE_CHIPS = [
     { key: "wake", label: "☀️ Встал", fullName: "Встал" },
     { key: "water", label: "💧 Вода", fullName: "Вода" },
     { key: "mikulin", label: "🦵 Микулин", fullName: "Микулин 120" },
-    { key: "jeff", label: "🦴 Джефф", fullName: "Джефф (сугл+скол+пресс)" },
-    { key: "moriarty", label: "🌬️ Мориарти", fullName: "Мориарти" },
     { key: "collagen", label: "💊 Коллаген+C", fullName: "Коллаген + Вит C" },
     { key: "shower", label: "🚿 Душ 20м", fullName: "Душ 20м" },
     { key: "breakfast", label: "🍳 Завтрак", fullName: "Завтрак" },
     { key: "lunch", label: "🍗 Обед", fullName: "Обед" },
-    { key: "workout", label: "🏋️ Треня", fullName: "Тренировка" },
     { key: "dinner", label: "🥗 Ужин", fullName: "Ужин" }
 ];
 

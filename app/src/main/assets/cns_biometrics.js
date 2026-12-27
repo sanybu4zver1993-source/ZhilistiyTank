@@ -1572,7 +1572,49 @@ window.renderWorkoutPlanUI = () => {
     const isDeload = (AppState.bodyBattery ?? 85) <= 20;
     const t = getSquatTargetForWeek(wp.currentWeek, isDeload);
     if (targetEl) {
-        targetEl.innerText = `Цель: ${t.sets} × ${t.reps} (${t.depth}) · Темп 3-3-1-3 · Отдых 2 мин`;
+        targetEl.innerText = `Цель: ${t.sets} × ${t.reps} (${t.depth}) · Каждый день · Темп 3-3-1-3 · Отдых 2 мин`;
+    }
+
+    const squatMediaBox = document.getElementById("squatMediaPreviewBox");
+    if (squatMediaBox) {
+        const candidates = ["squat_neumyvakin", "kav_old_squat_3313"];
+        let customUrl = "";
+        let ownerId = "squat_neumyvakin";
+        try {
+            if (window.AndroidBridge && window.AndroidBridge.hasExerciseMedia) {
+                for (const cid of candidates) {
+                    if (window.AndroidBridge.hasExerciseMedia(cid)) {
+                        const u = window.AndroidBridge.getExerciseMediaUrl(cid) || "";
+                        if (u) {
+                            customUrl = u;
+                            ownerId = cid;
+                            break;
+                        }
+                    }
+                }
+            }
+        } catch (_) {}
+        const isVideo = customUrl && /\.(mp4|webm|mov|m4v)(\?|$)/i.test(customUrl);
+        const mediaInner = customUrl
+            ? (isVideo
+                ? `<video src="${escapeHtml(customUrl)}" autoplay loop muted playsinline controls class="sab-media-img"></video>`
+                : `<img src="${escapeHtml(customUrl)}" alt="Приседания Неумывакина" class="sab-media-img">`)
+            : `<img src="ex/squat_bw_0.webp" alt="Приседания Неумывакина" class="sab-media-img">`;
+        const badgeLabel = customUrl
+            ? (isVideo ? "Своё видео (в .tankmon)" : "Своя гифка/файл (в .tankmon)")
+            : "Демо (можно свою гифку/видео)";
+        squatMediaBox.innerHTML = `
+            <div class="sab-media-box">
+                <div class="sab-media-stage" style="min-height:108px; max-height:190px;">${mediaInner}</div>
+                <div class="sab-media-foot">
+                    <span class="text-xs text-muted">${badgeLabel}</span>
+                    <div class="flex gap-1">
+                        <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabPickCustomMedia('${escapeHtml(ownerId)}')">🎬 Своя гифка</button>
+                        ${customUrl ? `<button type="button" class="btn btn-danger btn-xs sab-touch-btn" onclick="sabClearCustomMedia('${escapeHtml(ownerId)}')" aria-label="Сбросить свой файл">✕</button>` : ""}
+                    </div>
+                </div>
+            </div>
+        `;
     }
 
     const hintBox = document.getElementById("workoutOverloadHintBox");

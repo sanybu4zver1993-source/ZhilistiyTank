@@ -1195,6 +1195,9 @@
                                         <option value="Хват (после SAB): Корникс ~32 кг (1-2-3)|2|15–20">Хват: Корникс ~32 кг (2×15–20)</option>
                                         <option value="Хват (после SAB): Паутинка (разгибатели)|3|20–25">Хват: Паутинка (3×20–25)</option>
                                         <option value="Хват (после SAB): Пончик ~30 кг (держи)|3|20–30с">Хват: Пончик ~30 кг (3×20–30с)</option>
+                                        <option value="Приседания (Неумывакин-гибрид · каждый день)|3|10">Приседания Неумывакина (каждый день · 3×10, темп 3-3-1-3)</option>
+                                        <option value="Джефф: суглобы + сколиоз + пресс (каждый день)|2|10м+10м">Джефф: суглобы + сколиоз + пресс (каждый день)</option>
+                                        <option value="Мориарти: дыхание и медитация (каждый день)|1|10–15м">Мориарти: дыхание и медитация (каждый день)</option>
                                         <option value="Хват для давления: Корникс ~10 кг (держи)|4|2 мин">Давление: Корникс ~10 кг (4×2 мин)</option>
                                     </select>
                                     <input type="text" id="customExName" placeholder="Напр: Отжимания / Подтягивания / Планка">
@@ -1272,17 +1275,18 @@
 
                     <div id="squatPlanCard" class="card flex-col gap-2 mb-2" style="border-color:rgba(3,218,198,0.4);">
                         <div class="flex justify-between align-center gap-2">
-                            <h3 style="margin:0;">🦵 Приседания (Неумывакин-гибрид)</h3>
-                            <span id="squatWeekLabel" class="badge-pill">Неделя 1</span>
+                            <h3 style="margin:0; min-width:0; flex:1;">🦵 Приседания (Неумывакин-гибрид · каждый день)</h3>
+                            <span id="squatWeekLabel" class="badge-pill" style="flex-shrink:0; white-space:nowrap;">Неделя 1</span>
                         </div>
                         <div class="card bg-dark flex-col gap-2 text-center" style="padding:10px; border-color:rgba(0,229,255,0.35);">
-                            <div id="squatPacerTargetText" class="text-xs text-primary font-bold">Цель: 3 × 10 (полглубины) · Темп 3-3-1-3 · Отдых 2 мин</div>
+                            <div id="squatPacerTargetText" class="text-xs text-primary font-bold">Цель: 3 × 10 (полглубины) · Каждый день · Темп 3-3-1-3 · Отдых 2 мин</div>
                             <div id="squatPacerDisplay" style="font-size:17px; font-family:monospace; font-weight:800; color:var(--text-main);">ГОТОВ · 3-3-1-3</div>
                             <div class="flex gap-2">
                                 <button type="button" id="btnToggleSquatPacer" class="btn btn-primary btn-sm" style="flex:1;" onclick="toggleSquatPacer()">▶ Старт присед 3-3-1-3</button>
                                 <button type="button" id="btnSkipSquatRest" class="btn btn-outline btn-sm" style="width:auto; display:none;" onclick="skipSquatRest()">⏭ Пропустить отдых</button>
                             </div>
                         </div>
+                        <div id="squatMediaPreviewBox"></div>
                         <div class="grid-3 gap-2">
                             <button type="button" class="btn btn-outline btn-sm" onclick="adjustSquatWeek(-1)">−1 нед</button>
                             <button type="button" class="btn btn-outline btn-sm" onclick="adjustSquatWeek(1)">+1 нед</button>
