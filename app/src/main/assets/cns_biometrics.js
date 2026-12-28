@@ -1254,6 +1254,25 @@ window.renderCustomExercisesUI = () => {
     }
     box.innerHTML = list.map(ex => {
         const meta = `${ex.sets}×${escapeHtml(ex.reps || "10")}${ex.note ? " · " + escapeHtml(ex.note) : ""}`;
+        const lowN = String(ex.name || "").toLowerCase();
+        const isStaticEx = /планк|вис|упор|стульчик|гиробол|пончик|эспандер|паутинка|растяж|ходьб|дыхани|медитац|мориарти|джефф|изометр|статик/.test(lowN);
+        let autoTempo = "";
+        if (isStaticEx) {
+            autoTempo = "⏱ Стандартный темп / статика";
+        } else if (/бицепс|сгибани.*гантел/.test(lowN)) {
+            autoTempo = "⏱ Темп: вверх 1с · вниз 3–4с · пауза 1с";
+        } else if (/отжиман|брусь/.test(lowN)) {
+            autoTempo = "⏱ Темп: вниз 3–4с · пауза 1с · вверх 1с";
+        } else if (/присед/.test(lowN)) {
+            autoTempo = "⏱ Темп: вниз 3с · вверх 1с";
+        } else if (/пресс|скручиван|колен.*упор/.test(lowN)) {
+            autoTempo = "⏱ Темп: подъём 1–2с · вниз 2–3с, без рывков";
+        } else if (/штанг|жим|тяга|подтягиван|выпад|наклон|rdl/.test(lowN)) {
+            autoTempo = "⏱ Темп: вниз 3–4с · вверх 1с, без рывков";
+        }
+        const tempoBadge = autoTempo
+            ? `<div class="sab-tempo-box${isStaticEx ? " is-static" : ""}" style="margin-top:4px;">${escapeHtml(autoTempo)}</div>`
+            : "";
         let customUrl = "";
         try {
             if (window.AndroidBridge && window.AndroidBridge.hasExerciseMedia && window.AndroidBridge.hasExerciseMedia(ex.id)) {
@@ -1281,6 +1300,7 @@ window.renderCustomExercisesUI = () => {
                 <div style="width:100%; min-width:0;">
                     <div class="text-sm font-bold" style="word-break:break-word; line-height:1.3;">${escapeHtml(ex.name)}</div>
                     <div class="text-xs text-muted mt-1" style="word-break:break-word;">${meta}</div>
+                    ${tempoBadge}
                 </div>
                 <div class="flex gap-2 align-center" style="width:100%;">
                     <button type="button" class="btn btn-outline btn-sm" style="flex:0 0 48px; width:48px; min-width:48px; min-height:48px; padding:0;" data-ex-media="${escapeHtml(ex.id)}" title="Видео или GIF" aria-label="Прикрепить видео или картинку">🎬</button>
@@ -1480,6 +1500,9 @@ window.logCustomExerciseUI = (id) => {
         kind: matchedTag === "jeff" ? "jeff_complex" : (matchedTag === "moriarty" ? "moriarty" : "custom_exercise"),
         note: `${ex.name} (${detail})${durNote}`
     }, meta.when);
+    if (window.recordExerciseIntoActiveWorkout) {
+        window.recordExerciseIntoActiveWorkout(ex.id, ex.name, "done", detail, ex.note || "");
+    }
     window.calculateRecoveryScore();
     window.renderHeatmap();
     if (matchedTag && window.renderDailyCommentUI) window.renderDailyCommentUI(true);
@@ -1510,6 +1533,9 @@ window.addRep = (intensity = "normal") => {
         kind: "partial_rep",
         note: `Частично / подход (${intensity})${durNote}`
     }, meta.when);
+    if (window.recordExerciseIntoActiveWorkout) {
+        window.recordExerciseIntoActiveWorkout("quick_rep_" + intensity, `Подход (${intensity})`, "partial", durNote.replace(/^\s*·\s*/, "") || "1 подход");
+    }
     window.calculateRecoveryScore();
     window.renderHeatmap();
     if (window.renderDailyStatsLog) window.renderDailyStatsLog();
@@ -1639,7 +1665,7 @@ window.renderWorkoutPlanUI = () => {
     const isDeload = (AppState.bodyBattery ?? 85) <= 20;
     const t = getSquatTargetForWeek(wp.currentWeek, isDeload);
     if (targetEl) {
-        targetEl.innerText = `Цель: ${t.sets} × ${t.reps} (${t.depth}) · Темп 3-3-1-3`;
+        targetEl.innerText = `Цель: ${t.sets} × ${t.reps} (${t.depth}) · Темп: вниз 3с · вверх 1с, без отскоков`;
     }
 
     const squatMediaBox = document.getElementById("squatMediaPreviewBox");
@@ -1851,7 +1877,7 @@ window.logSquatWorkout = () => {
     const targetDay = meta.when.day;
     markWorkoutDayAndDuration(targetDay, meta.durationSec, { partial: false, addExCount: 1 });
     const durNote = meta.durationMin > 0 ? ` · ${meta.durationMin} мин` : "";
-    const note = `Приседания Неумывакина (темп 3-3-1-3 · Неделя ${wk})${durNote}`;
+    const note = `Приседания (вниз 3с · вверх 1с · Неделя ${wk})${durNote}`;
     window.logEvent("workout", {
         date: targetDay,
         time: meta.when.time,
@@ -1860,6 +1886,10 @@ window.logSquatWorkout = () => {
         week: wk,
         note
     }, meta.when);
+    if (window.recordExerciseIntoActiveWorkout) {
+        const sqT = getSquatTargetForWeek(wk, (AppState.bodyBattery ?? 85) <= 20);
+        window.recordExerciseIntoActiveWorkout("kav_old_squat_3313", "Приседания (ежедневно)", "done", `${sqT.sets}×${sqT.reps}`, "Вниз 3 с · вверх 1 с");
+    }
     window.calculateRecoveryScore();
     window.renderHeatmap();
     if (window.renderDailyStatsLog) window.renderDailyStatsLog();
@@ -1872,12 +1902,10 @@ window.logSquatWorkout = () => {
     showToast(`🦵 Засчитано: ${note}${whenTag}`);
 };
 
-// --- Interactive Squat Hybrid Tempo Pacer (3s down -> 3s pause -> 1s up -> 3s pause + 2m rest) ---
+// --- Interactive Squat Tempo Pacer (3s slow down -> 1s fast up + 2m rest) ---
 const SQUAT_TEMPO_STEPS = [
-    { key: "down", label: "⬇️ ВНИЗ", durationMs: 3000, freq: 340 },
-    { key: "hold_low", label: "⏸ ПАУЗА ВНИЗУ", durationMs: 3000, freq: 440 },
-    { key: "up", label: "⬆️ ВВЕРХ", durationMs: 1000, freq: 620 },
-    { key: "hold_top", label: "🧍 ПАУЗА ВВЕРХУ", durationMs: 3000, freq: 500 }
+    { key: "down", label: "⬇️ ВНИЗ (медленно)", durationMs: 3000, freq: 340 },
+    { key: "up", label: "⬆️ ВВЕРХ (быстро)", durationMs: 1000, freq: 620 }
 ];
 const SQUAT_REST_DURATION_MS = 120000;
 
@@ -1889,9 +1917,9 @@ function updateSquatPacerUI() {
     const btnToggle = document.getElementById("btnToggleSquatPacer");
     const btnSkip = document.getElementById("btnSkipSquatRest");
     if (!squatPacerState) {
-        if (dispEl) dispEl.innerText = "ГОТОВ · 3-3-1-3";
+        if (dispEl) dispEl.innerText = "ГОТОВ · 3с↓ / 1с↑";
         if (btnToggle) {
-            btnToggle.innerText = "▶ Старт присед 3-3-1-3";
+            btnToggle.innerText = "▶ Старт присед 3с↓ / 1с↑";
             btnToggle.className = "btn btn-primary btn-sm";
         }
         if (btnSkip) btnSkip.style.display = "none";

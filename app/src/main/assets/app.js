@@ -142,11 +142,10 @@ window.DEFAULT_SQUAT_PLAN_TEXT = `ПРИСЕДАНИЯ: ПЛАН
 - Голени вперёд не уходят
 - Спина прямая
 
-ТЕМП (каждый повтор)
-- Вниз 3 с
-- Пауза внизу 3 с
-- Вверх 1 с (без рывка)
-- Пауза вверху 3 с
+ТЕМП (каждый повтор — без отскоков и раскачки)
+- Вниз: медленно 3 с (негатив)
+- Вверх: быстро/взрывно 1 с (без рывка и раскачки)
+- Общее правило: негатив 3–4 с · пауза внизу 1–2 с (где применимо) · подъём 1 с
 
 ДНИ: Каждый день (выполнимо каждый день, можно делать и по чуть-чуть)
 Отдых между подходами 2 мин
@@ -161,19 +160,19 @@ window.DEFAULT_SQUAT_PLAN_TEXT = `ПРИСЕДАНИЯ: ПЛАН
 - 5 подходов по 10 · До уровня колен
 
 ДАЛЬШЕ (с 5-й недели)
-- Довести до 5×12, затем добавлять отягощение (рюкзак +5 кг) или полную глубину без потери техники и темпа 3-3-1-3.
+- Довести до 5×12, затем добавлять отягощение (рюкзак +5 кг) или полную глубину без потери техники и темпа (вниз 3 с, вверх 1 с).
 
 ПРАВИЛА
 - При ЦНС ≤ 20 или боли в коленях — разгрузочная неделя (чуть скинь подходы, дай мышцам выдохнуть).
 - Дыхание: плавный вдох вниз, спокойный выдох вверх, без рывков.`;
 
-window.DEFAULT_WEEKLY_WORKOUT_TEXT = `Пн: Приседания 3-3-1-3 (каждый день) + Грудь, плечи и отжимания — базовые отжимания и жим с гантелями на полу (локти ~45°) + [SAB 5-в-1] упор на брусьях (просто замри и держи) 2–3×15–20с + опц. отжимания на брусьях не глубже 90° (2–3×5–8, ТОЛЬКО при 0 боли в плече!)
-Вт: Приседания 3-3-1-3 (каждый день) + Ноги и пресс + осанка и кисти — вытяжение позвоночника + кистевой эспандер и шар-гиробол на сухожилия и предплечья + [SAB 5-в-1] подъём согнутых коленей в упоре 2–3×8–10 (подкрути таз вперёд!)
-Ср: Приседания 3-3-1-3 (каждый день) + Отдых/разминка — подъём таза лёжа на полу, стульчик у стены, ходьба 15 мин
-Чт: Приседания 3-3-1-3 (каждый день) + Спина, турник и кисти — [SAB 5-в-1] узкий хват (17 см), обратный хват на бицепс, вис на прямых руках 3×10–15с, тяга к животу 2×12–15; хват: Корникс ~32кг, паутинка, пончик ~30кг, шар-гиробол 3×60–90с
-Пт: Приседания 3-3-1-3 (каждый день) + Спина и руки — гантели, тяга к животу в наклоне, бицепс и укрепление предплечий
-Сб: Приседания 3-3-1-3 (каждый день) + Мобильность и хват — прогиб спины на четвереньках + эспандер и шар-гиробол на кисти
-Вс: Приседания 3-3-1-3 (каждый день) + Итоги — замер талии, сон и восстановление ЦНС (раз в 4 нед — максимумы SAB)`;
+window.DEFAULT_WEEKLY_WORKOUT_TEXT = `Пн: Приседания (вниз 3с / вверх 1с) + Грудь, плечи и отжимания — отжимания (вниз 3–4с · пауза 1с · вверх 1с), жим гантелей на полу (вниз 3–4с · вверх 1с, локти ~45°) + [SAB 5-в-1] упор на брусьях (статика, стандартный темп) 2–3×15–20с + опц. брусья до 90° (вниз 3–4с · вверх 1с, при 0 боли!)
+Вт: Приседания (вниз 3с / вверх 1с) + Ноги, пресс и осанка — пресс лёжа с гантелями (подъём 1–2с · вниз 2–3с), вытяжение, эспандер/шар-гиробол (стандартный темп) + [SAB 5-в-1] подъём коленей в упоре 2–3×8–10 (подкрути таз вперёд!)
+Ср: Приседания (вниз 3с / вверх 1с) + Отдых/разминка — подъём таза лёжа на полу, стульчик у стены (статика), ходьба 15 мин
+Чт: Приседания (вниз 3с / вверх 1с) + Спина, турник и кисти — [SAB 5-в-1] узкий хват (17 см, вниз 3–4с), обратный хват на бицепс, вис (статика) 3×10–15с, тяга гантелей к животу (вниз 3–4с · вверх 1с); хват: Корникс ~32кг, паутинка, пончик ~30кг, шар-гиробол (стандартный темп)
+Пт: Приседания (вниз 3с / вверх 1с) + Спина и руки — тяга гантелей/штанги (вниз 3–4с · вверх 1с), бицепс стоя (вверх 1с · вниз 3–4с · пауза 1с), предплечья
+Сб: Приседания (вниз 3с / вверх 1с) + Мобильность и хват — прогиб спины на четвереньках (стандартный темп) + эспандер и шар-гиробол
+Вс: Приседания (вниз 3с / вверх 1с) + Итоги — замер талии, сон и восстановление ЦНС (раз в 4 нед — максимумы SAB)`;
 
 window.SAB_EQUIPMENT_INFO = {
     id: "eq_sab_5in1_v2",
@@ -302,22 +301,43 @@ window.SAB_PRESET_EXERCISES = [
         id: "sab_squat_daily",
         name: "Приседания (Неумывакин-гибрид · каждый день)",
         sets: 3,
-        reps: "10 (темп 3-3-1-3)",
-        note: "Каждый день! Стопы вместе, руки на опоре, отклон назад: 3с вниз — 3с пауза — 1с вверх — 3с пауза."
+        reps: "10 (вниз 3с · вверх 1с)",
+        note: "Каждый день! Темп: вниз медленно 3с, вверх быстро 1с, без отскоков и раскачки. Стопы вместе, руки на опоре, отклон назад."
+    },
+    {
+        id: "dyn_bicep_curl_standing",
+        name: "Сгибания рук с гантелями стоя",
+        sets: 3,
+        reps: "10–12 (вверх 1с · вниз 3–4с · пауза 1с)",
+        note: "Темп: вверх быстро 1с, вниз медленно 3–4с, внизу пауза 1с. Локти прижаты, без раскачки и рывков."
+    },
+    {
+        id: "dyn_abs_dumbbell_floor",
+        name: "Пресс лёжа с гантелями",
+        sets: 3,
+        reps: "12–15 (подъём 1–2с · вниз 2–3с)",
+        note: "Темп: подъём 1–2с, вниз медленно 2–3с, без рывков и махов."
+    },
+    {
+        id: "dyn_barbell_base",
+        name: "Упражнения со штангой (база)",
+        sets: 3,
+        reps: "8–10 (вниз 3–4с · вверх 1с)",
+        note: "Темп: вниз медленно 3–4с, пауза 1–2с внизу (где применимо), вверх быстро 1с, без рывков."
     },
     {
         id: "kav_daily_jeff",
         name: "Джефф: суглобы + сколиоз + пресс (каждый день)",
         sets: 2,
         reps: "10м + 10м",
-        note: "Каждый день! 5–10 мин суглобы + сколиоз → 10 мин перерыв → 10 мин пресс. Видео/GIF до 60 сек."
+        note: "Стандартный темп (мобильность/дыхание — без форсированного негатива). 5–10 мин суглобы + сколиоз → 10 мин перерыв → 10 мин пресс. Видео/GIF до 60 сек."
     },
     {
         id: "kav_daily_moriarty",
         name: "Мориарти: дыхание и медитация (каждый день)",
         sets: 1,
         reps: "10–15 мин",
-        note: "Каждый день! После паузы 20 мин после пресса с Джеффом, перед коллагеном и душем. Видео/GIF до 60 сек."
+        note: "Стандартный спокойный темп (дыхание/медитация). После паузы 20 мин после пресса с Джеффом, перед коллагеном и душем. Видео/GIF до 60 сек."
     }
 ];
 
@@ -947,6 +967,10 @@ window.mergeStateWithDefaults = (rawObj) => {
     } else {
         merged.workoutPlan.squatPlanText = String(merged.workoutPlan.squatPlanText)
             .replace(/3-1-3-1/g, "3-3-1-3")
+            .replace(
+                /ТЕМП \(каждый повтор\)\s*\n-\s*Вниз 3 с\s*\n-\s*Пауза внизу 3 с\s*\n-\s*Вверх 1 с \(без рывка\)\s*\n-\s*Пауза вверху 3 с/g,
+                "ТЕМП (каждый повтор — без отскоков и раскачки)\n- Вниз: медленно 3 с (негатив)\n- Вверх: быстро/взрывно 1 с (без рывка и раскачки)\n- Общее правило: негатив 3–4 с · пауза внизу 1–2 с (где применимо) · подъём 1 с"
+            )
             .replace(/ДНИ:\s*Пн,\s*Ср,\s*Пт/gi, "ДНИ: Каждый день (выполнимо каждый день, можно делать и по чуть-чуть)")
             .replace(/ЦНС \(Body Battery\) ≤ 20/g, "ЦНС ≤ 20")
             .replace(/Body Battery ≤ 20/g, "ЦНС ≤ 20");
@@ -2363,7 +2387,7 @@ window.wipeRuntimeSensitiveDom = () => {
     const chatAttachEl = document.getElementById("chatPhotoAttachBar");
     if (chatAttachEl) chatAttachEl.style.display = "none";
     const squatPacerEl = document.getElementById("squatPacerDisplay");
-    if (squatPacerEl) squatPacerEl.innerText = "ГОТОВ · 3-3-1-3";
+    if (squatPacerEl) squatPacerEl.innerText = "ГОТОВ · 3с↓ / 1с↑";
     const kpBadge = document.getElementById("kpStatusBadge");
     if (kpBadge) {
         kpBadge.innerText = "🧲 Бури: —";
@@ -3306,12 +3330,23 @@ window.renderDailyStatsLog = () => {
     const moodEvents = dayEvents.filter(e => e.type === "mood");
     const lastMood = moodEvents.length > 0 ? moodEvents[moodEvents.length - 1].payload?.mood : (hist.lastMood || "");
 
+    const sabSessionLines = sabDaySessions.map(s => {
+        const range = (s.startTime && s.endTime) ? `${s.startTime}–${s.endTime}` : (s.time || "");
+        const durTxt = Number(s.durationSec) > 0 ? fmtDurShort(s.durationSec) : "";
+        const exList = Array.isArray(s.exercises) ? s.exercises : [];
+        const exSummary = exList.length > 0
+            ? " · " + exList.map(x => `${x.title || x.id}${x.fact ? ` (${x.fact})` : ""}`).join(", ")
+            : "";
+        return `${range ? `[${range}] ` : ""}${durTxt || "тренировка"}${s.dayTitle ? ` · ${s.dayTitle}` : ""}${exSummary}`;
+    });
+
     sumEl.innerHTML = `
         <div class="card bg-dark" style="padding:8px;">
             <div>💧 Вода: <b>${Math.round(waterTotal)} мл</b> · 🍗 Еда: <b>${Math.round(foodTotalKcal)} ккал</b> (Б:${Math.round(foodB)} Ж:${Math.round(foodF)} У:${Math.round(foodU)})</div>
             <div class="mt-1">💊 БАДы/витамины: <b>${suppsCount}</b> · 🛌 Сон: <b>${sleepHrs > 0 ? sleepHrs + " ч" : "—"}</b> · 🏋️ Трен: <b>${escapeHtml(workoutSummaryLabel)}</b>${lastMood ? ` · 🎭 <b>${escapeHtml(lastMood)}</b>` : ""}</div>
             ${suppNamesSummary ? `<div class="mt-1 text-xs text-muted">💊 Принято за ${escapeHtml(chosenDay)}: <span class="text-main">${escapeHtml(suppNamesSummary)}</span></div>` : ""}
             ${(commentTagsLine || commentTextStr) ? `<div class="mt-1 text-xs text-muted">📝 Этапы/заметка: ${commentTagsLine ? `<span class="text-main">${escapeHtml(commentTagsLine)}</span>` : ""}${commentTagsLine && commentTextStr ? " · " : ""}${commentTextStr ? `<span>${escapeHtml(commentTextStr.slice(0, 180))}</span>` : ""}</div>` : ""}
+            ${sabSessionLines.length > 0 ? `<div class="mt-1 text-xs text-muted">⏱ Сессии (${sabSessionLines.length}): <span class="text-main">${escapeHtml(sabSessionLines.join(" | "))}</span></div>` : ""}
             ${sabExLines.length > 0 ? `<div class="mt-1 text-xs text-muted">🏗️ Программа (${sabExLines.length}): <span class="text-main">${escapeHtml(sabExLines.join(" · "))}</span></div>` : ""}
         </div>
     `;
@@ -3320,6 +3355,7 @@ window.renderDailyStatsLog = () => {
         const archivedNotes = [];
         if (suppNamesSummary) archivedNotes.push(`💊 Витамины/БАДы: ${suppNamesSummary}`);
         if (hadWorkout) archivedNotes.push(`🏋️ Тренировка: ${workoutSummaryLabel}`);
+        sabSessionLines.forEach(line => archivedNotes.push(`⏱ ${line}`));
         sabExLines.forEach(line => archivedNotes.push(`🏗️ ${line}`));
         if (commentTagsLine || commentTextStr) {
             archivedNotes.push(`📝 Этапы: ${[commentTagsLine, commentTextStr].filter(Boolean).join(" · ")}`);
@@ -3350,10 +3386,15 @@ window.renderDailyStatsLog = () => {
         } else if (e.type === "sleep") {
             desc = `🛌 Сон: ${e.payload?.hrs || 0} ч (кач. ${e.payload?.quality || "—"}/5)${e.payload?.note ? " · " + escapeHtml(e.payload.note) : ""}`;
         } else if (e.type === "workout") {
+            const rangePart = (e.payload?.startTime && e.payload?.endTime) ? ` [${e.payload.startTime}–${e.payload.endTime}]` : "";
             const durTxt = Number(e.payload?.durationSec) > 0 && !String(e.payload?.note || "").includes(":")
                 ? ` (${fmtDurShort(e.payload.durationSec)})`
                 : "";
-            desc = `🏋️ Тренировка${e.payload?.note ? ": " + escapeHtml(e.payload.note) : ""}${escapeHtml(durTxt)}`;
+            const exArr = Array.isArray(e.payload?.exercises) ? e.payload.exercises : [];
+            const exTxt = exArr.length > 0
+                ? `<div class="text-xs text-muted mt-1">${escapeHtml(exArr.map(x => `${x.status === "done" ? "✓" : (x.status === "partial" ? "≈" : "•")} ${x.title || x.id}${x.fact ? ` (${x.fact})` : ""}`).join(" · "))}</div>`
+                : "";
+            desc = `🏋️ Тренировка${escapeHtml(rangePart)}${e.payload?.note ? ": " + escapeHtml(e.payload.note) : ""}${escapeHtml(durTxt)}${exTxt}`;
         } else if (e.type === "stress") {
             desc = `⚡ Стресс: ${escapeHtml(e.payload?.trigger || "триггер")}`;
         } else if (e.type === "mood") {

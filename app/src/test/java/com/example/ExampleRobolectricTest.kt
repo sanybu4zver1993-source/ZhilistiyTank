@@ -8140,5 +8140,97 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(vikaMgr.contains("val isAlreadyWav = pcmBytes.size >= 12"))
     org.junit.Assert.assertTrue(vikaMgr.contains("if (lastStatus == 400 || lastStatus == 403 || lastStatus == 404)"))
   }
+
+  @Test
+  fun workoutTempo_timestampTimer_foregroundService_recovery_andHistory_work() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val manifest = java.io.File("src/main/AndroidManifest.xml").readText()
+    val mainKt = java.io.File("src/main/java/com/example/MainActivity.kt").readText()
+    val sabJs = context.assets.open("sab_program.js").bufferedReader().use { it.readText() }
+    val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+    val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+    val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+
+    // 1. Manifest declares WAKE_LOCK + FOREGROUND_SERVICE_SPECIAL_USE + WorkoutTimerService
+    org.junit.Assert.assertTrue(manifest.contains("android.permission.WAKE_LOCK"))
+    org.junit.Assert.assertTrue(manifest.contains("android.permission.FOREGROUND_SERVICE_SPECIAL_USE"))
+    org.junit.Assert.assertTrue(manifest.contains("android:name=\".WorkoutTimerService\""))
+    org.junit.Assert.assertTrue(manifest.contains("android:foregroundServiceType=\"specialUse\""))
+
+    // 2. MainActivity bridges WorkoutTimerService and notifies JS on resume
+    org.junit.Assert.assertTrue(mainKt.contains("fun startWorkoutTimerService("))
+    org.junit.Assert.assertTrue(mainKt.contains("fun updateWorkoutTimerState("))
+    org.junit.Assert.assertTrue(mainKt.contains("fun stopWorkoutTimerService("))
+    org.junit.Assert.assertTrue(mainKt.contains("fun getActiveWorkoutTimerStateJson("))
+    org.junit.Assert.assertTrue(mainKt.contains("window.onWorkoutResumedFromNative"))
+
+    // 3. WorkoutTimerService SharedPreferences persistence + epoch timestamp elapsed math
+    WorkoutTimerService.clearState(context, commit = true)
+    val startMs = 1_766_900_000_000L
+    val stateJson = org.json.JSONObject().apply {
+      put("active", true)
+      put("sessionId", "sess_test_1")
+      put("dayKey", "day_b")
+      put("dayTitle", "Понедельник — Грудь, плечи и отжимания")
+      put("startedAtMs", startMs)
+      put("segmentStartMs", startMs + 60_000L)
+      put("pausedElapsedMs", 120_000L)
+      put("isPaused", false)
+      put("currentExId", "kav_old_pushup")
+      put("currentExName", "Отжимания от пола")
+      put("currentSet", 2)
+      put("exRunning", true)
+      put("exStartedAtMs", startMs + 100_000L)
+      put("exElapsedSec", 15)
+      put("exTargetSec", 60)
+      put("exercises", org.json.JSONArray().put(org.json.JSONObject().put("id", "kav_old_pushup").put("title", "Отжимания от пола")))
+    }.toString()
+    WorkoutTimerService.saveState(context, stateJson, commit = true)
+    val loaded = WorkoutTimerService.loadSnapshot(context)
+    org.junit.Assert.assertNotNull(loaded)
+    assertEquals("sess_test_1", loaded!!.sessionId)
+    // Simulate 10 minutes passing while process was killed / backgrounded
+    val afterMs = startMs + 660_000L
+    assertEquals(120_000L + 600_000L, WorkoutTimerService.computeElapsedMs(loaded, afterMs))
+    assertEquals(15 + 560, WorkoutTimerService.computeExElapsedSec(loaded, afterMs))
+    assertEquals(0, WorkoutTimerService.computeExRemainingSec(loaded, afterMs))
+    assertEquals(20, WorkoutTimerService.computeExRemainingSec(loaded, startMs + 125_000L))
+    val paused = loaded.copy(isPaused = true, pausedElapsedMs = 300_000L, segmentStartMs = 0L)
+    assertEquals(300_000L, WorkoutTimerService.computeElapsedMs(paused, afterMs + 999_000L))
+    val notif = WorkoutTimerService.buildNotification(context, loaded)
+    org.junit.Assert.assertNotNull(notif)
+    org.junit.Assert.assertTrue(notif.flags and android.app.Notification.FLAG_ONGOING_EVENT != 0)
+    assertEquals(2, notif.actions.size)
+    WorkoutTimerService.clearState(context, commit = true)
+    org.junit.Assert.assertNull(WorkoutTimerService.loadSnapshot(context))
+
+    // 4. Updated tempos (slow eccentric 3-4s, fast concentric 1s, explicit static/standard tempo marks)
+    org.junit.Assert.assertTrue(sabJs.contains("Вниз медленно 3–4 с · пауза внизу 1 с · вверх быстро 1 с"))
+    org.junit.Assert.assertTrue(sabJs.contains("Вниз медленно 3 с · вверх быстро 1 с"))
+    org.junit.Assert.assertTrue(sabJs.contains("Вверх быстро 1 с · вниз медленно 3–4 с · пауза внизу 1 с"))
+    org.junit.Assert.assertTrue(sabJs.contains("Подъём 1–2 с · вниз медленно 2–3 с (без рывков и махов)"))
+    org.junit.Assert.assertTrue(sabJs.contains("kav_abs_dumbbell_floor"))
+    org.junit.Assert.assertTrue(sabJs.contains("Стандартный темп (статика / удержание)"))
+    org.junit.Assert.assertTrue(sabJs.contains("Стандартный темп (статика / вис)"))
+    org.junit.Assert.assertTrue(appJs.contains("Упражнения со штангой (база)"))
+    org.junit.Assert.assertTrue(appJs.contains("Пресс лёжа с гантелями"))
+    org.junit.Assert.assertTrue(cnsJs.contains("ВНИЗ (медленно)"))
+    org.junit.Assert.assertTrue(cnsJs.contains("ВВЕРХ (быстро)"))
+    org.junit.Assert.assertTrue(html.contains("Сгибания рук с гантелями стоя"))
+    org.junit.Assert.assertTrue(html.contains("Пресс лёжа с гантелями"))
+    org.junit.Assert.assertTrue(html.contains("Упражнения со штангой"))
+
+    // 5. Epoch timestamp timer, recovery prompt, and workout start-end history
+    org.junit.Assert.assertTrue(sabJs.contains("function epochNow()"))
+    org.junit.Assert.assertTrue(sabJs.contains("ACTIVE_SESSION_LS_KEY"))
+    org.junit.Assert.assertTrue(sabJs.contains("sabRecoveryBanner"))
+    org.junit.Assert.assertTrue(sabJs.contains("▶ Продолжить"))
+    org.junit.Assert.assertTrue(sabJs.contains("🆕 Начать новую"))
+    org.junit.Assert.assertTrue(sabJs.contains("sabHistoryDetails"))
+    org.junit.Assert.assertTrue(sabJs.contains("startTime: startTimeStr"))
+    org.junit.Assert.assertTrue(sabJs.contains("endTime: endTimeStr"))
+    org.junit.Assert.assertTrue(sabJs.contains("exercises: exercisesSnap"))
+    org.junit.Assert.assertTrue(appJs.contains("e.payload?.startTime && e.payload?.endTime"))
+  }
 }
 

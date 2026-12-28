@@ -2024,7 +2024,7 @@ class MainActivity : ComponentActivity() {
         }
         syncWindowPrivacyForSession()
         webViewRef?.evaluateJavascript(
-            "window.syncWaterFromNative && window.syncWaterFromNative();",
+            "window.syncWaterFromNative && window.syncWaterFromNative(); window.onWorkoutResumedFromNative && window.onWorkoutResumedFromNative();",
             null
         )
     }
@@ -2433,6 +2433,35 @@ class WebAppInterface(
     @JavascriptInterface
     fun setKeepScreenOn(enabled: Boolean) {
         activity.setKeepScreenOnInternal(enabled)
+    }
+
+    // --- Active Workout Foreground Timer Service + WakeLock + Timestamp Persistence ---
+    @JavascriptInterface
+    fun startWorkoutTimerService(stateJson: String) {
+        if (!requireActiveSession()) return
+        WorkoutTimerService.startOrUpdate(context, stateJson)
+    }
+
+    @JavascriptInterface
+    fun updateWorkoutTimerState(stateJson: String) {
+        if (!requireActiveSession()) return
+        val snap = WorkoutTimerService.parseSnapshot(stateJson)
+        if (snap == null || !snap.active) {
+            WorkoutTimerService.stopServiceAndClear(context)
+        } else {
+            WorkoutTimerService.startOrUpdate(context, stateJson)
+        }
+    }
+
+    @JavascriptInterface
+    fun stopWorkoutTimerService() {
+        WorkoutTimerService.stopServiceAndClear(context)
+    }
+
+    @JavascriptInterface
+    fun getActiveWorkoutTimerStateJson(): String {
+        if (!requireActiveSession()) return ""
+        return WorkoutTimerService.loadStateJson(context)
     }
 
     @JavascriptInterface

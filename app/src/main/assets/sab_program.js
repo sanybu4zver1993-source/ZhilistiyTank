@@ -36,6 +36,16 @@
             : Date.now();
     }
 
+    // Epoch timestamp source used by all workout/exercise timers so they survive backgrounding & process kills.
+    function epochNow() {
+        return Date.now();
+    }
+
+    function formatHHMM(tsMs) {
+        const dt = new Date(Number(tsMs) || epochNow());
+        return `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
+    }
+
     function getPhaseInfo(week) {
         const w = Math.max(1, Math.min(52, Number(week) || 1));
         if (w <= 2) return { code: "m1_12", label: "Месяц 1 (нед. 1–2): старт без насилия", isDeload: false };
@@ -172,6 +182,8 @@
                 timedSec: 5,
                 mediaType: "asset",
                 mediaFile: "pullup_narrow.gif",
+                tempo: "Стандартный темп (статика / удержание)",
+                tempoStatic: true,
                 cue: "Встань на устойчивый стул, подбородок выше трубы — замри и держи. Если пока тяжело 5 секунд: слегка помогай себе носочком, стоя на стуле, снимай часть веса.",
                 painSwap: "Если плечо ноет сильнее 2 из 10 — скидывай на мягкий вис или тягу к животу в наклоне с гантелями/палкой."
             },
@@ -182,6 +194,8 @@
                 timedSec: 5,
                 mediaType: "asset",
                 mediaFile: "pullup_chin.gif",
+                tempo: "Стандартный темп (статика / удержание)",
+                tempoStatic: true,
                 cue: "Опустись чуть ниже, чтобы темя было возле трубы, потом плавно вниз. До потолка 34 см — не дёргай головой вверх!",
                 painSwap: "Болит плечо — не терпи, переключись на тягу к животу в наклоне с палкой или гантелями."
             },
@@ -192,6 +206,8 @@
                 timedSec: 5,
                 mediaType: "asset",
                 mediaFile: "pullup_real.gif",
+                tempo: "Стандартный темп (статика / удержание)",
+                tempoStatic: true,
                 cue: "Самая тяжёлая точка старта! Не болтайся как сопля — ноги чуть вперёд, пресс и жопу напряги, держи и плавно вниз.",
                 painSwap: "При боли в плече > 2 из 10 — пропусти и сделай тягу к животу в наклоне."
             },
@@ -202,6 +218,8 @@
                 timedSec: isM3 ? 45 : (isM2 ? 25 : 15),
                 mediaType: "asset",
                 mediaFile: "scap_hang.gif",
+                tempo: "Стандартный темп (статика / вис)",
+                tempoStatic: true,
                 cue: "Висишь на прямых руках, плечи опускаешь вниз от ушей и сводишь лопатки — держи, потом мягко отпускаешь.",
                 painSwap: "Тянет плечо — слегка подставь ноги на стул и сними часть веса."
             }
@@ -212,11 +230,13 @@
             id: "kav_old_squat_3313",
             altMediaId: "squat_neumyvakin",
             title: "Приседания (Неумывакин-гибрид · каждый день)",
-            target: deload ? "2×8 плавно (каждый день, по самочувствию)" : (isM1Early ? "3×10 до колен · 3-3-1-3 (каждый день)" : (isM1Late ? "4×10 (каждый день)" : "5×10–12 (каждый день)")),
+            target: deload ? "2×8 плавно (каждый день, по самочувствию)" : (isM1Early ? "3×10 до колен (каждый день)" : (isM1Late ? "4×10 (каждый день)" : "5×10–12 (каждый день)")),
             timedSec: 0,
             mediaType: "webp",
             mediaKey: "squat_bw",
-            cue: "Выполнимо каждый день! Стопы вместе, руки на опоре на уровне пупка, отклон назад, голени вперёд не уходят. Темп: 3 с вниз — 3 с пауза — 1 с вверх — 3 с пауза.",
+            tempo: "Вниз медленно 3 с · вверх быстро 1 с (без отскоков и раскачки)",
+            tempoStatic: false,
+            cue: "Выполнимо каждый день! Стопы вместе, руки на опоре на уровне пупка, отклон назад, голени вперёд не уходят. Темп: вниз 3 с медленно, вверх 1 с быстро, без отскоков.",
             painSwap: "Ноет колено или мало сил — уменьшай глубину и темп, держись за опору."
         };
 
@@ -226,6 +246,8 @@
             target: "5–10 мин суглобы + сколиоз → 10 мин пауза → 10 мин пресс",
             timedSec: 600,
             mediaType: "custom_only",
+            tempo: "Стандартный темп (мобильность и дыхание)",
+            tempoStatic: true,
             cue: "Ежедневный блок Джеффа. Прикрепи своё короткое видео или GIF кнопкой ниже (поддерживаются ролики до 60 сек / 100 МБ).",
             painSwap: "Тянет спину или плечо — снижай амплитуду, без резких движений."
         };
@@ -236,6 +258,8 @@
             target: "10–15 мин спокойно (после паузы 20 мин)",
             timedSec: 600,
             mediaType: "custom_only",
+            tempo: "Стандартный спокойный темп (дыхание и медитация)",
+            tempoStatic: true,
             cue: "Ежедневное спокойное дыхание и медитация по протоколу Мориарти перед коллагеном и душем. Можешь прикрепить свой видео-разбор или GIF (до 60 сек).",
             painSwap: "Кружится голова — дыши естественно через нос без длинных задержек."
         };
@@ -252,7 +276,9 @@
                 timedSec: 0,
                 mediaType: "webp",
                 mediaKey: "pullup_neutral",
-                cue: "Старт со стула без прыжка! Грудь к трубе, локти примерно под 45°, медленно опускайся вниз, не падай камнем.",
+                tempo: "Подъём быстро 1 с · опускание медленно 3–4 с · без раскачки",
+                tempoStatic: false,
+                cue: "Старт со стула без прыжка! Грудь к трубе, локти примерно под 45°, медленно опускайся вниз 3–4 с, не падай камнем.",
                 painSwap: "Болит плечо — меняй на медленное опускание с опорой носочком на стул или тягу к животу в наклоне."
             },
             {
@@ -262,7 +288,9 @@
                 timedSec: 0,
                 mediaType: "webp",
                 mediaKey: "pullup_chinup",
-                cue: "Ноги чуть вперёд, пресс и жопу напряги. Плечи от ушей вниз, подбородок спокойно выше трубы.",
+                tempo: "Подъём быстро 1 с · опускание медленно 3–4 с · без рывков",
+                tempoStatic: false,
+                cue: "Ноги чуть вперёд, пресс и жопу напряги. Плечи от ушей вниз, подбородок спокойно выше трубы, вниз медленно 3–4 с.",
                 painSwap: "Тянет плечо — замени на сгибания с гантелями на бицепс."
             },
             ...(isM3 ? [{
@@ -272,17 +300,21 @@
                 timedSec: 0,
                 mediaType: "webp",
                 mediaKey: "pullup_wide",
+                tempo: "Подъём быстро 1 с · опускание медленно 3–4 с · без раскачки",
+                tempoStatic: false,
                 cue: "Только если плечо вообще не ноет! Запас до потолка 34 см — не дёргай головой вверх.",
                 painSwap: "Малейшая боль в плече — сразу обратно на узкий хват 17 см!"
             }] : []),
             {
                 id: "kav_old_bar_row",
-                title: "Тяга к животу в наклоне (с гантелями или палкой)",
+                title: "Тяга к животу в наклоне (с гантелями, штангой или палкой)",
                 target: deload ? "1×10 легко" : "2×10–12",
                 timedSec: 0,
                 mediaType: "webp",
                 mediaKey: "bar_row",
-                cue: "Спина ровная, тяни гантели или палку к животу, своди лопатки и не дёргай поясницей.",
+                tempo: "Подъём быстро 1 с · опускание медленно 3–4 с · пауза внизу 1 с",
+                tempoStatic: false,
+                cue: "Спина ровная, тяни гантели/штангу или палку к животу быстро 1 с, опускай медленно 3–4 с, не дёргай поясницей.",
                 painSwap: "Бережёшь спину — делай с лёгкой палкой без веса."
             },
             ...(isM2 || isM3 ? [{
@@ -292,17 +324,21 @@
                 timedSec: 25,
                 mediaType: "asset",
                 mediaFile: "scap_hang.gif",
+                tempo: "Стандартный темп (статика / вис)",
+                tempoStatic: true,
                 cue: "Сжимай перекладину всей ладонью с мизинцем. Ставь строго в самом конце тяги!",
                 painSwap: "Устали кисти — скидывай на резинку-паутинку."
             }] : []),
             {
                 id: "kav_old_bicep_curl",
-                title: "Бицепс с гантелями",
+                title: "Сгибания рук с гантелями стоя (бицепс)",
                 target: deload ? "1×10" : "2×10–12",
                 timedSec: 0,
                 mediaType: "webp",
                 mediaKey: "bicep_curl",
-                cue: "Локти прижаты к бокам, не раскачивай корпус.",
+                tempo: "Вверх быстро 1 с · вниз медленно 3–4 с · пауза внизу 1 с",
+                tempoStatic: false,
+                cue: "Локти прижаты к бокам, не раскачивай корпус. Подъём быстро 1 с, опускай медленно 3–4 с, внизу пауза 1 с без отскока.",
                 painSwap: "При усталости рук просто пропусти."
             },
             {
@@ -312,6 +348,8 @@
                 timedSec: 0,
                 mediaType: "asset",
                 mediaFile: "grip_cornix.jpg",
+                tempo: "Стандартный темп (кистевой эспандер)",
+                tempoStatic: true,
                 cue: "Делай только после турника! Правая рука чуть легче, без боли в костяшках.",
                 painSwap: "Ноет кисть — снизь усилие или отдохни."
             },
@@ -322,6 +360,8 @@
                 timedSec: 0,
                 mediaType: "asset",
                 mediaFile: "finger_extensor.jpg",
+                tempo: "Стандартный темп (разгибатели кисти)",
+                tempoStatic: true,
                 cue: "Широко раскрывай пальцы (короткая мини-резинка на пальцы тоже подходит), потом плавно своди.",
                 painSwap: "Безопасное движение — просто уменьши число повторов."
             },
@@ -332,6 +372,8 @@
                 timedSec: 25,
                 mediaType: "asset",
                 mediaFile: "grip_donut.jpg",
+                tempo: "Стандартный темп (статика / удержание)",
+                tempoStatic: true,
                 cue: "Сжал и просто замри и держи. Не жми максимум каждый день — давай связкам 2–3 дня отдыха.",
                 painSwap: "Тянет предплечье — оставь только паутинку."
             },
@@ -342,6 +384,8 @@
                 timedSec: 120,
                 mediaType: "asset",
                 mediaFile: "grip_cornix.jpg",
+                tempo: "Стандартный темп (изометрия / статика)",
+                tempoStatic: true,
                 cue: "Мягкое усилие ~30% (10 кг). Дыши ровно, не задерживай дыхание!",
                 painSwap: "Устала кисть — сократи до 60–90 с."
             }] : []),
@@ -352,6 +396,8 @@
                 timedSec: 60,
                 mediaType: "asset",
                 mediaFile: "gyroball.gif",
+                tempo: "Стандартный темп (статика / непрерывное вращение)",
+                tempoStatic: true,
                 cue: "Крути кистью по кругу в самом конце тренировки, когда турник уже закрыт!",
                 painSwap: "Жжёт кисть раньше времени — останови секундомер и запиши факт."
             },
@@ -362,6 +408,8 @@
                 timedSec: 25,
                 mediaType: "webp",
                 mediaKey: "forearm_stretch",
+                tempo: "Стандартный темп (статика / растяжка)",
+                tempoStatic: true,
                 cue: "Встань на колени, ладони на пол пальцами к себе и чуть отклонись назад — сними забитость с предплечий.",
                 painSwap: "Не дави сильно — должна быть приятная тяга без боли."
             }
@@ -378,17 +426,21 @@
                 timedSec: 0,
                 mediaType: "webp",
                 mediaKey: "pushup",
-                cue: "Локти под ~45° к корпусу, не разводи в стороны! Тело прямое, пресс напряжён.",
+                tempo: "Вниз медленно 3–4 с · пауза внизу 1 с · вверх быстро 1 с",
+                tempoStatic: false,
+                cue: "Локти под ~45° к корпусу, не разводи в стороны! Тело прямое, пресс напряжён. Опускайся 3–4 с, пауза 1 с внизу, выжми быстро за 1 с без отскоков.",
                 painSwap: "Болит плечо — ставь руки на диван/стол выше, так легче."
             },
             {
                 id: "kav_old_floor_press",
-                title: "Жим гантелей лёжа на полу",
+                title: "Жим гантелей лёжа на полу (или штанги)",
                 target: deload ? "2×8 легко" : "3×10–12",
                 timedSec: 0,
                 mediaType: "webp",
                 mediaKey: "floor_press",
-                cue: "Локти ~45°, пол ограничивает глубину и бережёт плечи. Без рывков!",
+                tempo: "Вниз медленно 3–4 с · пауза внизу 1 с · вверх быстро 1 с",
+                tempoStatic: false,
+                cue: "Локти ~45°, пол ограничивает глубину и бережёт плечи. Опускай медленно 3–4 с, подъём быстро 1 с без рывков!",
                 painSwap: "Любой прострел в плече — снижай вес."
             },
             {
@@ -398,6 +450,8 @@
                 timedSec: 20,
                 mediaType: "asset",
                 mediaFile: "dip_bars.gif",
+                tempo: "Стандартный темп (статика / удержание)",
+                tempoStatic: true,
                 cue: "Брусья 60 см. Плечи опусти от ушей, шею не втягивай, корпус плотный — замри и держи.",
                 painSwap: "Если даже в упоре больно — убери брусья, делай жим на полу."
             },
@@ -408,7 +462,9 @@
                 timedSec: 0,
                 mediaType: "webp",
                 mediaKey: "dips_triceps",
-                cue: "Локти ближе к телу, не проваливайся глубже прямого угла! Никогда не делай обратные отжимания от дивана.",
+                tempo: "Вниз медленно 3–4 с · пауза 1 с · вверх быстро 1 с",
+                tempoStatic: false,
+                cue: "Локти ближе к телу, не проваливайся глуже прямого угла! Никогда не делай обратные отжимания от дивана.",
                 painSwap: "Боль в плече > 2 из 10 — сразу стоп! Замени на упор (замри и держи) или жим на полу."
             }] : []),
             {
@@ -418,6 +474,8 @@
                 timedSec: 15,
                 mediaType: "webp",
                 mediaKey: "dips_hold",
+                tempo: "Стандартный темп (статика / удержание)",
+                tempoStatic: true,
                 cue: "Делай только если плечи спокойны. Дыши ровно, без дрожи и перенапряжения.",
                 painSwap: "При боли > 2/10 — полностью пропускай без потери серии."
             }
@@ -434,6 +492,8 @@
                 timedSec: 0,
                 mediaType: "webp",
                 mediaKey: "glute_bridge",
+                tempo: "Стандартный темп (подъём 1–2 с · сжатие 2 с · плавно вниз)",
+                tempoStatic: true,
                 cue: "Ложишься на спину, ноги согнуты, поднимаешь жопу вверх и сжимаешь на 2 секунды. Короткую мини-резинку можно надеть выше колен.",
                 painSwap: "Удобнее двумя ногами — не лезь на одну."
             },
@@ -444,7 +504,9 @@
                 timedSec: 0,
                 mediaType: "webp",
                 mediaKey: "rdl",
-                cue: "Чуть согнул колени, зад назад, наклон с прямой спиной — качает заднюю часть ног и поясницу.",
+                tempo: "Вниз медленно 3–4 с · пауза 1 с · вверх быстро 1 с",
+                tempoStatic: false,
+                cue: "Чуть согнул колени, зад назад, наклон с гантелями или штангой с прямой спиной 3–4 с вниз, подъём быстро 1 с без рывков — качает заднюю часть ног и поясницу.",
                 painSwap: "Поясница устала — снижай вес до нуля или замени на подъём таза лёжа на полу."
             },
             {
@@ -454,7 +516,9 @@
                 timedSec: 0,
                 mediaType: "webp",
                 mediaKey: "lunge",
-                cue: "Шаг спокойный, корпус прямой, колено задней ноги не бей об пол.",
+                tempo: "Вниз медленно 3 с · пауза 1 с · вверх быстро 1 с",
+                tempoStatic: false,
+                cue: "Шаг спокойный, корпус прямой, колено задней ноги не бей об пол. Вниз 3 с, вверх 1 с без отскоков.",
                 painSwap: "Тянет колено — замени на стульчик у стены."
             },
             {
@@ -464,8 +528,21 @@
                 timedSec: 30,
                 mediaType: "asset",
                 mediaFile: "wall_sit.gif",
+                tempo: "Стандартный темп (статика / удержание)",
+                tempoStatic: true,
                 cue: "Спина плотно прижата к стене, колени ~90°, просто замри и держи.",
                 painSwap: "Если тяжело — присядь чуть выше."
+            },
+            {
+                id: "kav_abs_dumbbell_floor",
+                title: "Пресс лёжа с гантелями",
+                target: deload ? "2×10 легко" : "3×12–15",
+                timedSec: 0,
+                mediaType: "custom_only",
+                tempo: "Подъём 1–2 с · вниз медленно 2–3 с (без рывков и махов)",
+                tempoStatic: false,
+                cue: "Гантели на груди или за головой без рывков! Поднимайся плавно 1–2 с на выдохе, опускайся медленно 2–3 с, поясница прижата, без махов.",
+                painSwap: "Тянет поясницу — убери гантели или сократи амплитуду."
             },
             {
                 id: "kav_knee_raise",
@@ -474,6 +551,8 @@
                 timedSec: 0,
                 mediaType: "webp",
                 mediaKey: "knee_raise",
+                tempo: "Подъём 1–2 с · вниз медленно 2–3 с (без рывков и махов)",
+                tempoStatic: false,
                 cue: "Подкрути таз вперёд, как будто задницу под себя поджимаешь, не просто ногами махай! Плечи держи вниз.",
                 painSwap: "Безопаснее прямых ног на полу, пока нет снимка спины."
             },
@@ -484,6 +563,8 @@
                 timedSec: 0,
                 mediaType: "webp",
                 mediaKey: "knee_raise_side",
+                tempo: "Подъём 1–2 с · вниз медленно 2–3 с (без раскачки)",
+                tempoStatic: false,
                 cue: "Плавно подкручивай таз вбок, без раскачки как маятник.",
                 painSwap: "Отдаёт в поясницу — вернись к обычному подъёму коленей."
             }, {
@@ -493,6 +574,8 @@
                 timedSec: 15,
                 mediaType: "asset",
                 mediaFile: "lsit_knee.gif",
+                tempo: "Стандартный темп (статика / удержание)",
+                tempoStatic: true,
                 cue: "Подкрути таз вперёд, колени подтяни и держи на весу, поясницу не прогибай.",
                 painSwap: "Держи столько, сколько выходит без боли в спине."
             }] : []),
@@ -503,6 +586,8 @@
                 timedSec: 35,
                 mediaType: "webp",
                 mediaKey: "plank",
+                tempo: "Стандартный темп (статика / удержание)",
+                tempoStatic: true,
                 cue: "Пресс и жопу напряги, поясницу не проваливай — замри и держи.",
                 painSwap: "Устали плечи — стань на колени."
             },
@@ -513,6 +598,8 @@
                 timedSec: 0,
                 mediaType: "webp",
                 mediaKey: "cat_stretch",
+                tempo: "Стандартный темп (мобильность / плавные волны)",
+                tempoStatic: true,
                 cue: "Встал на ладони и колени: выгнул спину горбом вверх, потом мягко прогнул вниз. Без резких хрустов!",
                 painSwap: "Делай в самой комфортной амплитуде."
             }
@@ -529,6 +616,8 @@
                 timedSec: 900,
                 mediaType: "asset",
                 mediaFile: "walk_real.gif",
+                tempo: "Стандартный спокойный темп (восстановление)",
+                tempoStatic: true,
                 cue: "Сегодня законный отдых! Не лезь на турник, лучше выспись, добери белок и разомни ноги ходьбой.",
                 painSwap: "Нет сил идти далеко — просто потянись дома и попей воды."
             },
@@ -539,19 +628,21 @@
                 timedSec: 300,
                 mediaType: "webp",
                 mediaKey: "cat_stretch",
+                tempo: "Стандартный спокойный темп (мобильность)",
+                tempoStatic: true,
                 cue: "Встал на ладони и колени: выгнул спину горбом вверх, потом мягко прогнул вниз.",
                 painSwap: "Отдыхай с чистой совестью."
             }
         ];
 
         return [
-            { key: "day_b", title: "Понедельник — Грудь, плечи и отжимания", subtitle: "приседания 3-3-1-3 · отжимания · жим на полу · упор на брусьях", exercises: dayBExercises },
-            { key: "day_c", title: "Вторник — Ноги, приседания и пресс", subtitle: "приседания 3-3-1-3 (каждый день) · подъём таза · стульчик · пресс", exercises: dayCExercises },
-            { key: "day_wed_rest", title: "Среда — Отдых + приседания", subtitle: "приседания 3-3-1-3 · сон · белок 125–150 г · ходьба 15 минут", exercises: dayRestExercises },
-            { key: "day_a", title: `Четверг — Спина, турник и кисти (${orderLabel})`, subtitle: "приседания 3-3-1-3 · 4 ступени со стулом · подтягивания · кисти в конце", exercises: dayAExercises },
-            { key: "day_fri", title: `Пятница — Спина, турник и кисти (добивка, ${orderLabel})`, subtitle: "приседания 3-3-1-3 · турник / добивка спины и кистей", exercises: dayAExercises },
-            { key: "day_sat_rest", title: "Суббота — Отдых, разминка и приседания", subtitle: "приседания 3-3-1-3 · прогиб спины на четвереньках · лёгкая ходьба", exercises: dayRestExercises },
-            { key: "day_rest", title: "Воскресенье — Отдых + приседания", subtitle: "приседания 3-3-1-3 · сон · белок · замер талии · восстановление связок", exercises: dayRestExercises }
+            { key: "day_b", title: "Понедельник — Грудь, плечи и отжимания", subtitle: "приседания 3с↓/1с↑ · отжимания · жим на полу · упор на брусьях", exercises: dayBExercises },
+            { key: "day_c", title: "Вторник — Ноги, приседания и пресс", subtitle: "приседания 3с↓/1с↑ · пресс лёжа с гантелями · подъём таза · стульчик", exercises: dayCExercises },
+            { key: "day_wed_rest", title: "Среда — Отдых + приседания", subtitle: "приседания 3с↓/1с↑ · сон · белок 125–150 г · ходьба 15 минут", exercises: dayRestExercises },
+            { key: "day_a", title: `Четверг — Спина, турник и кисти (${orderLabel})`, subtitle: "приседания 3с↓/1с↑ · турник (негатив 3–4с) · бицепс стоя · кисти", exercises: dayAExercises },
+            { key: "day_fri", title: `Пятница — Спина, турник и кисти (добивка, ${orderLabel})`, subtitle: "приседания 3с↓/1с↑ · турник / тяга / бицепс (негатив 3–4с)", exercises: dayAExercises },
+            { key: "day_sat_rest", title: "Суббота — Отдых, разминка и приседания", subtitle: "приседания 3с↓/1с↑ · прогиб спины на четвереньках · лёгкая ходьба", exercises: dayRestExercises },
+            { key: "day_rest", title: "Воскресенье — Отдых + приседания", subtitle: "приседания 3с↓/1с↑ · сон · белок · замер талии · восстановление связок", exercises: dayRestExercises }
         ];
     }
 
@@ -560,21 +651,33 @@
     let frameToggle = false;
     let frameTimerId = null;
 
+    const ACTIVE_SESSION_LS_KEY = "tank_active_workout_session_v1";
+
     let workoutSwRunning = false;
-    let workoutSwStartMs = 0;
-    let workoutSwElapsedMs = 0;
+    let workoutSwPaused = false;
+    let workoutSwStartMs = 0;      // epoch ms when current running segment started
+    let workoutSwElapsedMs = 0;    // accumulated ms prior to current running segment
     let workoutSwTickId = null;
+    let workoutSessionId = "";
+    let workoutSessionStartedAtMs = 0;
+    let workoutSessionDayKey = "";
+    let workoutSessionDayTitle = "";
+    let workoutSessionExercises = [];
+    let recoveredPendingSession = null;
 
     let exSwRunningId = null;
-    let exSwStartMs = 0;
+    let exSwOwnerId = null;        // keeps last stopped exercise time visible until switched
+    let exSwStartMs = 0;           // epoch ms when exercise timer started
     let exSwElapsedSec = 0;
+    let exSwTargetSec = 0;
     let exSwTickId = null;
 
     function formatClock(secTotal) {
         const s = Math.max(0, Math.floor(secTotal));
-        const mm = String(Math.floor(s / 60)).padStart(2, "0");
+        const h = Math.floor(s / 3600);
+        const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
         const ss = String(s % 60).padStart(2, "0");
-        return `${mm}:${ss}`;
+        return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
     }
 
     function stopFrameAnimation() {
@@ -723,23 +826,219 @@
         return `<span class="sab-pill sab-pill-empty">ожидает</span>`;
     }
 
-    function updateGlobalStopwatchDom() {
-        const el = document.getElementById("sabGlobalSwClock");
-        const btn = document.getElementById("sabGlobalSwBtn");
-        const totalSec = workoutSwRunning
-            ? (workoutSwElapsedMs + (monoNow() - workoutSwStartMs)) / 1000
-            : workoutSwElapsedMs / 1000;
-        if (el) el.textContent = formatClock(totalSec);
-        if (btn) {
-            btn.textContent = workoutSwRunning ? "⏹ Стоп (сохранить)" : "▶ Начать тренировку";
-            btn.className = workoutSwRunning ? "btn btn-danger btn-sm sab-touch-btn" : "btn btn-success btn-sm sab-touch-btn";
+    function computeLiveWorkoutSec() {
+        const extra = workoutSwRunning ? Math.max(0, epochNow() - workoutSwStartMs) : 0;
+        return Math.max(0, (workoutSwElapsedMs + extra) / 1000);
+    }
+
+    function computeLiveExSec(forExId) {
+        if (forExId && exSwRunningId !== forExId) return 0;
+        const extra = (exSwRunningId && exSwStartMs > 0)
+            ? Math.max(0, Math.round((epochNow() - exSwStartMs) / 1000))
+            : 0;
+        return Math.max(0, exSwElapsedSec + extra);
+    }
+
+    function buildActiveSessionPayload(activeFlag = true) {
+        const now = epochNow();
+        const curDay = workoutSessionDayKey || openDayKey || getTodayCycleKey();
+        const days = buildProgramDays(getCurrentWeek(), getPullOrderLabel());
+        const dObj = days.find(d => d.key === curDay);
+        const curExObj = dObj && openExKey ? dObj.exercises.find(e => e.id === openExKey) : null;
+        return {
+            active: Boolean(activeFlag),
+            sessionId: workoutSessionId || ("sess_" + now.toString(36)),
+            dayKey: curDay,
+            dayTitle: workoutSessionDayTitle || (dObj ? dObj.title : curDay),
+            startedAtMs: workoutSessionStartedAtMs || now,
+            segmentStartMs: workoutSwRunning ? workoutSwStartMs : 0,
+            pausedElapsedMs: Math.max(0, Math.round(workoutSwElapsedMs)),
+            isPaused: Boolean(workoutSwPaused || !workoutSwRunning),
+            currentExId: openExKey || "",
+            currentExName: curExObj ? curExObj.title : "",
+            currentSet: workoutSessionExercises.length,
+            currentRep: 0,
+            exRunning: Boolean(exSwRunningId),
+            exStartedAtMs: exSwRunningId ? exSwStartMs : 0,
+            exElapsedSec: Math.max(0, Math.round(exSwElapsedSec)),
+            exTargetSec: Math.max(0, Math.round(exSwTargetSec)),
+            exercises: Array.isArray(workoutSessionExercises) ? workoutSessionExercises.slice(-80) : [],
+            updatedAtMs: now,
+            stopRequested: false
+        };
+    }
+
+    function persistActiveSession(notifyService = true) {
+        if (!workoutSwRunning && !workoutSwPaused) return;
+        const payload = buildActiveSessionPayload(true);
+        const json = JSON.stringify(payload);
+        try {
+            if (typeof localStorage !== "undefined") {
+                localStorage.setItem(ACTIVE_SESSION_LS_KEY, json);
+            }
+        } catch (_) {}
+        if (notifyService) {
+            try {
+                if (window.AndroidBridge && window.AndroidBridge.updateWorkoutTimerState) {
+                    window.AndroidBridge.updateWorkoutTimerState(json);
+                }
+            } catch (_) {}
         }
     }
+
+    function readPersistedActiveSession() {
+        let raw = "";
+        try {
+            if (window.AndroidBridge && window.AndroidBridge.getActiveWorkoutTimerStateJson) {
+                raw = window.AndroidBridge.getActiveWorkoutTimerStateJson() || "";
+            }
+        } catch (_) {}
+        if (!raw) {
+            try {
+                if (typeof localStorage !== "undefined") {
+                    raw = localStorage.getItem(ACTIVE_SESSION_LS_KEY) || "";
+                }
+            } catch (_) {}
+        }
+        if (!raw) return null;
+        try {
+            const o = JSON.parse(raw);
+            if (!o || !o.active || Number(o.startedAtMs || 0) <= 0) return null;
+            return o;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function clearPersistedActiveSession() {
+        try {
+            if (typeof localStorage !== "undefined") {
+                localStorage.removeItem(ACTIVE_SESSION_LS_KEY);
+            }
+        } catch (_) {}
+        try {
+            if (window.AndroidBridge && window.AndroidBridge.stopWorkoutTimerService) {
+                window.AndroidBridge.stopWorkoutTimerService();
+            }
+        } catch (_) {}
+    }
+
+    function applySessionSnapshotToRam(snap) {
+        if (!snap || !snap.active) return;
+        workoutSessionId = String(snap.sessionId || ("sess_" + epochNow().toString(36)));
+        workoutSessionStartedAtMs = Number(snap.startedAtMs) || epochNow();
+        workoutSessionDayKey = String(snap.dayKey || "");
+        workoutSessionDayTitle = String(snap.dayTitle || "");
+        workoutSwElapsedMs = Math.max(0, Number(snap.pausedElapsedMs) || 0);
+        workoutSwPaused = Boolean(snap.isPaused);
+        workoutSwRunning = !workoutSwPaused;
+        workoutSwStartMs = workoutSwRunning ? (Number(snap.segmentStartMs) || workoutSessionStartedAtMs) : 0;
+        workoutSessionExercises = Array.isArray(snap.exercises) ? snap.exercises.slice(-80) : [];
+        if (snap.dayKey) openDayKey = snap.dayKey;
+        if (snap.currentExId) openExKey = snap.currentExId;
+        if (snap.exRunning && snap.currentExId && Number(snap.exStartedAtMs) > 0) {
+            exSwRunningId = snap.currentExId;
+            exSwOwnerId = snap.currentExId;
+            exSwStartMs = Number(snap.exStartedAtMs);
+            exSwElapsedSec = Math.max(0, Number(snap.exElapsedSec) || 0);
+            exSwTargetSec = Math.max(0, Number(snap.exTargetSec) || 0);
+        } else if (snap.currentExId && Number(snap.exElapsedSec) > 0) {
+            exSwRunningId = null;
+            exSwOwnerId = snap.currentExId;
+            exSwStartMs = 0;
+            exSwElapsedSec = Math.max(0, Number(snap.exElapsedSec) || 0);
+        }
+    }
+
+    function startGlobalTickIfNeeded() {
+        if (workoutSwRunning && !workoutSwTickId) {
+            workoutSwTickId = setInterval(updateGlobalStopwatchDom, 500);
+        }
+    }
+
+    function startExTickIfNeeded() {
+        if (!exSwRunningId || exSwTickId) return;
+        const id = exSwRunningId;
+        exSwTickId = setInterval(() => {
+            if (exSwRunningId !== id) {
+                clearInterval(exSwTickId);
+                exSwTickId = null;
+                return;
+            }
+            const live = computeLiveExSec(id);
+            const c = document.getElementById(`sabExSwClock_${id}`);
+            if (c) c.textContent = formatClock(live);
+            const cp = document.getElementById(`sabExSwCopy_${id}`);
+            if (cp) cp.textContent = `Вписать ${live} с`;
+        }, 500);
+    }
+
+    function updateGlobalStopwatchDom() {
+        const el = document.getElementById("sabGlobalSwClock");
+        const metaEl = document.getElementById("sabGlobalSwMeta");
+        const btn = document.getElementById("sabGlobalSwBtn");
+        const pauseBtn = document.getElementById("sabGlobalSwPauseBtn");
+        const totalSec = computeLiveWorkoutSec();
+        if (el) el.textContent = formatClock(totalSec);
+        if (metaEl) {
+            if (workoutSwRunning || workoutSwPaused) {
+                const stTxt = formatHHMM(workoutSessionStartedAtMs);
+                metaEl.textContent = workoutSwPaused
+                    ? `Пауза · старт в ${stTxt}`
+                    : `Идёт · старт в ${stTxt} (фон/экран защищены)`;
+            } else {
+                metaEl.textContent = "Общий секундомер";
+            }
+        }
+        if (btn) {
+            btn.textContent = (workoutSwRunning || workoutSwPaused) ? "⏹ Стоп (сохранить)" : "▶ Начать тренировку";
+            btn.className = (workoutSwRunning || workoutSwPaused) ? "btn btn-danger btn-sm sab-touch-btn" : "btn btn-success btn-sm sab-touch-btn";
+        }
+        if (pauseBtn) {
+            pauseBtn.style.display = (workoutSwRunning || workoutSwPaused) ? "inline-flex" : "none";
+            pauseBtn.textContent = workoutSwPaused ? "▶ Продолжить" : "⏸ Пауза";
+        }
+    }
+
+    function syncRecoveredStateOnWake() {
+        const snap = readPersistedActiveSession();
+        if (workoutSwRunning || workoutSwPaused) {
+            if (snap && snap.sessionId === workoutSessionId) {
+                // Notification actions (Pause/Resume/Stop) may have changed state while backgrounded
+                if (snap.stopRequested) {
+                    if (workoutSwTickId) { clearInterval(workoutSwTickId); workoutSwTickId = null; }
+                    if (exSwTickId) { clearInterval(exSwTickId); exSwTickId = null; }
+                    workoutSwRunning = false;
+                    workoutSwPaused = false;
+                    workoutSwStartMs = 0;
+                    exSwRunningId = null;
+                    recoveredPendingSession = snap;
+                } else if (Boolean(snap.isPaused) !== workoutSwPaused) {
+                    applySessionSnapshotToRam(snap);
+                }
+            }
+            if (workoutSwRunning) startGlobalTickIfNeeded();
+            if (exSwRunningId) startExTickIfNeeded();
+            updateGlobalStopwatchDom();
+        } else if (snap) {
+            recoveredPendingSession = snap;
+        }
+    }
+
+    window.onWorkoutResumedFromNative = () => {
+        syncRecoveredStateOnWake();
+        if (window.activeModuleId === "workout") {
+            window.renderSabProgramUI();
+        }
+    };
 
     if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
         document.addEventListener("visibilitychange", () => {
             if (document.hidden) {
                 stopFrameAnimation();
+                if (workoutSwRunning || workoutSwPaused) {
+                    persistActiveSession(true);
+                }
                 if (workoutSwTickId) {
                     clearInterval(workoutSwTickId);
                     workoutSwTickId = null;
@@ -748,127 +1047,315 @@
                     clearInterval(exSwTickId);
                     exSwTickId = null;
                 }
-            } else if (window.activeModuleId === "workout") {
-                startFrameAnimationForOpenCard();
-                if (workoutSwRunning && !workoutSwTickId) {
-                    workoutSwTickId = setInterval(updateGlobalStopwatchDom, 500);
+            } else {
+                syncRecoveredStateOnWake();
+                if (window.activeModuleId === "workout") {
+                    startFrameAnimationForOpenCard();
+                    startGlobalTickIfNeeded();
+                    startExTickIfNeeded();
                     updateGlobalStopwatchDom();
-                }
-                if (exSwRunningId && !exSwTickId) {
-                    const id = exSwRunningId;
-                    exSwTickId = setInterval(() => {
-                        const live = exSwElapsedSec + Math.round((monoNow() - exSwStartMs) / 1000);
-                        const c = document.getElementById(`sabExSwClock_${id}`);
-                        if (c) c.textContent = formatClock(live);
-                        const cp = document.getElementById(`sabExSwCopy_${id}`);
-                        if (cp) cp.textContent = `Вписать ${live} с`;
-                    }, 500);
+                    if (recoveredPendingSession && !workoutSwRunning && !workoutSwPaused) {
+                        window.renderSabProgramUI();
+                    }
                 }
             }
         });
     }
 
+    function finalizeActiveWorkoutSession() {
+        if (workoutSwRunning) {
+            workoutSwElapsedMs += Math.max(0, epochNow() - workoutSwStartMs);
+        }
+        const endedAtMs = epochNow();
+        const startedAtMs = workoutSessionStartedAtMs || Math.max(0, endedAtMs - Math.round(workoutSwElapsedMs));
+        const swDurSec = Math.max(1, Math.round(workoutSwElapsedMs / 1000));
+        workoutSwRunning = false;
+        workoutSwPaused = false;
+        workoutSwStartMs = 0;
+        if (workoutSwTickId) {
+            clearInterval(workoutSwTickId);
+            workoutSwTickId = null;
+        }
+        const customMeta = window.getWorkoutLogWhenAndDuration
+            ? window.getWorkoutLogWhenAndDuration({ clearAfter: true })
+            : null;
+        const sabPickedDay = window.getSelectedSabLogDay ? window.getSelectedSabLogDay() : "";
+        const todayNow = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+        const useCustomWhen = Boolean(customMeta && customMeta.hasCustomDateOrTime);
+        const durSec = (customMeta && customMeta.durationSec > 0) ? customMeta.durationSec : swDurSec;
+        const st = ensureState();
+        const day = useCustomWhen ? customMeta.when.day : (sabPickedDay || todayNow);
+        const evWhen = useCustomWhen
+            ? customMeta.when
+            : (day !== todayNow && window.buildTimestampForDayTime ? window.buildTimestampForDayTime(day, null) : null);
+        const activeDayKey = workoutSessionDayKey || openDayKey || getCycleKeyForDate(day);
+        const days = buildProgramDays(getCurrentWeek(), getPullOrderLabel());
+        const activeDayObj = days.find(d => d.key === activeDayKey);
+        const dayTitle = workoutSessionDayTitle || (activeDayObj ? activeDayObj.title : activeDayKey);
+        const startTimeStr = formatHHMM(startedAtMs);
+        const endTimeStr = evWhen ? evWhen.time : formatHHMM(endedAtMs);
+
+        // Merge session exercises with any logged exercises for the date
+        const exMap = new Map();
+        (workoutSessionExercises || []).forEach(x => {
+            if (x && x.id) exMap.set(x.id, x);
+        });
+        const dayLogsMap = (st.logsByDate && st.logsByDate[day]) || {};
+        Object.entries(dayLogsMap).forEach(([id, v]) => {
+            if (!v || (v.status !== "done" && v.status !== "partial")) return;
+            if (!exMap.has(id)) {
+                exMap.set(id, {
+                    id,
+                    title: String(v.title || id),
+                    status: v.status,
+                    fact: String(v.fact || ""),
+                    time: String(v.time || "")
+                });
+            }
+        });
+        const exercisesSnap = Array.from(exMap.values()).slice(0, 60);
+
+        st.sessionLogs.push({
+            id: workoutSessionId || ("sess_" + endedAtMs.toString(36)),
+            date: day,
+            time: endTimeStr,
+            startTime: startTimeStr,
+            endTime: endTimeStr,
+            startedAtMs,
+            endedAtMs,
+            dayKey: activeDayKey,
+            dayTitle,
+            week: getCurrentWeek(),
+            order: getPullOrderLabel(),
+            durationSec: durSec,
+            exercises: exercisesSnap,
+            ts: evWhen ? evWhen.ts : endedAtMs
+        });
+        if (st.sessionLogs.length > 730) st.sessionLogs = st.sessionLogs.slice(-730);
+        ensureWorkoutDayMarked(day, durSec, { isPartial: false });
+        if (window.logEvent) {
+            window.logEvent("workout", {
+                source: "sab_stopwatch",
+                dayKey: activeDayKey,
+                time: endTimeStr,
+                startTime: startTimeStr,
+                endTime: endTimeStr,
+                startedAtMs,
+                endedAtMs,
+                durationSec: durSec,
+                week: getCurrentWeek(),
+                exercises: exercisesSnap,
+                note: `${dayTitle} · ${startTimeStr}–${endTimeStr} (${formatClock(durSec)})`
+            }, evWhen);
+        }
+        workoutSwElapsedMs = 0;
+        workoutSessionId = "";
+        workoutSessionStartedAtMs = 0;
+        workoutSessionDayKey = "";
+        workoutSessionDayTitle = "";
+        workoutSessionExercises = [];
+        recoveredPendingSession = null;
+        clearPersistedActiveSession();
+        updateGlobalStopwatchDom();
+        if (window.calculateRecoveryScore) window.calculateRecoveryScore();
+        if (window.renderHeatmap) window.renderHeatmap();
+        if (window.renderDailyStatsLog) window.renderDailyStatsLog();
+        if (window.markVaultDirty) window.markVaultDirty("workout");
+        if (window.flushVaultNow) window.flushVaultNow(true);
+        else window.saveUIState && window.saveUIState("workout");
+        if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
+        const tag = (useCustomWhen && customMeta.label) ? ` [${customMeta.label}]` : (day !== todayNow ? ` [${day}]` : "");
+        window.showToast && window.showToast(`✅ Тренировка ${startTimeStr}–${endTimeStr} записана: ${formatClock(durSec)}${tag}`);
+        window.renderSabProgramUI();
+    }
+
     window.toggleSabGlobalStopwatch = () => {
         if (!window.assertVaultUnlocked || !window.assertVaultUnlocked()) return;
         window.haptic && window.haptic(25);
-        if (!workoutSwRunning) {
+        if (!workoutSwRunning && !workoutSwPaused) {
+            const now = epochNow();
+            const curDay = openDayKey || getTodayCycleKey();
+            const days = buildProgramDays(getCurrentWeek(), getPullOrderLabel());
+            const dObj = days.find(d => d.key === curDay);
+            workoutSessionId = "sess_" + now.toString(36);
+            workoutSessionStartedAtMs = now;
+            workoutSessionDayKey = curDay;
+            workoutSessionDayTitle = dObj ? dObj.title : curDay;
+            workoutSessionExercises = [];
+            workoutSwElapsedMs = 0;
+            workoutSwStartMs = now;
             workoutSwRunning = true;
-            workoutSwStartMs = monoNow();
-            if (workoutSwTickId) clearInterval(workoutSwTickId);
-            workoutSwTickId = setInterval(updateGlobalStopwatchDom, 500);
+            workoutSwPaused = false;
+            recoveredPendingSession = null;
+            startGlobalTickIfNeeded();
             updateGlobalStopwatchDom();
+            persistActiveSession(true);
+            window.showToast && window.showToast(`▶ Старт тренировки (${formatHHMM(now)})`);
         } else {
-            workoutSwElapsedMs += Math.max(0, monoNow() - workoutSwStartMs);
+            finalizeActiveWorkoutSession();
+        }
+    };
+
+    window.toggleSabPauseStopwatch = () => {
+        if (!window.assertVaultUnlocked || !window.assertVaultUnlocked()) return;
+        if (!workoutSwRunning && !workoutSwPaused) return;
+        window.haptic && window.haptic(20);
+        if (workoutSwRunning) {
+            workoutSwElapsedMs += Math.max(0, epochNow() - workoutSwStartMs);
             workoutSwRunning = false;
+            workoutSwPaused = true;
+            workoutSwStartMs = 0;
             if (workoutSwTickId) {
                 clearInterval(workoutSwTickId);
                 workoutSwTickId = null;
             }
-            const swDurSec = Math.max(1, Math.round(workoutSwElapsedMs / 1000));
-            const customMeta = window.getWorkoutLogWhenAndDuration
-                ? window.getWorkoutLogWhenAndDuration({ clearAfter: true })
-                : null;
-            const sabPickedDay = window.getSelectedSabLogDay ? window.getSelectedSabLogDay() : "";
-            const todayNow = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
-            const useCustomWhen = Boolean(customMeta && customMeta.hasCustomDateOrTime);
-            const durSec = (customMeta && customMeta.durationSec > 0) ? customMeta.durationSec : swDurSec;
-            const st = ensureState();
-            const day = useCustomWhen ? customMeta.when.day : (sabPickedDay || todayNow);
-            const evWhen = useCustomWhen
-                ? customMeta.when
-                : (day !== todayNow && window.buildTimestampForDayTime ? window.buildTimestampForDayTime(day, null) : null);
-            const activeDayKey = openDayKey || getCycleKeyForDate(day);
-            const days = buildProgramDays(getCurrentWeek(), getPullOrderLabel());
-            const activeDayObj = days.find(d => d.key === activeDayKey);
-            const dayTitle = activeDayObj ? activeDayObj.title : activeDayKey;
-            st.sessionLogs.push({
-                id: "sess_" + Date.now().toString(36),
-                date: day,
-                time: evWhen ? evWhen.time : new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }),
-                dayKey: activeDayKey,
-                dayTitle,
-                week: getCurrentWeek(),
-                order: getPullOrderLabel(),
-                durationSec: durSec,
-                ts: evWhen ? evWhen.ts : Date.now()
-            });
-            if (st.sessionLogs.length > 730) st.sessionLogs = st.sessionLogs.slice(-730);
-            ensureWorkoutDayMarked(day, durSec, { isPartial: false });
-            if (window.logEvent) {
-                window.logEvent("workout", {
-                    source: "sab_stopwatch",
-                    dayKey: activeDayKey,
-                    time: evWhen ? evWhen.time : new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }),
-                    durationSec: durSec,
-                    week: getCurrentWeek(),
-                    note: `${dayTitle} (${formatClock(durSec)})`
-                }, evWhen);
-            }
-            workoutSwElapsedMs = 0;
-            updateGlobalStopwatchDom();
-            if (window.calculateRecoveryScore) window.calculateRecoveryScore();
-            if (window.renderHeatmap) window.renderHeatmap();
-            if (window.renderDailyStatsLog) window.renderDailyStatsLog();
-            if (window.markVaultDirty) window.markVaultDirty("workout");
-            if (window.flushVaultNow) window.flushVaultNow(true);
-            else window.saveUIState && window.saveUIState("workout");
-            if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
-            const tag = (useCustomWhen && customMeta.label) ? ` [${customMeta.label}]` : (day !== todayNow ? ` [${day}]` : "");
-            window.showToast && window.showToast(`✅ Тренировка записана: ${formatClock(durSec)}${tag}`);
-            window.renderSabProgramUI();
+            window.showToast && window.showToast("⏸ Тренировка на паузе");
+        } else {
+            workoutSwStartMs = epochNow();
+            workoutSwRunning = true;
+            workoutSwPaused = false;
+            startGlobalTickIfNeeded();
+            window.showToast && window.showToast("▶ Тренировка продолжена");
         }
+        updateGlobalStopwatchDom();
+        persistActiveSession(true);
+    };
+
+    window.sabResumeRecoveredWorkout = () => {
+        if (!window.assertVaultUnlocked || !window.assertVaultUnlocked()) return;
+        const snap = recoveredPendingSession || readPersistedActiveSession();
+        if (!snap) {
+            recoveredPendingSession = null;
+            window.renderSabProgramUI();
+            return;
+        }
+        applySessionSnapshotToRam(snap);
+        if (snap.stopRequested) {
+            workoutSwPaused = false;
+            workoutSwRunning = true;
+            workoutSwStartMs = epochNow();
+        }
+        recoveredPendingSession = null;
+        startGlobalTickIfNeeded();
+        startExTickIfNeeded();
+        persistActiveSession(true);
+        window.renderSabProgramUI();
+        window.showToast && window.showToast(`▶ Продолжаем тренировку (${formatClock(computeLiveWorkoutSec())})`);
+    };
+
+    window.sabSaveRecoveredWorkout = () => {
+        if (!window.assertVaultUnlocked || !window.assertVaultUnlocked()) return;
+        const snap = recoveredPendingSession || readPersistedActiveSession();
+        if (!snap) {
+            recoveredPendingSession = null;
+            window.renderSabProgramUI();
+            return;
+        }
+        applySessionSnapshotToRam(snap);
+        workoutSwPaused = true;
+        workoutSwRunning = false;
+        recoveredPendingSession = null;
+        finalizeActiveWorkoutSession();
+    };
+
+    window.sabDiscardRecoveredWorkout = () => {
+        if (!window.assertVaultUnlocked || !window.assertVaultUnlocked()) return;
+        recoveredPendingSession = null;
+        workoutSwRunning = false;
+        workoutSwPaused = false;
+        workoutSwStartMs = 0;
+        workoutSwElapsedMs = 0;
+        workoutSessionId = "";
+        workoutSessionStartedAtMs = 0;
+        workoutSessionDayKey = "";
+        workoutSessionDayTitle = "";
+        workoutSessionExercises = [];
+        exSwOwnerId = null;
+        exSwElapsedSec = 0;
+        stopExStopwatch();
+        if (workoutSwTickId) {
+            clearInterval(workoutSwTickId);
+            workoutSwTickId = null;
+        }
+        clearPersistedActiveSession();
+        window.renderSabProgramUI();
+        window.showToast && window.showToast("🆕 Старая сессия сброшена — можно начинать новую!");
+    };
+
+    window.recordExerciseIntoActiveWorkout = (exId, title, status = "done", fact = "", tempo = "") => {
+        if (!workoutSwRunning && !workoutSwPaused) return;
+        const cleanId = String(exId || "").trim();
+        const cleanTitle = String(title || cleanId).trim();
+        if (!cleanId && !cleanTitle) return;
+        const item = {
+            id: cleanId || ("ex_" + epochNow().toString(36)),
+            title: cleanTitle,
+            status: status || "done",
+            fact: String(fact || "").trim().slice(0, 80),
+            time: formatHHMM(epochNow()),
+            tempo: String(tempo || "").trim().slice(0, 100)
+        };
+        const idx = workoutSessionExercises.findIndex(x => x && x.id === item.id);
+        if (idx >= 0) workoutSessionExercises[idx] = item;
+        else workoutSessionExercises.push(item);
+        persistActiveSession(true);
+    };
+
+    window.sabUnmarkExercise = (dayKey, exId) => {
+        if (!window.assertVaultUnlocked || !window.assertVaultUnlocked()) return;
+        const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+        const sabDay = window.getSelectedSabLogDay ? window.getSelectedSabLogDay() : today;
+        const logs = getLogsMapForDate(sabDay, false);
+        if (logs && logs[exId]) {
+            delete logs[exId];
+        }
+        if (Array.isArray(workoutSessionExercises) && workoutSessionExercises.length > 0) {
+            workoutSessionExercises = workoutSessionExercises.filter(x => x && x.id !== exId);
+            if (workoutSwRunning || workoutSwPaused) persistActiveSession(true);
+        }
+        const activeCnt = Object.values(logs || {}).filter(v => v && (v.status === "done" || v.status === "partial")).length;
+        if (AppState.dailyHistory && AppState.dailyHistory[sabDay]) {
+            AppState.dailyHistory[sabDay].workoutExCount = activeCnt;
+        }
+        if (window.renderDailyStatsLog) window.renderDailyStatsLog();
+        if (window.markVaultDirty) window.markVaultDirty("workout");
+        if (window.flushVaultNow) window.flushVaultNow(true);
+        else window.saveUIState && window.saveUIState("workout");
+        window.renderSabProgramUI();
+        window.showToast && window.showToast("↩ Отметка снята");
     };
 
     window.toggleSabExStopwatch = (exId) => {
         const isSameRunning = exSwRunningId === exId;
         if (isSameRunning) {
-            exSwElapsedSec += Math.max(0, Math.round((monoNow() - exSwStartMs) / 1000));
+            exSwElapsedSec += Math.max(0, Math.round((epochNow() - exSwStartMs) / 1000));
+            exSwOwnerId = exId;
             stopExStopwatch();
         } else {
             stopExStopwatch();
             exSwRunningId = exId;
-            exSwStartMs = monoNow();
+            exSwOwnerId = exId;
+            exSwStartMs = epochNow();
             exSwElapsedSec = 0;
-            exSwTickId = setInterval(() => {
-                const live = exSwElapsedSec + Math.max(0, Math.round((monoNow() - exSwStartMs) / 1000));
-                const c = document.getElementById(`sabExSwClock_${exId}`);
-                if (c) c.textContent = formatClock(live);
-                const cp = document.getElementById(`sabExSwCopy_${exId}`);
-                if (cp) cp.textContent = `Вписать ${live} с`;
-            }, 500);
+            const days = buildProgramDays(getCurrentWeek(), getPullOrderLabel());
+            const dObj = days.find(d => d.key === openDayKey);
+            const exObj = dObj ? dObj.exercises.find(e => e.id === exId) : null;
+            exSwTargetSec = exObj ? Number(exObj.timedSec || 0) : 0;
+            startExTickIfNeeded();
         }
+        if (workoutSwRunning || workoutSwPaused) persistActiveSession(true);
         const btn = document.getElementById(`sabExSwBtn_${exId}`);
         if (btn) btn.textContent = exSwRunningId === exId ? "⏹ Стоп" : "▶ Старт";
         const c = document.getElementById(`sabExSwClock_${exId}`);
         if (c) c.textContent = formatClock(exSwRunningId === exId ? 0 : exSwElapsedSec);
         const cp = document.getElementById(`sabExSwCopy_${exId}`);
-        if (cp) cp.textContent = `Вписать ${exSwElapsedSec} с`;
+        if (cp) cp.textContent = exSwElapsedSec > 0 ? `Вписать ${exSwElapsedSec} с` : "Вписать сек";
     };
 
     window.copySabExSwToFact = (exId) => {
         const live = exSwRunningId === exId
-            ? exSwElapsedSec + Math.max(0, Math.round((monoNow() - exSwStartMs) / 1000))
-            : exSwElapsedSec;
+            ? computeLiveExSec(exId)
+            : (exSwOwnerId === exId ? exSwElapsedSec : 0);
         const factBox = document.getElementById(`sabFactForm_${exId}`);
         if (factBox) factBox.style.display = "flex";
         const inp = document.getElementById(`sabFactText_${exId}`);
@@ -891,6 +1378,7 @@
             const d = days.find(x => x.key === dayKey);
             openExKey = d && d.exercises[0] ? d.exercises[0].id : null;
         }
+        if (workoutSwRunning || workoutSwPaused) persistActiveSession(true);
         window.renderSabProgramUI();
     };
 
@@ -904,6 +1392,7 @@
             stopExStopwatch();
             openExKey = exId;
         }
+        if (workoutSwRunning || workoutSwPaused) persistActiveSession(true);
         window.renderSabProgramUI();
     };
 
@@ -1019,6 +1508,20 @@
             }
         }
         stopExStopwatch();
+        if (workoutSwRunning || workoutSwPaused) {
+            const snapIdx = workoutSessionExercises.findIndex(x => x && x.id === exId);
+            const snapItem = {
+                id: exId,
+                title: exTitle,
+                status,
+                fact: String(extraObj?.fact || "").trim(),
+                time: evWhen ? evWhen.time : formatHHMM(epochNow()),
+                tempo: exObj?.tempo || ""
+            };
+            if (snapIdx >= 0) workoutSessionExercises[snapIdx] = snapItem;
+            else workoutSessionExercises.push(snapItem);
+            persistActiveSession(true);
+        }
         if (status === "done" || status === "partial") {
             if (window.calculateRecoveryScore) window.calculateRecoveryScore();
             if (window.renderHeatmap) window.renderHeatmap();
@@ -1194,7 +1697,10 @@
             workoutSwTickId = null;
         }
         workoutSwRunning = false;
+        workoutSwPaused = false;
+        workoutSwStartMs = 0;
         workoutSwElapsedMs = 0;
+        recoveredPendingSession = null;
         const root = document.getElementById("sabProgramAccordionRoot");
         if (root) root.innerHTML = "";
     };
@@ -1220,8 +1726,37 @@
         if (openDayKey === null || !days.some(d => d.key === openDayKey)) {
             openDayKey = resolveInitialOpenDayKey(days, logs, selectedCycleKey);
         }
+        if (!workoutSwRunning && !workoutSwPaused && !recoveredPendingSession) {
+            const diskSnap = readPersistedActiveSession();
+            if (diskSnap && diskSnap.active) recoveredPendingSession = diskSnap;
+        }
         const lastSess = st.sessionLogs.length ? st.sessionLogs[st.sessionLogs.length - 1] : null;
-        const lastSessTxt = lastSess ? `Последняя: ${formatClock(lastSess.durationSec)} (${lastSess.date})` : "Пока нет замеров";
+        const lastRange = (lastSess && lastSess.startTime && lastSess.endTime) ? ` ${lastSess.startTime}–${lastSess.endTime}` : "";
+        const lastSessTxt = lastSess ? `Последняя: ${formatClock(lastSess.durationSec)} (${lastSess.date}${lastRange})` : "Пока нет замеров";
+
+        const prevHistoryOpen = Boolean(document.getElementById("sabHistoryDetails")?.open);
+        let recoveryBannerHtml = "";
+        if (recoveredPendingSession && !workoutSwRunning && !workoutSwPaused) {
+            const r = recoveredPendingSession;
+            const rBase = Math.max(0, Number(r.pausedElapsedMs) || 0);
+            const rSeg = (!r.isPaused && Number(r.segmentStartMs) > 0) ? Math.max(0, epochNow() - Number(r.segmentStartMs)) : 0;
+            const rElapsedSec = Math.round((rBase + rSeg) / 1000);
+            const rStartStr = formatHHMM(r.startedAtMs || epochNow());
+            const rDoneCnt = Array.isArray(r.exercises) ? r.exercises.length : 0;
+            recoveryBannerHtml = `
+                <div id="sabRecoveryBanner" class="sab-recovery-banner mb-2">
+                    <div class="text-xs font-bold" style="color:#fbbf24;">⏸ Найдена незавершённая тренировка</div>
+                    <div class="text-xs" style="line-height:1.35;">
+                        Старт: <b>${escapeHtml(rStartStr)}</b> · Прошло: <b>${escapeHtml(formatClock(rElapsedSec))}</b>${rDoneCnt > 0 ? ` · Записано упр.: <b>${rDoneCnt}</b>` : ""}${r.currentExName ? `<br>Упражнение: ${escapeHtml(r.currentExName)}` : ""}
+                    </div>
+                    <div class="grid-2 gap-1">
+                        <button type="button" id="btnSabResumeRecovered" class="btn btn-success btn-sm sab-touch-btn" onclick="sabResumeRecoveredWorkout()">▶ Продолжить</button>
+                        <button type="button" id="btnSabSaveRecovered" class="btn btn-primary btn-sm sab-touch-btn" onclick="sabSaveRecoveredWorkout()">💾 Сохранить</button>
+                    </div>
+                    <button type="button" id="btnSabDiscardRecovered" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabDiscardRecoveredWorkout()">🆕 Начать новую</button>
+                </div>
+            `;
+        }
 
         const savedDateSet = new Set([today]);
         Object.keys(st.logsByDate || {}).forEach(d => {
@@ -1254,7 +1789,15 @@
             </div>
         ` : "";
 
+        const swActive = workoutSwRunning || workoutSwPaused;
+        const swMetaTxt = swActive
+            ? (workoutSwPaused
+                ? `Пауза · старт в ${formatHHMM(workoutSessionStartedAtMs)}`
+                : `Идёт · старт в ${formatHHMM(workoutSessionStartedAtMs)} (фон/экран защищены)`)
+            : "Общий секундомер";
+
         const topBarHtml = `
+            ${recoveryBannerHtml}
             <div class="card flex-col gap-2 mb-2" style="border-color:rgba(56,189,248,0.45);">
                 <div class="flex justify-between align-center gap-2" style="flex-wrap:wrap;">
                     <div class="text-xs font-bold" style="color:#38bdf8;">
@@ -1274,16 +1817,21 @@
                     ${!isViewingToday ? `<div class="text-xs text-warning font-bold">🕒 Дата: ${escapeHtml(selectedDay)}</div>` : ""}
                 </div>
                 ${shoulderBlockedBanner}
-                <div class="sab-sw-bar">
-                    <div>
-                        <div class="text-xs text-muted">Общий секундомер</div>
-                        <div id="sabGlobalSwClock" class="sab-sw-clock">${formatClock(workoutSwRunning ? (workoutSwElapsedMs + (monoNow() - workoutSwStartMs)) / 1000 : workoutSwElapsedMs / 1000)}</div>
+                <div class="sab-sw-bar" style="flex-wrap:wrap;">
+                    <div style="flex:1; min-width:120px;">
+                        <div id="sabGlobalSwMeta" class="text-xs text-muted">${escapeHtml(swMetaTxt)}</div>
+                        <div id="sabGlobalSwClock" class="sab-sw-clock">${formatClock(computeLiveWorkoutSec())}</div>
                     </div>
-                    <button type="button" id="sabGlobalSwBtn" class="btn ${workoutSwRunning ? "btn-danger" : "btn-success"} btn-sm sab-touch-btn" onclick="toggleSabGlobalStopwatch()">
-                        ${workoutSwRunning ? "⏹ Стоп (сохранить)" : "▶ Начать тренировку"}
-                    </button>
+                    <div class="flex gap-1" style="flex-wrap:wrap;">
+                        <button type="button" id="sabGlobalSwPauseBtn" class="btn btn-outline btn-sm sab-touch-btn" style="display:${swActive ? "inline-flex" : "none"};" onclick="toggleSabPauseStopwatch()">
+                            ${workoutSwPaused ? "▶ Продолжить" : "⏸ Пауза"}
+                        </button>
+                        <button type="button" id="sabGlobalSwBtn" class="btn ${swActive ? "btn-danger" : "btn-success"} btn-sm sab-touch-btn" onclick="toggleSabGlobalStopwatch()">
+                            ${swActive ? "⏹ Стоп (сохранить)" : "▶ Начать тренировку"}
+                        </button>
+                    </div>
                 </div>
-                <div class="text-xs text-muted">${escapeHtml(lastSessTxt)} · Отдых между подходами строго по самочувствию, без пищалок.</div>
+                <div class="text-xs text-muted">${escapeHtml(lastSessTxt)} · Таймер на реальном времени (не сбрасывается в фоне).</div>
                 <div class="grid-2 gap-1">
                     <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabAdjustProgramWeek(-1)">−1 нед</button>
                     <button type="button" class="btn btn-outline btn-xs sab-touch-btn" ${st.shoulderPainBlocked ? "disabled" : ""} onclick="sabAdjustProgramWeek(1)">${st.shoulderPainBlocked ? "🔒 +1 нед (плечо)" : "+1 нед"}</button>
@@ -1308,17 +1856,27 @@
                     const exChev = exOpen ? "▾" : "▸";
                     let exBody = "";
                     if (exOpen) {
+                        const shownExSec = exSwRunningId === ex.id
+                            ? computeLiveExSec(ex.id)
+                            : (exSwOwnerId === ex.id ? exSwElapsedSec : 0);
                         const timedHtml = ex.timedSec > 0 ? `
                             <div class="sab-ex-sw">
-                                <span id="sabExSwClock_${escapeHtml(ex.id)}" class="sab-ex-sw-clock">${formatClock(exSwRunningId === ex.id ? exSwElapsedSec + Math.round((monoNow() - exSwStartMs) / 1000) : 0)}</span>
+                                <span id="sabExSwClock_${escapeHtml(ex.id)}" class="sab-ex-sw-clock">${formatClock(shownExSec)}</span>
                                 <button type="button" id="sabExSwBtn_${escapeHtml(ex.id)}" class="btn btn-outline btn-xs sab-touch-btn" onclick="toggleSabExStopwatch('${escapeHtml(ex.id)}')">${exSwRunningId === ex.id ? "⏹ Стоп" : "▶ Старт"}</button>
-                                <button type="button" id="sabExSwCopy_${escapeHtml(ex.id)}" class="btn btn-primary btn-xs sab-touch-btn" onclick="copySabExSwToFact('${escapeHtml(ex.id)}')">Вписать сек</button>
+                                <button type="button" id="sabExSwCopy_${escapeHtml(ex.id)}" class="btn btn-primary btn-xs sab-touch-btn" onclick="copySabExSwToFact('${escapeHtml(ex.id)}')">${shownExSec > 0 ? `Вписать ${shownExSec} с` : "Вписать сек"}</button>
                             </div>
+                        ` : "";
+                        const tempoHtml = ex.tempo ? `
+                            <div class="sab-tempo-box${ex.tempoStatic ? " is-static" : ""}"><b>⏱ Темп:</b> ${escapeHtml(ex.tempo)}</div>
+                        ` : "";
+                        const undoHtml = entry && entry.status ? `
+                            <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabUnmarkExercise('${escapeHtml(day.key)}','${escapeHtml(ex.id)}')">↩ Снять отметку</button>
                         ` : "";
                         exBody = `
                             <div class="sab-ex-body">
                                 ${renderMediaHtml(ex)}
                                 <div class="sab-target-box"><b>Сегодня надо сделать:</b> ${escapeHtml(ex.target)}</div>
+                                ${tempoHtml}
                                 <div class="text-xs" style="line-height:1.4;">${escapeHtml(ex.cue)}</div>
                                 <div class="text-xs text-danger" style="line-height:1.35;"><b>Боль в плече &gt; 2 из 10:</b> ${escapeHtml(ex.painSwap)}</div>
                                 ${timedHtml}
@@ -1328,6 +1886,7 @@
                                         <button type="button" class="btn btn-primary btn-xs sab-touch-btn" onclick="sabToggleFactForm('${escapeHtml(ex.id)}')">≈ Сделал по-своему</button>
                                         <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabSkipOrSwapExercise('${escapeHtml(day.key)}','${escapeHtml(ex.id)}','${escapeHtml(ex.painSwap.replace(/'/g, ""))}')">⏭ Пропустил / Заменить</button>
                                     </div>
+                                    ${undoHtml}
                                 </div>
                                 <div id="sabFactForm_${escapeHtml(ex.id)}" class="sab-fact-form" style="display:none;">
                                     <input type="text" id="sabFactText_${escapeHtml(ex.id)}" placeholder="Реально: напр. 2×3 или 18 с" value="${escapeHtml(entry?.fact || "")}">
@@ -1365,7 +1924,43 @@
             `;
         }).join("");
 
-        root.innerHTML = topBarHtml + `<div class="flex-col gap-2">${daysHtml}</div>`;
+        const recentSessions = (st.sessionLogs || []).slice(-15).reverse();
+        const historyListHtml = recentSessions.length === 0
+            ? `<div class="text-xs text-muted">Пока нет сохранённых сессий с таймером.</div>`
+            : recentSessions.map(s => {
+                const range = (s.startTime && s.endTime) ? `${s.startTime}–${s.endTime}` : (s.time || "—");
+                const durTxt = formatClock(s.durationSec || 0);
+                const exArr = Array.isArray(s.exercises) ? s.exercises : [];
+                const exHtml = exArr.length > 0
+                    ? `<div class="text-xs text-muted mt-1">${escapeHtml(exArr.map(x => `${x.status === "done" ? "✓" : (x.status === "partial" ? "≈" : "•")} ${x.title || x.id}${x.fact ? ` (${x.fact})` : ""}`).join(" · "))}</div>`
+                    : "";
+                return `
+                    <div class="sab-history-item">
+                        <div class="flex justify-between align-center gap-2" style="flex-wrap:wrap;">
+                            <b>${escapeHtml(s.date || "")} · ${escapeHtml(range)}</b>
+                            <span class="badge-pill text-xs">${escapeHtml(durTxt)}</span>
+                        </div>
+                        <div class="text-xs text-primary mt-1">${escapeHtml(s.dayTitle || s.dayKey || "Тренировка")}</div>
+                        ${exHtml}
+                    </div>
+                `;
+            }).join("");
+
+        const historySpoilerHtml = `
+            <details id="sabHistoryDetails" class="settings-subacc mt-2"${prevHistoryOpen ? " open" : ""}>
+                <summary class="settings-acc-summary text-primary">
+                    <span class="settings-acc-title">🕒 История тренировок (${(st.sessionLogs || []).length})</span>
+                    <span class="settings-acc-chevron" aria-hidden="true">▾</span>
+                </summary>
+                <div class="settings-subacc-body flex-col gap-1">
+                    ${historyListHtml}
+                </div>
+            </details>
+        `;
+
+        root.innerHTML = topBarHtml + `<div class="flex-col gap-2">${daysHtml}</div>` + historySpoilerHtml;
         startFrameAnimationForOpenCard();
+        if (workoutSwRunning) startGlobalTickIfNeeded();
+        if (exSwRunningId) startExTickIfNeeded();
     };
 })();
