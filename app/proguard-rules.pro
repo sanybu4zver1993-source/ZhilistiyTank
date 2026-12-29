@@ -45,6 +45,20 @@
 -keepclassmembers class kotlinx.coroutines.** { *; }
 -dontwarn kotlinx.coroutines.**
 
+# Fix startup crash in Release APK (R8 full mode + work-runtime 2.7.0 / room-runtime 2.2.5):
+# room-runtime-2.2.5 consumer rule omits `<init>()`, so R8 strips WorkDatabase_Impl.<init>()
+# causing InitializationProvider -> "Failed to create an instance of androidx.work.impl.WorkDatabase"
+-keep class * extends androidx.room.RoomDatabase {
+    public <init>();
+    <init>();
+}
+-keep class androidx.work.impl.WorkDatabase { *; }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class androidx.work.impl.model.** { *; }
+-keep class androidx.work.impl.WorkManagerImpl { *; }
+-dontwarn androidx.room.**
+-dontwarn androidx.work.**
+
 # OkHttp / Okio optional platform & Conscrypt transitive references
 -dontwarn okhttp3.**
 -dontwarn okio.**

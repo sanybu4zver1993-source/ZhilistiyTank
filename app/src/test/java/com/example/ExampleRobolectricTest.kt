@@ -8247,6 +8247,8 @@ class ExampleRobolectricTest {
     val proguard = java.io.File("proguard-rules.pro").readText()
     org.junit.Assert.assertTrue(proguard.contains("-keep class com.example.TankApp { *; }"))
     org.junit.Assert.assertTrue(proguard.contains("-keep class com.example.WorkoutTimerService { *; }"))
+    org.junit.Assert.assertTrue(proguard.contains("-keep class androidx.work.impl.WorkDatabase_Impl { *; }"))
+    org.junit.Assert.assertTrue(proguard.contains("extends androidx.room.RoomDatabase"))
 
     val deployYaml = java.io.File("../.github/workflows/deploy.yml").readText()
     org.junit.Assert.assertTrue(deployYaml.contains("needs: build"))
