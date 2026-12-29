@@ -27,6 +27,7 @@
 -keep class com.example.IncomingCallActivity { *; }
 -keep class com.example.NativePvtActivity { *; }
 -keep class com.example.VikaCallService { *; }
+-keep class com.example.WorkoutTimerService { *; }
 -keep class com.example.VaultCryptoService { *; }
 -keep class com.example.WaterTileService { *; }
 -keep class com.example.TankAccessibilityService { *; }

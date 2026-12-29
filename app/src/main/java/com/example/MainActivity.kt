@@ -280,22 +280,28 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-        )
+        runCatching {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            )
+        }
 
         TankCrashLogger.installGlobalHandler(applicationContext)
-        ResilientNetwork.init(applicationContext)
+        runCatching { ResilientNetwork.init(applicationContext) }
+            .onFailure { TankCrashLogger.recordNonFatal(applicationContext, "MainActivity.onCreate:ResilientNetwork", it) }
         vaultManager = VaultManager(applicationContext)
-        vaultManager.completePendingWipeIfAny()
-        VaultProcessBridge.ensureBoundAsync(applicationContext)
+        runCatching { vaultManager.completePendingWipeIfAny() }
+            .onFailure { TankCrashLogger.recordNonFatal(applicationContext, "MainActivity.onCreate:completePendingWipe", it) }
+        runCatching { VaultProcessBridge.ensureBoundAsync(applicationContext) }
+            .onFailure { TankCrashLogger.recordNonFatal(applicationContext, "MainActivity.onCreate:VaultProcessBridge", it) }
         if (savedInstanceState == null) {
-            wipePendingCameraFileOnLock()
-            VaultGalleryManager.wipeRewardPlayCache(applicationContext)
-            cleanupBackupShareDir(applicationContext, deleteAll = false)
+            runCatching { wipePendingCameraFileOnLock() }
+            runCatching { VaultGalleryManager.wipeRewardPlayCache(applicationContext) }
+                .onFailure { TankCrashLogger.recordNonFatal(applicationContext, "MainActivity.onCreate:wipeRewardPlayCache", it) }
+            runCatching { cleanupBackupShareDir(applicationContext, deleteAll = false) }
         }
-        restorePendingDeepLinks(savedInstanceState)
+        runCatching { restorePendingDeepLinks(savedInstanceState) }
         setFlagSecureInternal(false)
         updateStealthTaskDescription(VaultManager.hasActiveSession())
 
@@ -867,11 +873,12 @@ class MainActivity : ComponentActivity() {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED
             ) {
-                try {
+                runCatching {
                     launchExternalSystemFlow {
                         notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
-                } catch (_: Exception) {
+                }.onFailure {
+                    TankCrashLogger.recordNonFatal(applicationContext, "MainActivity.onCreate:notifPerm", it)
                 }
             }
         }
@@ -892,17 +899,19 @@ class MainActivity : ComponentActivity() {
             }
         })
 
-        setContent {
-            MyApplicationTheme {
-                AndroidView(
-                    factory = { ctx ->
-                        val exMediaDir = File(ctx.noBackupFilesDir, "ex_media").apply { mkdirs() }
-                        val assetLoader = WebViewAssetLoader.Builder()
-                            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(ctx))
-                            .addPathHandler("/exmedia/", WebViewAssetLoader.InternalStoragePathHandler(ctx, exMediaDir))
-                            .build()
+        runCatching {
+            setContent {
+                MyApplicationTheme {
+                    AndroidView(
+                        factory = { ctx ->
+                            try {
+                                val exMediaDir = File(ctx.noBackupFilesDir, "ex_media").apply { mkdirs() }
+                                val assetLoader = WebViewAssetLoader.Builder()
+                                    .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(ctx))
+                                    .addPathHandler("/exmedia/", WebViewAssetLoader.InternalStoragePathHandler(ctx, exMediaDir))
+                                    .build()
 
-                        WebView(ctx).apply {
+                                WebView(ctx).apply {
                             webViewRef = this
                             layoutParams = ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -991,8 +1000,28 @@ class MainActivity : ComponentActivity() {
                                     view: WebView?,
                                     detail: RenderProcessGoneDetail?
                                 ): Boolean {
-                                    Log.w("UiHost", "WebView renderer gone (didCrash=${detail?.didCrash()}); recreating activity")
-                                    mainHandler.post { recreate() }
+                                    val didCrash = detail?.didCrash() == true
+                                    Log.w("UiHost", "WebView renderer gone (didCrash=$didCrash)")
+                                    TankCrashLogger.recordNonFatal(
+                                        applicationContext,
+                                        "WebView.onRenderProcessGone",
+                                        null,
+                                        "didCrash=$didCrash"
+                                    )
+                                    val p = getSharedPreferences("diag_event_state", Context.MODE_PRIVATE)
+                                    val now = System.currentTimeMillis()
+                                    val lastTs = p.getLong("last_wv_gone_ts", 0L)
+                                    p.edit().putLong("last_wv_gone_ts", now).apply()
+                                    if (lastTs > 0L && (now - lastTs) < 15_000L) {
+                                        mainHandler.post {
+                                            showEmergencyStartupFallback(
+                                                "WebView crashed twice in a row (didCrash=$didCrash).\nПопробуй обновить Android System WebView или очистить кэш приложения.",
+                                                null
+                                            )
+                                        }
+                                    } else {
+                                        mainHandler.post { recreate() }
+                                    }
                                     return true
                                 }
                             }
@@ -1045,18 +1074,104 @@ class MainActivity : ComponentActivity() {
                             }
 
                             loadUrl("https://appassets.androidplatform.net/assets/index.html")
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFF0D1117))
-                        .systemBarsPadding()
-                        .imePadding()
-                )
+                                }
+                            } catch (t: Throwable) {
+                                TankCrashLogger.recordCrash(applicationContext, "MainActivity.WebViewFactory", t)
+                                mainHandler.post {
+                                    showEmergencyStartupFallback("Не удалось инициализировать WebView при запуске.", t)
+                                }
+                                View(ctx)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF0D1117))
+                            .systemBarsPadding()
+                            .imePadding()
+                    )
+                }
+            }
+        }.onFailure { t ->
+            TankCrashLogger.recordCrash(applicationContext, "MainActivity.setContent", t)
+            showEmergencyStartupFallback("Ошибка построения экрана (setContent).", t)
+        }
+        // Check if previous launch already recorded a fatal crash outside the WebView
+        runCatching {
+            val prevErr = handleIncomingIntentSafely(intent)
+            if (prevErr != null) {
+                TankCrashLogger.recordNonFatal(applicationContext, "MainActivity.onCreate:handleIntent", prevErr)
             }
         }
+    }
 
-        handleIncomingIntent(intent)
+    private fun handleIncomingIntentSafely(incoming: Intent?): Throwable? {
+        return try {
+            handleIncomingIntent(incoming)
+            null
+        } catch (t: Throwable) {
+            t
+        }
+    }
+
+    private fun showEmergencyStartupFallback(title: String, throwable: Throwable?) {
+        val stack = if (throwable != null) {
+            val sw = java.io.StringWriter()
+            throwable.printStackTrace(java.io.PrintWriter(sw))
+            TankCrashLogger.sanitize(sw.toString()).take(2400)
+        } else {
+            runCatching { TankCrashLogger.getReportJson(applicationContext).optString("formattedText", "") }.getOrDefault("").take(2400)
+        }
+        val report = buildString {
+            append(title)
+            if (throwable != null) append("\n").append(throwable::class.java.simpleName).append(": ").append(throwable.message ?: "")
+            if (stack.isNotBlank()) append("\n\n").append(stack)
+        }
+        val root = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setBackgroundColor(AndroidColor.parseColor("#0D1117"))
+            setPadding(48, 96, 48, 64)
+        }
+        val hdr = android.widget.TextView(this).apply {
+            text = "⚠️ Сбой запуска «Дневника»"
+            setTextColor(AndroidColor.parseColor("#F87171"))
+            textSize = 18f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        }
+        val body = android.widget.TextView(this).apply {
+            text = report
+            setTextColor(AndroidColor.parseColor("#E6EDF3"))
+            textSize = 12f
+            setPadding(0, 24, 0, 24)
+            setTextIsSelectable(true)
+        }
+        val scroll = android.widget.ScrollView(this).apply {
+            addView(body)
+        }
+        val copyBtn = android.widget.Button(this).apply {
+            text = "📋 Скопировать ошибку"
+            setOnClickListener {
+                runCatching {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("tank_crash", report))
+                    android.widget.Toast.makeText(this@MainActivity, "Лог скопирован", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        val retryBtn = android.widget.Button(this).apply {
+            text = "🔄 Перезапустить"
+            setOnClickListener {
+                runCatching {
+                    getSharedPreferences("diag_event_state", Context.MODE_PRIVATE)
+                        .edit().remove("last_wv_gone_ts").commit()
+                }
+                recreate()
+            }
+        }
+        root.addView(hdr)
+        root.addView(retryBtn)
+        root.addView(copyBtn)
+        root.addView(scroll, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
