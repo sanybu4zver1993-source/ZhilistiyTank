@@ -8232,5 +8232,25 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(sabJs.contains("exercises: exercisesSnap"))
     org.junit.Assert.assertTrue(appJs.contains("e.payload?.startTime && e.payload?.endTime"))
   }
+
+  @Test
+  fun `MainActivity launches cleanly through create start resume and deploy workflow splits build and deploy`() {
+    val controller = org.robolectric.Robolectric.buildActivity(MainActivity::class.java)
+    val activity = controller.create().start().resume().get()
+    org.junit.Assert.assertNotNull(activity)
+    org.junit.Assert.assertFalse("MainActivity must not finish immediately on startup", activity.isFinishing)
+    controller.pause().stop().destroy()
+
+    val manifest = java.io.File("src/main/AndroidManifest.xml").readText()
+    org.junit.Assert.assertTrue(manifest.contains("android:name=\".TankApp\""))
+
+    val proguard = java.io.File("proguard-rules.pro").readText()
+    org.junit.Assert.assertTrue(proguard.contains("-keep class com.example.TankApp { *; }"))
+    org.junit.Assert.assertTrue(proguard.contains("-keep class com.example.WorkoutTimerService { *; }"))
+
+    val deployYaml = java.io.File("../.github/workflows/deploy.yml").readText()
+    org.junit.Assert.assertTrue(deployYaml.contains("needs: build"))
+    org.junit.Assert.assertTrue(deployYaml.contains("actions/configure-pages@v5"))
+  }
 }
 

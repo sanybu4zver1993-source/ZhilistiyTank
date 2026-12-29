@@ -22,7 +22,8 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
-# Android Manifest entry points (Activities, Services, Receivers, TileService)
+# Android Manifest entry points (Application, Activities, Services, Receivers, TileService)
+-keep class com.example.TankApp { *; }
 -keep class com.example.MainActivity { *; }
 -keep class com.example.IncomingCallActivity { *; }
 -keep class com.example.NativePvtActivity { *; }

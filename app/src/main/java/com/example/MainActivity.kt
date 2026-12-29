@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
     private var webViewRef: WebView? = null
     private var bridgeRef: WebAppInterface? = null
     private lateinit var vaultManager: VaultManager
+    private var emergencyFallbackActive = false
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPhotoCallbackName: String? = null
@@ -277,6 +278,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun attachBaseContext(newBase: Context?) {
+        super.attachBaseContext(newBase)
+        if (newBase != null) {
+            runCatching {
+                TankCrashLogger.installGlobalHandler(newBase.applicationContext ?: newBase)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -287,10 +297,19 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        TankCrashLogger.installGlobalHandler(applicationContext)
+        runCatching { TankCrashLogger.installGlobalHandler(applicationContext) }
+        if (maybeShowRecentFatalCrashFallback()) {
+            return
+        }
         runCatching { ResilientNetwork.init(applicationContext) }
             .onFailure { TankCrashLogger.recordNonFatal(applicationContext, "MainActivity.onCreate:ResilientNetwork", it) }
-        vaultManager = VaultManager(applicationContext)
+        vaultManager = try {
+            VaultManager(applicationContext)
+        } catch (t: Throwable) {
+            TankCrashLogger.recordCrash(applicationContext, "MainActivity.onCreate:VaultManager", t)
+            showEmergencyStartupFallback("Ошибка инициализации хранилища (VaultManager).", t)
+            return
+        }
         runCatching { vaultManager.completePendingWipeIfAny() }
             .onFailure { TankCrashLogger.recordNonFatal(applicationContext, "MainActivity.onCreate:completePendingWipe", it) }
         runCatching { VaultProcessBridge.ensureBoundAsync(applicationContext) }
@@ -302,10 +321,11 @@ class MainActivity : ComponentActivity() {
             runCatching { cleanupBackupShareDir(applicationContext, deleteAll = false) }
         }
         runCatching { restorePendingDeepLinks(savedInstanceState) }
-        setFlagSecureInternal(false)
-        updateStealthTaskDescription(VaultManager.hasActiveSession())
+        runCatching { setFlagSecureInternal(false) }
+        runCatching { updateStealthTaskDescription(VaultManager.hasActiveSession()) }
 
-        filePickerLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        try {
+            filePickerLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             clearExternalFlowGrace()
             val cb = filePathCallback
             filePathCallback = null
@@ -854,6 +874,11 @@ class MainActivity : ComponentActivity() {
             }
             invokeJsCallback(cbName, payload)
         }
+        } catch (t: Throwable) {
+            TankCrashLogger.recordCrash(applicationContext, "MainActivity.onCreate:registerLaunchers", t)
+            showEmergencyStartupFallback("Ошибка регистрации системных экранов (ActivityResult).", t)
+            return
+        }
 
         runCatching {
             val filter = IntentFilter().apply {
@@ -1113,7 +1138,42 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun maybeShowRecentFatalCrashFallback(): Boolean {
+        return runCatching {
+            val report = TankCrashLogger.getReportJson(applicationContext)
+            val entries = report.optJSONArray("entries") ?: return false
+            var latestFatalTs = 0L
+            var latestSource = ""
+            var latestMsg = ""
+            var latestStack = ""
+            for (i in 0 until entries.length()) {
+                val o = entries.optJSONObject(i) ?: continue
+                if (o.optString("kind") == "FATAL") {
+                    latestFatalTs = o.optLong("ts", 0L)
+                    latestSource = o.optString("source")
+                    latestMsg = o.optString("message")
+                    latestStack = o.optString("stack")
+                    break
+                }
+            }
+            if (latestFatalTs <= 0L) return false
+            val now = System.currentTimeMillis()
+            if (now - latestFatalTs !in 0L..90_000L) return false
+            val p = getSharedPreferences("diag_event_state", Context.MODE_PRIVATE)
+            if (p.getLong("last_shown_fatal_ts", 0L) == latestFatalTs) return false
+            p.edit().putLong("last_shown_fatal_ts", latestFatalTs).commit()
+            val text = buildString {
+                append("На прошлом запуске приложение аварийно упало ($latestSource):\n")
+                append(latestMsg)
+                if (latestStack.isNotBlank()) append("\n\n").append(latestStack)
+            }
+            showEmergencyStartupFallback(text, null)
+            true
+        }.getOrDefault(false)
+    }
+
     private fun showEmergencyStartupFallback(title: String, throwable: Throwable?) {
+        emergencyFallbackActive = true
         val stack = if (throwable != null) {
             val sw = java.io.StringWriter()
             throwable.printStackTrace(java.io.PrintWriter(sw))
@@ -2105,43 +2165,49 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        val nowElapsed = SystemClock.elapsedRealtime()
-        val wasAwaitingSystem = awaitingSystemResult
-        val graceDeadlineMs = systemResultDeadlineMs
-        if (awaitingSystemResult) {
-            if (graceDeadlineMs <= 0L || nowElapsed > graceDeadlineMs) {
-                wipePendingCameraFileOnLock()
+        if (emergencyFallbackActive) return
+        try {
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val wasAwaitingSystem = awaitingSystemResult
+            val graceDeadlineMs = systemResultDeadlineMs
+            if (awaitingSystemResult) {
+                if (graceDeadlineMs <= 0L || nowElapsed > graceDeadlineMs) {
+                    wipePendingCameraFileOnLock()
+                }
+                clearExternalFlowGrace()
             }
-            clearExternalFlowGrace()
-        }
-        val bgAt = backgroundedAtElapsedMs
-        backgroundedAtElapsedMs = 0L
-        if (shouldAutoLockOnResume(
-                hasActiveSession = VaultManager.hasActiveSession(),
-                wasAwaitingSystemResult = wasAwaitingSystem,
-                autoLockSec = backgroundAutoLockSec,
-                backgroundedAtMs = bgAt,
-                nowElapsedMs = nowElapsed,
-                systemResultDeadlineMs = graceDeadlineMs
-            )
-        ) {
-            setFlagSecureInternal(false)
-            updateStealthTaskDescription(false)
-            bridgeRef?.lockVaultSessionNow() ?: run {
-                wipePendingCameraFileOnLock()
-                VaultManager.clearSessionInRam()
+            val bgAt = backgroundedAtElapsedMs
+            backgroundedAtElapsedMs = 0L
+            if (shouldAutoLockOnResume(
+                    hasActiveSession = VaultManager.hasActiveSession(),
+                    wasAwaitingSystemResult = wasAwaitingSystem,
+                    autoLockSec = backgroundAutoLockSec,
+                    backgroundedAtMs = bgAt,
+                    nowElapsedMs = nowElapsed,
+                    systemResultDeadlineMs = graceDeadlineMs
+                )
+            ) {
+                setFlagSecureInternal(false)
+                updateStealthTaskDescription(false)
+                bridgeRef?.lockVaultSessionNow() ?: run {
+                    wipePendingCameraFileOnLock()
+                    VaultManager.clearSessionInRam()
+                }
+                webViewRef?.evaluateJavascript(
+                    "if (window.lockToStealth) { window.lockToStealth(true); } if (window.showToast) { window.showToast('🔒 Сейф заблокирован по таймеру'); }",
+                    null
+                )
+                return
             }
+            syncWindowPrivacyForSession()
             webViewRef?.evaluateJavascript(
-                "if (window.lockToStealth) { window.lockToStealth(true); } if (window.showToast) { window.showToast('🔒 Сейф заблокирован по таймеру'); }",
+                "window.syncWaterFromNative && window.syncWaterFromNative(); window.onWorkoutResumedFromNative && window.onWorkoutResumedFromNative();",
                 null
             )
-            return
+        } catch (t: Throwable) {
+            TankCrashLogger.recordCrash(applicationContext, "MainActivity.onResume", t)
+            showEmergencyStartupFallback("Ошибка при открытии экрана (onResume).", t)
         }
-        syncWindowPrivacyForSession()
-        webViewRef?.evaluateJavascript(
-            "window.syncWaterFromNative && window.syncWaterFromNative(); window.onWorkoutResumedFromNative && window.onWorkoutResumedFromNative();",
-            null
-        )
     }
 
     companion object {
