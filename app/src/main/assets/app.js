@@ -330,14 +330,14 @@ window.SAB_PRESET_EXERCISES = [
         name: "Джефф: суглобы + сколиоз + пресс (каждый день)",
         sets: 2,
         reps: "10м + 10м",
-        note: "Стандартный темп (мобильность/дыхание — без форсированного негатива). 5–10 мин суглобы + сколиоз → 10 мин перерыв → 10 мин пресс. Видео/GIF до 60 сек."
+        note: "Стандартный темп (мобильность/дыхание). Суглобы + против сколиоза (пресс отдельно пока опционально — уже нагружается в сколиоз-блоке). Видео/GIF до 60 сек."
     },
     {
         id: "kav_daily_moriarty",
         name: "Мориарти: дыхание и медитация (каждый день)",
-        sets: 1,
-        reps: "10–15 мин",
-        note: "Стандартный спокойный темп (дыхание/медитация). После паузы 20 мин после пресса с Джеффом, перед коллагеном и душем. Видео/GIF до 60 сек."
+        sets: 3,
+        reps: "3–4 раунда · +15с",
+        note: "PDF Мориарти: 1) 30–40 мощных вдохов (100%) и пассивных выдохов (~75%). 2) Задержка на выдохе до позыва (обычно 1–3 мин; база 30с/1м/1м30с). 3) Вдох + 15 с (сжать корпус/тазовое дно). 4) 3–4 раунда (или повтор со 2-го). Круги и добавку +сек/+мин к каждому раунду отмечаешь сам. Только лёжа/сидя, не в воде!"
     }
 ];
 
@@ -409,6 +409,7 @@ function createDefaultState() {
             weekdaysMigratedV1: true,
             workoutSessionCount: 0,
             logsByDate: {},
+            moriartyLogsByDate: {},
             sessionLogs: [],
             customMedia: {}
         },
@@ -1007,14 +1008,14 @@ window.mergeStateWithDefaults = (rawObj) => {
                 name: "Джефф: суглобы + сколиоз + пресс (каждый день)",
                 sets: 2,
                 reps: "10м + 10м",
-                note: "Каждый день! 5–10 мин суглобы + сколиоз → 10 мин перерыв → 10 мин пресс."
+                note: "Каждый день! Суглобы + против сколиоза (пресс отдельно пока опционально — уже нагружается в сколиоз-блоке)."
             },
             {
                 id: "kav_daily_moriarty",
                 name: "Мориарти: дыхание и медитация (каждый день)",
-                sets: 1,
-                reps: "10–15 мин",
-                note: "Каждый день! После паузы 20 мин после Джеффа, перед коллагеном и душем."
+                sets: 3,
+                reps: "3–4 раунда · +15с",
+                note: "PDF Мориарти: 1) 30–40 мощных вдохов (100%) и пассивных выдохов (~75%). 2) Задержка на выдохе до позыва (обычно 1–3 мин; база 30с/1м/1м30с). 3) Вдох + 15 с (сжать корпус/тазовое дно). 4) 3–4 раунда (или повтор со 2-го). Круги и добавку +сек/+мин к каждому раунду отмечаешь сам. Только лёжа/сидя, не в воде!"
             }
         ];
         const existingCustomIds = new Set(merged.customExercises.map(x => String(x?.id || "")));
@@ -1025,6 +1026,23 @@ window.mergeStateWithDefaults = (rawObj) => {
             }
         });
         merged.dailyJeffMoriartySeededV1 = true;
+    }
+    if (!merged.moriartyPdfDetailsSyncedV1 || !merged.moriartyPdfDetailsSyncedV2) {
+        const mItem = merged.customExercises.find(x => x && x.id === "kav_daily_moriarty");
+        if (mItem) {
+            const oldNote = String(mItem.note || "").trim();
+            const isDefaultPlaceholder = !oldNote
+                || oldNote.startsWith("Каждый день! После паузы 20 мин")
+                || oldNote.startsWith("Стандартный спокойный темп (дыхание/медитация). После паузы")
+                || oldNote.includes("сейчас 2 круга, цель 3 круга");
+            if (isDefaultPlaceholder) {
+                mItem.sets = 3;
+                mItem.reps = "3–4 раунда · +15с";
+                mItem.note = "PDF Мориарти: 1) 30–40 мощных вдохов (100%) и пассивных выдохов (~75%). 2) Задержка на выдохе до позыва (обычно 1–3 мин; база 30с/1м/1м30с). 3) Вдох + 15 с (сжать корпус/тазовое дно). 4) 3–4 раунда (или повтор со 2-го). Круги и добавку +сек/+мин к каждому раунду отмечаешь сам. Только лёжа/сидя, не в воде!";
+            }
+        }
+        merged.moriartyPdfDetailsSyncedV1 = true;
+        merged.moriartyPdfDetailsSyncedV2 = true;
     }
     if (!Array.isArray(merged.equipmentList) || merged.equipmentList.length === 0) {
         merged.equipmentList = [JSON.parse(JSON.stringify(window.SAB_EQUIPMENT_INFO))];
@@ -1050,6 +1068,7 @@ window.mergeStateWithDefaults = (rawObj) => {
         }
         if (!Number.isFinite(Number(merged.sabProgramState.workoutSessionCount))) merged.sabProgramState.workoutSessionCount = 0;
         if (!merged.sabProgramState.logsByDate || typeof merged.sabProgramState.logsByDate !== "object") merged.sabProgramState.logsByDate = {};
+        if (!merged.sabProgramState.moriartyLogsByDate || typeof merged.sabProgramState.moriartyLogsByDate !== "object") merged.sabProgramState.moriartyLogsByDate = {};
         if (!Array.isArray(merged.sabProgramState.sessionLogs)) merged.sabProgramState.sessionLogs = [];
         if (!merged.sabProgramState.customMedia || typeof merged.sabProgramState.customMedia !== "object") merged.sabProgramState.customMedia = {};
     }
@@ -5472,7 +5491,7 @@ window.HELP_TOPICS = {
     },
     daily_comment: {
         title: "📝 Мой коммент и этапы дня",
-        body: "Пиши или диктуй 🎤 своими словами: во сколько проснулся, Микулин 120, Джефф (суглобы 5–10м + сколиоз → 10м пауза → пресс 10м), 20м пауза → Мориарти, коллаген + Вит C, душ 20м или тренировка.\n\n• Вика понимает живой текст и сама считает интервалы.\n• Переключатель «Экономить токены» пропускает повторные напоминания по уже выполненным этапам."
+        body: "Пиши или диктуй 🎤 своими словами: во сколько проснулся, зарядка + Микулин 120, Джефф (суглобы + сколиоз; пресс опционально), Мориарти (круги/раунды), коллаген + Вит C, душ 20м или тренировка.\n\n• Вика понимает живой текст и сама считает интервалы.\n• Переключатель «Экономить токены» пропускает повторные напоминания по уже выполненным этапам."
     },
     briefing: {
         title: "🎙️ Экспресс-брифинг Вики",

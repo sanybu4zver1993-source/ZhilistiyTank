@@ -243,25 +243,25 @@
         const dailyJeffEx = {
             id: "kav_daily_jeff",
             title: "Джефф: суглобы + сколиоз + пресс (каждый день)",
-            target: "5–10 мин суглобы + сколиоз → 10 мин пауза → 10 мин пресс",
+            target: "Суглобы + против сколиоза (пресс отдельно опционально)",
             timedSec: 600,
             mediaType: "custom_only",
             tempo: "Стандартный темп (мобильность и дыхание)",
             tempoStatic: true,
-            cue: "Ежедневный блок Джеффа. Прикрепи своё короткое видео или GIF кнопкой ниже (поддерживаются ролики до 60 сек / 100 МБ).",
+            cue: "Ежедневный блок Джеффа: суглобы + упражнения против сколиоза (отдельный пресс пока можно не добивать — корпус уже работает в сколиоз-блоке). Прикрепи своё короткое видео или GIF кнопкой ниже (до 60 сек / 100 МБ).",
             painSwap: "Тянет спину или плечо — снижай амплитуду, без резких движений."
         };
 
         const dailyMoriartyEx = {
             id: "kav_daily_moriarty",
             title: "Мориарти: дыхание и медитация (каждый день)",
-            target: "10–15 мин спокойно (после паузы 20 мин)",
+            target: "3–4 раунда (круги и добавку времени записывай сам ниже)",
             timedSec: 600,
             mediaType: "custom_only",
-            tempo: "Стандартный спокойный темп (дыхание и медитация)",
+            tempo: "Стандартный темп · 30–40 вдох (100%/75%) → задержка → вдох 15 с",
             tempoStatic: true,
-            cue: "Ежедневное спокойное дыхание и медитация по протоколу Мориарти перед коллагеном и душем. Можешь прикрепить свой видео-разбор или GIF (до 60 сек).",
-            painSwap: "Кружится голова — дыши естественно через нос без длинных задержек."
+            cue: "1) 30–40 мощных вдохов (100%) и пассивных выдохов (~75%). 2) Задержка на выдохе до сильного позыва (ориентир 1–3 мин). 3) Полный вдох + 15 с (мягко сжать корпус и тазовое дно). 4) 3–4 раунда (по желанию повтор со 2-го). Сколько кругов и +сек/+мин к раунду — записывай сам в трекере ниже. Видео/GIF до 60 сек.",
+            painSwap: "Строго лёжа или сидя! Никогда стоя, в воде или за рулём. Сильно кружится голова — дыши спокойно без задержек."
         };
 
         const dayAExercises = [
@@ -1705,6 +1705,225 @@
         if (root) root.innerHTML = "";
     };
 
+    function formatExtraSec(sec) {
+        const s = Math.max(0, Math.round(Number(sec) || 0));
+        if (s <= 0) return "+0с";
+        if (s < 60) return `+${s}с`;
+        const m = Math.floor(s / 60);
+        const rem = s % 60;
+        return rem === 0 ? `+${m}м` : `+${m}м ${rem}с`;
+    }
+
+    function moriartyCircleWord(n) {
+        const num = Math.abs(Math.round(Number(n) || 0)) % 100;
+        const mod10 = num % 10;
+        if (num >= 11 && num <= 14) return "кругов";
+        if (mod10 === 1) return "круг";
+        if (mod10 >= 2 && mod10 <= 4) return "круга";
+        return "кругов";
+    }
+
+    function ensureMoriartyMap() {
+        const st = ensureState();
+        if (!st) return {};
+        if (!st.moriartyLogsByDate || typeof st.moriartyLogsByDate !== "object") {
+            st.moriartyLogsByDate = {};
+        }
+        return st.moriartyLogsByDate;
+    }
+
+    function getMoriartyEntryForDate(day, create) {
+        const map = ensureMoriartyMap();
+        const key = String(day || (window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10)));
+        if (!map[key] || typeof map[key] !== "object" || !Array.isArray(map[key].circles) || !map[key].circles.length) {
+            if (!create) {
+                return { circles: [{ startRound: 1, rounds: { r1: 0, r2: 0, r3: 0, r4: null } }], updatedAt: "" };
+            }
+            map[key] = {
+                circles: [{ startRound: 1, rounds: { r1: 0, r2: 0, r3: 0, r4: null } }],
+                updatedAt: ""
+            };
+        }
+        return map[key];
+    }
+
+    function formatMoriartySummary(entry) {
+        const circles = Array.isArray(entry?.circles) && entry.circles.length
+            ? entry.circles
+            : [{ startRound: 1, rounds: { r1: 0, r2: 0, r3: 0, r4: null } }];
+        const count = circles.length;
+        const parts = circles.map((c, idx) => {
+            const sr = Number(c?.startRound) === 2 ? 2 : 1;
+            const rObj = c?.rounds || {};
+            const rList = [];
+            if (sr === 1) rList.push(`Р1 ${formatExtraSec(rObj.r1)}`);
+            rList.push(`Р2 ${formatExtraSec(rObj.r2)}`);
+            rList.push(`Р3 ${formatExtraSec(rObj.r3)}`);
+            if (rObj.r4 !== null && rObj.r4 !== undefined) {
+                rList.push(`Р4 ${formatExtraSec(rObj.r4)}`);
+            }
+            return `К${idx + 1}${sr === 2 ? " (со 2-го)" : ""}: ${rList.join(", ")}`;
+        });
+        return `${count} ${moriartyCircleWord(count)} · ${parts.join(" · ")}`;
+    }
+    window.formatMoriartySummary = formatMoriartySummary;
+
+    window.moriartyAddCircle = (day, startRound) => {
+        if (!window.assertVaultUnlocked || !window.assertVaultUnlocked()) return;
+        const entry = getMoriartyEntryForDate(day, true);
+        if (entry.circles.length >= 10) {
+            window.showToast && window.showToast("Максимум 10 кругов за день.");
+            return;
+        }
+        const sr = Number(startRound) === 2 ? 2 : 1;
+        entry.circles.push({ startRound: sr, rounds: { r1: 0, r2: 0, r3: 0, r4: null } });
+        entry.updatedAt = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        window.scheduleSave && window.scheduleSave();
+        window.renderSabProgramUI();
+    };
+
+    window.moriartyRemoveCircle = (day, idx) => {
+        if (!window.assertVaultUnlocked || !window.assertVaultUnlocked()) return;
+        const entry = getMoriartyEntryForDate(day, true);
+        const i = Number(idx);
+        if (entry.circles.length <= 1) {
+            entry.circles = [{ startRound: 1, rounds: { r1: 0, r2: 0, r3: 0, r4: null } }];
+        } else if (i >= 0 && i < entry.circles.length) {
+            entry.circles.splice(i, 1);
+        }
+        entry.updatedAt = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        window.scheduleSave && window.scheduleSave();
+        window.renderSabProgramUI();
+    };
+
+    window.moriartyAddRound4 = (day, idx) => {
+        if (!window.assertVaultUnlocked || !window.assertVaultUnlocked()) return;
+        const entry = getMoriartyEntryForDate(day, true);
+        const c = entry.circles[Number(idx)];
+        if (!c) return;
+        if (!c.rounds || typeof c.rounds !== "object") c.rounds = { r1: 0, r2: 0, r3: 0, r4: null };
+        c.rounds.r4 = 0;
+        entry.updatedAt = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        window.scheduleSave && window.scheduleSave();
+        window.renderSabProgramUI();
+    };
+
+    window.moriartyBumpRoundSec = (day, idx, rKey, deltaSec) => {
+        if (!window.assertVaultUnlocked || !window.assertVaultUnlocked()) return;
+        const entry = getMoriartyEntryForDate(day, true);
+        const c = entry.circles[Number(idx)];
+        if (!c) return;
+        if (!c.rounds || typeof c.rounds !== "object") c.rounds = { r1: 0, r2: 0, r3: 0, r4: null };
+        const d = Number(deltaSec);
+        if (d === 0) {
+            c.rounds[rKey] = 0;
+        } else {
+            const cur = Math.max(0, Math.round(Number(c.rounds[rKey]) || 0));
+            c.rounds[rKey] = Math.max(0, Math.min(900, cur + d));
+        }
+        entry.updatedAt = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        window.scheduleSave && window.scheduleSave();
+        window.renderSabProgramUI();
+    };
+
+    window.moriartySetRoundSec = (day, idx, rKey, rawVal) => {
+        if (!window.assertVaultUnlocked || !window.assertVaultUnlocked()) return;
+        const entry = getMoriartyEntryForDate(day, true);
+        const c = entry.circles[Number(idx)];
+        if (!c) return;
+        if (!c.rounds || typeof c.rounds !== "object") c.rounds = { r1: 0, r2: 0, r3: 0, r4: null };
+        const v = Math.max(0, Math.min(900, Math.round(Number(rawVal) || 0)));
+        c.rounds[rKey] = v;
+        entry.updatedAt = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        const badge = document.getElementById(`moriartyBadge_${idx}_${rKey}`);
+        if (badge) badge.textContent = v > 0 ? formatExtraSec(v) : "база";
+        const sumEl = document.getElementById("moriartyLiveSummary");
+        if (sumEl) sumEl.textContent = `Итого: ${formatMoriartySummary(entry)}`;
+        window.scheduleSave && window.scheduleSave();
+    };
+
+    window.moriartySaveAndMark = (day, dayKey) => {
+        if (!window.assertVaultUnlocked || !window.assertVaultUnlocked()) return;
+        const entry = getMoriartyEntryForDate(day, true);
+        entry.updatedAt = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        const summary = formatMoriartySummary(entry);
+        markExerciseStatus(dayKey, "kav_daily_moriarty", "done", { fact: summary });
+        window.showToast && window.showToast(`🌬️ Записано: ${summary}`);
+    };
+
+    function renderMoriartyTrackerHtml(selectedDay, dayKey) {
+        const entry = getMoriartyEntryForDate(selectedDay, false);
+        const circles = Array.isArray(entry.circles) ? entry.circles : [];
+        const summary = formatMoriartySummary(entry);
+        const safeDay = escapeHtml(selectedDay);
+        const safeDayKey = escapeHtml(dayKey);
+
+        const circlesHtml = circles.map((c, idx) => {
+            const sr = Number(c?.startRound) === 2 ? 2 : 1;
+            const rObj = c?.rounds || { r1: 0, r2: 0, r3: 0, r4: null };
+            const roundKeys = sr === 1 ? ["r1", "r2", "r3"] : ["r2", "r3"];
+            if (rObj.r4 !== null && rObj.r4 !== undefined) roundKeys.push("r4");
+            const rowsHtml = roundKeys.map(rKey => {
+                const label = `Р${rKey.slice(1)}`;
+                const sec = Math.max(0, Math.round(Number(rObj[rKey]) || 0));
+                const badgeTxt = sec > 0 ? formatExtraSec(sec) : "база";
+                return `
+                    <div class="sab-moriarty-round-row">
+                        <span class="sab-moriarty-round-lbl">${label}</span>
+                        <input type="number" class="sab-moriarty-sec-input" min="0" max="900" inputmode="numeric" value="${sec}" aria-label="Круг ${idx + 1} раунд ${label} добавка в секундах" oninput="moriartySetRoundSec('${safeDay}',${idx},'${rKey}',this.value)">
+                        <span class="text-xs text-muted">сек</span>
+                        <span id="moriartyBadge_${idx}_${rKey}" class="sab-moriarty-val-badge">${badgeTxt}</span>
+                        <div class="sab-moriarty-chip-row">
+                            <button type="button" class="sab-moriarty-chip" onclick="moriartyBumpRoundSec('${safeDay}',${idx},'${rKey}',15)">+15с</button>
+                            <button type="button" class="sab-moriarty-chip" onclick="moriartyBumpRoundSec('${safeDay}',${idx},'${rKey}',30)">+30с</button>
+                            <button type="button" class="sab-moriarty-chip" onclick="moriartyBumpRoundSec('${safeDay}',${idx},'${rKey}',60)">+1м</button>
+                            <button type="button" class="sab-moriarty-chip" onclick="moriartyBumpRoundSec('${safeDay}',${idx},'${rKey}',0)">0</button>
+                        </div>
+                    </div>
+                `;
+            }).join("");
+            const hasR4 = rObj.r4 !== null && rObj.r4 !== undefined;
+            return `
+                <div class="sab-moriarty-circle">
+                    <div class="flex justify-between align-center gap-2">
+                        <b class="text-xs">Круг ${idx + 1}${sr === 2 ? " · повтор со 2-го раунда" : " · полный (с 1-го раунда)"}</b>
+                        <div class="flex gap-1">
+                            ${!hasR4 ? `<button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="moriartyAddRound4('${safeDay}',${idx})">+ Р4</button>` : ""}
+                            <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="moriartyRemoveCircle('${safeDay}',${idx})" title="${circles.length > 1 ? "Удалить круг" : "Сбросить круг"}">${circles.length > 1 ? "✕" : "↺"}</button>
+                        </div>
+                    </div>
+                    ${rowsHtml}
+                </div>
+            `;
+        }).join("");
+
+        const map = ensureMoriartyMap();
+        const historyDays = Object.keys(map).filter(d => map[d] && Array.isArray(map[d].circles) && map[d].circles.length > 0 && d !== selectedDay).sort().slice(-5).reverse();
+        const histHtml = historyDays.length > 0 ? `
+            <div class="text-xs text-muted" style="line-height:1.35;">
+                <b>Предыдущие дни:</b><br>
+                ${historyDays.map(d => `${escapeHtml(d.slice(5))}: ${escapeHtml(formatMoriartySummary(map[d]))}`).join("<br>")}
+            </div>
+        ` : "";
+
+        return `
+            <div class="sab-moriarty-tracker">
+                <div class="flex justify-between align-center gap-2" style="flex-wrap:wrap;">
+                    <b class="text-xs">🌬️ Мои круги и добавка (+сек / +мин)</b>
+                    <span class="sab-pill">${circles.length} ${moriartyCircleWord(circles.length)}</span>
+                </div>
+                <div class="grid-2 gap-1">
+                    <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="moriartyAddCircle('${safeDay}',1)">+ Круг (с Р1)</button>
+                    <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="moriartyAddCircle('${safeDay}',2)">+ Круг (со 2-го)</button>
+                </div>
+                ${circlesHtml}
+                <div id="moriartyLiveSummary" class="sab-moriarty-summary">Итого: ${escapeHtml(summary)}</div>
+                <button type="button" class="btn btn-primary btn-sm sab-touch-btn" onclick="moriartySaveAndMark('${safeDay}','${safeDayKey}')">💾 Сохранить круги и отметить</button>
+                ${histHtml}
+            </div>
+        `;
+    }
+
     window.renderSabProgramUI = () => {
         const root = document.getElementById("sabProgramAccordionRoot");
         if (!root) return;
@@ -1869,6 +2088,7 @@
                         const tempoHtml = ex.tempo ? `
                             <div class="sab-tempo-box${ex.tempoStatic ? " is-static" : ""}"><b>⏱ Темп:</b> ${escapeHtml(ex.tempo)}</div>
                         ` : "";
+                        const moriartyTrackerHtml = ex.id === "kav_daily_moriarty" ? renderMoriartyTrackerHtml(selectedDay, day.key) : "";
                         const undoHtml = entry && entry.status ? `
                             <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabUnmarkExercise('${escapeHtml(day.key)}','${escapeHtml(ex.id)}')">↩ Снять отметку</button>
                         ` : "";
@@ -1879,9 +2099,10 @@
                                 ${tempoHtml}
                                 <div class="text-xs" style="line-height:1.4;">${escapeHtml(ex.cue)}</div>
                                 <div class="text-xs text-danger" style="line-height:1.35;"><b>Боль в плече &gt; 2 из 10:</b> ${escapeHtml(ex.painSwap)}</div>
+                                ${moriartyTrackerHtml}
                                 ${timedHtml}
                                 <div class="sab-btn-stack">
-                                    <button type="button" class="btn btn-success btn-sm sab-touch-btn" onclick="sabCompleteExerciseFull('${escapeHtml(day.key)}','${escapeHtml(ex.id)}','${escapeHtml(ex.target.replace(/'/g, ""))}')">✓ Выполнил полностью</button>
+                                    <button type="button" class="btn btn-success btn-sm sab-touch-btn" onclick="sabCompleteExerciseFull('${escapeHtml(day.key)}','${escapeHtml(ex.id)}','${escapeHtml((ex.id === "kav_daily_moriarty" ? formatMoriartySummary(getMoriartyEntryForDate(selectedDay, false)) : ex.target).replace(/'/g, ""))}')">✓ Выполнил полностью</button>
                                     <div class="grid-2 gap-1">
                                         <button type="button" class="btn btn-primary btn-xs sab-touch-btn" onclick="sabToggleFactForm('${escapeHtml(ex.id)}')">≈ Сделал по-своему</button>
                                         <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabSkipOrSwapExercise('${escapeHtml(day.key)}','${escapeHtml(ex.id)}','${escapeHtml(ex.painSwap.replace(/'/g, ""))}')">⏭ Пропустил / Заменить</button>
