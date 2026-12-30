@@ -648,10 +648,11 @@ object ResilientNetwork {
     fun resolveSystemDnsOnly(hostname: String): List<InetAddress> {
         val future = dnsExecutor.submit(Callable {
             val all = Dns.SYSTEM.lookup(hostname)
-            if (all.any { isPrivateOrRestrictedAddress(it) }) {
+            val publicOnly = all.filterNot { isPrivateOrRestrictedAddress(it) || isSinkholeOrInvalid(it) }
+            if (publicOnly.isEmpty()) {
                 throw UnknownHostException("Private/restricted DNS answer rejected for $hostname")
             }
-            all.filterNot { isSinkholeOrInvalid(it) }
+            publicOnly
         })
         return try {
             val res = future.get(SYSTEM_DNS_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -1023,11 +1024,20 @@ object ResilientNetwork {
                         runCatching {
                             val (ndAddrs, ndSource) = resolveViaNextDnsOnly(cleanHost)
                             val safeNd = ndAddrs.filterNot { isPrivateOrRestrictedAddress(it) }
-                            if (safeNd.isNotEmpty() && safeNd.size == ndAddrs.size) {
+                            if (safeNd.isNotEmpty()) {
                                 dnsCache[cleanHost] = CachedDnsEntry(safeNd, ndSource, now + DOH_CACHE_TTL_MS)
                                 lastResolutionSource[cleanHost] = ndSource
                                 return safeNd
                             }
+                        }
+                    }
+                    runCatching {
+                        val (dohAddrs, dohSource) = resolveViaDohOnly(cleanHost)
+                        val safeDoh = dohAddrs.filterNot { isPrivateOrRestrictedAddress(it) }
+                        if (safeDoh.isNotEmpty()) {
+                            dnsCache[cleanHost] = CachedDnsEntry(safeDoh, dohSource, now + DOH_CACHE_TTL_MS)
+                            lastResolutionSource[cleanHost] = dohSource
+                            return safeDoh
                         }
                     }
                     lastResolutionSource[cleanHost] = "system-private-dns-failed"

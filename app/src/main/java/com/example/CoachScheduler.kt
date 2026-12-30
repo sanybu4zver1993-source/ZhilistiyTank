@@ -3024,7 +3024,7 @@ $historyLines
             cfg.liveStateDay == todayIso -> "Живая статистика СЕГОДНЯ ($todayIso): ${cfg.liveStateSummary}"
             cfg.liveStateDay.isNotBlank() -> "Последний снимок активности (от ${cfg.liveStateDay}, сегодня ещё не отмечено): ${cfg.liveStateSummary}"
             else -> "Снимок активности: ${cfg.liveStateSummary}"
-        }
+        } + "\nЧЕСТНОСТЬ ДАННЫХ: если указано время кэша — прямо скажи «по кэшу на ЧЧ:ММ»; отсутствующие цифры не выдумывай."
         val toneDesc = when (cfg.style) {
             "strict_coach" -> "жёсткий спортивный наставник (коротко, чётко, дисциплина без лишних сантиментов)"
             "calm_med" -> "спокойный заботливый нейробиолог-тренер (мягко, по делу, научно)"

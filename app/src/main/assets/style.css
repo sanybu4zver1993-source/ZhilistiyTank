@@ -2191,6 +2191,34 @@ html, body, #app-shell, .main-content, .module {
     box-shadow: 0 0 0 2px rgba(187, 134, 252, 0.2);
 }
 
+#customExPresetSelect {
+    padding: 10px 38px 10px 12px;
+    line-height: 1.45;
+    margin-bottom: 6px;
+}
+
+.ai-role-slot-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.ai-hub-key-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: #10161e;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
 .key-paste-row {
     display: flex;
     align-items: stretch;

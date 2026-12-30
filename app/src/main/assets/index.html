@@ -1502,6 +1502,32 @@
                         </div>
                         <div class="text-xs text-muted" style="line-height:1.35;">Авто-переход при лимите/сбое: <b>#1 Gemini</b> → <b>#2 OpenAI-резерв</b> → <b>#3 Мульти-пул</b>.</div>
 
+                        <div id="aiUnifiedHubPanel" class="flex-col gap-2" style="padding:8px; border-radius:10px; background:#090d12; border:1px solid rgba(187,134,252,0.3);">
+                            <div class="flex-col gap-1" id="aiUnifiedRoleSlotsBox">
+                                <div id="aiRoleSlotTrainer" class="ai-role-slot-row">
+                                    <span class="text-xs font-bold">💬 Тренер (чат/брифинг/пуши)</span>
+                                    <span class="text-xs text-muted">—</span>
+                                </div>
+                                <div id="aiRoleSlotVision" class="ai-role-slot-row">
+                                    <span class="text-xs font-bold">📷 Еда / Vision (без Groq)</span>
+                                    <span class="text-xs text-muted">—</span>
+                                </div>
+                                <div id="aiRoleSlotVoice" class="ai-role-slot-row">
+                                    <span class="text-xs font-bold">📞 Звонок (текст + STT/TTS)</span>
+                                    <span class="text-xs text-muted">—</span>
+                                </div>
+                            </div>
+                            <div id="aiUnifiedKeysListBox" class="flex-col gap-1"></div>
+                            <button type="button" id="btnUnifiedAddAiKey" class="btn btn-primary btn-sm" style="min-height:48px;" onclick="openUnifiedAddAiKeyUI()">+ Добавить ключ</button>
+                        </div>
+
+                    <details id="settingsLegacyProviderDetails" class="settings-subacc" style="margin:0;">
+                        <summary class="settings-acc-summary">
+                            <span class="settings-acc-title text-muted">⚙️ Расширенные настройки провайдеров (#1 / #2 / #3)</span>
+                            <span class="settings-acc-chevron" aria-hidden="true">▾</span>
+                        </summary>
+                        <div class="settings-subacc-body flex-col gap-2" style="padding-top:6px;">
+
                     <details id="settingsAccGemini" class="card settings-acc" style="margin:0;">
                         <summary class="settings-acc-summary">
                             <span class="settings-acc-title">#1 · Google Gemini (основной)</span>
@@ -1832,6 +1858,8 @@
                             </div>
 
                             <div id="aiPoolListBox" class="flex-col gap-2 mt-1"></div>
+                        </div>
+                    </details>
                         </div>
                     </details>
                     </div>

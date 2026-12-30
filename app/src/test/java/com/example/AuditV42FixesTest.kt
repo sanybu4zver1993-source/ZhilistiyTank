@@ -176,4 +176,145 @@ class AuditV42FixesTest {
         assertTrue(pvt.contains("maxLines = 1"))
         assertTrue(pvt.contains("softWrap = false"))
     }
+
+    @Test
+    fun `tankmon round-trip preserves untimed workout logsByDate and all 3 Jeff cards plus legacy Jeff`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prevOverride = MonolithBackupManager.testKdfIterationsOverride
+        MonolithBackupManager.testKdfIterationsOverride = 10_000
+        try {
+            val payload = JSONObject().put(
+                "sabProgram", JSONObject().put(
+                    "logsByDate", JSONObject().put(
+                        "2026-12-30", JSONObject()
+                            .put("kav_daily_jeff_joints", JSONObject().put("status", "done").put("fact", "без таймера"))
+                            .put("kav_daily_jeff_scoliosis", JSONObject().put("status", "done").put("fact", "без таймера"))
+                            .put("kav_daily_jeff_abs", JSONObject().put("status", "partial").put("fact", "2x10"))
+                            .put("kav_daily_jeff", JSONObject().put("status", "done").put("fact", "legacy archive"))
+                            .put("kav_old_squat_3313", JSONObject().put("status", "done").put("fact", "3x10"))
+                    )
+                )
+            )
+            val pass = "TestPass#2026"
+            val out = java.io.ByteArrayOutputStream()
+            val expRes = MonolithBackupManager.exportMonolithArchive(
+                context, pass, payload.toString().toByteArray(Charsets.UTF_8), out
+            )
+            assertTrue("Export failed: $expRes", expRes.optBoolean("ok", false))
+            val archiveBytes = out.toByteArray()
+            assertTrue(archiveBytes.size > 16)
+
+            var restoredJson: JSONObject? = null
+            val impRes = MonolithBackupManager.importMonolithArchive(
+                context, pass, java.io.ByteArrayInputStream(archiveBytes)
+            ) { bytes ->
+                restoredJson = JSONObject(String(bytes, Charsets.UTF_8))
+                JSONObject().put("ok", true)
+            }
+            assertTrue("Import failed: $impRes", impRes.optBoolean("ok", false))
+            val logs = restoredJson!!.getJSONObject("sabProgram").getJSONObject("logsByDate").getJSONObject("2026-12-30")
+            assertEquals("done", logs.getJSONObject("kav_daily_jeff_joints").getString("status"))
+            assertEquals("без таймера", logs.getJSONObject("kav_daily_jeff_joints").getString("fact"))
+            assertEquals("done", logs.getJSONObject("kav_daily_jeff_scoliosis").getString("status"))
+            assertEquals("partial", logs.getJSONObject("kav_daily_jeff_abs").getString("status"))
+            assertEquals("done", logs.getJSONObject("kav_daily_jeff").getString("status"))
+            assertEquals("done", logs.getJSONObject("kav_old_squat_3313").getString("status"))
+        } finally {
+            MonolithBackupManager.testKdfIterationsOverride = prevOverride
+        }
+    }
+
+    @Test
+    fun `VikaCallManager migrateConflictingSlots shifts slots away from CoachScheduler checkpoints`() {
+        val pushMins = CoachScheduler.DAILY_CHECKPOINTS.map { it.hour * 60 + it.minute }
+        val input = listOf(
+            VikaCallManager.CallSlot(9, 15, "morning", true),   // 5 min from 09:20
+            VikaCallManager.CallSlot(15, 0, "midday", true),    // exact collision with 15:00
+            VikaCallManager.CallSlot(21, 0, "evening", true)    // exact collision with 21:00
+        )
+        val (migrated, changed) = VikaCallManager.migrateConflictingSlots(input, pushMins, minGapMin = 10)
+        assertTrue(changed)
+        assertEquals(3, migrated.size)
+        val migratedMins = migrated.map { it.hour * 60 + it.minute }
+        assertEquals("Migrated call slots must stay unique", 3, migratedMins.toSet().size)
+        for (m in migratedMins) {
+            for (pm in pushMins) {
+                val diff = kotlin.math.abs(m - pm)
+                val wrapDiff = kotlin.math.min(diff, 1440 - diff)
+                assertTrue("Slot $m is still too close ($wrapDiff min) to push $pm", wrapDiff >= 10)
+            }
+        }
+        // Idempotent second pass
+        val (_, changedAgain) = VikaCallManager.migrateConflictingSlots(migrated, pushMins, minGapMin = 10)
+        assertFalse(changedAgain)
+    }
+
+    @Test
+    fun `remaining audit contracts hold for AI hub, DNS, weight, squat dedup, cache honesty, air quality, and creatine presets`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val html = context.assets.open("index.html").bufferedReader().use { it.readText() }
+        val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+        val appJs = context.assets.open("app.js").bufferedReader().use { it.readText() }
+        val sabJs = context.assets.open("sab_program.js").bufferedReader().use { it.readText() }
+        val cnsJs = context.assets.open("cns_biometrics.js").bufferedReader().use { it.readText() }
+        val css = context.assets.open("style.css").bufferedReader().use { it.readText() }
+
+        // 1. Unified compact AI hub + preserved DOM order
+        assertTrue(html.contains("id=\"aiUnifiedHubPanel\""))
+        assertTrue(html.contains("id=\"aiUnifiedKeysListBox\""))
+        assertTrue(html.contains("id=\"btnUnifiedAddAiKey\""))
+        assertTrue(html.contains("id=\"settingsLegacyProviderDetails\""))
+        assertTrue(aiJs.contains("window.renderUnifiedAiHubUI ="))
+        val cIdx = html.indexOf("id=\"aiUnifiedCascadeCard\"")
+        val gIdx = html.indexOf("id=\"settingsAccGemini\"")
+        val rIdx = html.indexOf("id=\"settingsAccReserve\"")
+        val pIdx = html.indexOf("id=\"settingsAccPool\"")
+        assertTrue(cIdx in 0 until gIdx && gIdx < rIdx && rIdx < pIdx)
+
+        // 2. DNS filter & SOCKS5 remote DNS
+        val netFile = File("src/main/java/com/example/ResilientNetwork.kt").let {
+            if (it.exists()) it else File("app/src/main/java/com/example/ResilientNetwork.kt")
+        }
+        val netSrc = netFile.readText()
+        assertTrue(netSrc.contains("publicOnly = all.filterNot { isPrivateOrRestrictedAddress(it) || isSinkholeOrInvalid(it) }"))
+        assertTrue(netSrc.contains("0x03"))
+
+        // 3. Single-source weight (no hardcoded ~98 кг contradiction)
+        val vikaFile = File("src/main/java/com/example/VikaCallManager.kt").let {
+            if (it.exists()) it else File("app/src/main/java/com/example/VikaCallManager.kt")
+        }
+        val vikaSrc = vikaFile.readText()
+        val coachFile = File("src/main/java/com/example/CoachScheduler.kt").let {
+            if (it.exists()) it else File("app/src/main/java/com/example/CoachScheduler.kt")
+        }
+        val coachSrc = coachFile.readText()
+        assertFalse(appJs.contains("~98 кг"))
+        assertFalse(vikaSrc.contains("~98 кг"))
+        assertTrue(aiJs.contains("pvtDrifted"))
+
+        // 4. Squat duplicate collapsed in expanded day card, preserved in history/stats
+        assertTrue(sabJs.contains("if (ex.id === \"kav_old_squat_3313\")"))
+        assertTrue(sabJs.contains("отмечай ниже (1 тап)"))
+
+        // 5. Cache honesty in all 4 AI channels (chat, briefing, push, call)
+        assertTrue(aiJs.contains("ЧЕСТНОСТЬ О КЭШЕ: если dataFreshness содержит «кэш от»"))
+        assertTrue(aiJs.contains("честно скажи «по кэшу на ЧЧ:ММ»"))
+        assertTrue(coachSrc.contains("«по кэшу на ЧЧ:ММ»"))
+        assertTrue(vikaSrc.contains("«по кэшу на ЧЧ:ММ»"))
+
+        // 6. No "можно проветривать" advice in Open-Meteo air quality
+        assertFalse(appJs.contains("можно проветривать", ignoreCase = true))
+        assertFalse(aiJs.contains("можно проветривать", ignoreCase = true))
+
+        // 7. No "Grog" typo anywhere in assets
+        assertFalse(html.contains("Grog"))
+        assertFalse(aiJs.contains("Grog"))
+
+        // 8. Creatine presets, "Постоянно (без курса)", customExPresetSelect padding
+        assertTrue(cnsJs.contains("placeholder=\"Постоянно (без курса)\""))
+        assertTrue(cnsJs.contains("stark_creatine"))
+        assertTrue(cnsJs.contains("ostrovit_mango"))
+        assertTrue(cnsJs.contains("2600 мг моногидрата / 2288 мг чистого в 3 г"))
+        assertTrue(css.contains("#customExPresetSelect"))
+    }
 }

@@ -2105,6 +2105,16 @@
             if (isOpen) {
                 bodyHtml = `<div class="sab-day-body">` + day.exercises.map(ex => {
                     const entry = logs[ex.id] || null;
+                    if (ex.id === "kav_old_squat_3313") {
+                        return `
+                            <div class="sab-ex-item">
+                                <button type="button" class="sab-ex-head" style="min-height:48px;" onclick="const sq=document.getElementById('squatPlanCard'); if(sq){sq.scrollIntoView({behavior:'smooth',block:'center'});}">
+                                    <span class="sab-ex-title text-muted">↳ Приседания (ежедневно) — отмечай ниже (1 тап) ↓</span>
+                                    ${statusPillHtml(entry)}
+                                </button>
+                            </div>
+                        `;
+                    }
                     const exOpen = openExKey === ex.id;
                     const exChev = exOpen ? "▾" : "▸";
                     let exBody = "";

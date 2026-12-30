@@ -525,30 +525,77 @@ object VikaCallManager {
     fun clipsDir(ctx: Context): File =
         File(ctx.noBackupFilesDir, CLIPS_DIR_NAME).apply { if (!exists()) mkdirs() }
 
+    internal fun migrateConflictingSlots(
+        slots: List<CallSlot>,
+        pushMinutes: List<Int> = CoachScheduler.DAILY_CHECKPOINTS.map { it.hour * 60 + it.minute },
+        minGapMin: Int = 10
+    ): Pair<List<CallSlot>, Boolean> {
+        if (slots.isEmpty() || pushMinutes.isEmpty()) return slots to false
+        var changed = false
+        val used = mutableSetOf<Int>()
+        val result = slots.map { slot ->
+            var totalMin = (slot.hour.coerceIn(0, 23) * 60 + slot.minute.coerceIn(0, 59))
+            val conflictsWithPush = { m: Int ->
+                pushMinutes.any { pm ->
+                    val diff = kotlin.math.abs(m - pm)
+                    minOf(diff, 1440 - diff) < minGapMin
+                }
+            }
+            var guard = 0
+            while ((conflictsWithPush(totalMin) || used.contains(totalMin)) && guard < 48) {
+                totalMin = (totalMin + 15) % 1440
+                guard++
+                changed = true
+            }
+            used.add(totalMin)
+            slot.copy(hour = totalMin / 60, minute = totalMin % 60)
+        }
+        return CallConfig.sortSlotsChronologically(result) to changed
+    }
+
     @Synchronized
     fun loadConfig(ctx: Context): CallConfig {
         val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val raw = sp.getString(KEY_CONFIG_JSON, null)
         if (raw == null) {
             if (!sp.getBoolean(KEY_CALL_CONFIG_MIGRATION_V2, false)) {
-                sp.edit().putBoolean(KEY_CALL_CONFIG_MIGRATION_V2, true).commit()
+                sp.edit()
+                    .putBoolean(KEY_CALL_CONFIG_MIGRATION_V2, true)
+                    .putBoolean("slot_collision_migrated_v1", true)
+                    .commit()
             }
             return CallConfig()
         }
         val obj = runCatching { JSONObject(raw) }.getOrNull()
-        val parsed = CallConfig.fromJson(obj)
+        var current = CallConfig.fromJson(obj)
+        var dirty = false
         if (!sp.getBoolean(KEY_CALL_CONFIG_MIGRATION_V2, false)) {
-            val migrated = parsed.copy(
+            current = current.copy(
                 ttsOnlineAiEnabled = true,
                 preferVoiceClips = false
             )
+            dirty = true
+        }
+        if (!sp.getBoolean("slot_collision_migrated_v1", false)) {
+            val (migratedSlots, slotsChanged) = migrateConflictingSlots(current.scheduleSlots)
+            if (slotsChanged) {
+                current = current.copy(scheduleSlots = migratedSlots)
+                dirty = true
+            }
             sp.edit()
-                .putString(KEY_CONFIG_JSON, migrated.toJson().toString())
+                .apply { if (dirty) putString(KEY_CONFIG_JSON, current.toJson().toString()) }
+                .putBoolean(KEY_CALL_CONFIG_MIGRATION_V2, true)
+                .putBoolean("slot_collision_migrated_v1", true)
+                .commit()
+            return current
+        }
+        if (dirty) {
+            sp.edit()
+                .putString(KEY_CONFIG_JSON, current.toJson().toString())
                 .putBoolean(KEY_CALL_CONFIG_MIGRATION_V2, true)
                 .commit()
-            return migrated
         }
-        return parsed
+        return current
     }
 
     @Synchronized
@@ -2319,12 +2366,13 @@ object VikaCallManager {
             if (!isFreq) "План на сегодня: $todayTask.${if (gearHint.isNotBlank()) " Снаряды: $gearHint." else " Снаряды: строго только собственный вес/то, что есть в Досье."}${if (customExSafe.isNotBlank()) " Свои упражнения: $customExSafe." else ""}" else "",
             userCommentLine,
             liveLine,
+            "ЧЕСТНОСТЬ ДАННЫХ: если в сводке указано время кэша — прямо скажи «по кэшу на ЧЧ:ММ»; отсутствующие цифры не выдумывай, про воздух помни — это фоновая модель по городу (~11 км).",
             boGuard,
             batLine,
             if (!isFreq && dossierSafe.isNotBlank()) "Досье: $dossierSafe" else "",
             if (!isFreq) "Утро по порядку (если спрашивает): вода + 120 ударов Микулина -> Джефф суглобы 5-10м + сколиоз -> 10м пауза -> Джефф пресс 10м -> 20м пауза -> дыхание и медитация с Мориарти -> коллаген + Вит C -> душ 20м -> через ~30м завтрак. На жимах/отжиманиях локти под ~45°, береги плечи. НЕ употребляй слова «Бутейко» и «Огулов»." else "",
             recentStopLine,
-            "SAB 5-в-1 (В2) УСТАНОВЛЕН 24.12.2026 в бетонную стену: перекладина 215 см (+34 см до потолка 249 см), длина 92 см, вылет 48 см, Ø26 мм (34 мм неопрен), узкий хват за 2 внутренние ручки 17 см; брусья 60×75 см; спинка и подлокотники. Профиль: 33 г, 173 см, ~98 кг (креатин) / ~93 кг сухой, цель 82 кг, травма плеча, нет снимка позвоночника. У Сани НЕТ длинной петли/резинки для подтягиваний и тяги (есть только короткие мини-резинки на колени или пальцы). ЗАПРЕТ: не предлагать тяжёлый мешок на центральный крюк!",
+            "SAB 5-в-1 (В2) УСТАНОВЛЕН 24.12.2026 в бетонную стену: перекладина 215 см (+34 см до потолка 249 см), длина 92 см, вылет 48 см, Ø26 мм (34 мм неопрен), узкий хват за 2 внутренние ручки 17 см; брусья 60×75 см; спинка и подлокотники. Профиль: 33 г, 173 см, актуальный вес бери строго из Досье выше, цель 82 кг, травма плеча, нет снимка позвоночника. У Сани НЕТ длинной петли/резинки для подтягиваний и тяги (есть только короткие мини-резинки на колени или пальцы). ЗАПРЕТ: не предлагать тяжёлый мешок на центральный крюк!",
             "КАВАЛЬЕР ПРОСТЫМ РУССКИМ (СТРОГО БЕЗ АНГЛИЦИЗМОВ И ЗАУМНЫХ СЛОВ!): подтягивания — висишь на прямых руках, плечи опусти от ушей, сведи лопатки и держи; ноги чуть вперёд, пресс и жопу напряги, сжимай мизинец и безымянный; потолок +34 см без рывка головой, старт со стула БЕЗ прыжка, при необходимости помогай носочком на стуле и медленно опускайся вниз. Названия только простые: «Подъём таза лёжа на полу» (можно мини-резинку на колени), «Наклон с гантелями (ровная спина)», «Прогиб спины на четвереньках», «Колени на весу в упоре (пресс)», «Тяга к животу в наклоне» (гантели или палка). Пресс в упоре SAB — подкрути таз вперёд, как будто задницу под себя поджимаешь! Брусья — не глубже 90°; при боли в плече > 2 из 10 убрать брусья (оставить упор или жим на полу) и заменить подтягивания на медленное опускание со стула, тягу к животу в наклоне или мягкий вис. ЧТО НЕ ДЕЛАТЬ НИКОГДА: обратные отжимания от дивана или стула, тяга к подбородку, жим из-за головы, разводка с выворотом как из чайника льёшь, кубинский жим.",
             "Различай: внутреннее состояние тела — «энергия тела / ресурс ЦНС», а «батарея / АКБ» — ТОЛЬКО про заряд телефона.",
             "PhaseEngine сейчас: $phaseNow. (Паспорт: Утро GENUS 06-11 15-30м 7-9/15; День Flow 11-16 20-45м 6-8/15; Титан Athlete сразу после трени 10-20м 5-7/15; Врата Gateway 16-19 15-25м 4-6/15; Титан Legacy любое время при усталости/боли 20-40м 6-8/15; Эпифиз Gamma PAC 19-21 15-30м 5-7/15 только учёба; Эфир Plasma 20-22 15-20м 3-5/15; Ночь SWS 22-04 30-60м 3-5/15 — всегда называй режим, минуты и громкость из 15)."

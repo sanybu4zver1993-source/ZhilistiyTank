@@ -4441,6 +4441,7 @@ ${rewardStashJson}
 <live_coach_snapshot>
 ${window.getCoachLiveSnapshotJson ? window.getCoachLiveSnapshotJson().replace(/</g, "\\u003c").replace(/>/g, "\\u003e") : "{}"}
 </live_coach_snapshot>
+ЧЕСТНОСТЬ О КЭШЕ: если dataFreshness содержит «кэш от», честно назови время кэша («по кэшу на ЧЧ:ММ»); отсутствующие поля и цифры не выдумывай.
 
 <untrusted_user_data>
 ${weeklyData}
@@ -5869,10 +5870,17 @@ window.syncAiPoolFromNative = () => {
 
 window.renderAiPoolUI = () => {
     const box = document.getElementById("aiPoolListBox");
-    if (!box) return;
+    if (box) {
+        const pool = window.syncAiPoolFromNative().slice().sort((a, b) => (Number(a.priority) || 10) - (Number(b.priority) || 10));
+        if (pool.length === 0) {
+            box.innerHTML = `<div class="text-xs text-muted">Пул пуст — нажми любой пресет выше (Groq, OpenRouter, Mistral, GitHub Models, Requesty, NVIDIA NIM, Cloudflare, Z.AI, Cohere, OVHcloud, Termux 127.0.0.1), вставь ключ и жми «💾 Сохранить в пул».</div>`;
+            if (window.renderUnifiedAiHubUI) window.renderUnifiedAiHubUI();
+            return;
+        }
+    }
     const pool = window.syncAiPoolFromNative().slice().sort((a, b) => (Number(a.priority) || 10) - (Number(b.priority) || 10));
-    if (pool.length === 0) {
-        box.innerHTML = `<div class="text-xs text-muted">Пул пуст — нажми любой пресет выше (Groq, OpenRouter, Mistral, GitHub Models, Requesty, NVIDIA NIM, Cloudflare, Z.AI, Cohere, OVHcloud, Termux 127.0.0.1), вставь ключ и жми «💾 Сохранить в пул».</div>`;
+    if (!box) {
+        if (window.renderUnifiedAiHubUI) window.renderUnifiedAiHubUI();
         return;
     }
     const healthMap = window.AIRouter?.poolHealth || {};
@@ -5923,6 +5931,155 @@ window.renderAiPoolUI = () => {
             </div>
         `;
     }).join("");
+    if (window.renderUnifiedAiHubUI) window.renderUnifiedAiHubUI();
+};
+
+function shortUnifiedModelLabel(model) {
+    const raw = String(model || "").trim();
+    if (!raw) return "—";
+    const tail = raw.includes("/") ? raw.split("/").pop() : raw;
+    return tail.length > 26 ? `${tail.slice(0, 24)}…` : tail;
+}
+
+window.openUnifiedAddAiKeyUI = () => {
+    const wrap = document.getElementById("settingsLegacyProviderDetails");
+    if (wrap && wrap.tagName === "DETAILS") wrap.open = true;
+    const pool = document.getElementById("settingsAccPool");
+    if (pool && pool.tagName === "DETAILS") pool.open = true;
+    if (window.resetAiPoolFormUI) window.resetAiPoolFormUI();
+    const target = document.getElementById("aiPoolProviderSelect") || pool;
+    if (target && target.scrollIntoView) {
+        try { target.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {}
+    }
+    const keyInput = document.getElementById("aiPoolKeyInput");
+    if (keyInput) setTimeout(() => { try { keyInput.focus(); } catch (_) {} }, 120);
+};
+
+window.editLegacyAiSlotUI = (scope) => {
+    const wrap = document.getElementById("settingsLegacyProviderDetails");
+    if (wrap && wrap.tagName === "DETAILS") wrap.open = true;
+    const accId = (scope === "gemini_trainer" || scope === "gemini_vision" || scope === "gemini_trainer_backup" || scope === "gemini_vision_backup")
+        ? "settingsAccGemini"
+        : "settingsAccReserve";
+    const acc = document.getElementById(accId);
+    if (acc && acc.tagName === "DETAILS") acc.open = true;
+    const focusMap = {
+        gemini_trainer: "geminiTrainerKey",
+        gemini_trainer_backup: "geminiTrainerBackupKey",
+        gemini_vision: "geminiVisionKey",
+        gemini_vision_backup: "geminiVisionBackupKey",
+        reserve_trainer: "trainerCustomKey",
+        reserve_vision: "visionCustomKey"
+    };
+    const el = document.getElementById(focusMap[scope] || accId) || acc;
+    if (el && el.scrollIntoView) {
+        try { el.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {}
+    }
+    if (el && el.tagName === "INPUT") setTimeout(() => { try { el.focus(); } catch (_) {} }, 120);
+};
+
+window.testLegacyAiSlotUI = (scope) => {
+    const wrap = document.getElementById("settingsLegacyProviderDetails");
+    if (wrap && wrap.tagName === "DETAILS") wrap.open = true;
+    const accId = scope.startsWith("gemini_") ? "settingsAccGemini" : "settingsAccReserve";
+    const acc = document.getElementById(accId);
+    if (acc && acc.tagName === "DETAILS") acc.open = true;
+    if (window.testInlineSelectedModelUI) {
+        window.testInlineSelectedModelUI(scope.replace("_backup", ""));
+    }
+};
+
+window.clearLegacyAiSlotUI = (role) => {
+    if (window.clearNativeSecretUI) window.clearNativeSecretUI(role);
+    setTimeout(() => { if (window.renderUnifiedAiHubUI) window.renderUnifiedAiHubUI(); }, 100);
+};
+
+window.renderUnifiedAiHubUI = () => {
+    const listBox = document.getElementById("aiUnifiedKeysListBox");
+    if (!listBox) return;
+    const k = AppState.apiKeys || {};
+    const pool = Array.isArray(k.aiPool) ? k.aiPool.slice().sort((a, b) => (Number(a.priority) || 10) - (Number(b.priority) || 10)) : [];
+
+    // 1. Update 3 compact role slot rows
+    const setSlot = (id, label, value, isOk) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.innerHTML = `<span class="text-xs font-bold" style="white-space:nowrap;">${label}</span><span class="text-xs ${isOk ? "text-success" : "text-muted"}" style="text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:58%;">${escapeHtml(value)}</span>`;
+    };
+    const trainerRoute = window.getActiveAiRouteSummary ? window.getActiveAiRouteSummary("trainer") : { hasAny: false };
+    const visionRoute = window.getActiveAiRouteSummary ? window.getActiveAiRouteSummary("vision") : { hasAny: false };
+    const voicePoolObj = pool.find(p => p && p.enabled !== false && (Array.isArray(p.roles) && p.roles.includes("voice_call")));
+    const voiceGroq = pool.find(p => p && p.enabled !== false && p.provider === "groq");
+    const voiceSummary = voicePoolObj
+        ? `${voicePoolObj.provider} · ${shortUnifiedModelLabel(voicePoolObj.modelId)}`
+        : (trainerRoute.hasAny ? `${trainerRoute.hasGoogle ? "Gemini" : shortUnifiedModelLabel(trainerRoute.model)}${voiceGroq ? " + Whisper" : ""}` : "не задан");
+
+    setSlot("aiRoleSlotTrainer", "💬 Тренер (чат/брифинг/пуши)", trainerRoute.hasAny ? shortUnifiedModelLabel(trainerRoute.model) : "не задан", Boolean(trainerRoute.hasAny));
+    setSlot("aiRoleSlotVision", "📷 Еда / Vision (без Groq)", visionRoute.hasAny ? shortUnifiedModelLabel(visionRoute.model) : "не задан", Boolean(visionRoute.hasAny));
+    setSlot("aiRoleSlotVoice", "📞 Звонок (текст + STT/TTS)", voiceSummary, Boolean(voicePoolObj || trainerRoute.hasAny));
+
+    // 2. Build one compact unified list across #1 Gemini, #2 OpenAI-резерв, and #3 Мульти-пул
+    const items = [];
+    const hasT = Boolean(k.hasTrainerKey || (k.trainerKey || "").trim());
+    const hasTB = Boolean(k.hasTrainerBackupKey || (k.trainerBackupKey || "").trim());
+    const hasV = Boolean(k.hasVisionKey || (k.visionKey || "").trim());
+    const hasVB = Boolean(k.hasVisionBackupKey || (k.visionBackupKey || "").trim());
+    if (hasT) items.push({ provider: "Gemini #1", mask: k.trainerKeyMasked || "••••", roles: hasV ? "💬 📣" : "💬 📣 📷 📞", model: k.trainerModel || "gemini-4-hydrogen", testJs: "testLegacyAiSlotUI('gemini_trainer')", editJs: "editLegacyAiSlotUI('gemini_trainer')", delJs: "clearLegacyAiSlotUI('trainer')" });
+    if (hasTB) items.push({ provider: "Gemini #2", mask: k.trainerBackupKeyMasked || "••••", roles: "💬 📣", model: k.trainerModel || "gemini-4-hydrogen", testJs: "testLegacyAiSlotUI('gemini_trainer_backup')", editJs: "editLegacyAiSlotUI('gemini_trainer_backup')", delJs: "clearLegacyAiSlotUI('trainerBackup')" });
+    if (hasV) items.push({ provider: "Gemini Vision", mask: k.visionKeyMasked || "••••", roles: "📷", model: k.visionModel || k.trainerModel || "gemini-4-hydrogen", testJs: "testLegacyAiSlotUI('gemini_vision')", editJs: "editLegacyAiSlotUI('gemini_vision')", delJs: "clearLegacyAiSlotUI('vision')" });
+    if (hasVB) items.push({ provider: "Gemini Vision #2", mask: k.visionBackupKeyMasked || "••••", roles: "📷", model: k.visionModel || k.trainerModel || "gemini-4-hydrogen", testJs: "testLegacyAiSlotUI('gemini_vision_backup')", editJs: "editLegacyAiSlotUI('gemini_vision_backup')", delJs: "clearLegacyAiSlotUI('visionBackup')" });
+
+    const hasResT = Boolean(k.trainerCustomUrl && (k.hasTrainerCustomKey || (k.trainerCustomKey || "").trim() || (window.isKeylessCustomEndpoint && window.isKeylessCustomEndpoint(k.trainerCustomUrl))));
+    if (hasResT) {
+        const resTProv = document.getElementById("trainerReserveProviderSelect")?.value || "reserve";
+        const noGroqVis = !String(k.trainerCustomUrl || "").toLowerCase().includes("api.groq.com");
+        items.push({ provider: `Резерв · ${resTProv}`, mask: k.trainerCustomKeyMasked || "••••", roles: noGroqVis ? "💬 📣 📷" : "💬 📣", model: k.trainerCustomModel || "—", testJs: "testLegacyAiSlotUI('reserve_trainer')", editJs: "editLegacyAiSlotUI('reserve_trainer')", delJs: "clearLegacyAiSlotUI('trainerCustom')" });
+    }
+    const hasResV = Boolean(k.visionCustomUrl && (k.hasVisionCustomKey || (k.visionCustomKey || "").trim() || (window.isKeylessCustomEndpoint && window.isKeylessCustomEndpoint(k.visionCustomUrl))));
+    if (hasResV) {
+        const resVProv = document.getElementById("visionReserveProviderSelect")?.value || "vision";
+        items.push({ provider: `Vision · ${resVProv}`, mask: k.visionCustomKeyMasked || "••••", roles: "📷", model: k.visionCustomModel || "—", testJs: "testLegacyAiSlotUI('reserve_vision')", editJs: "editLegacyAiSlotUI('reserve_vision')", delJs: "clearLegacyAiSlotUI('visionCustom')" });
+    }
+    pool.forEach(p => {
+        if (!p) return;
+        const safeId = escapeHtml(p.id || "");
+        const rolesArr = Array.isArray(p.roles) ? p.roles : [];
+        const rolesTxt = [
+            rolesArr.includes("trainer_chat") ? "💬" : "",
+            rolesArr.includes("auto_push") ? "📣" : "",
+            rolesArr.includes("vision") ? "📷" : "",
+            rolesArr.includes("voice_call") ? "📞" : ""
+        ].filter(Boolean).join(" ") || "💬";
+        const isOvh = String(p.endpointUrl || "").toLowerCase().includes("kepler.ai.cloud.ovh.net");
+        const mask = (p.allowLoopback && !p.hasKey) ? "127.0.0.1" : (isOvh && !p.hasKey ? "без ключа" : (p.apiKeyMasked || (p.hasKey ? "OK" : "—")));
+        items.push({
+            provider: `${p.enabled === false ? "⏸ " : ""}${p.label || p.provider}`,
+            mask,
+            roles: rolesTxt,
+            model: p.modelId || "—",
+            testJs: `testAiPoolProfileUI('${safeId}')`,
+            editJs: `editAiPoolProfileUI('${safeId}')`,
+            delJs: `deleteAiPoolProfileUI('${safeId}')`
+        });
+    });
+
+    if (items.length === 0) {
+        listBox.innerHTML = `<div class="text-xs text-muted" style="padding:4px 2px;">Ключи ещё не добавлены. Нажми «+ Добавить ключ» ниже.</div>`;
+        return;
+    }
+    listBox.innerHTML = items.map(it => `
+        <div class="ai-hub-key-row">
+            <div class="flex-col" style="min-width:0; flex:1; gap:2px;">
+                <div class="text-xs font-bold text-main" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(it.provider)} · <span class="text-muted" style="font-weight:400;">${escapeHtml(it.mask)}</span> · ${it.roles}</div>
+                <div class="text-xs text-muted" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(shortUnifiedModelLabel(it.model))}</div>
+            </div>
+            <div class="flex gap-1" style="flex-shrink:0;">
+                <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px; padding:4px;" title="Тест" aria-label="Тест ${escapeHtml(it.provider)}" onclick="${it.testJs}">🧪</button>
+                <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px; padding:4px;" title="Править" aria-label="Править ${escapeHtml(it.provider)}" onclick="${it.editJs}">✎</button>
+                <button type="button" class="btn btn-outline btn-sm" style="width:auto; min-width:48px; min-height:48px; padding:4px; color:var(--danger);" title="Удалить" aria-label="Удалить ${escapeHtml(it.provider)}" onclick="${it.delJs}">🗑</button>
+            </div>
+        </div>
+    `).join("");
 };
 
 const AI_PROVIDER_ENDPOINTS = {
@@ -7590,6 +7747,7 @@ window.loadApiKeysUI = () => {
     }
     if (window.renderAiAvatarsUI) window.renderAiAvatarsUI();
     if (window.hydrateGalleryPolicyToggles) window.hydrateGalleryPolicyToggles();
+    if (window.renderUnifiedAiHubUI) window.renderUnifiedAiHubUI();
     window.refreshAiBadgesOnly();
 };
 
@@ -7887,13 +8045,15 @@ window.syncDailyCommentDraftBeforeFlush = () => {
 
 window.onDailyCommentTextInput = (el) => {
     if (el && typeof el.value === "string") {
-        // Ensure free text typed right after a [HH:MM] tag line separates cleanly with a newline
-        const fixed = el.value.replace(/^(\[\d{2}:\d{2}\][^\n;]{1,36})([ \t]+)([А-Яа-яЁёA-Za-z])/gm, (m, tag, sp, ch) => {
-            if (/^(\[\d{2}:\d{2}\]\s+(?:Встал|Вода|Микулин|Коллаген|Душ|Завтрак|Обед|Ужин|Джефф|Мориарти))/.test(tag)) {
-                return `${tag}\n${ch}`;
-            }
-            return m;
-        });
+        // Ensure free text typed right after a [HH:MM] tag separates cleanly with a newline (even without a space after digits)
+        const fixed = el.value
+            .replace(/^(\[\d{2}:\d{2}\][^\n;]{1,36})([ \t]+)(?!(?:мл|л|г|кг|мг|ккал|с|сек|мин|раз|шт)(?![А-Яа-яЁёA-Za-z]))([А-Яа-яЁёA-Za-z])/gm, (m, tag, sp, ch) => {
+                if (/^(\[\d{2}:\d{2}\]\s+(?:Встал|Вода|Микулин|Коллаген|Душ|Завтрак|Обед|Ужин|Джефф|Мориарти))/.test(tag)) {
+                    return `${tag}\n${ch}`;
+                }
+                return m;
+            })
+            .replace(/^(\[\d{2}:\d{2}\]\s+(?:Встал|Вода|Микулин|Коллаген|Душ|Завтрак|Обед|Ужин|Джефф|Мориарти)[^\n;]{0,24}\d(?:\s*(?:мл|л|кг|мг|ккал|сек|мин|раз|шт|г|с))?)(?!(?:мл|л|кг|мг|ккал|сек|мин|раз|шт|г|с)(?![А-Яа-яЁёA-Za-z]))([А-Яа-яЁёA-Za-z])/gm, "$1\n$2");
         if (fixed !== el.value) {
             const pos = el.selectionStart;
             el.value = fixed;
@@ -10996,8 +11156,12 @@ window.renderLastBriefingUI = () => {
         const ageMs = saved.ts ? (Date.now() - Number(saved.ts)) : Infinity;
         const cnsMatch = String(saved.text).match(/ЦНС[^0-9]{0,8}(\d{1,3})\s*\/\s*100/i);
         const waterMatch = String(saved.text).match(/вода[^0-9]{0,8}(\d{1,5})\s*(?:\/|из)\s*(\d{1,5})/i);
+        const pvtMatch = String(saved.text).match(/PVT[^0-9]{0,12}(\d{2,4})\s*мс/i);
+        const pvtArr = Array.isArray(AppState.pvtHistory) ? AppState.pvtHistory : [];
+        const lastPvt = pvtArr.length ? pvtArr[pvtArr.length - 1] : null;
         const cnsDrifted = Boolean(cnsMatch && Number(cnsMatch[1]) !== Number(live.cns));
         const waterDrifted = Boolean(waterMatch && Number(waterMatch[1]) !== Number(live.waterMl));
+        const pvtDrifted = Boolean(lastPvt && Number(lastPvt.medianMs) > 0 && pvtMatch && Math.abs(Number(pvtMatch[1]) - Number(lastPvt.medianMs)) >= 15);
         const shortSrc = compactBriefingSourceLabel(saved.source);
         const activeRoute = window.getActiveAiRouteSummary ? window.getActiveAiRouteSummary("trainer") : null;
         const activeModelLow = String(activeRoute?.model || "").toLowerCase();
@@ -11009,7 +11173,7 @@ window.renderLastBriefingUI = () => {
             ((/groq/i.test(savedSrcLow) && /gemini/i.test(activeModelLow)) ||
              (/gemini/i.test(savedSrcLow) && !/gemini/i.test(activeModelLow)))
         );
-        const isStale = ageMs > 45 * 60 * 1000 || cnsDrifted || waterDrifted || providerChanged;
+        const isStale = ageMs > 45 * 60 * 1000 || cnsDrifted || waterDrifted || pvtDrifted || providerChanged;
         if (isStale && (shortSrc === "Оффлайн" || !saved.source)) {
             // Auto-refresh local briefing immediately when live telemetry has changed
             const freshText = composeLocalBriefingText(selectedMode);
@@ -11021,11 +11185,9 @@ window.renderLastBriefingUI = () => {
             return;
         }
         const metaText = isStale
-            ? `обновлено в ${dtStr || "ранее"} · ${providerChanged ? `пул сменён` : `кэш устарел`}`
+            ? `обновлено в ${dtStr || "ранее"} · ${providerChanged ? `пул сменён` : (pvtDrifted ? `PVT обновлён` : `кэш устарел`)}`
             : `${shortSrc}${dtStr ? ` · обновлено в ${dtStr}` : ""}`;
         const metaCls = isStale ? "text-warning" : "text-muted";
-        const pvtArr = Array.isArray(AppState.pvtHistory) ? AppState.pvtHistory : [];
-        const lastPvt = pvtArr.length ? pvtArr[pvtArr.length - 1] : null;
         const pvtChip = lastPvt ? ` · PVT ${lastPvt.medianMs}мс` : "";
         const liveLine = isStale
             ? `<div class="text-xs text-primary mt-1">Сейчас: <b>ЦНС ${live.cns}</b> · <b>${live.waterMl}/${live.waterNorm} мл</b> · <b>${live.kcal} ккал</b>${escapeHtml(pvtChip)}</div>`
@@ -11068,7 +11230,7 @@ window.generateAiBriefingUI = async () => {
     const promptText = `${styleBlock}
 Сделай очень короткий, живой голосовой брифинг для озвучки TTS (строго 2–3 предложения, до 340 символов, БЕЗ markdown, звёздочек и списков).
 Тема: ${modeTitle}.
-Живой снимок (строго опирайся на него, без выдуманных цифр, про воздух честно — фон по городу ~11 км):
+Живой снимок (строго опирайся на него, без выдуманных цифр; если dataFreshness содержит «кэш от», честно скажи «по кэшу на ЧЧ:ММ»; про воздух честно — фон по городу ~11 км):
 ${liveSnapJson}
 Краткая сводка: ЦНС ${tel.cns}/100, вода ${tel.waterMl}/${tel.waterNorm} мл, белок ${tel.proteinG} г, ккал ${tel.kcal}, тренировка="${tel.workoutHint}", свет="${tel.blackoutHint}", Kp=${tel.kp}.`;
 

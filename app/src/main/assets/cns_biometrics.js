@@ -3307,7 +3307,7 @@ function buildSuppFormHtml(existing) {
             </div>
             <div class="input-group">
                 <label>Заметка / серия (опц.)</label>
-                <input type="text" id="suppFormLot" value="${escapeHtml(item.lot || "")}" placeholder="После еды / курс 30д">
+                <input type="text" id="suppFormLot" value="${escapeHtml(item.lot || "")}" placeholder="Постоянно (без курса)">
             </div>
         </div>
     `;
@@ -3349,7 +3349,9 @@ window.applySuppPresetInModal = (presetKey) => {
     const presets = {
         chicken_collagen: { name: "🐔 Коллаген куриный (домашний)", doseMg: 200, doseUnit: "г", dailyDose: 1, unit: "порц", lot: "Домашний холодец (~15–25 г белка, 70–150 ккал)" },
         fish_collagen: { name: "🐟 Коллаген рыбный", doseMg: 10, doseUnit: "г", dailyDose: 1, unit: "порц", lot: "С витамином C" },
-        beef_collagen: { name: "🐄 Коллаген телячий", doseMg: 10, doseUnit: "г", dailyDose: 1, unit: "порц", lot: "С витамином C" }
+        beef_collagen: { name: "🐄 Коллаген телячий", doseMg: 10, doseUnit: "г", dailyDose: 1, unit: "порц", lot: "С витамином C" },
+        stark_creatine: { name: "⚡ Stark Creatine", doseMg: 5000, doseUnit: "мг", dailyDose: 1, unit: "порц", lot: "Постоянно (без курса)" },
+        ostrovit_mango: { name: "🥭 OstroVit Mango", doseMg: 2600, doseUnit: "мг", dailyDose: 1, unit: "порц", lot: "2600 мг моногидрата / 2288 мг чистого в 3 г" }
     };
     const p = presets[presetKey];
     if (!p) return;
@@ -3368,11 +3370,13 @@ window.openAddSupplementModal = () => {
     const initJars = { activeJarIndex: 0, jars: [30] };
     window.openAppModal("➕ Новый БАД / Витамин в стек", `
         <div class="mb-2">
-            <div class="text-xs text-muted mb-1">⚡ Быстрый выбор коллагена:</div>
+            <div class="text-xs text-muted mb-1">⚡ Быстрый выбор (коллаген / креатин):</div>
             <div class="flex gap-1 flex-wrap" id="suppCollagenPresetsRow">
                 <button type="button" class="preset-chip" style="min-height:48px;" onclick="applySuppPresetInModal('chicken_collagen')">🐔 Куриный (домашний)</button>
                 <button type="button" class="preset-chip" style="min-height:48px;" onclick="applySuppPresetInModal('fish_collagen')">🐟 Рыбный</button>
                 <button type="button" class="preset-chip" style="min-height:48px;" onclick="applySuppPresetInModal('beef_collagen')">🐄 Телячий</button>
+                <button type="button" class="preset-chip" style="min-height:48px;" onclick="applySuppPresetInModal('stark_creatine')">⚡ Stark Creatine 5 г</button>
+                <button type="button" class="preset-chip" style="min-height:48px;" onclick="applySuppPresetInModal('ostrovit_mango')">🥭 OstroVit Mango</button>
             </div>
         </div>
         ${buildSuppFormHtml({ id: "", label: "", doseMg: "", doseUnit: "мг", dailyDose: 1, unit: "шт", stock: 30, jarState: initJars, expiresAt: "", lot: "" })}
