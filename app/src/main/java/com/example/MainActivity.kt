@@ -1692,22 +1692,26 @@ class MainActivity : ComponentActivity() {
     fun showRewardVideoDialog(mediaId: String, titleText: String, captionText: String) {
         if (!VaultManager.hasActiveSession() || VaultManager.getActiveSlot() != 0) return
         val capturedGen = VaultManager.getSessionGeneration()
+        var loadingToast: android.widget.Toast? = null
         mainHandler.post {
-            android.widget.Toast.makeText(this, "⏳ Расшифровываю видео из Слот 0...", android.widget.Toast.LENGTH_SHORT).show()
+            loadingToast = android.widget.Toast.makeText(this, "⏳ Расшифровываю видео из Слот 0...", android.widget.Toast.LENGTH_SHORT).also { it.show() }
         }
         imageExecutor.execute {
             val tmpFile = VaultGalleryManager.decryptVideoToTempCacheFile(applicationContext, mediaId)
             if (tmpFile == null) {
                 mainHandler.post {
+                    runCatching { loadingToast?.cancel() }
                     android.widget.Toast.makeText(this, "❌ Не удалось расшифровать видео", android.widget.Toast.LENGTH_LONG).show()
                 }
                 return@execute
             }
             if (!VaultManager.hasActiveSession() || VaultManager.getSessionGeneration() != capturedGen || VaultManager.getActiveSlot() != 0) {
+                mainHandler.post { runCatching { loadingToast?.cancel() } }
                 runCatching { VaultGalleryManager.shredTempFile(tmpFile) }
                 return@execute
             }
             mainHandler.post {
+                runCatching { loadingToast?.cancel() }
                 if (isFinishing || isDestroyed) {
                     runCatching { VaultGalleryManager.shredTempFile(tmpFile) }
                     return@post

@@ -2277,6 +2277,20 @@ window.__vtOnNativePvtResult = (rawStr) => {
     showToast(`⚡ Нативный VSYNC PVT: медиана ${stats.medianMs} мс (${stats.hzEstimate} Гц)`);
 };
 
+window.resetStalePvtUi = () => {
+    const btn = document.getElementById("pvtButton");
+    const prog = document.getElementById("pvtProgress");
+    if (pvtState === "idle" && btn && /ФАЛЬСТАРТ/i.test(String(btn.innerText || ""))) {
+        btn.innerText = "СТАРТ ТЕСТА (5 ЗАМЕРОВ)";
+        btn.className = "btn btn-primary";
+        if (prog && /Сброшено/i.test(String(prog.innerText || ""))) {
+            prog.innerText = "Готов к замеру (0 / 5)";
+        }
+    }
+};
+
+let pvtWaitStartedPerf = 0;
+
 window.launchNativePvtUI = () => {
     if (!window.assertVaultUnlocked()) return;
     if (pvtState !== "idle") {
@@ -2285,6 +2299,7 @@ window.launchNativePvtUI = () => {
         pvtState = "idle";
         setNativeKeepScreenOn(false);
     }
+    window.resetStalePvtUi();
     if (window.AndroidBridge && window.AndroidBridge.launchNativePvtAsync) {
         const prog = document.getElementById("pvtProgress");
         if (prog) prog.innerText = "⏳ Запуск нативного VSYNC Compose...";
@@ -2312,6 +2327,11 @@ window.handlePvtPress = (event) => {
     if (pvtState === "arming") return;
 
     if (pvtState === "waiting") {
+        // Ignore touch/pointer tail within 300ms after transitioning idle -> waiting
+        const nowPerf = (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now();
+        if (pvtWaitStartedPerf > 0 && (nowPerf - pvtWaitStartedPerf) < 300) {
+            return;
+        }
         clearTimeout(pvtTimeout);
         pvtTimeout = null;
         pvtState = "idle";
@@ -2354,6 +2374,7 @@ window.handlePvtPress = (event) => {
 
 function startNextPvtTrial(btn, prog) {
     pvtState = "waiting";
+    pvtWaitStartedPerf = (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now();
     setNativeKeepScreenOn(true);
     prog.innerText = `Замер ${pvtTrials.length + 1} / 5`;
     btn.innerText = "ЖДИ КРАСНОГО...";
@@ -2598,7 +2619,7 @@ function renderJarEditorMarkup(scopeAttr, jarState, unitLabel) {
 
     const jarTabs = jars.map((qty, idx) => {
         const isAct = idx === activeIdx;
-        return `<button type="button" class="btn ${isAct ? "btn-primary" : "btn-outline"} btn-xs" style="width:auto; min-width:48px; min-height:48px; padding:4px 10px;" data-jar-select="${idx}">${escapeHtml(cWords.nom)} ${idx + 1}: <b>${qty}</b></button>`;
+        return `<button type="button" class="btn ${isAct ? "btn-primary" : "btn-outline"} btn-xs" style="width:auto; min-width:48px; min-height:48px; padding:4px 10px;" data-jar-select="${idx}">${escapeHtml(cWords.nom)} ${idx + 1}: <b>${qty} ${u}.</b></button>`;
     }).join("");
 
     return `
@@ -2649,7 +2670,7 @@ function attachJarEditorWidget(rootEl, initialState, unitLabel, onStateChanged) 
         if (tabsEl) {
             tabsEl.innerHTML = state.jars.map((qty, idx) => {
                 const isAct = idx === state.activeJarIndex;
-                return `<button type="button" class="btn ${isAct ? "btn-primary" : "btn-outline"} btn-xs" style="width:auto; min-width:48px; min-height:48px; padding:4px 10px;" data-jar-select="${idx}">${escapeHtml(cWords.nom)} ${idx + 1}: <b>${qty}</b></button>`;
+                return `<button type="button" class="btn ${isAct ? "btn-primary" : "btn-outline"} btn-xs" style="width:auto; min-width:48px; min-height:48px; padding:4px 10px;" data-jar-select="${idx}">${escapeHtml(cWords.nom)} ${idx + 1}: <b>${qty} ${escapeHtml(u)}.</b></button>`;
             }).join("");
         }
         if (inpEl) {
@@ -2794,11 +2815,28 @@ window.getSelectedSuppLogDay = () => {
     return /^\d{4}-\d{2}-\d{2}$/.test(val) ? val : today;
 };
 
+window.shiftSuppLogDateUI = (deltaDays) => {
+    const el = document.getElementById("suppLogDateInput");
+    const cur = window.getSelectedSuppLogDay();
+    const p = cur.split("-").map(Number);
+    const dt = new Date(p[0], p[1] - 1, p[2] + (Number(deltaDays) || 0), 12, 0, 0, 0);
+    const next = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+    const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
+    if (el) el.value = next === today ? "" : next;
+    window.onSuppLogDateChanged();
+};
+
 window.onSuppLogDateChanged = () => {
     const today = window.todayKey ? window.todayKey() : new Date().toISOString().slice(0, 10);
     const chosen = window.getSelectedSuppLogDay();
     const resetBtn = document.getElementById("btnResetSuppDate");
     if (resetBtn) resetBtn.style.display = chosen !== today ? "inline-flex" : "none";
+    const lbl = document.getElementById("suppLogDateHumanLabel");
+    if (lbl) {
+        const dp = chosen.split("-");
+        const ruDate = dp.length === 3 ? `${dp[2]}.${dp[1]}.${dp[0]}` : chosen;
+        lbl.textContent = chosen === today ? `Сегодня (${ruDate})` : ruDate;
+    }
     window.renderSupps();
 };
 
@@ -2807,7 +2845,7 @@ window.resetSuppLogDateUI = () => {
     if (el) el.value = "";
     const resetBtn = document.getElementById("btnResetSuppDate");
     if (resetBtn) resetBtn.style.display = "none";
-    window.renderSupps();
+    window.onSuppLogDateChanged();
 };
 
 function getSuppDayMapForUI(targetDay) {
@@ -2839,6 +2877,12 @@ window.renderSupps = () => {
     const isPastOrCustomDay = targetDay !== today;
     const resetBtn = document.getElementById("btnResetSuppDate");
     if (resetBtn) resetBtn.style.display = isPastOrCustomDay ? "inline-flex" : "none";
+    const humanLbl = document.getElementById("suppLogDateHumanLabel");
+    if (humanLbl) {
+        const dp = targetDay.split("-");
+        const ruDate = dp.length === 3 ? `${dp[2]}.${dp[1]}.${dp[0]}` : targetDay;
+        humanLbl.textContent = isPastOrCustomDay ? ruDate : `Сегодня (${ruDate})`;
+    }
 
     const meta = AppState.suppMeta || window.DEFAULT_SUPP_META;
     const showArchived = Boolean(document.getElementById("showArchivedSuppsToggle")?.checked);
@@ -2990,16 +3034,16 @@ window.renderSupps = () => {
                                 ${normBadge} ${takenTime} · <span class="${stockClass}">${stock} ${escapeHtml(unit)}${escapeHtml(jarBreakdown)}</span>
                             </div>
                         </div>
-                        <div class="supp-compact-actions-row">
+                        <div class="supp-compact-actions-row" style="flex-wrap:wrap; gap:6px;">
                             <div class="supp-compact-actions">
-                                <button type="button" class="supp-stepper-btn supp-stepper-minus" data-supp-step="-1" data-supp-key="${escapeHtml(key)}" ${takenCount <= 0 ? "disabled" : ""}>-1</button>
-                                <button type="button" class="supp-stepper-btn" data-supp-step="+1" data-supp-key="${escapeHtml(key)}">+1</button>
-                                <button type="button" class="supp-stepper-btn" data-supp-step="+2" data-supp-key="${escapeHtml(key)}">+2</button>
+                                <button type="button" class="supp-stepper-btn supp-stepper-minus" style="min-width:48px; min-height:48px;" data-supp-step="-1" data-supp-key="${escapeHtml(key)}" ${takenCount <= 0 ? "disabled" : ""}>-1</button>
+                                <button type="button" class="supp-stepper-btn" style="min-width:48px; min-height:48px;" data-supp-step="+1" data-supp-key="${escapeHtml(key)}">+1</button>
+                                <button type="button" class="supp-stepper-btn" style="min-width:48px; min-height:48px;" data-supp-step="+2" data-supp-key="${escapeHtml(key)}">+2</button>
                             </div>
-                            <div class="supp-compact-actions">
-                                <button type="button" class="supp-icon-btn" data-supp-jars="${escapeHtml(key)}" title="Сколько банок (${jarCount})" aria-label="Банки и количество">${jarCount > 1 ? `🫙${jarCount}` : "🫙"}</button>
-                                <button type="button" class="supp-icon-btn" data-supp-edit="${escapeHtml(key)}" title="Редактировать БАД">✏️</button>
-                                <button type="button" class="supp-icon-btn" data-supp-archive="${escapeHtml(key)}" title="${item.archived ? "Вернуть из архива" : "Скрыть в архив"}">${item.archived ? "♻️" : "📦"}</button>
+                            <div class="supp-compact-actions" style="flex-wrap:wrap;">
+                                <button type="button" class="supp-icon-btn" style="min-width:48px; min-height:48px; width:auto; padding:0 8px; font-size:11px;" data-supp-jars="${escapeHtml(key)}" title="Сколько банок (${jarCount})" aria-label="Банки и количество">${jarCount > 1 ? `🫙 Банки (${jarCount})` : "🫙 Банки"}</button>
+                                <button type="button" class="supp-icon-btn" style="min-width:48px; min-height:48px; width:auto; padding:0 8px; font-size:11px;" data-supp-edit="${escapeHtml(key)}" title="Править БАД">✏️ Править</button>
+                                <button type="button" class="supp-icon-btn" style="min-width:48px; min-height:48px; width:auto; padding:0 8px; font-size:11px;" data-supp-archive="${escapeHtml(key)}" title="${item.archived ? "Вернуть из архива" : "Скрыть в архив"}">${item.archived ? "♻️ Вернуть" : "📦 Архив"}</button>
                             </div>
                         </div>
                         <details class="mt-1" style="padding-left:4px;">

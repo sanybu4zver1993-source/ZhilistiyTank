@@ -134,6 +134,7 @@ class CoachQuickReplyActivity : ComponentActivity() {
                                 putExtra(RewardViewerActivity.EXTRA_REWARD_TITLE, title)
                                 putExtra(RewardViewerActivity.EXTRA_REWARD_BODY, body)
                                 putExtra(RewardViewerActivity.EXTRA_REWARD_IS_VIDEO, isVideo)
+                                putExtra(RewardViewerActivity.EXTRA_FLAG_SECURE, CoachScheduler.loadConfig(this@CoachQuickReplyActivity).flagSecureEnabled)
                             }
                             startActivity(viewer)
                         }

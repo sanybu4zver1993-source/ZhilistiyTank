@@ -6720,7 +6720,7 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(appJs.contains("document.body.classList.toggle(\"chat-immersive-mode\", isImmersiveChat);"))
 
     // 2. Unified Vika persona & multi-turn follow-up + 48h/80-entry instant vault persistence
-    org.junit.Assert.assertTrue(aiJs.contains("window.toggleChatToolsDrawer = (drawerId)"))
+    org.junit.Assert.assertTrue(aiJs.contains("window.toggleChatToolsDrawer = (drawerId"))
     org.junit.Assert.assertTrue(aiJs.contains("buildAvatarPromptContext(\"vision\", msg)"))
     org.junit.Assert.assertTrue(aiJs.contains("\"update_dish\""))
     org.junit.Assert.assertTrue(aiJs.contains("recordDailyPhotographerEntry"))
@@ -7832,7 +7832,9 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertFalse("Треня button must be removed from dailyDoneChips", chipsBlock.contains("🏋️ Треня"))
     org.junit.Assert.assertTrue(chipsBlock.contains("☀️ Встал"))
     org.junit.Assert.assertTrue(chipsBlock.contains("🦵 Микулин"))
-    org.junit.Assert.assertTrue(sabJs.contains("const dailyJeffEx ="))
+    org.junit.Assert.assertTrue(sabJs.contains("const dailyJeffJointsEx ="))
+    org.junit.Assert.assertTrue(sabJs.contains("const dailyJeffScoliosisEx ="))
+    org.junit.Assert.assertTrue(sabJs.contains("const dailyJeffAbsEx ="))
     org.junit.Assert.assertTrue(sabJs.contains("const dailyMoriartyEx ="))
     org.junit.Assert.assertTrue(appJs.contains("id: \"kav_daily_jeff\""))
     org.junit.Assert.assertTrue(appJs.contains("id: \"kav_daily_moriarty\""))

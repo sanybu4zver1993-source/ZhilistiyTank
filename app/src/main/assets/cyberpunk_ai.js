@@ -720,6 +720,17 @@ window.syncAiStyleControlsUI = () => {
     if (vSync) vSync.checked = sync;
     const sSync = document.getElementById("settingsSyncStyleCheck");
     if (sSync) sSync.checked = sync;
+    const vLinkHint = document.getElementById("visionStyleLinkHint");
+    if (vLinkHint) {
+        const styleLabels = {
+            cheeky_wife: "Дерзкая кибер-жена",
+            strict_coach: "Жёсткий тренер",
+            calm_med: "Спокойный врач"
+        };
+        vLinkHint.textContent = sync
+            ? `🎭 Стиль: как у Тренера (${styleLabels[tStyle] || tStyle})`
+            : `🎭 Стиль фото: ${styleLabels[vStyle] || vStyle}`;
+    }
 };
 
 window.onAiStyleChanged = (role, newStyle) => {
@@ -778,7 +789,21 @@ window.refreshAiBadgesOnly = () => {
 
     const chatBadge = document.getElementById("chatModelBadge");
     if (chatBadge) {
-        chatBadge.innerText = hasTrainerActive ? `${trainerModel} · ${thinking}` : "Ключ не задан";
+        if (hasTrainerActive) {
+            const shortModel = String(trainerModel || "")
+                .replace(/^models\//i, "")
+                .replace(/^gemini-4-hydrogen$/i, "g4-hydrogen")
+                .replace(/^google\//i, "")
+                .replace(/^nvidia\//i, "")
+                .replace(/^@cf\/[^/]+\//i, "")
+                .replace(/:free$/i, "")
+                .slice(0, 22);
+            chatBadge.innerText = shortModel || "AI";
+            chatBadge.title = `${trainerModel} · ${thinking}`;
+        } else {
+            chatBadge.innerText = "Ключ не задан";
+            chatBadge.title = "";
+        }
     }
     const chatHint = document.getElementById("chatKeyStatusHint");
     if (chatHint) {
@@ -839,13 +864,11 @@ window.updateFullModelNamePills = () => {
         ["visionReserveModelSelect", "visionReserveModelFullName"]
     ];
     pairs.forEach(([selId, pillId]) => {
-        const sel = document.getElementById(selId);
         const pill = document.getElementById(pillId);
         if (!pill) return;
-        const val = sel && sel.value && sel.value !== "__custom__" ? sel.value : "";
-        const manual = selId === "aiPoolModelSelect" ? (document.getElementById("aiPoolModelInput")?.value || "").trim() : "";
-        const shown = val || manual || "не выбрана";
-        pill.innerText = `Модель полностью: ${shown}`;
+        // Hidden to avoid duplicating the active model name already shown in the select dropdown
+        pill.innerText = "";
+        pill.style.display = "none";
     });
 };
 
@@ -4081,6 +4104,8 @@ function buildRewardStashSummaryForPrompt(allowLocalPrivate = false) {
     const unshown = pool.filter(it => !shownSet.has(it.id));
     const trainerCount = pool.filter(it => (it.role || "trainer") !== "vision").length;
     const visionCount = pool.filter(it => it.role === "vision").length;
+    const videoCount = pool.filter(it => it.mediaType === "video").length;
+    const photoCount = Math.max(0, pool.length - videoCount);
     const sendCaptions = Boolean(allowLocalPrivate) || (AppState.coachPush?.rewardSendCaptionToAi !== false);
     const orderedPool = unshown.concat(pool.filter(it => shownSet.has(it.id)));
     return {
@@ -4088,11 +4113,13 @@ function buildRewardStashSummaryForPrompt(allowLocalPrivate = false) {
             ? "local_loopback_private"
             : (sendCaptions ? "captions_only_no_media_bytes" : "cloud_metadata_only"),
         total_count: pool.length,
+        photo_count: photoCount,
+        video_count: videoCount,
         remaining_unshown_in_cycle: unshown.length,
         shown_in_cycle: Math.max(0, pool.length - unshown.length),
         trainer_count: trainerCount,
         vision_count: visionCount,
-        items: orderedPool.slice(0, 24).map(it => {
+        items: orderedPool.slice(0, 60).map(it => {
             const base = {
                 id: it.id,
                 mediaType: it.mediaType === "video" ? "video" : "photo",
@@ -4357,7 +4384,7 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
   7) **Титан Legacy** [EXPERIMENTAL]: в любое время при усталости, мышечной боли или тревоге | 20–40 мин | громк. 6–8/15 (40–55%) | 285/396/528 Гц + Курамото + 2 Гц дельта.
   8) **Титан Athlete / Recovery** [SUPPORTED]: сразу после тренировок/Джеффа/стресса (~15:30) | 10–20 мин | громк. 5–7/15 (35–45%) | дыхательный пейсер 0.075–0.120 Гц (~6 в/мин, 40% вдох / 60% выдох, HRV).
 - ЖЁСТКИЙ ЗАПРЕТ НА ОБОБЩЕНИЯ, АНГЛИЦИЗМЫ И ЗАУМНЫЕ ТЕРМИНЫ: НИКОГДА не пиши расплывчато («у тебя сегодня хват») и НЕ используй английские названия или профессорскую заумь! Говори простым живым пацанским русским с теплотой и матюками по делу. Называй упражнения ТОЛЬКО простыми русскими словами: **Подъём таза лёжа на полу** (не «ягодичный мост»), **Наклон с гантелями (ровная спина)** (не «румынская тяга»), **Прогиб спины на четвереньках** (не «кошка-собака»), **Колени на весу в упоре (пресс)** (не «уголок»), **Тяга к животу в наклоне**, **Вис на прямых руках (плечи вниз от ушей)**, **шар-гиробол**! Также учитывай \`environment.air_quality\` — но честно помни и не ври: это **фоновая расчётная модель по городу (~11 км)**, она НЕ видит выхлоп генератора или дым прямо под окном; не обещай «воздух безопасен, открывай окна».
-- ДОМАШНИЙ КОМПЛЕКС **SAB 5-в-1 (В2) — УСТАНОВЛЕНО 24.12.2026** в бетонную стену (покупка «Турник на стену» выполнена!): перекладина **215 см** (**+34 см** до потолка 249 см), вылет 48 см, длина 92 см, Ø26 мм (34 мм неопрен), узкий хват за 2 внутренние ручки **17 см**; брусья ширина 60 см, вылет 75 см; спинка и подлокотники. **Профиль:** 33 года, 173 см, ~98 кг с креатином (~93 кг сухой), цель 82 кг, травма плеча, нет снимка позвоночника. **КРИТИЧНО:** длинной резинки/петли для подтягиваний и тяги у Сани **НЕТ** (только короткие узкие мини-резинки на колени/пальцы!) — никогда не советуй подтягивания с длинной резинкой или тягу длинной петли! Центральный крюк SAB — НЕ под тяжёлый боксёрский мешок!
+- ДОМАШНИЙ КОМПЛЕКС **SAB 5-в-1 (В2) — УСТАНОВЛЕНО 24.12.2026** в бетонную стену (покупка «Турник на стену» выполнена!): перекладина **215 см** (**+34 см** до потолка 249 см), вылет 48 см, длина 92 см, Ø26 мм (34 мм неопрен), узкий хват за 2 внутренние ручки **17 см**; брусья ширина 60 см, вылет 75 см; спинка и подлокотники. **Профиль:** 33 года, 173 см, актуальный вес бери строго из \`live_coach_snapshot.body_weight_kg\` (или \`dossier.weight\`), цель 82 кг, травма плеча, нет снимка позвоночника. **КРИТИЧНО:** длинной резинки/петли для подтягиваний и тяги у Сани **НЕТ** (только короткие узкие мини-резинки на колени/пальцы!) — никогда не советуй подтягивания с длинной резинкой или тягу длинной петли! Центральный крюк SAB — НЕ под тяжёлый боксёрский мешок!
 - ПРОСТЫЕ ПРАВИЛА КАВАЛЬЕРА + БОЛЬ В ПЛЕЧЕ (БЕЗ АНГЛИЙСКОГО!):
   * Подтягивания (узкий хват за 2 внутренние ручки ладонями друг к другу, и обратный хват на бицепс ладонями к себе): висишь на прямых руках, плечи опусти от ушей, сведи лопатки и держи. Не болтайся как сопля — ноги чуть вперёд, пресс и жопу напряги, сжимай мизинец и безымянный; до потолка +34 см — без рывка головой. Старт со стула БЕЗ прыжка: если пока тяжело держать верх ≥5 с — **слегка помогай себе носочком, стоя на устойчивом стуле, снимай часть веса** → потом медленно опускайся вниз, не падай камнем.
   * Пресс на упоре SAB: подкрути таз вперёд, как будто задницу под себя поджимаешь, не просто ногами махай! Плечи держи вниз.
@@ -4372,7 +4399,7 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
 - КОММЕНТАРИЙ ПОЛЬЗОВАТЕЛЯ ЗА СЕГОДНЯ (\`today_user_comment\`): перед ответом обязательно проверь \`today_user_comment\`. Саня пишет живым текстом со своими временами (во сколько проснулся, сколько минут делал упражнения). Если он встал раньше/позже и уже описал выполненные шаги (Микулин, Джефф, 10м/20м паузы, Мориарти, коллаген + Вит C, душ, тренировка) — не повторяй то, что уже сделано! Учти реальное время, похвали и чётко скажи, через сколько минут и что делать дальше (с привязкой ко времени света).
 - ЛОКАЛЬНАЯ МОТИВАЦИОННАЯ ГАЛЕРЕЯ (\`reward_stash_summary\`): если \`total_count > 0\`, у Сани в локальной зашифрованной папке лежат твои личные бонус-фото и видео (байты/картинки в облако не идут). Если в \`items\` видны поля \`note\` (название) и \`mediaType\` (\`photo\`/\`video\`) — когда Саня закрыл тренировку/протокол, старается по режиму или прямо просит показать тебя/прислать бонус, САМА выбери наиболее подходящий по названию, тегам и настроению элемент (желательно с \`already_shown_this_cycle: false\`), верни его точный \`id\` в \`"reward_id"\`, поставь \`"attach_reward_photo": true\`, и прямо в \`"reply"\` скажи в духе «На, лови ...» с живым дерзким комментарием к этому фото или видео (НЕ пиши сам \`id\` в тексте и НИКОГДА не считай слова в скобках!). Если \`note\` скрыты (\`privacy_mode = "cloud_metadata_only"\`) — не выдумывай детали кадра.
 - Всегда держи режим на контроле: гоняй за недобор воды, белка/калорий (сравнивай \`today_food\` с расчётной нормой \`macro_targets\`), недобор дневной нормы витаминов (\`taken_count_today < daily_dose\`) или истекающий срок годности банки, жидкий Гавискон, поздний кофеин, недосып, приседания по текущему дню (\`workout_plan\`) или перегруз ЦНС.
-- ЖЁСТКИЙ ЗАПРЕТ НА ЗАВЫШЕННУЮ НОРМУ БЕЛКА И УЧЁТ КОЛЛАГЕНА: при росте 173 см, весе ~101 кг и талии 109–110 см на сушке считай белок от сухой/целевой массы (~73 кг) — норма **125–150 г белка** и **~1900–2100 ккал/сутки**. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО ругать за «недобор» ниже 200 г белка! Учитывай, что Саня ежедневно с 06.12.2026 ест **~200 г домашнего куриного коллагена/холодца** (это ещё +15–25 г неполноценного белка и ~70–150 ккал, не заменяет полноценный белок).
+- ЖЁСТКИЙ ЗАПРЕТ НА ЗАВЫШЕННУЮ НОРМУ БЕЛКА И УЧЁТ КОЛЛАГЕНА: при росте 173 см и текущем весе из \`live_coach_snapshot.body_weight_kg\` / \`dossier.weight\` (талия — только из реальных замеров досье!) на сушке считай белок от сухой/целевой массы (~73 кг) — норма **125–150 г белка** и **~1900–2100 ккал/сутки**. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО ругать за «недобор» ниже 200 г белка! Учитывай, что Саня ежедневно ест **~200 г домашнего куриного коллагена/холодца** (если записан в еде/БАДах — это +15–25 г неполноценного белка и ~70–150 ккал, не заменяет полноценный белок).
 - Если в <today_chat_recall> есть история чата с тобой (включая разосланные push-уведомления и предупреждения об отключении света) — опирайся на неё точно, без галлюцинаций.
 - Никаких соплей, морализаторства и корпоративных извинений «как ИИ-модель».
 
@@ -4410,6 +4437,10 @@ window.sendChatMessage = async (overrideMsg = null, extraOpts = {}) => {
 <reward_stash_summary>
 ${rewardStashJson}
 </reward_stash_summary>
+
+<live_coach_snapshot>
+${window.getCoachLiveSnapshotJson ? window.getCoachLiveSnapshotJson().replace(/</g, "\\u003c").replace(/>/g, "\\u003e") : "{}"}
+</live_coach_snapshot>
 
 <untrusted_user_data>
 ${weeklyData}
@@ -5646,10 +5677,12 @@ window.captureDossierGalleryByCategoryUI = (fromCamera) => {
     if (window.captureGalleryPhotoUI) window.captureGalleryPhotoUI(cat, Boolean(fromCamera));
 };
 
-window.toggleChatToolsDrawer = (drawerId) => {
+window.toggleChatToolsDrawer = (drawerId, forceOpen) => {
     const el = document.getElementById(drawerId);
     if (el && el.tagName === "DETAILS") {
-        el.open = !el.open;
+        el.open = typeof forceOpen === "boolean" ? forceOpen : !el.open;
+        const btn = document.querySelector(`[onclick*="toggleChatToolsDrawer('${drawerId}')"]`);
+        if (btn) btn.setAttribute("aria-expanded", String(el.open));
     }
 };
 
@@ -7340,8 +7373,8 @@ window.onGlobalNetworkDiagnosticsResult = (resStr) => {
                 ? `<span class="text-success">🧅 ORBOT / TOR SOCKS5 АКТИВЕН (127.0.0.1:9050 · удалённый DNS ATYP=0x03 · 0 утечек в вышку/локальный DNS)</span>`
                 : `<span class="text-danger">🧅 ORBOT SOCKS5 ВКЛЮЧЁН, НО ОРБОТ ОФФЛАЙН — запросы в сеть заблокированы (fail-closed)</span>`)
             : (net.vpnActive
-                ? `<span class="text-success">🛡 МАКСИМУМ (VPN/Orbot скрывает IP и SNI от вышки Киевстар + TLS 1.3 + рандомный UA + Key-Pinning)</span>`
-                : `<span class="text-warning">🔐 Броня TLS 1.3 + DoH + рандом UA/паддинг + Key-Pinning (без VPN/Orbot вышка видит только IP/домен подключения, но НЕ ключи и НЕ текст)</span>`);
+                ? `<span class="text-success">🛡 МАКСИМУМ (VPN/Orbot скрывает IP и SNI от вышки Киевстар · TLS 1.3/1.2 · рандомный UA · проверка домена ключа)</span>`
+                : `<span class="text-warning">🔐 Защита: TLS 1.3/1.2 + DoH/Private DNS + рандом UA/паддинг + проверка домена ключа (без VPN/Orbot вышка видит IP/домен, но НЕ ключи и НЕ текст)</span>`);
         const hasAnyBlock = !net.connected || (!sirenOk && !weatherOk && !noaaOk);
         const helpTip = hasAnyBlock
             ? `<div class="text-warning mt-1">⚠️ У самого приложения нет выхода в интернет. На Redmi/HyperOS зайди в <b>О приложении → Сетевые подключения (Трафик)</b> и проверь галочки Wi-Fi/Мобильный интернет, либо проверь настройки VPN (исключения / «Блокировать без VPN»).</div>
@@ -7702,6 +7735,8 @@ function buildCoachPushPayload() {
         style: getEffectiveStyle("trainer"),
         scheduleMode: cp.scheduleMode === "sparse_3h" ? "sparse_3h" : "full_day",
         lockscreenVisible: Boolean(cp.lockscreenVisible),
+        hideMediaPreviewInNotif: Boolean(AppState.privacy?.hideMediaPreviewInNotif),
+        flagSecureEnabled: AppState.privacy?.flagSecureEnabled !== false,
         nextDnsHost: AppState.apiKeys?.nextDnsHost || "",
         trainerCustomUrl: AppState.apiKeys?.trainerCustomUrl || "",
         trainerCustomModel: AppState.apiKeys?.trainerCustomModel || "",
@@ -7716,7 +7751,23 @@ function buildCoachPushPayload() {
             return `${m.label}(${c}/${d})`;
         }).join(", ").slice(0, 380),
         liveStateDay: today,
-        liveStateSummary: liveParts.join(" | ").slice(0, 1250),
+        liveStateSummary: (() => {
+            let envBrief = "";
+            try {
+                const snap = window.getCoachLiveSnapshot ? window.getCoachLiveSnapshot() : null;
+                if (snap?.environment) {
+                    const w = snap.environment.weather;
+                    const aq = snap.environment.airQuality;
+                    const parts = [];
+                    if (w && w.tempC !== null) parts.push(`Погода ${w.tempC}°C`);
+                    if (w && w.pressureMmHg !== null) parts.push(`давл. ${w.pressureMmHg} мм (${w.pressureTrend || "—"})`);
+                    if (snap.environment.kp?.now !== null && snap.environment.kp?.now !== undefined) parts.push(`Kp ${snap.environment.kp.now}`);
+                    if (aq && aq.eaqi !== null) parts.push(`EAQI ${aq.eaqi} (фон ~11км)`);
+                    envBrief = parts.join(", ");
+                }
+            } catch (_) {}
+            return liveParts.concat(envBrief ? [envBrief] : []).join(" | ").slice(0, 1250);
+        })(),
         dailyCommentDay: dc.day === today ? today : "",
         dailyCommentText: dc.day === today ? String(dc.text || "").slice(0, 1500) : "",
         dailyCommentTags: (dc.day === today && Array.isArray(dc.doneTags)) ? dc.doneTags.join(",").slice(0, 250) : "",
@@ -7835,6 +7886,22 @@ window.syncDailyCommentDraftBeforeFlush = () => {
 };
 
 window.onDailyCommentTextInput = (el) => {
+    if (el && typeof el.value === "string") {
+        // Ensure free text typed right after a [HH:MM] tag line separates cleanly with a newline
+        const fixed = el.value.replace(/^(\[\d{2}:\d{2}\][^\n;]{1,36})([ \t]+)([А-Яа-яЁёA-Za-z])/gm, (m, tag, sp, ch) => {
+            if (/^(\[\d{2}:\d{2}\]\s+(?:Встал|Вода|Микулин|Коллаген|Душ|Завтрак|Обед|Ужин|Джефф|Мориарти))/.test(tag)) {
+                return `${tag}\n${ch}`;
+            }
+            return m;
+        });
+        if (fixed !== el.value) {
+            const pos = el.selectionStart;
+            el.value = fixed;
+            if (Number.isInteger(pos)) {
+                try { el.setSelectionRange(pos, pos); } catch (_) {}
+            }
+        }
+    }
     if (window.autoGrowDailyComment) window.autoGrowDailyComment(el);
     if (!window.VaultSession?.unlocked || !window.AppState) return;
     window.syncDailyCommentDraftBeforeFlush();
@@ -7986,7 +8053,7 @@ window.toggleDailyDoneTag = (tagKey) => {
         const tagWord = chipMeta ? (chipMeta.fullName || chipMeta.label.replace(/^[^\wА-Яа-яЁё]+/, "").trim()) : tagKey;
         const stampLine = `[${nowTime}] ${tagWord}`;
         if (!curText.toLowerCase().includes(tagWord.toLowerCase())) {
-            dc.text = curText ? `${curText}; ${stampLine}` : stampLine;
+            dc.text = curText ? `${curText}\n${stampLine}` : stampLine;
             if (inp) inp.value = dc.text;
         }
     }
@@ -10052,9 +10119,9 @@ function renderVikaScheduleSlots(slots) {
     if (!box) return;
     const list = sortVikaSlotsChronologically(
         Array.isArray(slots) && slots.length > 0 ? slots : [
-            { hour: 9, minute: 0, scenario: "morning", enabled: true, mode: "auto" },
-            { hour: 15, minute: 0, scenario: "workout", enabled: true, mode: "auto" },
-            { hour: 21, minute: 0, scenario: "care", enabled: false, mode: "auto" }
+            { hour: 9, minute: 15, scenario: "morning", enabled: true, mode: "auto" },
+            { hour: 15, minute: 15, scenario: "workout", enabled: true, mode: "auto" },
+            { hour: 21, minute: 15, scenario: "care", enabled: false, mode: "auto" }
         ]
     ).slice(0, 16);
     const canDelete = list.length > 1;
@@ -10155,9 +10222,12 @@ window.addVikaCallSlotUI = () => {
         pick = { hour: (lastH + 2) % 24, scenario: "general" };
     }
     const hh = String(pick.hour).padStart(2, "0");
-    current.push({ hour: pick.hour, minute: 0, scenario: pick.scenario, enabled: true, mode: "auto" });
+    // Offset call slots by :15 when sharing an hour with CoachScheduler push checkpoints (9/15/21)
+    const minute = (pick.hour === 9 || pick.hour === 15 || pick.hour === 21) ? 15 : 0;
+    const mm = String(minute).padStart(2, "0");
+    current.push({ hour: pick.hour, minute, scenario: pick.scenario, enabled: true, mode: "auto" });
     renderVikaScheduleSlots(current);
-    showToast(`➕ Добавлен слот ${hh}:00 (${current.length}/16). Нажми «💾 Сохранить»`);
+    showToast(`➕ Добавлен слот ${hh}:${mm} (${current.length}/16). Нажми «💾 Сохранить»`);
 };
 
 window.removeVikaCallSlotUI = (idx) => {
@@ -10940,17 +11010,31 @@ window.renderLastBriefingUI = () => {
              (/gemini/i.test(savedSrcLow) && !/gemini/i.test(activeModelLow)))
         );
         const isStale = ageMs > 45 * 60 * 1000 || cnsDrifted || waterDrifted || providerChanged;
+        if (isStale && (shortSrc === "Оффлайн" || !saved.source)) {
+            // Auto-refresh local briefing immediately when live telemetry has changed
+            const freshText = composeLocalBriefingText(selectedMode);
+            const freshTs = Date.now();
+            const freshTime = new Date(freshTs).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+            AppState.lastBriefing = { mode: selectedMode, text: freshText, ts: freshTs, source: "Оффлайн (авто)" };
+            box.innerHTML = `<div class="text-xs text-muted mb-1">обновлено в ${escapeHtml(freshTime)} · Оффлайн</div><div>${escapeHtml(freshText)}</div>`;
+            box.className = "card bg-dark text-xs text-main mb-2";
+            return;
+        }
         const metaText = isStale
-            ? `Кэш ${dtStr || "ранее"} · ${providerChanged ? `пул сменён` : `устарел`}`
-            : `${shortSrc}${dtStr ? ` · ${dtStr}` : ""}`;
+            ? `обновлено в ${dtStr || "ранее"} · ${providerChanged ? `пул сменён` : `кэш устарел`}`
+            : `${shortSrc}${dtStr ? ` · обновлено в ${dtStr}` : ""}`;
         const metaCls = isStale ? "text-warning" : "text-muted";
+        const pvtArr = Array.isArray(AppState.pvtHistory) ? AppState.pvtHistory : [];
+        const lastPvt = pvtArr.length ? pvtArr[pvtArr.length - 1] : null;
+        const pvtChip = lastPvt ? ` · PVT ${lastPvt.medianMs}мс` : "";
         const liveLine = isStale
-            ? `<div class="text-xs text-primary mt-1">Сейчас: <b>ЦНС ${live.cns}</b> · <b>${live.waterMl}/${live.waterNorm} мл</b> · <b>${live.kcal} ккал</b></div>`
+            ? `<div class="text-xs text-primary mt-1">Сейчас: <b>ЦНС ${live.cns}</b> · <b>${live.waterMl}/${live.waterNorm} мл</b> · <b>${live.kcal} ккал</b>${escapeHtml(pvtChip)}</div>`
             : "";
         box.innerHTML = `<div class="text-xs ${metaCls} mb-1" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(metaText)}</div><div>${escapeHtml(saved.text)}</div>${liveLine}`;
         box.className = "card bg-dark text-xs text-main mb-2";
     } else {
-        box.innerText = composeLocalBriefingText(selectedMode);
+        const nowTime = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        box.innerHTML = `<div class="text-xs text-muted mb-1">обновлено в ${escapeHtml(nowTime)} · Оффлайн</div><div>${escapeHtml(composeLocalBriefingText(selectedMode))}</div>`;
         box.className = "card bg-dark text-xs text-muted mb-2";
     }
 };
@@ -10978,12 +11062,15 @@ window.generateAiBriefingUI = async () => {
 
     const reqGen = VaultSession.gen;
     const tel = buildBriefingTelemetryObj();
+    const liveSnapJson = window.getCoachLiveSnapshotJson ? window.getCoachLiveSnapshotJson() : "{}";
     const styleBlock = getAiStylePromptBlock(getEffectiveStyle("trainer"), "trainer");
     const modeTitle = mode === "morning" ? "Утренний запуск" : (mode === "workout" ? "Перед тренировкой" : (mode === "blackout" ? "Блэкаут-выживание" : "Вечерний чек"));
     const promptText = `${styleBlock}
 Сделай очень короткий, живой голосовой брифинг для озвучки TTS (строго 2–3 предложения, до 340 символов, БЕЗ markdown, звёздочек и списков).
 Тема: ${modeTitle}.
-Факты прямо сейчас (не выдумывай чужих цифр): ЦНС ${tel.cns}/100, вода ${tel.waterMl}/${tel.waterNorm} мл, белок ${tel.proteinG} г, ккал ${tel.kcal}, тренировка="${tel.workoutHint}", свет="${tel.blackoutHint}", Kp=${tel.kp}.`;
+Живой снимок (строго опирайся на него, без выдуманных цифр, про воздух честно — фон по городу ~11 км):
+${liveSnapJson}
+Краткая сводка: ЦНС ${tel.cns}/100, вода ${tel.waterMl}/${tel.waterNorm} мл, белок ${tel.proteinG} г, ккал ${tel.kcal}, тренировка="${tel.workoutHint}", свет="${tel.blackoutHint}", Kp=${tel.kp}.`;
 
     const aiRes = await window.AIRouter.callGemini(
         "trainer",
@@ -11264,5 +11351,289 @@ window.triggerPhaseEngineComboUI = () => {
     window.applyPhaseEngineCallSlotsUI();
     window.triggerPhaseEngineCallNowUI();
 };
+
+// =========================================================================
+// SECTION 2: Unified Allowlisted Live Coach Snapshot (NO secrets/PIN/:vault)
+// =========================================================================
+(function () {
+    const FORBIDDEN_KEY_PATTERN = /(api[_-]?key|secret|token|password|pin\b|decoy|panic|sos[_-]?code|vault|private[_-]?media|reward[_-]?gallery[_-]?bytes|key[_-]?ring|encryption|passphrase|auth[_-]?header)/i;
+
+    function stripForbiddenDeep(obj, depth = 0) {
+        if (depth > 5 || obj === null || obj === undefined) return obj;
+        if (typeof obj !== "object") return obj;
+        if (Array.isArray(obj)) return obj.slice(0, 32).map(x => stripForbiddenDeep(x, depth + 1));
+        const clean = {};
+        for (const [k, v] of Object.entries(obj)) {
+            if (FORBIDDEN_KEY_PATTERN.test(k)) continue;
+            clean[k] = stripForbiddenDeep(v, depth + 1);
+        }
+        return clean;
+    }
+
+    function getKyivNowParts() {
+        const now = new Date();
+        try {
+            const fmtDate = new Intl.DateTimeFormat("en-CA", {
+                timeZone: "Europe/Kyiv",
+                year: "numeric", month: "2-digit", day: "2-digit"
+            }).format(now);
+            const fmtTime = new Intl.DateTimeFormat("ru-RU", {
+                timeZone: "Europe/Kyiv",
+                hour: "2-digit", minute: "2-digit", hour12: false
+            }).format(now);
+            return { iso: now.toISOString(), date: fmtDate, time: fmtTime, tz: "Europe/Kyiv", dow: now.getDay(), ts: now.getTime() };
+        } catch (_) {
+            const d = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+            const t = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+            return { iso: now.toISOString(), date: d, time: t, tz: "local", dow: now.getDay(), ts: now.getTime() };
+        }
+    }
+
+    function numOrNull(v, digits = null) {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return null;
+        if (digits === null) return n;
+        const p = Math.pow(10, digits);
+        return Math.round(n * p) / p;
+    }
+
+    window.getCoachLiveSnapshot = () => {
+        const st = window.AppState || {};
+        const kp = getKyivNowParts();
+        const today = (typeof window.todayKey === "function" ? window.todayKey() : kp.date) || kp.date;
+        const nowMs = kp.ts;
+
+        // Presence
+        const lastOpenMs = Number(window.__tankLastAppOpenMs || st.lastAppOpenMs || nowMs);
+        const minSinceOpen = lastOpenMs > 0 ? Math.max(0, Math.round((nowMs - lastOpenMs) / 60000)) : 0;
+
+        // Water
+        const waterEvents = (Array.isArray(st.events) ? st.events : []).filter(e => e && !e.voided && e.type === "water" && e.day === today);
+        const lastWaterEv = waterEvents.length ? waterEvents[waterEvents.length - 1] : null;
+        const lastWaterTs = lastWaterEv?.ts ? Number(lastWaterEv.ts) : 0;
+        const minSinceWater = lastWaterTs > 0 ? Math.max(0, Math.round((nowMs - lastWaterTs) / 60000)) : null;
+
+        // Daily comment & routine tags
+        const dc = (st.dailyComment && st.dailyComment.day === today) ? st.dailyComment : {};
+        const tags = Array.isArray(dc.doneTags) ? dc.doneTags : [];
+        const hasTag = (k) => tags.includes(k);
+
+        // Supplements
+        const meta = st.suppMeta || {};
+        const counts = st.suppTakenCounts || {};
+        const activeSupps = Object.entries(meta).filter(([, m]) => m && !m.archived);
+        const suppsTaken = [];
+        const suppsPending = [];
+        activeSupps.forEach(([k, m]) => {
+            const daily = Math.max(1, Math.round(Number(m.dailyDose) || 1));
+            const cnt = counts[k] !== undefined ? Math.round(Number(counts[k]) || 0) : (st.supps?.[k] ? daily : 0);
+            const stock = window.getSuppTotalStock ? Math.max(0, Math.round(Number(window.getSuppTotalStock(k)) || 0)) : Math.max(0, Math.round(Number(st.suppsInventory?.[k]) || 0));
+            const daysLeft = Math.floor(stock / daily);
+            const row = { id: k, label: String(m.label || k).slice(0, 40), taken: cnt, norm: daily, daysLeft };
+            if (cnt >= daily) suppsTaken.push(row);
+            else suppsPending.push(row);
+        });
+
+        // Workout / SAB / Jeff x3 / Squats / 7d streak
+        const sab = st.sabProgramState || {};
+        const todayLogs = sab.logsByDate?.[today] || {};
+        const exStatus = (id) => todayLogs[id]?.status || "pending";
+        const mergedHist = (typeof window.buildMergedWorkoutHistory === "function") ? window.buildMergedWorkoutHistory(sab) : [];
+        let streak7d = 0;
+        for (let i = 0; i < 7; i++) {
+            const dt = new Date(nowMs - i * 86400000);
+            const ds = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+            const hit = mergedHist.some(h => h.date === ds && ((h.exercises || []).some(e => e.status === "done" || e.status === "partial") || (h.exercises || []).length === 0));
+            if (hit) streak7d++;
+        }
+
+        // Latest weight from weightHistory or dossier (no hardcoded ~98!)
+        let latestWeightKg = null;
+        const wHist = Array.isArray(st.weightHistory) ? st.weightHistory : [];
+        if (wHist.length > 0) {
+            const lastW = wHist[wHist.length - 1];
+            latestWeightKg = numOrNull(typeof lastW === "object" ? (lastW.weight ?? lastW.kg ?? lastW.val) : lastW, 1);
+        }
+        if (latestWeightKg === null && st.dossier?.weight) {
+            const parsed = parseFloat(String(st.dossier.weight).replace(",", "."));
+            if (Number.isFinite(parsed) && parsed > 20 && parsed < 300) latestWeightKg = Math.round(parsed * 10) / 10;
+        }
+
+        // PVT vs baseline
+        const pvtArr = Array.isArray(st.pvtHistory) ? st.pvtHistory : [];
+        const lastPvt = pvtArr.length ? pvtArr[pvtArr.length - 1] : null;
+        const pvtBaseline = pvtArr.length >= 3
+            ? Math.round(pvtArr.slice(0, -1).slice(-7).reduce((s, x) => s + (Number(x.medianMs) || 0), 0) / Math.min(7, pvtArr.length - 1))
+            : null;
+
+        // Chernihiv environment
+        const met = window.lastMeteoSnapshot || null;
+        const geo = window.lastGeomagneticSnapshot || null;
+        const aq = window.lastAirQualitySnapshot || null;
+        const bo = window.lastBlackoutSnapshot || null;
+        const alertSnap = window.lastAirAlertSnapshot || null;
+        const cacheTimeStr = met?.fetchedAt ? new Date(met.fetchedAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) : null;
+        const mCurrent = met?.current || met || {};
+        const pHpa = numOrNull(mCurrent.pressureHpa ?? mCurrent.pressure_msl, 1);
+        const pMmHg = numOrNull(mCurrent.pressureMmHg ?? (pHpa !== null ? pHpa * 0.750062 : null), 0);
+        const uvNow = numOrNull(mCurrent.uvIndex ?? mCurrent.uv_index, 1);
+        const uvPeak = numOrNull(met?.uvPeak ?? met?.uvMax, 1);
+
+        // Last chat / food summaries
+        const chatArr = Array.isArray(st.chatHistory) ? st.chatHistory : [];
+        const lastChatUser = [...chatArr].reverse().find(m => m && m.role === "user");
+        const foodArr = (Array.isArray(st.events) ? st.events : []).filter(e => e && !e.voided && e.type === "food" && e.day === today);
+        const lastFood = foodArr.length ? foodArr[foodArr.length - 1] : null;
+
+        const snapshot = {
+            schemaVersion: 1,
+            currentTime: kp.time,
+            currentDate: kp.date,
+            timezone: kp.tz,
+            body_weight_kg: latestWeightKg,
+            presence: {
+                lastAppOpenAt: new Date(lastOpenMs).toISOString(),
+                minutesSinceLastOpen: minSinceOpen,
+                activeScreen: String(window.activeModuleId || "dashboard")
+            },
+            timelineToday: {
+                wakeDone: hasTag("wake"),
+                waterTotalMl: Math.round(Number(st.water) || 0),
+                waterNormMl: window.getWaterNorm ? window.getWaterNorm() : 3000,
+                waterIntakeCount: waterEvents.length,
+                minutesSinceLastWater: minSinceWater,
+                mikulinDone: hasTag("mikulin"),
+                collagenAndCDone: hasTag("collagen"),
+                showerDone: hasTag("shower"),
+                breakfastDone: hasTag("breakfast"),
+                lunchDone: hasTag("lunch"),
+                dinnerDone: hasTag("dinner"),
+                suppsTaken,
+                suppsPending,
+                workout: {
+                    dayKey: (typeof window.getTodaySabCycleKey === "function" ? window.getTodaySabCycleKey() : "") || "",
+                    squats: exStatus("kav_old_squat_3313"),
+                    jeffJoints: exStatus("kav_daily_jeff_joints"),
+                    jeffScoliosis: exStatus("kav_daily_jeff_scoliosis"),
+                    jeffAbs: exStatus("kav_daily_jeff_abs"),
+                    jeffLegacy: exStatus("kav_daily_jeff"),
+                    moriarty: exStatus("kav_daily_moriarty"),
+                    shoulderPainBlocked: Boolean(sab.shoulderPainBlocked),
+                    shoulderPainScore: Number(sab.shoulderPainScore || 0),
+                    timerActive: Boolean(window.sabHasActiveTimer && window.sabHasActiveTimer()),
+                    streak7dDays: streak7d
+                },
+                cns: {
+                    score: Math.round(Number(st.bodyBattery) || 0),
+                    sleepHours: numOrNull(st.sleep?.hours, 1),
+                    mood: String(st.lastMood?.label || st.mood || "").slice(0, 40),
+                    triggers: Array.isArray(st.todayTriggers) ? st.todayTriggers.slice(0, 6) : [],
+                    pvtMedianMs: lastPvt ? Math.round(Number(lastPvt.medianMs) || 0) : null,
+                    pvtMadMs: lastPvt ? Math.round(Number(lastPvt.madMs) || 0) : null,
+                    pvtBaselineMs: pvtBaseline
+                },
+                nutrition: {
+                    kcal: Math.round(Number(st.food?.totalKcal) || 0),
+                    proteinG: Math.round(Number(st.food?.totalB) || 0),
+                    fatG: Math.round(Number(st.food?.totalF) || 0),
+                    carbsG: Math.round(Number(st.food?.totalU) || 0),
+                    caffeineActiveMg: Math.round(Number(st.activeCaffeineMg) || 0),
+                    sugarG: Math.round(Number(st.food?.totalSugar) || 0),
+                    lastFoodSummary: lastFood ? String(lastFood.name || lastFood.title || "").slice(0, 80) : ""
+                },
+                lastUserChatSummary: lastChatUser ? String(lastChatUser.text || lastChatUser.content || "").slice(0, 120) : "",
+                dailyCommentSummary: dc.text ? String(dc.text).slice(0, 220) : ""
+            },
+            environment: {
+                city: "Чернигов",
+                coords: { lat: 51.4982, lon: 31.2893 },
+                dataFreshness: met?.stale ? `кэш от ${cacheTimeStr || "—"}` : (cacheTimeStr ? `свежо (${cacheTimeStr})` : "нет данных"),
+                weather: {
+                    tempC: numOrNull(mCurrent.tempC ?? mCurrent.temperature_2m, 1),
+                    feelsLikeC: numOrNull(mCurrent.feelsLikeC ?? mCurrent.apparent_temperature, 1),
+                    humidityPct: numOrNull(mCurrent.humidityPct ?? mCurrent.relative_humidity_2m, 0),
+                    windKmh: numOrNull(mCurrent.windKmh ?? mCurrent.wind_speed_10m, 1),
+                    gustsKmh: numOrNull(mCurrent.gustsKmh ?? mCurrent.wind_gusts_10m, 1),
+                    dewPointC: numOrNull(mCurrent.dewPointC ?? mCurrent.dew_point_2m, 1),
+                    precipMm: numOrNull(mCurrent.precipMm ?? mCurrent.precipitation, 1),
+                    cloudPct: numOrNull(mCurrent.cloudPct ?? mCurrent.cloud_cover, 0),
+                    pressureHpa: pHpa,
+                    pressureMmHg: pMmHg,
+                    pressureTrend: String(met?.pressureTrend || mCurrent.pressureTrend || "")
+                },
+                solar: {
+                    uvNow,
+                    uvPeak,
+                    uvPeakHour: met?.uvPeakHour || null,
+                    radiationWm2: numOrNull(mCurrent.shortwave_radiation ?? mCurrent.radiationWm2, 0),
+                    daylightMin: numOrNull(met?.daylightMin, 0),
+                    retinolSafeNote: (uvNow !== null && uvNow <= 2) ? "зима/низкий UV (SPF днём при солнце)" : "высокий UV — SPF обязателен"
+                },
+                kp: {
+                    now: numOrNull(geo?.kpNow, 1),
+                    todayMax: numOrNull(geo?.kpTodayMax ?? geo?.kpMax, 1),
+                    tomorrowMax: numOrNull(geo?.kpTomorrowMax, 1),
+                    dayPlus2Max: numOrNull(geo?.kpDayPlus2Max, 1),
+                    trend: String(geo?.trend || "")
+                },
+                airQuality: {
+                    eaqi: numOrNull(aq?.eaqi ?? aq?.european_aqi, 0),
+                    pm25: numOrNull(aq?.pm25 ?? aq?.pm2_5, 1),
+                    pm10: numOrNull(aq?.pm10, 1),
+                    co: numOrNull(aq?.co ?? aq?.carbon_monoxide, 0),
+                    no2: numOrNull(aq?.no2 ?? aq?.nitrogen_dioxide, 1),
+                    o3: numOrNull(aq?.o3 ?? aq?.ozone, 1),
+                    sourceNote: "фон по городу (~11 км), расчётная модель (не замеряет дым/генератор под окном)"
+                },
+                airAlert: {
+                    active: Boolean(alertSnap?.active ?? alertSnap?.isAlert),
+                    region: String(alertSnap?.region || "Чернігівська область")
+                },
+                blackout: {
+                    status: String(bo?.status || "UNKNOWN"),
+                    minutesUntilChange: numOrNull(bo?.minutesUntilChange, 0),
+                    summary: String(bo?.aiSummary || "").slice(0, 140)
+                }
+            }
+        };
+
+        return stripForbiddenDeep(snapshot);
+    };
+
+    window.getCoachLiveSnapshotJson = () => {
+        try {
+            return JSON.stringify(window.getCoachLiveSnapshot());
+        } catch (_) {
+            return "{}";
+        }
+    };
+
+    window.renderNextCoachTimesBadge = () => {
+        const el = document.getElementById("nextCoachTimesBadge");
+        if (!el) return;
+        const now = new Date();
+        const nowMin = now.getHours() * 60 + now.getMinutes();
+        const pushCheckpoints = [540, 560, 590, 620, 780, 900, 1170, 1260, 1380]; // 09:00..23:00
+        const nextPushMin = pushCheckpoints.find(m => m > nowMin) ?? pushCheckpoints[0];
+        const fmt = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+        let callStr = "—";
+        try {
+            if (window.AndroidBridge?.getVikaCallConfigJson) {
+                const cfg = JSON.parse(window.AndroidBridge.getVikaCallConfigJson() || "{}");
+                const enabledSlots = (Array.isArray(cfg.scheduleSlots) ? cfg.scheduleSlots : [])
+                    .filter(s => s && s.enabled)
+                    .map(s => (Number(s.hour) || 0) * 60 + (Number(s.minute) || 0))
+                    .sort((a, b) => a - b);
+                if (enabledSlots.length > 0) {
+                    const nextC = enabledSlots.find(m => m > nowMin) ?? enabledSlots[0];
+                    callStr = fmt(nextC);
+                }
+            }
+        } catch (_) {}
+        el.textContent = `🔔 Пуш: ${fmt(nextPushMin)} · 📞 Звонок: ${callStr}`;
+    };
+})();
+
 
 

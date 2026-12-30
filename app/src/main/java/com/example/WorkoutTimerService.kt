@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
@@ -34,7 +35,9 @@ data class WorkoutTimerSnapshot(
     val exTargetSec: Int = 0,
     val exercisesJson: String = "[]",
     val updatedAtMs: Long = 0L,
-    val stopRequested: Boolean = false
+    val stopRequested: Boolean = false,
+    val segmentStartElapsedMs: Long = 0L,
+    val exStartedElapsedMs: Long = 0L
 )
 
 /**
@@ -68,8 +71,10 @@ class WorkoutTimerService : Service() {
                         put("isPaused", true)
                         put("pausedElapsedMs", frozenElapsed)
                         put("segmentStartMs", 0L)
+                        put("segmentStartElapsedMs", 0L)
                         put("exRunning", false)
                         put("exStartedAtMs", 0L)
+                        put("exStartedElapsedMs", 0L)
                         put("exElapsedSec", frozenExSec)
                         put("stopRequested", true)
                         put("updatedAtMs", now)
@@ -93,8 +98,10 @@ class WorkoutTimerService : Service() {
                         put("isPaused", true)
                         put("pausedElapsedMs", frozenElapsed)
                         put("segmentStartMs", 0L)
+                        put("segmentStartElapsedMs", 0L)
                         put("exRunning", false)
                         put("exStartedAtMs", 0L)
+                        put("exStartedElapsedMs", 0L)
                         put("exElapsedSec", frozenExSec)
                         put("updatedAtMs", now)
                     }
@@ -116,10 +123,12 @@ class WorkoutTimerService : Service() {
                 val snap = loadSnapshot(this)
                 if (snap != null && snap.active) {
                     val now = System.currentTimeMillis()
+                    val nowElapsed = SystemClock.elapsedRealtime()
                     val resumedObj = JSONObject(loadStateJson(this).ifBlank { "{}" }).apply {
                         put("active", true)
                         put("isPaused", false)
                         put("segmentStartMs", now)
+                        put("segmentStartElapsedMs", nowElapsed)
                         put("stopRequested", false)
                         put("updatedAtMs", now)
                     }
@@ -247,22 +256,41 @@ class WorkoutTimerService : Service() {
                     exTargetSec = o.optInt("exTargetSec", 0).coerceAtLeast(0),
                     exercisesJson = exArr,
                     updatedAtMs = o.optLong("updatedAtMs", 0L).coerceAtLeast(0L),
-                    stopRequested = o.optBoolean("stopRequested", false)
+                    stopRequested = o.optBoolean("stopRequested", false),
+                    segmentStartElapsedMs = o.optLong("segmentStartElapsedMs", 0L).coerceAtLeast(0L),
+                    exStartedElapsedMs = o.optLong("exStartedElapsedMs", 0L).coerceAtLeast(0L)
                 )
             }.getOrNull()
         }
 
-        fun computeElapsedMs(snap: WorkoutTimerSnapshot, nowMs: Long = System.currentTimeMillis()): Long {
+        fun computeElapsedMs(
+            snap: WorkoutTimerSnapshot,
+            nowMs: Long = System.currentTimeMillis(),
+            nowElapsedMs: Long = SystemClock.elapsedRealtime()
+        ): Long {
             val base = snap.pausedElapsedMs.coerceAtLeast(0L)
             if (snap.isPaused || !snap.active) return base
+            // Prefer monotonic elapsedRealtime when valid (survives NTP/TZ clock jumps in background)
+            if (snap.segmentStartElapsedMs > 0L && nowElapsedMs >= snap.segmentStartElapsedMs) {
+                return base + (nowElapsedMs - snap.segmentStartElapsedMs).coerceAtLeast(0L)
+            }
             val segStart = if (snap.segmentStartMs > 0L) snap.segmentStartMs else snap.startedAtMs
             if (segStart <= 0L) return base
             return base + (nowMs - segStart).coerceAtLeast(0L)
         }
 
-        fun computeExElapsedSec(snap: WorkoutTimerSnapshot, nowMs: Long = System.currentTimeMillis()): Int {
+        fun computeExElapsedSec(
+            snap: WorkoutTimerSnapshot,
+            nowMs: Long = System.currentTimeMillis(),
+            nowElapsedMs: Long = SystemClock.elapsedRealtime()
+        ): Int {
             val base = snap.exElapsedSec.coerceAtLeast(0)
-            if (!snap.exRunning || snap.exStartedAtMs <= 0L) return base
+            if (!snap.exRunning) return base
+            if (snap.exStartedElapsedMs > 0L && nowElapsedMs >= snap.exStartedElapsedMs) {
+                val deltaSec = ((nowElapsedMs - snap.exStartedElapsedMs).coerceAtLeast(0L) / 1000L).toInt()
+                return base + deltaSec
+            }
+            if (snap.exStartedAtMs <= 0L) return base
             val deltaSec = ((nowMs - snap.exStartedAtMs).coerceAtLeast(0L) / 1000L).toInt()
             return base + deltaSec
         }
@@ -312,15 +340,37 @@ class WorkoutTimerService : Service() {
 
         fun startOrUpdate(ctx: Context, json: String) {
             val appCtx = ctx.applicationContext
-            saveState(appCtx, json, commit = true)
-            val snap = parseSnapshot(json)
+            // Stamp monotonic elapsedRealtime anchors so wall-clock jumps never break background timers
+            val enrichedJson = runCatching {
+                val o = JSONObject(json)
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (o.optBoolean("active", false) && !o.optBoolean("isPaused", false)) {
+                    if (o.optLong("segmentStartElapsedMs", 0L) <= 0L || o.optLong("segmentStartElapsedMs", 0L) > nowElapsed) {
+                        val wallDelta = (System.currentTimeMillis() - o.optLong("segmentStartMs", System.currentTimeMillis())).coerceAtLeast(0L)
+                        o.put("segmentStartElapsedMs", (nowElapsed - wallDelta).coerceAtLeast(1L))
+                    }
+                } else {
+                    o.put("segmentStartElapsedMs", 0L)
+                }
+                if (o.optBoolean("exRunning", false)) {
+                    if (o.optLong("exStartedElapsedMs", 0L) <= 0L || o.optLong("exStartedElapsedMs", 0L) > nowElapsed) {
+                        val exWallDelta = (System.currentTimeMillis() - o.optLong("exStartedAtMs", System.currentTimeMillis())).coerceAtLeast(0L)
+                        o.put("exStartedElapsedMs", (nowElapsed - exWallDelta).coerceAtLeast(1L))
+                    }
+                } else {
+                    o.put("exStartedElapsedMs", 0L)
+                }
+                o.toString()
+            }.getOrDefault(json)
+            saveState(appCtx, enrichedJson, commit = true)
+            val snap = parseSnapshot(enrichedJson)
             if (snap == null || !snap.active) {
                 stopServiceOnly(appCtx)
                 return
             }
             val intent = Intent(appCtx, WorkoutTimerService::class.java).apply {
                 action = ACTION_START_OR_UPDATE
-                putExtra(EXTRA_STATE_JSON, json)
+                putExtra(EXTRA_STATE_JSON, enrichedJson)
             }
             runCatching {
                 ContextCompat.startForegroundService(appCtx, intent)

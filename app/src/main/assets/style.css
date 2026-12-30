@@ -621,11 +621,12 @@ textarea {
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: 14px;
-    padding: 16px;
+    padding: 16px 16px calc(20px + env(safe-area-inset-bottom, 0px));
     width: 100%;
     max-width: 420px;
     max-height: 85vh;
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
 }
 
 .badge,
@@ -818,6 +819,14 @@ body.chat-immersive-mode #module-photographer.active {
     flex-shrink: 0;
     max-height: 40vh;
     overflow-y: auto;
+}
+
+.chat-tools-drawer:not([open]) {
+    display: none;
+}
+
+.chat-tools-drawer > summary {
+    display: none;
 }
 
 .chat-fullscreen-card {

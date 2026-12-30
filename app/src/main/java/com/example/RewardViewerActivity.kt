@@ -32,10 +32,18 @@ class RewardViewerActivity : Activity() {
     private var tempVideoFile: File? = null
     private var rewardId: String = ""
     private var rewardIsVideo: Boolean = false
+    private var firstFrameRendered: Boolean = false
+    private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var stallFallbackRunnable: Runnable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val useFlagSecure = intent?.getBooleanExtra(EXTRA_FLAG_SECURE, true) ?: true
+        if (useFlagSecure) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         rewardId = intent?.getStringExtra(EXTRA_REWARD_ID)?.trim().orEmpty()
@@ -165,7 +173,10 @@ class RewardViewerActivity : Activity() {
             minimumHeight = minBtnH
             isAllCaps = false
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { finish() }
+            setOnClickListener {
+                cleanupVideoCache()
+                finish()
+            }
         }
         btnRow.addView(openAppBtn)
         btnRow.addView(closeBtn)
@@ -199,19 +210,27 @@ class RewardViewerActivity : Activity() {
 
         ioExecutor.execute {
             if (rewardIsVideo) {
+                // Pre-load poster bitmap immediately so user never stares at a blank black surface while decoding video
+                val posterBmp = runCatching {
+                    VaultGalleryManager.loadDecryptedPhotoBitmap(applicationContext, rewardId, thumbOnly = false)
+                }.getOrNull()
+                if (posterBmp != null) {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed && !firstFrameRendered) {
+                            imageView.setImageBitmap(posterBmp)
+                            imageView.visibility = View.VISIBLE
+                        }
+                    }
+                }
                 val tmp = runCatching {
                     VaultGalleryManager.decryptVideoToTempCacheFile(applicationContext, rewardId)
                 }.getOrNull()
                 if (tmp == null || !tmp.exists()) {
-                    // Fallback to poster photo if video stream isn't present
-                    val bmp = runCatching {
-                        VaultGalleryManager.loadDecryptedPhotoBitmap(applicationContext, rewardId, thumbOnly = false)
-                    }.getOrNull()
                     runOnUiThread {
                         if (isFinishing || isDestroyed) return@runOnUiThread
                         spinner.visibility = View.GONE
-                        if (bmp != null) {
-                            imageView.setImageBitmap(bmp)
+                        if (posterBmp != null) {
+                            imageView.setImageBitmap(posterBmp)
                             imageView.visibility = View.VISIBLE
                             Toast.makeText(this, "⚠️ Показана обложка — видео-файл не найден", Toast.LENGTH_SHORT).show()
                         } else {
@@ -227,20 +246,65 @@ class RewardViewerActivity : Activity() {
                         cleanupVideoCache()
                         return@runOnUiThread
                     }
-                    spinner.visibility = View.GONE
+                    firstFrameRendered = false
+                    // Keep spinner visible over poster until actual video frames start rendering
+                    spinner.visibility = View.VISIBLE
                     vv.visibility = View.VISIBLE
-                    val mc = MediaController(this)
-                    mc.setAnchorView(vv)
-                    vv.setMediaController(mc)
-                    vv.setVideoPath(tmp.absolutePath)
+                    vv.setZOrderMediaOverlay(false)
+                    runCatching {
+                        val mc = MediaController(this)
+                        mc.setAnchorView(vv)
+                        vv.setMediaController(mc)
+                    }
+                    val fallback = Runnable {
+                        if (!isFinishing && !isDestroyed && !firstFrameRendered) {
+                            spinner.visibility = View.GONE
+                            if (posterBmp != null) {
+                                imageView.setImageBitmap(posterBmp)
+                                imageView.visibility = View.VISIBLE
+                                Toast.makeText(this, "⏳ Видео долго готовится — показана обложка", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    stallFallbackRunnable = fallback
+                    uiHandler.postDelayed(fallback, 5500L)
+
+                    vv.setOnInfoListener { _, what, _ ->
+                        if (what == android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                            firstFrameRendered = true
+                            stallFallbackRunnable?.let { uiHandler.removeCallbacks(it) }
+                            spinner.visibility = View.GONE
+                            imageView.visibility = View.GONE
+                        }
+                        false
+                    }
                     vv.setOnPreparedListener { mp ->
                         mp.isLooping = true
-                        vv.start()
+                        runCatching { vv.start() }
+                        // Fallback if device decoder doesn't emit MEDIA_INFO_VIDEO_RENDERING_START
+                        uiHandler.postDelayed({
+                            if (!isFinishing && !isDestroyed && vv.isPlaying) {
+                                firstFrameRendered = true
+                                stallFallbackRunnable?.let { uiHandler.removeCallbacks(it) }
+                                spinner.visibility = View.GONE
+                                imageView.visibility = View.GONE
+                            }
+                        }, 350L)
                     }
                     vv.setOnErrorListener { _, _, _ ->
-                        Toast.makeText(this, "⚠️ Кодек видео не поддерживается", Toast.LENGTH_LONG).show()
+                        stallFallbackRunnable?.let { uiHandler.removeCallbacks(it) }
+                        spinner.visibility = View.GONE
+                        vv.visibility = View.GONE
+                        if (posterBmp != null) {
+                            imageView.setImageBitmap(posterBmp)
+                            imageView.visibility = View.VISIBLE
+                            Toast.makeText(this, "⚠️ Кодек видео не поддерживается — показана обложка", Toast.LENGTH_LONG).show()
+                        } else {
+                            Toast.makeText(this, "⚠️ Кодек видео не поддерживается", Toast.LENGTH_LONG).show()
+                        }
                         true
                     }
+                    vv.setVideoPath(tmp.absolutePath)
                 }
             } else {
                 val bmp = runCatching {
@@ -262,6 +326,8 @@ class RewardViewerActivity : Activity() {
     }
 
     private fun cleanupVideoCache() {
+        stallFallbackRunnable?.let { uiHandler.removeCallbacks(it) }
+        stallFallbackRunnable = null
         runCatching { videoView?.stopPlayback() }
         tempVideoFile?.let { f ->
             tempVideoFile = null
@@ -275,9 +341,22 @@ class RewardViewerActivity : Activity() {
         runCatching { videoView?.pause() }
     }
 
+    override fun onResume() {
+        super.onResume()
+        val f = tempVideoFile
+        if (rewardIsVideo && f != null && f.exists()) {
+            runCatching {
+                videoView?.let { vv ->
+                    if (!vv.isPlaying && firstFrameRendered) vv.start()
+                }
+            }
+        }
+    }
+
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) {
+        // Shred only when actually finishing (not on transient shade pulls / screen lock flicker)
+        if (isFinishing && !isChangingConfigurations) {
             cleanupVideoCache()
         }
     }
@@ -293,5 +372,6 @@ class RewardViewerActivity : Activity() {
         const val EXTRA_REWARD_TITLE = "reward_title"
         const val EXTRA_REWARD_BODY = "reward_body"
         const val EXTRA_REWARD_IS_VIDEO = "reward_is_video"
+        const val EXTRA_FLAG_SECURE = "flag_secure"
     }
 }

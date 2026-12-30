@@ -27,6 +27,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -475,17 +476,19 @@ private fun NativePvtScreen(
                 ) {
                     OutlinedButton(
                         onClick = onRestart,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(52.dp)
                             .testTag("native_pvt_retry_btn")
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null)
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text("Ещё раз")
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Text("Ещё раз", maxLines = 1, softWrap = false, fontSize = 14.sp)
                     }
                     Button(
                         onClick = onSaveAndClose,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.secondary,
                             contentColor = Color(0xFF071315)
@@ -495,9 +498,9 @@ private fun NativePvtScreen(
                             .height(52.dp)
                             .testTag("native_pvt_save_btn")
                     ) {
-                        Icon(Icons.Default.Check, contentDescription = null)
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text("Сохранить", fontWeight = FontWeight.Bold)
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Text("Сохранить", maxLines = 1, softWrap = false, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             } else {

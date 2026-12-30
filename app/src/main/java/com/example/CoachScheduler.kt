@@ -191,7 +191,9 @@ object CoachScheduler {
         val dailyCommentTags: String = "",
         val skipCompletedCheckpoints: Boolean = true,
         val aiPoolJson: String = "[]",
-        val rewardSendCaptionToAi: Boolean = true
+        val rewardSendCaptionToAi: Boolean = true,
+        val hideMediaPreviewInNotif: Boolean = false,
+        val flagSecureEnabled: Boolean = true
     ) {
         fun toJson(): JSONObject = JSONObject()
             .put("enabled", enabled)
@@ -223,6 +225,8 @@ object CoachScheduler {
             .put("skipCompletedCheckpoints", skipCompletedCheckpoints)
             .put("aiPoolJson", aiPoolJson)
             .put("rewardSendCaptionToAi", rewardSendCaptionToAi)
+            .put("hideMediaPreviewInNotif", hideMediaPreviewInNotif)
+            .put("flagSecureEnabled", flagSecureEnabled)
 
         companion object {
             fun fromJson(obj: JSONObject?): PushConfig {
@@ -257,7 +261,9 @@ object CoachScheduler {
                     dailyCommentTags = obj.optString("dailyCommentTags", "").take(250),
                     skipCompletedCheckpoints = obj.optBoolean("skipCompletedCheckpoints", true),
                     aiPoolJson = obj.optString("aiPoolJson", "[]").ifBlank { "[]" },
-                    rewardSendCaptionToAi = obj.optBoolean("rewardSendCaptionToAi", true)
+                    rewardSendCaptionToAi = obj.optBoolean("rewardSendCaptionToAi", true),
+                    hideMediaPreviewInNotif = obj.optBoolean("hideMediaPreviewInNotif", false),
+                    flagSecureEnabled = obj.optBoolean("flagSecureEnabled", true)
                 )
             }
         }
@@ -977,6 +983,17 @@ object CoachScheduler {
         ).build()
     }
 
+    internal fun sanitizeExplicitForShade(text: String): String {
+        if (text.isBlank()) return text
+        val maskRegex = Regex(
+            pattern = """(?iu)(?<![\p{L}\p{N}])(ху[йяеюи]|пизд[\p{L}]*|еб[\p{L}]*|ёб[\p{L}]*|бля[тд]?[\p{L}]*|сук[аи][\p{L}]*|дроч[\p{L}]*|минет[\p{L}]*|член[\p{L}]*|поеб[\p{L}]*|трах[\p{L}]*|сиськ[\p{L}]*|сисюльк[\p{L}]*|жоп[\p{L}]*|попочк[\p{L}]*|nsfw|18\+)(?![\p{L}\p{N}])"""
+        )
+        return maskRegex.replace(text) { m ->
+            val w = m.value
+            if (w.length <= 2) "***" else "${w.first()}***"
+        }
+    }
+
     fun postCoachNotification(
         ctx: Context,
         notifId: Int,
@@ -1007,6 +1024,23 @@ object CoachScheduler {
         if (!isReplyUpdate && recordToInbox) {
             resetQuickReplyThread(notifId, senderLabel, bodyToUse, nowMs)
         }
+        val cfgForPrivacy = runCatching { loadConfig(ctx) }.getOrNull()
+        val hidePreview = cfgForPrivacy?.hideMediaPreviewInNotif == true
+        val effectiveFlagSecure = cfgForPrivacy?.flagSecureEnabled ?: true
+        val osTitle = if (hidePreview && (openRewardId.isNotBlank() || bigPictureBitmap != null)) {
+            "Новое уведомление"
+        } else if (hidePreview) {
+            sanitizeExplicitForShade(safeTitle)
+        } else {
+            safeTitle
+        }
+        val osBody = if (hidePreview && (openRewardId.isNotBlank() || bigPictureBitmap != null)) {
+            "Нажми, чтобы открыть в приложении"
+        } else if (hidePreview) {
+            sanitizeExplicitForShade(bodyToUse)
+        } else {
+            bodyToUse
+        }
         if (canPostOsNotifications(ctx)) {
             ensureCoachChannel(ctx)
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -1018,6 +1052,7 @@ object CoachScheduler {
                     putExtra(RewardViewerActivity.EXTRA_REWARD_TITLE, safeTitle)
                     putExtra(RewardViewerActivity.EXTRA_REWARD_BODY, bodyToUse)
                     putExtra(RewardViewerActivity.EXTRA_REWARD_IS_VIDEO, bigPictureIsVideo)
+                    putExtra(RewardViewerActivity.EXTRA_FLAG_SECURE, effectiveFlagSecure)
                 }
             } else {
                 Intent(ctx, MainActivity::class.java).apply {
@@ -1060,8 +1095,8 @@ object CoachScheduler {
             val builder = NotificationCompat.Builder(ctx, channelId)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setSubText(if (useBlackoutSound) "⚡ График света" else "Режим дня")
-                .setContentTitle(safeTitle)
-                .setContentText(bodyToUse)
+                .setContentTitle(osTitle)
+                .setContentText(osBody)
                 .setContentIntent(contentPi)
                 .setVisibility(visibility)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -1086,11 +1121,11 @@ object CoachScheduler {
                 .setName("Ты")
                 .build()
 
-            if (bigPictureBitmap != null && !isReplyUpdate) {
+            if (bigPictureBitmap != null && !isReplyUpdate && !hidePreview) {
                 val bannerBmp = buildUncroppedNotificationBanner(bigPictureBitmap, isVideo = bigPictureIsVideo)
                 val expandedViews = android.widget.RemoteViews(ctx.packageName, R.layout.notification_reward_expanded).apply {
-                    setTextViewText(R.id.reward_notif_title, safeTitle)
-                    setTextViewText(R.id.reward_notif_body, bodyToUse.take(260))
+                    setTextViewText(R.id.reward_notif_title, osTitle)
+                    setTextViewText(R.id.reward_notif_body, osBody.take(260))
                     setImageViewBitmap(R.id.reward_notif_image, bannerBmp)
                 }
                 builder.setStyle(NotificationCompat.DecoratedCustomViewStyle())
@@ -1098,11 +1133,15 @@ object CoachScheduler {
                 builder.setLargeIcon(coachAvatar ?: bannerBmp)
             } else {
                 val style = NotificationCompat.MessagingStyle(userPerson)
-                if (safeTitle.isNotBlank() && !safeTitle.equals(senderLabel, ignoreCase = true)) {
-                    style.setConversationTitle(safeTitle)
+                if (osTitle.isNotBlank() && !osTitle.equals(senderLabel, ignoreCase = true)) {
+                    style.setConversationTitle(osTitle)
                 }
-                val thread = replyThreadHistory.ifEmpty {
-                    listOf(QuickReplyTurn(sender = senderLabel, text = bodyToUse, isUser = false, ts = nowMs))
+                val thread = if (hidePreview) {
+                    listOf(QuickReplyTurn(sender = senderLabel, text = osBody, isUser = false, ts = nowMs))
+                } else {
+                    replyThreadHistory.ifEmpty {
+                        listOf(QuickReplyTurn(sender = senderLabel, text = bodyToUse, isUser = false, ts = nowMs))
+                    }
                 }
                 thread.takeLast(6).forEach { turn ->
                     val person = if (turn.isUser) userPerson else vikaPerson

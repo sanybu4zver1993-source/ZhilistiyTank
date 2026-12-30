@@ -530,6 +530,7 @@ function createDefaultState() {
         privacy: {
             hideDossierPrivateFromAi: false,
             flagSecureEnabled: true,
+            hideMediaPreviewInNotif: false,
             stealthFacadeEnabled: true,
             backgroundAutoLockSec: 180
         },
@@ -1083,6 +1084,7 @@ window.mergeStateWithDefaults = (rawObj) => {
     merged.privacy = safePlainAssign(Object.assign({}, def.privacy), merged.privacy);
     merged.privacy.hideDossierPrivateFromAi = Boolean(merged.privacy.hideDossierPrivateFromAi);
     merged.privacy.flagSecureEnabled = merged.privacy.flagSecureEnabled !== false;
+    merged.privacy.hideMediaPreviewInNotif = Boolean(merged.privacy.hideMediaPreviewInNotif);
     merged.privacy.stealthFacadeEnabled = merged.privacy.stealthFacadeEnabled !== false;
     const rawAutoSec = Number(merged.privacy.backgroundAutoLockSec);
     merged.privacy.backgroundAutoLockSec = Number.isFinite(rawAutoSec)
@@ -2157,6 +2159,8 @@ window.loadSecurityPrivacyUI = () => {
     const p = AppState.privacy || {};
     const flagEl = document.getElementById("settingFlagSecure");
     if (flagEl) flagEl.checked = p.flagSecureEnabled !== false;
+    const hideNotifEl = document.getElementById("settingHideMediaPreviewNotif");
+    if (hideNotifEl) hideNotifEl.checked = Boolean(p.hideMediaPreviewInNotif);
     const facadeOn = p.stealthFacadeEnabled !== false;
     const facadeEl = document.getElementById("settingStealthFacade");
     if (facadeEl) facadeEl.checked = facadeOn;
@@ -2176,9 +2180,11 @@ window.updateSecurityPrivacySettings = () => {
     }
     if (!AppState.privacy) AppState.privacy = {};
     const flagEl = document.getElementById("settingFlagSecure");
+    const hideNotifEl = document.getElementById("settingHideMediaPreviewNotif");
     const facadeEl = document.getElementById("settingStealthFacade");
     const autoEl = document.getElementById("settingBgAutoLock");
     if (flagEl) AppState.privacy.flagSecureEnabled = Boolean(flagEl.checked);
+    if (hideNotifEl) AppState.privacy.hideMediaPreviewInNotif = Boolean(hideNotifEl.checked);
     if (facadeEl) {
         AppState.privacy.stealthFacadeEnabled = Boolean(facadeEl.checked);
         localStorage.setItem("vt_stealth_facade_ui", facadeEl.checked ? "1" : "0");
@@ -2186,6 +2192,7 @@ window.updateSecurityPrivacySettings = () => {
     }
     if (autoEl) AppState.privacy.backgroundAutoLockSec = Math.max(0, safeParseInt(autoEl.value, 180));
     window.applySecurityPrivacyToNative();
+    if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
     saveUIState();
     showToast("🛡 Настройки защиты экрана обновлены");
 };
@@ -2474,6 +2481,7 @@ window.showModule = (id) => {
     const target = document.getElementById(`module-${id}`);
     if (!target) return;
     window.activeModuleId = id;
+    window.__tankLastAppOpenMs = Date.now();
     const isImmersiveChat = id === "chat" || id === "photographer";
     document.body.classList.toggle("chat-immersive-mode", isImmersiveChat);
     if (isImmersiveChat) {
@@ -2486,6 +2494,9 @@ window.showModule = (id) => {
     document.querySelectorAll(".nav-btn").forEach(btn => {
         btn.classList.toggle("active-nav", btn.getAttribute("data-mod") === id);
     });
+    if (id === "dashboard" && window.renderNextCoachTimesBadge) {
+        window.renderNextCoachTimesBadge();
+    }
     if (id === "sleep" && window.renderCnsDashboard) {
         const bedEl = document.getElementById("sleepBedTime");
         const wakeEl = document.getElementById("sleepWakeTime");
@@ -2505,13 +2516,22 @@ window.showModule = (id) => {
         window.rotateVikaWaterQuipUI("water", false);
     }
     if (id === "workout") {
+        const sabWtEl = document.getElementById("sabCardWeightVal");
+        if (sabWtEl) {
+            const w = Number(AppState.dossier?.weight);
+            sabWtEl.innerText = Number.isFinite(w) && w > 0 ? `${w.toFixed(w % 1 === 0 ? 0 : 1)} кг` : "— кг";
+        }
         if (window.renderSabProgramUI) window.renderSabProgramUI();
         if (window.updateWorkoutUI) window.updateWorkoutUI();
         if (window.renderPhaseEngineCardUI) window.renderPhaseEngineCardUI();
     }
     if (id === "biometrics") {
+        if (window.resetStalePvtUi) window.resetStalePvtUi();
         if (window.bindPvtButton) window.bindPvtButton();
         if (window.updatePvtBaselineUI) window.updatePvtBaselineUI();
+    }
+    if (id === "pharma" && window.onSuppLogDateChanged) {
+        window.onSuppLogDateChanged();
     }
     if (id === "dossier") {
         if (window.renderDossierGalleryUI) window.renderDossierGalleryUI();
@@ -2912,7 +2932,7 @@ window.rotateVikaWaterQuipUI = (kind = "water", forceToast = false) => {
     }
     const box = document.getElementById("vikaWaterQuipBox");
     if (box) box.innerText = `${prefix}${text}`;
-    if (forceToast && text) showToast(`${prefix}${text}`);
+    if (forceToast && text) showToast(`${prefix}${text}`, "bottom");
     return text;
 };
 
@@ -2925,7 +2945,7 @@ window.addWater = (ml) => {
     window.syncWaterFromNative(true);
     window.syncWaterHydrationToNative();
     const quip = window.rotateVikaWaterQuipUI("water", false);
-    if (quip) showToast(`+${ml} мл · ${quip}`);
+    if (quip) showToast(`+${ml} мл · ${quip}`, "bottom");
     saveUIState();
 };
 
@@ -5240,7 +5260,19 @@ window.onGeomagneticLoaded = (wrapperStr) => {
             return `${fullLabel}: <b class="${inf.cls}">${escapeHtml(formatKpBalls(peakObj.kp))}</b>`;
         };
 
-        const viaNote = wrapper.via ? ` · ${escapeHtml(wrapper.via)}` : "";
+        const rawVia = String(wrapper.via || "");
+        const isCachedVia = /cached/i.test(rawVia);
+        const cleanVia = isCachedVia
+            ? `кэш от ${nowTimeStr}`
+            : rawVia
+                .replace(/system-private-dns-or-vpn/gi, "защищённый DNS")
+                .replace(/system-private-dns-failed/gi, "резервный DNS")
+                .replace(/orbot-socks5/gi, "Tor")
+                .replace(/termux-loopback/gi, "локально")
+                .replace(/literal-public-ip/gi, "прямой IP")
+                .replace(/\bsystem\b/gi, "сеть")
+                .trim();
+        const viaNote = cleanVia ? ` · ${escapeHtml(cleanVia)}` : "";
         const adviceLine = d0Peak.kp >= 4.67
             ? `<div class="text-xs text-warning mt-1">⚠️ Пик сегодня ${escapeHtml(formatKpBalls(d0Peak.kp))} (${escapeHtml(d0Info.label.toLowerCase())}) — держи воду, магний и не перегружай ЦНС.</div>`
             : "";
@@ -5644,7 +5676,7 @@ window.openHelpTopic = (topicKey) => {
                 <button type="button" class="btn btn-primary btn-sm" onclick="closeAppModal()">Понятно</button>
             </div>`;
     window.openAppModal(topic.title, `
-        <div class="flex-col gap-2">
+        <div class="flex-col gap-2" style="padding-bottom:calc(16px + env(safe-area-inset-bottom, 0px));">
             <div class="help-modal-text">${escapeHtml(topic.body)}</div>
             ${cmdsHtml}
             ${footerHtml}

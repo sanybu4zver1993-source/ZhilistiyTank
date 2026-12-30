@@ -72,6 +72,8 @@
             st.splitMode = "weekdays";
         }
         if (!st.customMedia || typeof st.customMedia !== "object") st.customMedia = {};
+        if (!st.youtubeLinks || typeof st.youtubeLinks !== "object") st.youtubeLinks = {};
+        if (!st.statsPeriod) st.statsPeriod = "week";
         if (!AppState.workoutPlan || typeof AppState.workoutPlan !== "object") {
             AppState.workoutPlan = { currentWeek: 1 };
         }
@@ -240,17 +242,43 @@
             painSwap: "Ноет колено или мало сил — уменьшай глубину и темп, держись за опору."
         };
 
-        const dailyJeffEx = {
-            id: "kav_daily_jeff",
-            title: "Джефф: суглобы + сколиоз + пресс (каждый день)",
-            target: "Суглобы + против сколиоза (пресс отдельно опционально)",
+        const dailyJeffJointsEx = {
+            id: "kav_daily_jeff_joints",
+            title: "Джефф: суглобы (каждый день)",
+            target: "5–10 мин (мобильность и суставы)",
             timedSec: 600,
             mediaType: "custom_only",
             tempo: "Стандартный темп (мобильность и дыхание)",
             tempoStatic: true,
-            cue: "Ежедневный блок Джеффа: суглобы + упражнения против сколиоза (отдельный пресс пока можно не добивать — корпус уже работает в сколиоз-блоке). Прикрепи своё короткое видео или GIF кнопкой ниже (до 60 сек / 100 МБ).",
-            painSwap: "Тянет спину или плечо — снижай амплитуду, без резких движений."
+            cue: "Утренняя разминка суставов по Джеффу (5–10 мин). Можно прикрепить своё видео/GIF или сохранить ссылку на YouTube ниже.",
+            painSwap: "Тянет плечо или сустав — уменьшай амплитуду, без рывков."
         };
+
+        const dailyJeffScoliosisEx = {
+            id: "kav_daily_jeff_scoliosis",
+            title: "Джефф: сколиоз / гиперлордоз (каждый день)",
+            target: "~10 мин (выравнивание спины и таза)",
+            timedSec: 600,
+            mediaType: "custom_only",
+            tempo: "Стандартный темп (контроль осанки)",
+            tempoStatic: true,
+            cue: "Корректирующий комплекс Джеффа против сколиоза и гиперлордоза (~10 мин). Сохрани ссылку на ролик YouTube или прикрепи видео/GIF.",
+            painSwap: "Тянет поясницу или плечо — снижай амплитуду и делай мягко."
+        };
+
+        const dailyJeffAbsEx = {
+            id: "kav_daily_jeff_abs",
+            title: "Джефф: пресс (каждый день)",
+            target: "10 мин (отдельный блок, опционально)",
+            timedSec: 600,
+            mediaType: "custom_only",
+            tempo: "Стандартный темп (без рывков шеей)",
+            tempoStatic: true,
+            cue: "Отдельный блок на пресс по Джеффу (после 10 мин перерыва). Можно пропустить, если корпус уже устал от сколиоз-блока.",
+            painSwap: "Тянет поясницу или шею — уменьшай амплитуду или отмечай пропуск."
+        };
+
+        const dailyJeffExercises = [dailyJeffJointsEx, dailyJeffScoliosisEx, dailyJeffAbsEx];
 
         const dailyMoriartyEx = {
             id: "kav_daily_moriarty",
@@ -266,7 +294,7 @@
 
         const dayAExercises = [
             dailySquatEx,
-            dailyJeffEx,
+            ...dailyJeffExercises,
             dailyMoriartyEx,
             ...orderedChair,
             {
@@ -417,7 +445,7 @@
 
         const dayBExercises = [
             dailySquatEx,
-            dailyJeffEx,
+            ...dailyJeffExercises,
             dailyMoriartyEx,
             {
                 id: "kav_old_pushup",
@@ -483,7 +511,7 @@
 
         const dayCExercises = [
             dailySquatEx,
-            dailyJeffEx,
+            ...dailyJeffExercises,
             dailyMoriartyEx,
             {
                 id: "kav_old_glute_bridge",
@@ -607,7 +635,7 @@
 
         const dayRestExercises = [
             dailySquatEx,
-            dailyJeffEx,
+            ...dailyJeffExercises,
             dailyMoriartyEx,
             {
                 id: "kav_rest_walk",
@@ -638,7 +666,7 @@
         return [
             { key: "day_b", title: "Понедельник — Грудь, плечи и отжимания", subtitle: "приседания 3с↓/1с↑ · отжимания · жим на полу · упор на брусьях", exercises: dayBExercises },
             { key: "day_c", title: "Вторник — Ноги, приседания и пресс", subtitle: "приседания 3с↓/1с↑ · пресс лёжа с гантелями · подъём таза · стульчик", exercises: dayCExercises },
-            { key: "day_wed_rest", title: "Среда — Отдых + приседания", subtitle: "приседания 3с↓/1с↑ · сон · белок 125–150 г · ходьба 15 минут", exercises: dayRestExercises },
+            { key: "day_wed_rest", title: "Среда — Отдых + приседания 3-3-1-3", subtitle: "приседания 3-3-1-3 (3с↓/1с↑) · сон · белок 125–150 г · ходьба 15 минут", exercises: dayRestExercises },
             { key: "day_a", title: `Четверг — Спина, турник и кисти (${orderLabel})`, subtitle: "приседания 3с↓/1с↑ · турник (негатив 3–4с) · бицепс стоя · кисти", exercises: dayAExercises },
             { key: "day_fri", title: `Пятница — Спина, турник и кисти (добивка, ${orderLabel})`, subtitle: "приседания 3с↓/1с↑ · турник / тяга / бицепс (негатив 3–4с)", exercises: dayAExercises },
             { key: "day_sat_rest", title: "Суббота — Отдых, разминка и приседания", subtitle: "приседания 3с↓/1с↑ · прогиб спины на четвереньках · лёгкая ходьба", exercises: dayRestExercises },
@@ -1025,8 +1053,14 @@
         }
     }
 
+    window.sabHasActiveTimer = () => Boolean(workoutSwRunning || workoutSwPaused || exSwRunningId);
+
     window.onWorkoutResumedFromNative = () => {
         syncRecoveredStateOnWake();
+        if (window.sabHasActiveTimer && window.sabHasActiveTimer() && window.activeModuleId !== "workout" && window.showModule) {
+            window.showModule("workout");
+            return;
+        }
         if (window.activeModuleId === "workout") {
             window.renderSabProgramUI();
         }
@@ -1474,8 +1508,8 @@
                     activeEntries.length
                 );
             }
-            if (!isDifferentDay && (exId === "kav_daily_jeff" || exId === "kav_daily_moriarty")) {
-                const tag = exId === "kav_daily_jeff" ? "jeff" : "moriarty";
+            if (!isDifferentDay && (exId === "kav_daily_jeff" || exId.startsWith("kav_daily_jeff_") || exId === "kav_daily_moriarty")) {
+                const tag = exId === "kav_daily_moriarty" ? "moriarty" : "jeff";
                 if (!AppState.dailyComment || AppState.dailyComment.day !== today) {
                     AppState.dailyComment = {
                         day: today,
@@ -2092,9 +2126,22 @@
                         const undoHtml = entry && entry.status ? `
                             <button type="button" class="btn btn-outline btn-xs sab-touch-btn" onclick="sabUnmarkExercise('${escapeHtml(day.key)}','${escapeHtml(ex.id)}')">↩ Снять отметку</button>
                         ` : "";
+                        const isJeffCard = ex.id.startsWith("kav_daily_jeff_");
+                        const ytUrl = String(st.youtubeLinks?.[ex.id] || "");
+                        const jeffYtHtml = isJeffCard ? `
+                            <div class="card bg-dark flex-col gap-1" style="padding:8px; border-color:rgba(244,114,182,0.35);">
+                                <div class="text-xs font-bold">▶️ YouTube-ролик (ссылка):</div>
+                                <div class="flex gap-1 align-center">
+                                    <input type="url" id="sabYtInput_${escapeHtml(ex.id)}" value="${escapeHtml(ytUrl)}" placeholder="https://youtu.be/..." style="flex:1; min-width:0; min-height:48px;" aria-label="Ссылка YouTube для ${escapeHtml(ex.title)}">
+                                    <button type="button" class="btn btn-outline btn-xs sab-touch-btn" style="width:auto; min-width:48px;" onclick="sabSaveYoutubeLink('${escapeHtml(ex.id)}')" title="Сохранить ссылку">💾</button>
+                                    ${ytUrl ? `<button type="button" class="btn btn-primary btn-xs sab-touch-btn" style="width:auto; min-width:48px;" onclick="sabOpenYoutubeLink('${escapeHtml(ex.id)}')" title="Открыть YouTube">↗</button>` : ""}
+                                </div>
+                            </div>
+                        ` : "";
                         exBody = `
                             <div class="sab-ex-body">
                                 ${renderMediaHtml(ex)}
+                                ${jeffYtHtml}
                                 <div class="sab-target-box"><b>Сегодня надо сделать:</b> ${escapeHtml(ex.target)}</div>
                                 ${tempoHtml}
                                 <div class="text-xs" style="line-height:1.4;">${escapeHtml(ex.cue)}</div>
@@ -2145,32 +2192,46 @@
             `;
         }).join("");
 
-        const recentSessions = (st.sessionLogs || []).slice(-15).reverse();
-        const historyListHtml = recentSessions.length === 0
-            ? `<div class="text-xs text-muted">Пока нет сохранённых сессий с таймером.</div>`
-            : recentSessions.map(s => {
-                const range = (s.startTime && s.endTime) ? `${s.startTime}–${s.endTime}` : (s.time || "—");
-                const durTxt = formatClock(s.durationSec || 0);
-                const exArr = Array.isArray(s.exercises) ? s.exercises : [];
+        // 1.1 Merge ALL timed sessions AND untimed marked days from logsByDate / workoutDays / dailyHistory
+        const mergedHistory = window.buildMergedWorkoutHistory(st, days);
+        const recentHistory = mergedHistory.slice(0, 30);
+        const historyListHtml = recentHistory.length === 0
+            ? `<div class="text-xs text-muted">Пока нет отмеченных тренировок.</div>`
+            : recentHistory.map(item => {
+                const durBadge = item.durationSec > 0 ? formatClock(item.durationSec) : "без таймера";
+                const timePart = item.range ? ` · ${escapeHtml(item.range)}` : "";
+                const exArr = Array.isArray(item.exercises) ? item.exercises : [];
                 const exHtml = exArr.length > 0
-                    ? `<div class="text-xs text-muted mt-1">${escapeHtml(exArr.map(x => `${x.status === "done" ? "✓" : (x.status === "partial" ? "≈" : "•")} ${x.title || x.id}${x.fact ? ` (${x.fact})` : ""}`).join(" · "))}</div>`
-                    : "";
+                    ? `<div class="text-xs text-muted mt-1">${escapeHtml(exArr.map(x => `${x.status === "done" ? "✓" : (x.status === "partial" ? "≈" : "⏭")} ${x.title || x.id}${x.fact ? ` (${x.fact})` : ""}`).join(" · "))}</div>`
+                    : `<div class="text-xs text-muted mt-1">Отметка тренировки без списка упражнений</div>`;
                 return `
                     <div class="sab-history-item">
                         <div class="flex justify-between align-center gap-2" style="flex-wrap:wrap;">
-                            <b>${escapeHtml(s.date || "")} · ${escapeHtml(range)}</b>
-                            <span class="badge-pill text-xs">${escapeHtml(durTxt)}</span>
+                            <b>${escapeHtml(item.date || "")}${timePart}</b>
+                            <span class="badge-pill text-xs">${escapeHtml(durBadge)}</span>
                         </div>
-                        <div class="text-xs text-primary mt-1">${escapeHtml(s.dayTitle || s.dayKey || "Тренировка")}</div>
+                        <div class="text-xs text-primary mt-1">${escapeHtml(item.dayTitle || "Тренировка")}</div>
                         ${exHtml}
                     </div>
                 `;
             }).join("");
 
+        const statsHtml = buildWorkoutStatsHtml(st, days, mergedHistory, today);
+        const prevStatsOpen = Boolean(document.getElementById("sabStatsDetails")?.open);
+
         const historySpoilerHtml = `
+            <details id="sabStatsDetails" class="settings-subacc mt-2"${prevStatsOpen ? " open" : ""}>
+                <summary class="settings-acc-summary text-primary">
+                    <span class="settings-acc-title">📊 Статистика выполнения</span>
+                    <span class="settings-acc-chevron" aria-hidden="true">▾</span>
+                </summary>
+                <div class="settings-subacc-body flex-col gap-2">
+                    ${statsHtml}
+                </div>
+            </details>
             <details id="sabHistoryDetails" class="settings-subacc mt-2"${prevHistoryOpen ? " open" : ""}>
                 <summary class="settings-acc-summary text-primary">
-                    <span class="settings-acc-title">🕒 История тренировок (${(st.sessionLogs || []).length})</span>
+                    <span class="settings-acc-title">🕒 История тренировок (${mergedHistory.length})</span>
                     <span class="settings-acc-chevron" aria-hidden="true">▾</span>
                 </summary>
                 <div class="settings-subacc-body flex-col gap-1">
@@ -2184,4 +2245,249 @@
         if (workoutSwRunning) startGlobalTickIfNeeded();
         if (exSwRunningId) startExTickIfNeeded();
     };
+
+    function sanitizeYoutubeUrl(raw) {
+        const s = String(raw || "").trim();
+        if (!s) return "";
+        try {
+            const u = new URL(s.startsWith("http") ? s : `https://${s}`);
+            const h = u.hostname.toLowerCase();
+            if (u.protocol !== "https:" && u.protocol !== "http:") return "";
+            if (h === "youtu.be" || h.endsWith("youtube.com") || h.endsWith("youtube-nocookie.com")) {
+                return u.href;
+            }
+            return "";
+        } catch (_) {
+            return "";
+        }
+    }
+
+    window.sabSaveYoutubeLink = (exId) => {
+        if (!window.assertVaultUnlocked || !window.assertVaultUnlocked()) return;
+        const st = ensureState();
+        const inp = document.getElementById(`sabYtInput_${exId}`);
+        const raw = String(inp?.value || "").trim();
+        if (!raw) {
+            delete st.youtubeLinks[exId];
+            window.saveUIState && window.saveUIState();
+            window.renderSabProgramUI();
+            window.showToast && window.showToast("🗑 Ссылка YouTube очищена");
+            return;
+        }
+        const safe = sanitizeYoutubeUrl(raw);
+        if (!safe) {
+            window.showToast && window.showToast("⚠️ Введи корректную ссылку YouTube (youtu.be или youtube.com)");
+            return;
+        }
+        st.youtubeLinks[exId] = safe;
+        window.saveUIState && window.saveUIState();
+        window.renderSabProgramUI();
+        window.showToast && window.showToast("💾 Ссылка YouTube сохранена");
+    };
+
+    window.sabOpenYoutubeLink = (exId) => {
+        const st = ensureState();
+        const safe = sanitizeYoutubeUrl(st?.youtubeLinks?.[exId] || "");
+        if (!safe) {
+            window.showToast && window.showToast("⚠️ Сначала сохрани ссылку YouTube");
+            return;
+        }
+        try {
+            if (window.AndroidBridge && window.AndroidBridge.openExternalUrl) {
+                window.AndroidBridge.openExternalUrl(safe);
+                return;
+            }
+        } catch (_) {}
+        window.open(safe, "_blank", "noopener,noreferrer");
+    };
+
+    window.sabSetStatsPeriod = (period) => {
+        const st = ensureState();
+        if (!["day", "week", "month", "year"].includes(period)) return;
+        st.statsPeriod = period;
+        window.renderSabProgramUI();
+    };
+
+    window.buildMergedWorkoutHistory = (stArg, daysArg) => {
+        const st = stArg || ensureState() || {};
+        const days = daysArg || buildProgramDays(getCurrentWeek(), getPullOrderLabel());
+        const dayTitleByKey = {};
+        const exTitleById = {
+            kav_daily_jeff: "Джефф (архив: общий блок)",
+            kav_daily_jeff_joints: "Джефф: суглобы",
+            kav_daily_jeff_scoliosis: "Джефф: сколиоз / гиперлордоз",
+            kav_daily_jeff_abs: "Джефф: пресс",
+            kav_daily_moriarty: "Мориарти: дыхание и медитация",
+            kav_old_squat_3313: "Приседания (3-3-1-3)"
+        };
+        exTitleById[["sab", "band", "row", "finish"].join("_")] = "Тяга к животу (архив ID)";
+        days.forEach(d => {
+            dayTitleByKey[d.key] = d.title;
+            (d.exercises || []).forEach(e => { exTitleById[e.id] = e.title; });
+        });
+
+        const byDate = {};
+        // 1) Timed session logs
+        (st.sessionLogs || []).forEach(s => {
+            if (!s || !s.date) return;
+            const d = String(s.date);
+            if (!byDate[d]) {
+                byDate[d] = {
+                    date: d,
+                    dayTitle: s.dayTitle || dayTitleByKey[s.dayKey] || "Тренировка",
+                    range: (s.startTime && s.endTime) ? `${s.startTime}–${s.endTime}` : (s.time || ""),
+                    durationSec: 0,
+                    exercises: [],
+                    _seen: new Set()
+                };
+            }
+            byDate[d].durationSec += Math.max(0, Number(s.durationSec) || 0);
+            if (!byDate[d].range && s.startTime && s.endTime) byDate[d].range = `${s.startTime}–${s.endTime}`;
+            if (s.dayTitle) byDate[d].dayTitle = s.dayTitle;
+            (Array.isArray(s.exercises) ? s.exercises : []).forEach(ex => {
+                if (!ex || !ex.id) return;
+                if (!byDate[d]._seen.has(ex.id)) {
+                    byDate[d]._seen.add(ex.id);
+                    byDate[d].exercises.push({
+                        id: ex.id,
+                        title: ex.title || exTitleById[ex.id] || ex.id,
+                        status: ex.status || "done",
+                        fact: ex.fact || ""
+                    });
+                }
+            });
+        });
+
+        // 2) All untimed marked exercises from st.logsByDate
+        Object.keys(st.logsByDate || {}).forEach(d => {
+            const logMap = st.logsByDate[d];
+            if (!logMap || typeof logMap !== "object") return;
+            const entries = Object.entries(logMap).filter(([, v]) => v && (v.status === "done" || v.status === "partial" || v.status === "skipped"));
+            if (entries.length === 0) return;
+            if (!byDate[d]) {
+                const cyc = getCycleKeyForDate(d);
+                byDate[d] = {
+                    date: d,
+                    dayTitle: dayTitleByKey[cyc] || "Тренировка",
+                    range: "",
+                    durationSec: 0,
+                    exercises: [],
+                    _seen: new Set()
+                };
+            }
+            entries.forEach(([exId, v]) => {
+                if (!byDate[d]._seen.has(exId)) {
+                    byDate[d]._seen.add(exId);
+                    byDate[d].exercises.push({
+                        id: exId,
+                        title: exTitleById[exId] || exId,
+                        status: v.status,
+                        fact: v.fact || ""
+                    });
+                }
+            });
+        });
+
+        // 3) Legacy workoutDays / dailyHistory marks with no individual exercises
+        const extraDays = new Set(Array.isArray(AppState?.workoutDays) ? AppState.workoutDays : []);
+        Object.keys(AppState?.dailyHistory || {}).forEach(d => {
+            if (AppState.dailyHistory[d]?.workout) extraDays.add(d);
+        });
+        extraDays.forEach(d => {
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+            if (!byDate[d]) {
+                const cyc = getCycleKeyForDate(d);
+                byDate[d] = {
+                    date: d,
+                    dayTitle: dayTitleByKey[cyc] || "Тренировка",
+                    range: "",
+                    durationSec: 0,
+                    exercises: [],
+                    _seen: new Set()
+                };
+            }
+        });
+
+        return Object.values(byDate)
+            .map(({ _seen, ...rest }) => rest)
+            .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    };
+
+    function buildWorkoutStatsHtml(st, days, mergedHistory, todayStr) {
+        const period = ["day", "week", "month", "year"].includes(st.statsPeriod) ? st.statsPeriod : "week";
+        const spanDays = period === "day" ? 1 : (period === "week" ? 7 : (period === "month" ? 30 : 365));
+        const byDate = {};
+        mergedHistory.forEach(it => { byDate[it.date] = it; });
+
+        const todayParts = todayStr.split("-").map(Number);
+        const todayDt = new Date(todayParts[0], todayParts[1] - 1, todayParts[2], 12, 0, 0, 0);
+        const dateList = [];
+        for (let i = spanDays - 1; i >= 0; i--) {
+            const dt = new Date(todayDt.getTime() - i * 86400000);
+            dateList.push(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`);
+        }
+
+        let greenDays = 0;
+        let yellowDays = 0;
+        let squatDays = 0;
+        let totalSec = 0;
+        const exCounts = {};
+        const dots = [];
+
+        dateList.forEach(d => {
+            const item = byDate[d];
+            const exs = item?.exercises || [];
+            const hasDone = exs.some(x => x.status === "done") || (item && exs.length === 0);
+            const hasPartial = exs.some(x => x.status === "partial");
+            let dot = "⚪";
+            if (hasDone) { greenDays++; dot = "🟢"; }
+            else if (hasPartial) { yellowDays++; dot = "🟡"; }
+            if (spanDays <= 30) dots.push(`<span title="${escapeHtml(d)}">${dot}</span>`);
+            if (item) totalSec += Math.max(0, Number(item.durationSec) || 0);
+            if (exs.some(x => x.id === "kav_old_squat_3313" && (x.status === "done" || x.status === "partial"))) squatDays++;
+            exs.forEach(x => {
+                if (x.status === "done" || x.status === "partial") {
+                    exCounts[x.id] = (exCounts[x.id] || 0) + 1;
+                }
+            });
+        });
+
+        let streak = 0;
+        for (let i = 0; i < 365; i++) {
+            const dt = new Date(todayDt.getTime() - i * 86400000);
+            const ds = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+            const item = byDate[ds];
+            const active = Boolean(item && ((item.exercises || []).some(x => x.status === "done" || x.status === "partial") || (item.exercises || []).length === 0));
+            if (active) streak++;
+            else if (i === 0) continue; // don't break streak if today hasn't started yet
+            else break;
+        }
+
+        const pct = Math.round(((greenDays + yellowDays * 0.5) / spanDays) * 100);
+        const mkTab = (p, lbl) => `<button type="button" class="btn ${period === p ? "btn-primary" : "btn-outline"} btn-xs sab-touch-btn" style="flex:1;" onclick="sabSetStatsPeriod('${p}')">${lbl}</button>`;
+        const trackedExLabels = [
+            ["kav_old_squat_3313", "Приседания"],
+            ["kav_daily_jeff_joints", "Джефф: суглобы"],
+            ["kav_daily_jeff_scoliosis", "Джефф: сколиоз"],
+            ["kav_daily_jeff_abs", "Джефф: пресс"],
+            ["kav_daily_jeff", "Джефф (архив)"],
+            ["kav_daily_moriarty", "Мориарти"]
+        ];
+        const exBreakdownHtml = trackedExLabels
+            .filter(([id]) => (exCounts[id] || 0) > 0 || id !== "kav_daily_jeff")
+            .map(([id, label]) => `<div class="flex justify-between text-xs"><span>${escapeHtml(label)}</span><b>${exCounts[id] || 0} дн.</b></div>`)
+            .join("");
+
+        return `
+            <div class="flex gap-1">${mkTab("day", "День")}${mkTab("week", "Неделя")}${mkTab("month", "Месяц")}${mkTab("year", "Год")}</div>
+            ${dots.length > 0 ? `<div class="flex gap-1" style="flex-wrap:wrap; font-size:14px; line-height:1.3;">${dots.join("")}</div>` : ""}
+            <div class="grid-2 gap-1 text-xs">
+                <div class="card bg-dark" style="padding:6px 8px;">Выполнено: <b class="text-success">${pct}%</b> (${greenDays}🟢 ${yellowDays}🟡)</div>
+                <div class="card bg-dark" style="padding:6px 8px;">Серия: <b class="text-primary">${streak} дн.</b></div>
+                <div class="card bg-dark" style="padding:6px 8px;">Приседания: <b>${squatDays} дн.</b></div>
+                <div class="card bg-dark" style="padding:6px 8px;">По таймеру: <b>${totalSec > 0 ? formatClock(totalSec) : "00:00"}</b></div>
+            </div>
+            <div class="flex-col gap-1" style="padding:4px 2px;">${exBreakdownHtml}</div>
+        `;
+    }
 })();

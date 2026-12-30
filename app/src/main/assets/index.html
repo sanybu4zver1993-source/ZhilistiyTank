@@ -270,13 +270,13 @@
 
                 <!-- 1. ГЛАВНАЯ -->
                 <div id="module-dashboard" class="module active">
-                    <h2 data-i18n="dash_title">🎛 Оперативная сводка</h2>
+                    <h2 data-i18n="dash_title" style="margin-bottom:4px;">🎛 Оперативная сводка</h2>
+                    <div id="nextCoachTimesBadge" class="text-xs text-muted mb-2" style="padding:0 2px;"></div>
 
                     <details id="airAlertCard" class="card settings-acc mb-2">
                         <summary class="settings-acc-summary">
                             <span class="settings-acc-title" data-i18n="air_alert_title">🚨 Воздушная тревога</span>
                             <span class="settings-acc-right">
-                                <span id="airAlertSummaryBadge" class="badge text-xs">Сводка</span>
                                 <span class="settings-acc-chevron" aria-hidden="true">▾</span>
                             </span>
                         </summary>
@@ -853,19 +853,17 @@
                                 <span class="settings-acc-chevron" aria-hidden="true">▾</span>
                             </summary>
                             <div class="settings-subacc-body flex-col gap-2" style="padding:8px 10px 10px;">
-                                <div class="grid-2 gap-2 align-center">
-                                    <div class="input-group" style="margin:0;">
-                                        <label>🎭 Стиль общения</label>
-                                        <select id="visionStyleSelect" onchange="onAiStyleChanged('vision', this.value)">
-                                            <option value="cheeky_wife">😈 Дерзкая кибер-жена</option>
-                                            <option value="strict_coach">🦾 Жёсткий тренер</option>
-                                            <option value="calm_med">🩺 Спокойный врач</option>
-                                        </select>
-                                    </div>
-                                    <label class="flex align-center gap-2 text-xs text-muted" style="cursor:pointer; min-height:48px;">
-                                        <input type="checkbox" id="visionSyncStyleCheck" class="checkbox" style="width:18px;height:18px;flex-shrink:0;" checked onchange="onSyncAiStylesChanged(this.checked)">
-                                        <span>🔗 Синхр. с Тренером</span>
-                                    </label>
+                                <div class="flex justify-between align-center gap-2" style="min-height:48px;">
+                                    <span id="visionStyleLinkHint" class="text-xs text-muted">🎭 Стиль: как у Тренера</span>
+                                    <button type="button" class="btn btn-outline btn-xs" style="width:auto; min-height:48px; white-space:nowrap;" onclick="showModule('chat'); if(typeof toggleChatToolsDrawer==='function') toggleChatToolsDrawer('chatToolsDrawer', true);">сменить →</button>
+                                </div>
+                                <div style="display:none;" aria-hidden="true">
+                                    <select id="visionStyleSelect" onchange="onAiStyleChanged('vision', this.value)">
+                                        <option value="cheeky_wife">😈 Дерзкая кибер-жена</option>
+                                        <option value="strict_coach">🦾 Жёсткий тренер</option>
+                                        <option value="calm_med">🩺 Спокойный врач</option>
+                                    </select>
+                                    <input type="checkbox" id="visionSyncStyleCheck" class="checkbox" checked onchange="onSyncAiStylesChanged(this.checked)">
                                 </div>
 
                                 <div class="input-group" style="margin:0;">
@@ -1136,33 +1134,33 @@
                                     <label>Упражнение (шаблон ▾ или своё)</label>
                                     <select id="customExPresetSelect" class="cascade-select mb-1" aria-label="Выбрать шаблон упражнения" onchange="onCustomExPresetChanged(this.value)">
                                         <option value="">⚡ Быстрый выбор ▾</option>
-                                        <option value="Отжимания от пола|3|12">Отжимания от пола (3×12 · вниз 3–4с · пауза 1с · вверх 1с)</option>
-                                        <option value="Сгибания рук с гантелями стоя|3|10–12">Сгибания рук с гантелями стоя (вверх 1с · вниз 3–4с · пауза 1с)</option>
-                                        <option value="Жим гантелей лёжа на полу|3|10–12">Жим гантелей (вниз 3–4с · вверх 1с)</option>
-                                        <option value="Тяга гантелей в наклоне|3|10–12">Тяга гантелей в наклоне (подъём 1с · вниз 3–4с)</option>
-                                        <option value="Пресс лёжа с гантелями|3|12–15">Пресс лёжа с гантелями (подъём 1–2с · вниз 2–3с)</option>
-                                        <option value="Упражнения со штангой (база)|3|8–10">Упражнения со штангой (вниз 3–4с · вверх 1с)</option>
-                                        <option value="Подтягивания|3|8">Подтягивания (3×8 · вверх 1с · вниз 3–4с)</option>
-                                        <option value="Планка на локтях|3|45с">Планка на локтях (3×45с · статика, стандартный темп)</option>
-                                        <option value="Эспандер кистевой|4|30">Эспандер кистевой (4×30 · стандартный темп)</option>
-                                        <option value="Гиробол|3|60с">Гиробол (3×60с · статика/вращение, стандартный темп)</option>
-                                        <option value="Скручивания на пресс|3|20">Скручивания на пресс (подъём 1–2с · вниз 2–3с)</option>
-                                        <option value="Махи гантелями в стороны|3|15">Махи в стороны (вверх 1с · вниз 3с)</option>
-                                        <option value="SAB: Подтягивания за внутренние ручки (17 см)|3|1–3">SAB: Узкий хват, ладони друг к другу (3×1–3 · вниз 3–4с)</option>
-                                        <option value="SAB: Подтягивания обратным хватом на бицепс|2|1–2">SAB: Обратный хват на бицепс (2×1–2 · вниз 3–4с)</option>
-                                        <option value="SAB: Вис на прямых руках (плечи вниз от ушей)|3|10–15с">Вис на прямых руках (3×10–15с · статика, стандартный темп)</option>
-                                        <option value="Тяга к животу в наклоне (гантели / палка)|2|12–15">Тяга к животу в наклоне (подъём 1с · вниз 3–4с)</option>
-                                        <option value="SAB: Упор на брусьях (замри и держи)|3|15–20с">SAB: Упор на брусьях (3×15–20с · статика, стандартный темп)</option>
-                                        <option value="SAB: Отжимания на брусьях (до 90° в локте, если 0 боли)|3|5–8">SAB: Брусья до 90° (вниз 3–4с · пауза 1с · вверх 1с)</option>
-                                        <option value="SAB: Подъём согнутых коленей в упоре|3|8–10">SAB: Колени в упоре (подъём 1–2с · вниз 2–3с)</option>
-                                        <option value="SAB: Колени на весу в упоре (пресс)|2|10–20с">Колени на весу в упоре (2×10–20с · статика, стандартный темп)</option>
-                                        <option value="Хват (после SAB): Корникс ~32 кг (1-2-3)|2|15–20">Хват: Корникс ~32 кг (2×15–20 · стандартный темп)</option>
-                                        <option value="Хват (после SAB): Паутинка (разгибатели)|3|20–25">Хват: Паутинка (3×20–25 · стандартный темп)</option>
-                                        <option value="Хват (после SAB): Пончик ~30 кг (держи)|3|20–30с">Хват: Пончик ~30 кг (3×20–30с · статика, стандартный темп)</option>
-                                        <option value="Приседания (Неумывакин-гибрид · каждый день)|3|10">Приседания (каждый день · 3×10, вниз 3с · вверх 1с)</option>
-                                        <option value="Джефф: суглобы + сколиоз + пресс (каждый день)|2|10м+10м">Джефф: суглобы + сколиоз + пресс (стандартный темп)</option>
-                                        <option value="Мориарти: дыхание и медитация (каждый день)|3|30–40 вдох · +15с">Мориарти: дыхание и медитация (3 раунда · +15с)</option>
-                                        <option value="Хват для давления: Корникс ~10 кг (держи)|4|2 мин">Давление: Корникс ~10 кг (4×2 мин · статика, стандартный темп)</option>
+                                        <option value="Отжимания от пола|3|12">Отжимания (3×12 · 3-1-1)</option>
+                                        <option value="Сгибания рук с гантелями стоя|3|10–12">Сгибания гантелей (3×10–12)</option>
+                                        <option value="Жим гантелей лёжа на полу|3|10–12">Жим гантелей лёжа (3×10–12)</option>
+                                        <option value="Тяга гантелей в наклоне|3|10–12">Тяга гантелей в наклоне</option>
+                                        <option value="Пресс лёжа с гантелями|3|12–15">Пресс с гантелями (3×12–15)</option>
+                                        <option value="Упражнения со штангой (база)|3|8–10">Штанга: база (3×8–10)</option>
+                                        <option value="Подтягивания|3|8">Подтягивания (3×8 · 3-1)</option>
+                                        <option value="Планка на локтях|3|45с">Планка на локтях (3×45с)</option>
+                                        <option value="Эспандер кистевой|4|30">Эспандер кистевой (4×30)</option>
+                                        <option value="Гиробол|3|60с">Гиробол (3×60с)</option>
+                                        <option value="Скручивания на пресс|3|20">Скручивания (3×20)</option>
+                                        <option value="Махи гантелями в стороны|3|15">Махи в стороны (3×15)</option>
+                                        <option value="SAB: Подтягивания за внутренние ручки (17 см)|3|1–3">SAB: Узкий хват 17 см (3×1–3)</option>
+                                        <option value="SAB: Подтягивания обратным хватом на бицепс|2|1–2">SAB: Обратный хват (2×1–2)</option>
+                                        <option value="SAB: Вис на прямых руках (плечи вниз от ушей)|3|10–15с">Вис активный (3×10–15с)</option>
+                                        <option value="Тяга к животу в наклоне (гантели / палка)|2|12–15">Тяга к животу (2×12–15)</option>
+                                        <option value="SAB: Упор на брусьях (замри и держи)|3|15–20с">SAB: Упор брусья (3×15–20с)</option>
+                                        <option value="SAB: Отжимания на брусьях (до 90° в локте, если 0 боли)|3|5–8">SAB: Брусья до 90° (3×5–8)</option>
+                                        <option value="SAB: Подъём согнутых коленей в упоре|3|8–10">SAB: Колени в упоре (3×8–10)</option>
+                                        <option value="SAB: Колени на весу в упоре (пресс)|2|10–20с">Колени статика (2×10–20с)</option>
+                                        <option value="Хват (после SAB): Корникс ~32 кг (1-2-3)|2|15–20">Хват: Корникс ~32 кг</option>
+                                        <option value="Хват (после SAB): Паутинка (разгибатели)|3|20–25">Хват: Паутинка (3×20–25)</option>
+                                        <option value="Хват (после SAB): Пончик ~30 кг (держи)|3|20–30с">Хват: Пончик ~30 кг</option>
+                                        <option value="Приседания (Неумывакин-гибрид · каждый день)|3|10">Приседания 3×10 (кажд. день)</option>
+                                        <option value="Джефф: суглобы + сколиоз + пресс (каждый день)|2|10м+10м">Джефф: суглобы/сколиоз/пресс</option>
+                                        <option value="Мориарти: дыхание и медитация (каждый день)|3|30–40 вдох · +15с">Мориарти: дыхание (3 раунда)</option>
+                                        <option value="Хват для давления: Корникс ~10 кг (держи)|4|2 мин">Давление: Корникс ~10 кг</option>
                                     </select>
                                     <input type="text" id="customExName" placeholder="Напр: Отжимания / Подтягивания / Планка">
                                 </div>
@@ -1241,9 +1239,8 @@
 
                             <details id="sabEquipmentCard" class="card settings-subacc" style="border-color:rgba(56,189,248,0.35);">
                                 <summary class="settings-acc-summary" style="color:#38bdf8;">
-                                    <span class="settings-acc-title">🏗️ SAB 5-в-1 · Архив</span>
+                                    <span class="settings-acc-title">🏗️ Параметры SAB 5-в-1 (установлен 24.12)</span>
                                     <span class="settings-acc-right">
-                                        <span class="badge-pill text-xs">24.12.2026</span>
                                         <span class="settings-acc-chevron" aria-hidden="true">▾</span>
                                     </span>
                                 </summary>
@@ -1252,10 +1249,10 @@
                                         <div class="font-bold text-success">✅ Турник SAB 5-в-1 установлен (24.12.2026)</div>
                                         <div><b>Габариты:</b> 215 см (+34 см до потолка), хват 17 см, брусья 60 см.</div>
                                         <div class="text-warning font-bold">⚠️ Крюк НЕ под тяжёлый мешок. Длинной петли нет.</div>
-                                        <div class="text-muted">33 г · 173 см · ~98 кг · травма плеча.</div>
+                                        <div class="text-muted">33 г · 173 см · <span id="sabCardWeightVal">— кг</span> · травма плеча.</div>
                                     </div>
                                     <div class="grid-2 gap-2">
-                                        <button type="button" id="btnSeedSabExercises" class="btn btn-primary btn-sm" onclick="addSabPresetExercisesUI()">➕ Вписать SAB</button>
+                                        <button type="button" id="btnSeedSabExercises" class="btn btn-primary btn-sm" onclick="addSabPresetExercisesUI()">✎ Замеры SAB</button>
                                         <button type="button" id="btnSabShoulderAlert" class="btn btn-outline btn-sm" onclick="toggleSabShoulderAlertUI()">🩹 Плечо?</button>
                                     </div>
                                     <div id="sabShoulderAlertBox" class="card bg-dark text-warning" style="display:none; padding:8px; border-color:rgba(255,193,7,0.45); line-height:1.35;"></div>
@@ -1371,6 +1368,11 @@
                             <div class="flex justify-between align-center gap-2">
                                 <label for="suppLogDateInput" class="text-xs text-muted" style="margin:0;">📅 Дата приёма:</label>
                                 <button type="button" id="btnResetSuppDate" class="btn btn-outline btn-xs" style="width:auto; min-height:48px; display:none;" onclick="resetSuppLogDateUI && resetSuppLogDateUI()">Сегодня</button>
+                            </div>
+                            <div class="flex align-center gap-1">
+                                <button type="button" class="btn btn-outline btn-sm" style="width:48px; min-width:48px; min-height:48px; flex-shrink:0;" onclick="window.shiftSuppLogDateUI && window.shiftSuppLogDateUI(-1)" aria-label="Предыдущий день">←</button>
+                                <span id="suppLogDateHumanLabel" class="text-xs font-bold text-primary text-center" style="flex:1; min-width:0;">Сегодня</span>
+                                <button type="button" class="btn btn-outline btn-sm" style="width:48px; min-width:48px; min-height:48px; flex-shrink:0;" onclick="window.shiftSuppLogDateUI && window.shiftSuppLogDateUI(1)" aria-label="Следующий день">→</button>
                             </div>
                             <input type="date" id="suppLogDateInput" style="width:100%; min-width:0; min-height:48px;" onchange="onSuppLogDateChanged && onSuppLogDateChanged()" aria-label="Дата отметки БАД">
                         </div>
@@ -1611,13 +1613,15 @@
                                     <option value="groq">Groq (быстрый чат)</option>
                                     <option value="openrouter">OpenRouter (бесплатно)</option>
                                     <option value="nvidia">NVIDIA NIM</option>
-                                    <option value="mistral">Mistral AI</option>
-                                    <option value="github">GitHub Models</option>
-                                    <option value="requesty">Requesty</option>
                                     <option value="zai">Z.AI GLM-4.7</option>
                                     <option value="cohere">Cohere</option>
                                     <option value="ovhcloud">OVHcloud (без ключа)</option>
-                                    <option value="custom">Свой адрес</option>
+                                    <optgroup label="Архив / Свой сервер">
+                                        <option value="mistral">Mistral AI</option>
+                                        <option value="github">GitHub Models</option>
+                                        <option value="requesty">Requesty</option>
+                                        <option value="custom">Свой адрес</option>
+                                    </optgroup>
                                 </select>
                             </div>
                             <div class="input-group">
@@ -1658,12 +1662,14 @@
                                 <select id="visionReserveProviderSelect" class="cascade-select" onchange="onReserveProviderChanged('vision', this.value)">
                                     <option value="nvidia">NVIDIA NIM (фото)</option>
                                     <option value="openrouter">OpenRouter (фото)</option>
-                                    <option value="mistral">Mistral Pixtral</option>
                                     <option value="zai">Z.AI GLM-4.6V</option>
-                                    <option value="github">GitHub GPT-4o / 4.1</option>
-                                    <option value="requesty">Requesty Gemma 4</option>
                                     <option value="cohere">Cohere</option>
-                                    <option value="custom">Свой адрес</option>
+                                    <optgroup label="Архив / Свой сервер">
+                                        <option value="mistral">Mistral Pixtral</option>
+                                        <option value="github">GitHub GPT-4o / 4.1</option>
+                                        <option value="requesty">Requesty Gemma 4</option>
+                                        <option value="custom">Свой адрес</option>
+                                    </optgroup>
                                 </select>
                             </div>
                             <div class="input-group">
@@ -1715,16 +1721,18 @@
                                     <option value="openrouter">OpenRouter (бесплатно)</option>
                                     <option value="nvidia">NVIDIA NIM</option>
                                     <option value="cloudflare">Cloudflare Workers AI</option>
-                                    <option value="mistral">Mistral AI</option>
-                                    <option value="github">GitHub Models</option>
-                                    <option value="requesty">Requesty</option>
                                     <option value="zai">Z.AI (GLM)</option>
                                     <option value="cohere">Cohere</option>
                                     <option value="ovhcloud">OVHcloud (без ключа)</option>
                                     <option value="termux_local">Termux 127.0.0.1 (без ключа)</option>
                                     <option value="google">Google Gemini AI</option>
                                     <option value="grok">xAI Grok</option>
-                                    <option value="openai_compat">Другой совместимый сервер</option>
+                                    <optgroup label="Архив / Свой сервер">
+                                        <option value="mistral">Mistral AI</option>
+                                        <option value="github">GitHub Models</option>
+                                        <option value="requesty">Requesty</option>
+                                        <option value="openai_compat">Другой совместимый сервер</option>
+                                    </optgroup>
                                 </select>
                             </div>
                             <div id="aiPoolCloudflareAccountWrap" class="input-group" style="display:none;">
@@ -2222,6 +2230,10 @@
                                 <span>Запрет скриншотов в сейфе (FLAG_SECURE)</span>
                             </label>
                             <label class="toggle-card settings-toggle-compact flex align-center gap-2 text-xs text-main" style="cursor:pointer;">
+                                <input type="checkbox" id="settingHideMediaPreviewNotif" class="checkbox" style="width:20px;height:20px; flex-shrink:0;" onchange="updateSecurityPrivacySettings()">
+                                <span>Скрывать превью медиа и откровенный текст в уведомлениях/шторке</span>
+                            </label>
+                            <label class="toggle-card settings-toggle-compact flex align-center gap-2 text-xs text-main" style="cursor:pointer;">
                                 <input type="checkbox" id="settingStealthFacade" class="checkbox" style="width:20px;height:20px; flex-shrink:0;" onchange="updateSecurityPrivacySettings()">
                                 <span>Чистый фасад калькулятора</span>
                             </label>
@@ -2274,7 +2286,7 @@
                                 <div class="card flex-col gap-1 mt-1" style="padding:8px;">
                                     <div class="text-xs font-bold text-primary">🧪 Проверить код (без шреддинга):</div>
                                     <div class="flex gap-1">
-                                        <input type="text" id="secCodeTestInput" style="flex:1;" placeholder="Код (4–24 симв.)" autocomplete="off">
+                                        <input type="text" id="secCodeTestInput" style="flex:1;" placeholder="Код (4–24)" autocomplete="off">
                                         <button type="button" id="btnTestSecurityCode" class="btn btn-outline btn-sm" style="width:auto;" onclick="testSecurityCodeFromSettingsUI()">Проверить</button>
                                     </div>
                                     <div id="secCodeTestResultBox" class="text-xs text-muted"></div>

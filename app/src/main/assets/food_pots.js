@@ -1475,15 +1475,21 @@ window.renderActivePotsQuickBar = () => {
         const presets = [200, 300, 400].filter(g => g <= rem);
         if (rem > 0 && rem < 200) presets.push(rem);
 
+        const dryWarn = isLikelyDryWeightCookedPot(pot);
         const btnsHtml = presets.map(g => {
             const kEst = Math.round(((pot.k100 || 0) * g) / 100);
+            if (dryWarn) {
+                const lbl = (g === rem && g < 200) ? `⚠ +Остаток ${g}г (сух.!)` : `⚠ +${g}г (${kEst} ккал? Сухая!)`;
+                return `<button type="button" class="preset-chip" style="border-color:var(--warning); color:var(--warning);" data-eat-pot-type="${escapeHtml(t)}" data-eat-pot-grams="${g}">${escapeHtml(lbl)}</button>`;
+            }
             const lbl = (g === rem && g < 200) ? `+Остаток ${g}г` : `+${g}г (${kEst}ккал)`;
             return `<button type="button" class="preset-chip" data-eat-pot-type="${escapeHtml(t)}" data-eat-pot-grams="${g}">${escapeHtml(lbl)}</button>`;
         }).join("");
 
-        const dryWarn = isLikelyDryWeightCookedPot(pot);
+        const safeCookedGrams = presets[0] || Math.min(200, rem);
+        const safeCookedKcal = Math.round((((pot.k100 || 0) / 3) * safeCookedGrams) / 100);
         const dryWarnHtml = dryWarn
-            ? `<div class="text-xs text-warning mt-1 mb-1">⚠️ Похоже на сухую крупу (${Math.round(pot.k100)} ккал/100г без воды). <button type="button" class="preset-chip" style="border-color:var(--warning); color:var(--warning);" data-recalc-pot-type="${escapeHtml(t)}">🔧 Пересчитать как варёную (÷3)</button></div>`
+            ? `<div class="text-xs text-warning mt-1 mb-1">⚠️ Похоже на сухую крупу (${Math.round(pot.k100)} ккал/100г без воды). <button type="button" class="preset-chip" style="border-color:var(--success); color:var(--success); font-weight:700;" data-recalc-pot-type="${escapeHtml(t)}">Добавить как варёную (~${safeCookedKcal} ккал за ${safeCookedGrams}г, ÷3)</button></div>`
             : "";
 
         return `
@@ -1492,7 +1498,7 @@ window.renderActivePotsQuickBar = () => {
                     <span class="text-xs font-bold" style="color:${borderCol}; flex:1; min-width:0; overflow-wrap:anywhere; line-height:1.3;">${badgeIcon} ${escapeHtml(pot.name)}</span>
                     <span class="badge-pill" style="flex-shrink:0; white-space:nowrap;">${rem} / ${tot} г</span>
                 </div>
-                <div class="text-xs text-muted mb-1">На 100г (готовая): <b>${Math.round(pot.k100 || 0)} ккал</b> · Б${(pot.b100 || 0).toFixed(1)} Ж${(pot.f100 || 0).toFixed(1)} У${(pot.u100 || 0).toFixed(1)}</div>
+                <div class="text-xs text-muted mb-1">На 100г (${dryWarn ? "проверь вес!" : "готовая"}): <b>${Math.round(pot.k100 || 0)} ккал</b> · Б${(pot.b100 || 0).toFixed(1)} Ж${(pot.f100 || 0).toFixed(1)} У${(pot.u100 || 0).toFixed(1)}</div>
                 ${dryWarnHtml}
                 <div class="flex justify-between align-center gap-1 flex-wrap">
                     <div class="preset-chip-row" style="flex:1;">${btnsHtml}</div>
