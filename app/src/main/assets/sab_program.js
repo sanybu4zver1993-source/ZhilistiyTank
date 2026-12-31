@@ -1355,6 +1355,7 @@
         if (window.markVaultDirty) window.markVaultDirty("workout");
         if (window.flushVaultNow) window.flushVaultNow(true);
         else window.saveUIState && window.saveUIState("workout");
+        if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
         window.renderSabProgramUI();
         window.showToast && window.showToast("↩ Отметка снята");
     };
@@ -1564,6 +1565,8 @@
             if (isDifferentDay && window.showToast) {
                 window.showToast(`🕒 Записано за ${targetDay}: ${exTitle}`);
             }
+        } else if (status === "skipped") {
+            if (window.syncCoachPushToNative) window.syncCoachPushToNative(true);
         }
         if (window.markVaultDirty) window.markVaultDirty("workout");
         if (window.flushVaultNow) window.flushVaultNow(true);

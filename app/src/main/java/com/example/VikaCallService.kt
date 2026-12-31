@@ -1039,6 +1039,14 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                                 runCatching { wavFile.delete() }
                             }
                         }
+                    } else if (ttsRes != null) {
+                        mainHandler.post {
+                            if (greetGen == preloadedGreetingGen && _uiState.value.phase == CallPhase.RINGING) {
+                                _uiState.value = _uiState.value.copy(
+                                    voiceStatusHint = "⚠️ Gemini TTS (${ttsRes.reason}) -> повтор при ответе"
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1385,7 +1393,7 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             playbackMode = "TTS",
             voiceStatusHint = ""
         )
-        speakViaCascade(nextPhrase, allowGeminiTts = false, autoListenAfter = st.autoListenEnabled)
+        speakViaCascade(nextPhrase, allowGeminiTts = currentConfig.voiceOutputMode == "gemini_first", autoListenAfter = st.autoListenEnabled)
     }
 
     private fun toggleMute() {
@@ -2265,7 +2273,8 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
                     }
                 )
 
-                val tryGeminiTts = !aiRes.fellBackToOffline && voiceMode == "gemini_first"
+                val tryGeminiTts = voiceMode == "gemini_first" &&
+                    (!aiRes.fellBackToOffline || VikaCallManager.findGoogleKeysForTts(applicationContext).isNotEmpty())
                 speakViaCascade(
                     text = aiRes.text,
                     allowGeminiTts = tryGeminiTts,
@@ -2702,6 +2711,24 @@ class VikaCallService : Service(), TextToSpeech.OnInitListener {
             val ruRes = engine.setLanguage(Locale.forLanguageTag("ru-RU"))
             if (ruRes == TextToSpeech.LANG_MISSING_DATA || ruRes == TextToSpeech.LANG_NOT_SUPPORTED) {
                 engine.setLanguage(Locale.getDefault())
+            } else {
+                // Pick the highest-quality Russian female voice available as last-resort fallback.
+                runCatching {
+                    val ruVoices = engine.voices?.filter { it.locale?.language.equals("ru", ignoreCase = true) }.orEmpty()
+                    val bestFemale = ruVoices.maxByOrNull { v ->
+                        val n = v.name.lowercase()
+                        var score = v.quality
+                        if (!v.isNetworkConnectionRequired) score += 20
+                        if (listOf("female", "irina", "milena", "yelena", "elena", "anna", "ruc", "rud", "ruf", "f00", "f01").any { n.contains(it) }) {
+                            score += 150
+                        }
+                        if (listOf("male", "pavel", "dmitry", "yuri", "rue", "m00", "m01").any { n.contains(it) }) {
+                            score -= 200
+                        }
+                        score
+                    }
+                    if (bestFemale != null) engine.voice = bestFemale
+                }
             }
             engine.setSpeechRate(currentConfig.ttsRate)
             engine.setPitch(currentConfig.ttsPitch)

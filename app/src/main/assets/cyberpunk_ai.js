@@ -7861,15 +7861,80 @@ function buildCoachPushPayload() {
         : "";
     const weatherStr = w ? `${w.tempC}°C ${w.condition || ""}, ветер ${w.windMs}м/с, давл.${w.pressureMmHg}мм (${w.pressureLabel || ""}, норма 748–765)${uvPart}` : "";
 
+    let snap = null;
+    try {
+        snap = window.getCoachLiveSnapshot ? window.getCoachLiveSnapshot() : null;
+    } catch (_) {}
+
+    const sabTodayLogs = (AppState.sabProgramState && AppState.sabProgramState.logsByDate && AppState.sabProgramState.logsByDate[today]) || {};
+    const sabNameMap = {
+        kav_old_squat_3313: "Приседания",
+        kav_daily_jeff_joints: "Джефф суставы",
+        kav_daily_jeff_scoliosis: "Джефф сколиоз",
+        kav_daily_jeff_abs: "Джефф пресс",
+        kav_daily_jeff: "Джефф (общий)",
+        kav_daily_moriarty: "Мориарти"
+    };
+    const sabDone = [];
+    const sabSkipped = [];
+    Object.entries(sabTodayLogs).forEach(([exId, entry]) => {
+        if (!entry || !entry.status) return;
+        const lbl = sabNameMap[exId] || String(entry.title || exId).slice(0, 26);
+        const extra = entry.fact ? ` (${String(entry.fact).slice(0, 20)})` : "";
+        if (entry.status === "done" || entry.status === "partial") {
+            sabDone.push(`${lbl}${entry.status === "partial" ? "~" : ""}${extra}`);
+        } else if (entry.status === "skipped") {
+            sabSkipped.push(lbl);
+        }
+    });
+    const sabPending = ["kav_old_squat_3313", "kav_daily_jeff_joints", "kav_daily_jeff_scoliosis", "kav_daily_jeff_abs", "kav_daily_moriarty"]
+        .filter(id => !sabTodayLogs[id]?.status || sabTodayLogs[id]?.status === "none")
+        .map(id => sabNameMap[id]);
+    const sabMarksLine = (sabDone.length || sabSkipped.length || sabPending.length)
+        ? `Отметки SAB сегодня: сделано [${sabDone.length ? sabDone.join(", ") : "пока 0"}]${sabSkipped.length ? `; пропуск [${sabSkipped.join(", ")}]` : ""}${sabPending.length ? `; осталось [${sabPending.join(", ")}]` : ""}`
+        : "";
+
+    const cnsSnap = snap?.timelineToday?.cns || {};
+    const moodStr = String(cnsSnap.mood || AppState.lastMood?.label || AppState.dailyHistory?.[today]?.lastMood || AppState.mood || "").trim().slice(0, 40);
+    const sleepHrs = cnsSnap.sleepHours ?? (Number.isFinite(Number(AppState.sleep?.hours)) ? Number(AppState.sleep.hours) : null);
+    const triggersArr = Array.isArray(cnsSnap.triggers) && cnsSnap.triggers.length
+        ? cnsSnap.triggers
+        : (Array.isArray(AppState.todayTriggers) ? AppState.todayTriggers.slice(0, 6) : []);
+    const pvtPart = (Number.isFinite(Number(cnsSnap.pvtMedianMs)) && Number(cnsSnap.pvtMedianMs) > 0)
+        ? `PVT ${Math.round(cnsSnap.pvtMedianMs)}мс${Number.isFinite(Number(cnsSnap.pvtMadMs)) ? ` (±${Math.round(cnsSnap.pvtMadMs)})` : ""}${Number.isFinite(Number(cnsSnap.pvtBaselineMs)) ? `, база ${Math.round(cnsSnap.pvtBaselineMs)}` : ""}`
+        : "";
+    const stateMetaParts = [
+        moodStr ? `Настроение: ${moodStr}` : "",
+        (sleepHrs !== null && sleepHrs > 0) ? `Сон: ${Math.round(sleepHrs * 10) / 10} ч` : "",
+        triggersArr.length ? `Триггеры: ${triggersArr.map(t => String(t).slice(0, 24)).join(", ")}` : "",
+        pvtPart
+    ].filter(Boolean);
+    const waterCount = Number(snap?.timelineToday?.waterIntakeCount) || 0;
+    const minSinceWater = snap?.timelineToday?.minutesSinceLastWater;
+    const waterTimingPart = (waterCount > 0 || (minSinceWater !== null && minSinceWater !== undefined))
+        ? ` (${waterCount}×${minSinceWater !== null && minSinceWater !== undefined ? `, посл. ${minSinceWater}м назад` : ""})`
+        : "";
+    const weightKgVal = snap?.body_weight_kg;
+    const weightLine = (weightKgVal !== null && weightKgVal !== undefined && Number.isFinite(Number(weightKgVal)))
+        ? `Вес: ${Number(weightKgVal)} кг`
+        : "";
+    const lastFoodStr = String(snap?.timelineToday?.nutrition?.lastFoodSummary || "").trim();
+    const mealsTail = todayMeals || lastFoodStr;
+    const lastChatStr = String(snap?.timelineToday?.lastUserChatSummary || "").trim().replace(/\s+/g, " ").slice(0, 110);
+
     const liveParts = [
-        `Домашний контур (учитывай микроклимат внутри vs улицу)`,
         `BodyBattery: ${bb}/100`,
-        `Вода: ${waterMl}/${waterNorm} мл`,
-        `КБЖУ: ${Math.round(food.totalKcal || 0)} ккал (Б:${Math.round(food.totalB || 0)}г Ж:${Math.round(food.totalF || 0)}г У:${Math.round(food.totalU || 0)}г)${todayMeals ? ` [${todayMeals}]` : ""}`,
+        stateMetaParts.length ? stateMetaParts.join(", ") : "",
+        weightLine,
+        `Вода: ${waterMl}/${waterNorm} мл${waterTimingPart}`,
+        `Тренировка сегодня: ${workoutDone ? "ДА, закрыта" : "ещё нет"}${todayWorkoutLogs.length ? ` (${todayWorkoutLogs.join("; ")})` : ""}`,
+        sabMarksLine,
+        `КБЖУ: ${Math.round(food.totalKcal || 0)} ккал (Б:${Math.round(food.totalB || 0)}г Ж:${Math.round(food.totalF || 0)}г У:${Math.round(food.totalU || 0)}г)${mealsTail ? ` [${mealsTail}]` : ""}`,
         `Закрытые БАДы сегодня: ${takenSupps.length ? takenSupps.join(", ") : "пока 0"}`,
         `Осталось допить по БАДам: ${pendingSupps.length ? pendingSupps.join(", ") : "всё закрыто!"}`,
         `Активный кофеин: ${caffMg} мг`,
-        `Тренировка сегодня: ${workoutDone ? "ДА, закрыта" : "ещё нет"}${todayWorkoutLogs.length ? ` (${todayWorkoutLogs.join("; ")})` : ""}`,
+        lastChatStr ? `Посл. сообщение Сани в чате: ${lastChatStr}` : "",
+        `Домашний контур (учитывай микроклимат внутри vs улицу)`,
         kpStr ? `Буря: ${kpStr}` : "",
         weatherStr ? `Погода: ${weatherStr}` : "",
         env?.blackout?.aiSummary ? `Свет: ${env.blackout.aiSummary}` : ""
@@ -7886,7 +7951,31 @@ function buildCoachPushPayload() {
         customExParts.push(`Таймер: ${tCfg.name} ${tCfg.workSec}с/${tCfg.restSec}с × ${tCfg.rounds}`);
     }
 
-    const dc = (AppState.dailyComment && AppState.dailyComment.day === today) ? AppState.dailyComment : {};
+    const dc = (() => {
+        const hasContent = (obj) => obj && (String(obj.text || "").trim().length > 0 || (Array.isArray(obj.doneTags) && obj.doneTags.length > 0));
+        const cur = AppState.dailyComment;
+        if (cur && cur.day === today && hasContent(cur)) {
+            return { day: today, text: String(cur.text || ""), doneTags: Array.isArray(cur.doneTags) ? cur.doneTags : [] };
+        }
+        const candidates = [];
+        if (cur && /^\d{4}-\d{2}-\d{2}$/.test(String(cur.day || "")) && cur.day !== today && hasContent(cur)) {
+            candidates.push({ day: cur.day, text: String(cur.text || ""), doneTags: Array.isArray(cur.doneTags) ? cur.doneTags : [] });
+        }
+        const hist = (AppState.dailyHistory && typeof AppState.dailyHistory === "object") ? AppState.dailyHistory : {};
+        Object.keys(hist)
+            .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && d < today)
+            .sort()
+            .reverse()
+            .slice(0, 14)
+            .forEach(d => {
+                const c = hist[d]?.comment;
+                if (hasContent(c)) {
+                    candidates.push({ day: d, text: String(c.text || ""), doneTags: Array.isArray(c.doneTags) ? c.doneTags : [] });
+                }
+            });
+        candidates.sort((a, b) => String(b.day).localeCompare(String(a.day)));
+        return candidates[0] || { day: "", text: "", doneTags: [] };
+    })();
     return {
         enabled: Boolean(cp.enabled),
         aiEnabled: cp.aiEnabled !== false,
@@ -7912,7 +8001,6 @@ function buildCoachPushPayload() {
         liveStateSummary: (() => {
             let envBrief = "";
             try {
-                const snap = window.getCoachLiveSnapshot ? window.getCoachLiveSnapshot() : null;
                 if (snap?.environment) {
                     const w = snap.environment.weather;
                     const aq = snap.environment.airQuality;
@@ -7924,11 +8012,11 @@ function buildCoachPushPayload() {
                     envBrief = parts.join(", ");
                 }
             } catch (_) {}
-            return liveParts.concat(envBrief ? [envBrief] : []).join(" | ").slice(0, 1250);
+            return liveParts.concat(envBrief ? [envBrief] : []).join(" | ").slice(0, 1750);
         })(),
-        dailyCommentDay: dc.day === today ? today : "",
-        dailyCommentText: dc.day === today ? String(dc.text || "").slice(0, 1500) : "",
-        dailyCommentTags: (dc.day === today && Array.isArray(dc.doneTags)) ? dc.doneTags.join(",").slice(0, 250) : "",
+        dailyCommentDay: dc.day || "",
+        dailyCommentText: dc.day ? String(dc.text || "").slice(0, 1500) : "",
+        dailyCommentTags: (dc.day && Array.isArray(dc.doneTags)) ? dc.doneTags.join(",").slice(0, 250) : "",
         skipCompletedCheckpoints: AppState.dailyComment?.skipCompleted !== false,
         langCode: window.TankI18n ? window.TankI18n.getLanguage() : (AppState.i18nLang || "ru"),
         rewardSendCaptionToAi: AppState.coachPush?.rewardSendCaptionToAi !== false,
@@ -8066,6 +8154,14 @@ window.onDailyCommentTextInput = (el) => {
     if (!window.VaultSession?.unlocked || !window.AppState) return;
     window.syncDailyCommentDraftBeforeFlush();
     if (window.saveUIState) window.saveUIState("daily_comment");
+    if (window.syncCoachPushToNative) {
+        clearTimeout(window.__dailyCommentNativeSyncTimer);
+        window.__dailyCommentNativeSyncTimer = setTimeout(() => {
+            if (window.VaultSession?.unlocked && window.syncCoachPushToNative) {
+                window.syncCoachPushToNative(true);
+            }
+        }, 700);
+    }
 };
 
 window.onDailyCommentDateChanged = (dayVal) => {

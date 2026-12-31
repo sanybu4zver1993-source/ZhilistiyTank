@@ -81,7 +81,7 @@ object VikaCallManager {
     internal const val CALL_COOLDOWN_AUTH_MS = 180_000L
     internal const val CALL_COOLDOWN_TIMEOUT_MS = 30_000L
     internal const val CALL_TTS_429_COOLDOWN_MS = 45_000L
-    internal const val CALL_TTS_HTTP_COOLDOWN_MS = 120_000L
+    internal const val CALL_TTS_HTTP_COOLDOWN_MS = 45_000L
     internal const val CALL_TTS_TIMEOUT_COOLDOWN_MS = 45_000L
     internal const val CALL_TIMEOUT_STREAK_LIMIT = 2
 
@@ -507,6 +507,24 @@ object VikaCallManager {
         "tease" -> "😈 Дерзкий пинок"
         "care" -> "🌬️ Вечер / ЦНС"
         else -> "💬 Общий"
+    }
+
+    internal fun spokenTopicHint(scenario: String): String = when (normalizeScenario(scenario)) {
+        "morning" -> "утренний подъём, вода и старт дня"
+        "workout" -> "тренировка и восстановление по плану дня"
+        "freq" -> "режим частот PhaseEngine по текущему времени"
+        "freq_genus" -> "утренняя активация мозга в PhaseEngine"
+        "freq_flow" -> "дневной фокус и поток в PhaseEngine"
+        "freq_titan_athlete" -> "восстановление дыханием и пульсом после нагрузки"
+        "freq_gateway" -> "парасимпатический сброс напряжения после дня"
+        "freq_titan_legacy" -> "восстановление при усталости и боли"
+        "freq_epiphysis" -> "гамма-режим для чтения и учёбы"
+        "freq_ether" -> "выгрузка мыслей и тревоги перед сном"
+        "freq_sws" -> "подготовка к глубокому сну"
+        "supps" -> "витамины и добавки по расписанию"
+        "tease" -> "живой заряд мотивации и пинок к действию"
+        "care" -> "вечернее восстановление и отдых нервной системы"
+        else -> "живой разговор о самочувствии и делах дня"
     }
 
     fun phaseProtocolHintForScenario(scenario: String, cal: Calendar = Calendar.getInstance()): String =
@@ -1895,11 +1913,13 @@ object VikaCallManager {
         val sp = SystemPrefsMigrator.prefs(ctx, PREFS, LEGACY_PREFS)
         val cooldownUntil = sp.getLong(KEY_GEMINI_TTS_COOLDOWN_UNTIL_MS, 0L)
         val baseCascade = buildGeminiTtsModelCascade(ttsModelMode)
+        val fallback25Model = "gemini-2.5-flash-preview-tts"
+        val withFallbackCascade = if (fallback25Model in baseCascade) baseCascade else (baseCascade + fallback25Model)
         val stickyTts = lastWinningGeminiTtsModel
-        val modelCascade = if (stickyTts.isNotBlank() && stickyTts in baseCascade) {
-            listOf(stickyTts) + baseCascade.filter { it != stickyTts }
+        val modelCascade = if (stickyTts.isNotBlank() && stickyTts in withFallbackCascade) {
+            listOf(stickyTts) + withFallbackCascade.filter { it != stickyTts }
         } else {
-            baseCascade
+            withFallbackCascade
         }
         val readyPairs = mutableListOf<Pair<String, String>>()
         val coolingPairs = mutableListOf<Pair<String, String>>()
@@ -2028,7 +2048,8 @@ object VikaCallManager {
             return GeminiTtsResult(ok = false, reason = "rate_limit_429", statusCode = 429, switchedToFallback = true)
         }
         if (lastStatus == 400 || lastStatus == 403 || lastStatus == 404) {
-            markGeminiTtsCooldownMs(ctx, "http_$lastStatus", CALL_TTS_HTTP_COOLDOWN_MS, nowMs)
+            // Keep per-model cooldowns active; only short global cooldown after all fallback models (incl. 2.5) fail.
+            markGeminiTtsCooldownMs(ctx, "http_$lastStatus", minOf(CALL_TTS_HTTP_COOLDOWN_MS, 30_000L), nowMs)
         } else if (lastStatus == 0) {
             val streak = geminiTtsTimeoutStreak.incrementAndGet()
             if (streak >= CALL_TIMEOUT_STREAK_LIMIT) {
@@ -2239,21 +2260,47 @@ object VikaCallManager {
         val dossierSafe = CoachScheduler.stripPrivateBlocks(dossierSource, allowRawPrivate).take(520)
         val liveLine = when {
             pushCfg.liveStateSummary.isBlank() -> ""
-            pushCfg.liveStateDay == todayIso -> "Сегодня (${todayIso}): ${pushCfg.liveStateSummary.take(240)}"
-            else -> "Последняя сводка (${pushCfg.liveStateDay.ifBlank { "архив" }}): ${pushCfg.liveStateSummary.take(200)}"
+            pushCfg.liveStateDay == todayIso -> "Живой статус СЕГОДНЯ ($todayIso): ${pushCfg.liveStateSummary.take(1600)}"
+            else -> "Последняя сводка (от ${pushCfg.liveStateDay.ifBlank { "архив" }}, НЕ за сегодня): ${pushCfg.liveStateSummary.take(900)}"
         }
-        val userCommentLine = if (pushCfg.dailyCommentDay == todayIso &&
-            (pushCfg.dailyCommentText.isNotBlank() || pushCfg.dailyCommentTags.isNotBlank())
-        ) {
-            val parts = listOfNotNull(
-                pushCfg.dailyCommentTags.takeIf { it.isNotBlank() }?.let { "отмечено: $it" },
-                pushCfg.dailyCommentText.takeIf { it.isNotBlank() }?.let {
-                    CoachScheduler.stripPrivateBlocks(it, allowRawPrivate).take(360)
-                }
-            )
-            "Комментарий Сани за сегодня ($todayIso): ${parts.joinToString(" | ")} — НЕ повторяй то, что уже сделано!"
+        val chipLabelsRu = linkedMapOf(
+            "wake" to "Встал",
+            "water" to "Вода",
+            "mikulin" to "Микулин 120",
+            "collagen" to "Коллаген+C",
+            "shower" to "Душ 20м",
+            "breakfast" to "Завтрак",
+            "lunch" to "Обед",
+            "dinner" to "Ужин"
+        )
+        val extraChipLabelsRu = mapOf("jeff" to "Джефф", "moriarty" to "Мориарти")
+        val hasAnyComment = pushCfg.dailyCommentText.isNotBlank() || pushCfg.dailyCommentTags.isNotBlank()
+        val rawCommentToday = pushCfg.dailyCommentDay == todayIso && hasAnyComment
+        val userCommentLine = if (hasAnyComment) {
+            val doneKeys = pushCfg.dailyCommentTags.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+            val doneReadable = doneKeys.map { chipLabelsRu[it] ?: extraChipLabelsRu[it] ?: it }
+            val pendingReadable = chipLabelsRu.entries.filter { it.key !in doneKeys }.map { it.value }
+            val rawNote = pushCfg.dailyCommentText.trim().let {
+                val safe = CoachScheduler.stripPrivateBlocks(it, allowRawPrivate)
+                if (safe.length <= 900) safe else safe.take(250) + " ... " + safe.takeLast(620)
+            }
+            if (rawCommentToday) {
+                val parts = listOfNotNull(
+                    doneReadable.takeIf { it.isNotEmpty() }?.let { "✅ уже отмечено: ${it.joinToString(", ")}" },
+                    pendingReadable.takeIf { doneKeys.isNotEmpty() && it.isNotEmpty() }?.let { "⏳ ещё не отмечено: ${it.joinToString(", ")}" },
+                    rawNote.takeIf { it.isNotBlank() }?.let { "заметка Сани: $it" }
+                )
+                "Комментарий и отметки Сани за сегодня ($todayIso): ${parts.joinToString(" | ")} — СТРОГО учитывай, что уже сделано, НЕ повторяй выполненное!"
+            } else {
+                val dayLbl = pushCfg.dailyCommentDay.trim().ifBlank { "архив без даты" }
+                val parts = listOfNotNull(
+                    doneReadable.takeIf { it.isNotEmpty() }?.let { "отметки того дня: ${it.joinToString(", ")}" },
+                    rawNote.takeIf { it.isNotBlank() }?.let { "заметка: $it" }
+                )
+                "Последний комментарий Сани (от $dayLbl, НЕ за сегодня — учитывай дату, не выдавай за сегодняшний!): ${parts.joinToString(" | ")}"
+            }
         } else {
-            ""
+            "Комментарий и отметки Сани за сегодня ($todayIso): пока пусто (если в живом статусе есть вода/треня/БАДы/настроение — опирайся на них)."
         }
 
         val blackout = BlackoutManager.getStatusJson(ctx)
@@ -2315,14 +2362,15 @@ object VikaCallManager {
             isGreetingLine && normScenario == "workout" ->
                 "ПОЛНАЯ ИМПРОВИЗАЦИЯ под TTS (20–35 секунд чистой устной речи, без Markdown, списков, скобок и эмодзи!): сегодняшняя дата, день цикла, КОНКРЕТНЫЕ упражнения на сегодня (включая SAB и хват/гиробол если день тяги), 1–2 подсказки Кавальера, что ждёт завтра, и в конце короткий вопрос («Плечо как, не ноет? Потянешь всё или срежем на подход?»)."
             isGreetingLine ->
-                "ПОЛНАЯ ИМПРОВИЗАЦИЯ — никаких заготовленных фраз и шаблонных приветствий! Дай ОДНУ сочную, смешную, дерзкую входящую реплику (2–3 живых предложения, без нумерации) прямо под сценарий «${scenarioLabelRu(scenario)}» и текущее время $hhmm, чтобы с первой секунды пробило на улыбку и движение. Не пересказывай то, что Саня уже закрыл."
+                "ПОЛНАЯ ИМПРОВИЗАЦИЯ — никаких заготовленных фраз и шаблонных приветствий! Дай ОДНУ сочную, смешную, дерзкую входящую реплику (2–3 живых предложения, без нумерации) по теме звонка (${spokenTopicHint(scenario)}) и текущему времени $hhmm, чтобы с первой секунды пробило на улыбку и движение. Не пересказывай то, что Саня уже закрыл."
             else ->
                 "Отвечай в живом диалоге: 1–3 огненные разговорные фразы, реагируй прямо на последние слова Сани, импровизируй, шути, флиртуй и подкалывай."
         }
+        val noUiLabelRule = "НИКОГДА не озвучивай вслух служебные названия тем, сценариев, ярлыки кнопок, теги или заголовки блоков — сразу начинай живой человеческой репликой!"
         val vocalTagRule = if (pushCfg.style == "strict_coach" || pushCfg.style == "calm_med") {
-            "СТРОГО: чистый разговорный русский текст БЕЗ markdown, БЕЗ звёздочек, БЕЗ решёток, БЕЗ скобок, БЕЗ ремарок вроде (смеётся), БЕЗ эмодзи-мусора, БЕЗ буллетов и БЕЗ JSON. Не пиши инструкции для озвучки — только саму речь Вики."
+            "СТРОГО: чистый разговорный русский текст БЕЗ markdown, БЕЗ звёздочек, БЕЗ решёток, БЕЗ скобок, БЕЗ ремарок вроде (смеётся), БЕЗ эмодзи-мусора, БЕЗ буллетов и БЕЗ JSON. Не пиши инструкции для озвучки — только саму речь Вики. $noUiLabelRule"
         } else {
-            "СТРОГО: чистый разговорный русский текст БЕЗ markdown, БЕЗ звёздочек, БЕЗ решёток, БЕЗ скобок, БЕЗ ремарок вроде (смеётся), БЕЗ эмодзи-мусора, БЕЗ буллетов и БЕЗ JSON. Не пиши инструкции для озвучки — только саму речь Вики. Для живых смешков в Gemini 3.8 TTS можно аккуратно вставить 1–2 тега строго в угловых скобках прямо внутрь фразы: <chuckle>, <giggle>, <laugh>, <sigh> или <short pause>."
+            "СТРОГО: чистый разговорный русский текст БЕЗ markdown, БЕЗ звёздочек, БЕЗ решёток, БЕЗ скобок, БЕЗ ремарок вроде (смеётся), БЕЗ эмодзи-мусора, БЕЗ буллетов и БЕЗ JSON. Не пиши инструкции для озвучки — только саму речь Вики. $noUiLabelRule Для живых смешков в Gemini 3.8 TTS можно аккуратно вставить 1–2 тега строго в угловых скобках прямо внутрь фразы: <chuckle>, <giggle>, <laugh>, <sigh> или <short pause>."
         }
 
         if (compactForDialogue && !isGreetingLine) {
@@ -2338,16 +2386,17 @@ object VikaCallManager {
             val suppsCompact = CoachScheduler.stripPrivateBlocks(pushCfg.suppsSummary, allowRawPrivate).take(160)
             return listOf(
                 compactPersona,
+                "ИНИЦИАТОР ЗВОНКА — ТЫ (ВИКА): это ТЫ САМА позвонила Сане, он поднял трубку! НИКОГДА не спрашивай «что ты мне звонишь?»!",
                 "ГОЛОСОВОЙ ЗВОНОК: отвечай 1–3 короткими огненными разговорными фразами прямо на слова Сани. $vocalTagRule",
                 if (autoLoggedSummary.isNotBlank()) autoLoggedSummary else "",
                 "Пользователь: Саня (мужчина-атлет, обращайся в мужском роде). Не выдумывай снаряды.",
-                "Сейчас: $hhmm ($todayIso, ${CoachScheduler.dayAbbrev(dow)}). Сценарий: ${scenarioLabelRu(scenario)}.",
+                "Сейчас: $hhmm ($todayIso, ${CoachScheduler.dayAbbrev(dow)}). Тема звонка (НЕ зачитывай название!): ${spokenTopicHint(scenario)}.",
                 if (!isFreq) "План сегодня: ${todayTask.take(180)}." else "",
                 if (!isFreq && customExSafe.isNotBlank()) "Свои упражнения: ${customExSafe.take(150)}." else "",
                 if (!isFreq && suppsCompact.isNotBlank()) "Добавки/БАДы: $suppsCompact." else "",
                 if (!isFreq && dossierSafe.isNotBlank()) "Досье: ${dossierSafe.take(280)}." else "",
-                userCommentLine.take(280),
-                liveLine.take(180),
+                userCommentLine.take(780),
+                liveLine.take(1000),
                 boGuard.take(160),
                 batLine,
                 "PhaseEngine сейчас: $phaseNow.",
@@ -2357,12 +2406,13 @@ object VikaCallManager {
 
         return listOf(
             personaBlock,
+            "ИНИЦИАТОР ЗВОНКА — ТЫ (ВИКА)! Это ТЫ САМА сейчас позвонила Сане (исходящий от тебя звонок по расписанию/напоминанию), а он просто поднял трубку! НИКОГДА не спрашивай «что ты мне звонишь?», «зачем позвонил?», «что случилось, что набрал?» и не веди себя так, будто это он тебе звонит!",
             "Формат: ГОЛОСОВОЙ ЗВОНОК В РЕАЛЬНОМ ВРЕМЕНИ (озвучка TTS). $lengthRule",
             freqFocusBlock,
             workoutFocusBlock,
             "ЖЁСТКИЙ ФАКТ О ПОЛЬЗОВАТЕЛЕ: пользователь — Саня (Мега Пупсик), МУЖЧИНА-атлет. ВСЕГДА обращайся к нему в мужском роде («ты сделал», «красавчик», «мой тигр»). НИКОГДА не называй его бабулей, женщиной или выдуманным именем. НЕ выдумывай снаряды (штангу, гантели и т.д.), которых нет в списке «Снаряды» или «Досье» ниже.",
             vocalTagRule,
-            "Сейчас: $hhmm ($todayIso, ${CoachScheduler.dayAbbrev(dow)}). Сценарий: ${scenarioLabelRu(scenario)}.",
+            "Сейчас: $hhmm ($todayIso, ${CoachScheduler.dayAbbrev(dow)}). Тема звонка (НЕ зачитывай название!): ${spokenTopicHint(scenario)}.",
             if (!isFreq) "План на сегодня: $todayTask.${if (gearHint.isNotBlank()) " Снаряды: $gearHint." else " Снаряды: строго только собственный вес/то, что есть в Досье."}${if (customExSafe.isNotBlank()) " Свои упражнения: $customExSafe." else ""}" else "",
             userCommentLine,
             liveLine,
@@ -2650,7 +2700,7 @@ object VikaCallManager {
             contents.put(
                 JSONObject()
                     .put("role", "user")
-                    .put("parts", JSONArray().put(JSONObject().put("text", "$cloudSystemPrompt\n\nСаня сказал: $userUtterance")))
+                    .put("parts", JSONArray().put(JSONObject().put("text", userUtterance.take(360))))
             )
             val baseCallCascade = AiModelPolicy.getCascadeForProvider("google", AiModelPolicy.ROLE_CALL)
             val stickyModel = if (lastWinningCallProvider == "google") lastWinningCallModel else ""
@@ -2694,6 +2744,10 @@ object VikaCallManager {
                     genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
                 }
                 val payload = JSONObject()
+                    .put(
+                        "systemInstruction",
+                        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", cloudSystemPrompt)))
+                    )
                     .put("contents", contents)
                     .put("generationConfig", genCfg)
                 val resp = ResilientNetwork.postJson(
@@ -2906,7 +2960,9 @@ object VikaCallManager {
             } else {
                 cloudPrompt
             }
-            val msgs = JSONArray().put(JSONObject().put("role", "user").put("content", promptText))
+            val msgs = JSONArray()
+                .put(JSONObject().put("role", "system").put("content", promptText))
+                .put(JSONObject().put("role", "user").put("content", "Ты только что сама дозвонилась до Сани, он поднял трубку. Произнеси свою первую реплику по теме звонка прямо сейчас."))
             val finalMsgs = if (AiModelPolicy.requiresContextTrim6000(endpointUrl)) {
                 AiModelPolicy.trimMessagesToTokenBudget(msgs, 6000)
             } else {
@@ -3050,11 +3106,15 @@ object VikaCallManager {
                 }
                 val payload = JSONObject()
                     .put(
+                        "systemInstruction",
+                        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", cloudPrompt)))
+                    )
+                    .put(
                         "contents",
                         JSONArray().put(
                             JSONObject()
                                 .put("role", "user")
-                                .put("parts", JSONArray().put(JSONObject().put("text", cloudPrompt)))
+                                .put("parts", JSONArray().put(JSONObject().put("text", "Ты только что сама дозвонилась до Сани, он поднял трубку. Произнеси свою первую реплику по теме звонка прямо сейчас.")))
                         )
                     )
                     .put("generationConfig", genCfg)

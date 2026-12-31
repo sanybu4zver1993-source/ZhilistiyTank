@@ -3253,7 +3253,7 @@ class WebAppInterface(
                 workoutPlanSummary = req.optString("workoutPlanSummary", "").take(1800),
                 suppsSummary = req.optString("suppsSummary", "").take(400),
                 liveStateDay = req.optString("liveStateDay", "").take(20),
-                liveStateSummary = req.optString("liveStateSummary", "").take(1300),
+                liveStateSummary = req.optString("liveStateSummary", "").take(1800),
                 langCode = req.optString("langCode", "ru").trim().take(16).ifBlank { "ru" },
                 customExercisesSummary = req.optString("customExercisesSummary", "").take(900),
                 localFullDossier = req.optString("localFullDossier", "").take(2600),

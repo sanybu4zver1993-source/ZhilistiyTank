@@ -253,7 +253,7 @@ object CoachScheduler {
                     workoutPlanSummary = obj.optString("workoutPlanSummary", "").take(1800),
                     suppsSummary = obj.optString("suppsSummary", "").take(400),
                     liveStateDay = obj.optString("liveStateDay", "").take(20),
-                    liveStateSummary = obj.optString("liveStateSummary", "").take(1300),
+                    liveStateSummary = obj.optString("liveStateSummary", "").take(1800),
                     customExercisesSummary = obj.optString("customExercisesSummary", "").take(900),
                     localFullDossier = obj.optString("localFullDossier", "").take(2600),
                     dailyCommentDay = obj.optString("dailyCommentDay", "").take(20),

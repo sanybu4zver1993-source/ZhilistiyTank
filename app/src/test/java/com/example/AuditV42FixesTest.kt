@@ -317,4 +317,115 @@ class AuditV42FixesTest {
         assertTrue(cnsJs.contains("2600 мг моногидрата / 2288 мг чистого в 3 г"))
         assertTrue(css.contains("#customExPresetSelect"))
     }
+
+    @Test
+    fun `call direction, comments and SAB marks visibility, and Gemini TTS fallback fixes hold`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val todayCal = java.util.Calendar.getInstance()
+        val todayIso = String.format(
+            "%04d-%02d-%02d",
+            todayCal.get(java.util.Calendar.YEAR),
+            todayCal.get(java.util.Calendar.MONTH) + 1,
+            todayCal.get(java.util.Calendar.DAY_OF_MONTH)
+        )
+        val longPrefix = "Утро: " + "вода и разминка ".repeat(22) // > 340 chars before SAB marks
+        val longComment = "Начало дня. " + "очень важный прогресс ".repeat(48) + "ФИНАЛ: закрыл Джефф пресс!"
+        val cfg = CoachScheduler.PushConfig(
+            style = "cheeky_wife",
+            liveStateDay = todayIso,
+            liveStateSummary = "$longPrefix | Отметки SAB сегодня: сделано [Приседания, Джефф суставы]",
+            dailyCommentDay = todayIso,
+            dailyCommentTags = "wake,water,mikulin",
+            dailyCommentText = longComment
+        )
+
+        val fullPrompt = VikaCallManager.buildVoiceCallSystemPrompt(
+            ctx = context,
+            pushCfg = cfg,
+            scenario = "workout",
+            allowRawPrivate = false,
+            isGreetingLine = true,
+            compactForDialogue = false
+        )
+        val compactPrompt = VikaCallManager.buildVoiceCallSystemPrompt(
+            ctx = context,
+            pushCfg = cfg,
+            scenario = "workout",
+            allowRawPrivate = false,
+            isGreetingLine = false,
+            compactForDialogue = true
+        )
+
+        // 1. Both prompts clearly state Vika initiated the call
+        assertTrue(fullPrompt.contains("ИНИЦИАТОР ЗВОНКА — ТЫ (ВИКА)"))
+        assertTrue(compactPrompt.contains("ИНИЦИАТОР ЗВОНКА — ТЫ (ВИКА)"))
+        assertTrue(fullPrompt.contains("что ты мне звонишь?"))
+        assertTrue(compactPrompt.contains("что ты мне звонишь?"))
+
+        // 2. Live status NOT chopped at 240/180 chars; SAB marks survive; done/pending labels readable; tail of comment preserved
+        assertTrue("Full prompt lost SAB marks", fullPrompt.contains("Приседания, Джефф суставы"))
+        assertTrue("Compact prompt lost SAB marks", compactPrompt.contains("Приседания, Джефф суставы"))
+        assertTrue(fullPrompt.contains("✅ уже отмечено: Встал, Вода, Микулин 120"))
+        assertTrue(fullPrompt.contains("⏳ ещё не отмечено:"))
+        assertTrue(fullPrompt.contains("ФИНАЛ: закрыл Джефф пресс!"))
+
+        // 3. Source checks for systemInstruction, 2.5 TTS fallback, no hardcoded allowGeminiTts=false, auto-sync JS
+        val mgrFile = File("src/main/java/com/example/VikaCallManager.kt").let {
+            if (it.exists()) it else File("app/src/main/java/com/example/VikaCallManager.kt")
+        }
+        val svcFile = File("src/main/java/com/example/VikaCallService.kt").let {
+            if (it.exists()) it else File("app/src/main/java/com/example/VikaCallService.kt")
+        }
+        val mgrSrc = mgrFile.readText()
+        val svcSrc = svcFile.readText()
+        val aiJs = context.assets.open("cyberpunk_ai.js").bufferedReader().use { it.readText() }
+        val sabJs = context.assets.open("sab_program.js").bufferedReader().use { it.readText() }
+
+        assertTrue(mgrSrc.contains("\"systemInstruction\""))
+        assertTrue(mgrSrc.contains("gemini-2.5-flash-preview-tts"))
+        assertFalse(svcSrc.contains("speakViaCascade(nextPhrase, allowGeminiTts = false"))
+        assertTrue(svcSrc.contains("Gemini TTS (\${ttsRes.reason})"))
+        assertTrue(svcSrc.contains("bestFemale"))
+        assertTrue(aiJs.contains("AppState.sabProgramState && AppState.sabProgramState.logsByDate"))
+        assertFalse(aiJs.contains("AppState.sabProgram && AppState.sabProgram.logsByDate"))
+        assertTrue(aiJs.contains("Отметки SAB сегодня:"))
+        assertTrue(aiJs.contains("Настроение:"))
+        assertTrue(aiJs.contains("Триггеры:"))
+        assertTrue(aiJs.contains("__dailyCommentNativeSyncTimer"))
+        assertTrue(sabJs.contains("} else if (status === \"skipped\")"))
+
+        // 4. Raw UI scenario labels must NOT leak into LLM prompts; explicit ban present in both prompts
+        assertFalse("Full prompt leaked raw UI label", fullPrompt.contains("🦴 Джефф / Треня"))
+        assertFalse("Compact prompt leaked raw UI label", compactPrompt.contains("🦴 Джефф / Треня"))
+        assertFalse("Full prompt leaked raw Сценарий:", fullPrompt.contains("Сценарий:"))
+        assertFalse("Compact prompt leaked raw Сценарий:", compactPrompt.contains("Сценарий:"))
+        assertTrue(fullPrompt.contains("НИКОГДА не озвучивай вслух служебные названия тем"))
+        assertTrue(compactPrompt.contains("НИКОГДА не озвучивай вслух служебные названия тем"))
+
+        // 5. Non-today comment (e.g., yesterday) stays visible, honestly labeled with date, and privacy-stripped
+        val prevDayCal = (todayCal.clone() as java.util.Calendar).apply { add(java.util.Calendar.DAY_OF_MONTH, -1) }
+        val prevDayIso = String.format(
+            "%04d-%02d-%02d",
+            prevDayCal.get(java.util.Calendar.YEAR),
+            prevDayCal.get(java.util.Calendar.MONTH) + 1,
+            prevDayCal.get(java.util.Calendar.DAY_OF_MONTH)
+        )
+        val prevDayCfg = cfg.copy(
+            dailyCommentDay = prevDayIso,
+            dailyCommentTags = "wake,water",
+            dailyCommentText = "Вчера тяжко спал [private]личный секрет[/private]"
+        )
+        val prevPrompt = VikaCallManager.buildVoiceCallSystemPrompt(
+            ctx = context,
+            pushCfg = prevDayCfg,
+            scenario = "morning",
+            allowRawPrivate = false,
+            isGreetingLine = true,
+            compactForDialogue = false
+        )
+        assertTrue("Previous day comment missing", prevPrompt.contains("Вчера тяжко спал"))
+        assertTrue("Previous day date label missing", prevPrompt.contains("от $prevDayIso, НЕ за сегодня"))
+        assertFalse("Previous day private block leaked", prevPrompt.contains("личный секрет"))
+        assertFalse("Morning UI label leaked", prevPrompt.contains("☀️ Утро / Микулин"))
+    }
 }
